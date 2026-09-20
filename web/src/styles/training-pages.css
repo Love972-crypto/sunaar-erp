@@ -114,10 +114,13 @@
     background: var(--color-danger-soft);
 }
 
-.training-type-mark--document {
-    color: var(--emerald);
-    background: var(--emerald-soft);
-}
+/* DESIGN-R1-G5-FU10: the Document mark's override is deleted, not repointed.
+   It read var(--emerald) / var(--emerald-soft), which theme.css aliases to
+   --color-primary / --color-primary-soft — still the emerald D-tokens-5 retired
+   from this file; the alias was the only reason design-r1-g5.test.mjs did not
+   already catch it. Video keeps info blue and PDF keeps danger red because
+   those carry meaning; a document is the plain case, so it now takes the
+   neutral .training-type-mark base (--text-soft on --surface-2) above. */
 
 .training-badge,
 .training-status {
@@ -343,7 +346,7 @@
 .training-manage-toolbar .app-filter-bar__fields,
 .training-library-toolbar .app-filter-bar__fields {
     display: grid;
-    grid-template-columns: minmax(var(--cols-card-min), 2fr) repeat(2, minmax(var(--cols-kpi-min), 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     flex: 1 1 auto;
     gap: var(--control-gap);
     width: 100%;
@@ -417,6 +420,51 @@
     margin-top: 0;
 }
 
+.training-library-stage.is-unpopulated {
+    height: calc(var(--control-h) * 8);
+    min-height: calc(var(--control-h) * 8);
+    overflow: hidden;
+}
+.training-library-stage.is-unpopulated > .training-state {
+    height: 100%;
+    border: var(--space-0);
+    box-shadow: none;
+}
+.training-library-draft-note,
+.training-library-refresh-error p { margin: var(--space-0); }
+.training-library-draft-note { color: var(--text-muted); font-size: var(--fs-caption); }
+.training-library-refresh-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    color: var(--danger);
+    background: var(--color-danger-soft);
+    border: var(--app-border-width) solid var(--color-danger);
+    border-radius: var(--r-card);
+}
+.training-library-toolbar .app-filter-bar__mobile-actions .training-library-apply { display: none; }
+.training-manage-toolbar .app-filter-bar__mobile-actions .training-manage-apply { display: none; }
+.training-resource-review {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    background: var(--glass-fill-strong);
+    overflow-wrap: anywhere;
+}
+.training-resource-review p,
+.training-resource-review dl,
+.training-resource-review dd { margin: var(--space-0); }
+.training-resource-review dl { display: grid; gap: var(--space-2); }
+.training-resource-review dt { color: var(--text-muted); font-size: var(--fs-caption); }
+.training-resource-review__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.training-archive-failure { display: block; margin-top: var(--space-3); color: var(--danger); }
+
 .training-mobile-resource-meta {
     display: flex;
     flex-wrap: wrap;
@@ -461,9 +509,11 @@
     height: var(--control-h-sm);
     place-items: center;
     flex: 0 0 auto;
-    color: var(--color-primary);
-    background: var(--color-primary-soft);
-    border: var(--app-border-width) solid var(--color-primary-border);
+    /* D-tokens-5: an ink step number on the inset surface; the approved
+       sheet has no emerald. */
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
     border-radius: var(--r-pill);
     font-size: var(--fs-label);
     font-weight: var(--fw-label);
@@ -681,9 +731,9 @@
 }
 
 .drawer.training-resource-drawer .drawer-x:hover {
-    color: var(--color-primary);
-    background: var(--color-primary-soft);
-    border-color: var(--color-primary-border);
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
 }
 
 .drawer.training-resource-drawer .app-field {
@@ -749,18 +799,8 @@
     border-radius: var(--r-md);
 }
 
-.drawer.training-resource-drawer .app-button--primary {
-    color: var(--color-text-inverse);
-    background: var(--color-primary);
-    border-color: var(--color-primary);
-    box-shadow: var(--shadow-card);
-}
-
-.drawer.training-resource-drawer .app-button--primary:not(:disabled):hover {
-    background: var(--color-primary-hover);
-    border-color: var(--color-primary-hover);
-}
-
+/* D-tokens-5: the primary action is the shared gold .app-button--primary
+   (shared.css); this drawer no longer repaints it emerald. */
 .drawer.training-resource-drawer .app-button--secondary {
     color: var(--color-text);
     background: var(--color-surface);
@@ -769,9 +809,9 @@
 
 .drawer.training-resource-drawer .app-button--secondary:not(:disabled):hover,
 .drawer.training-resource-drawer .app-button--ghost:not(:disabled):hover {
-    color: var(--color-primary);
-    background: var(--color-primary-soft);
-    border-color: var(--color-primary-border);
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
 }
 
 .drawer.training-resource-drawer .app-button:focus-visible {
@@ -810,141 +850,79 @@
     white-space: nowrap;
 }
 
-.training-kpi-skeleton-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    min-height: calc(var(--control-h) * 3);
-}
-
-.training-kpi-skeleton {
-    min-height: calc(var(--control-h) * 3);
-}
-
-.training-report-summaries {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--section-gap);
-    min-width: 0;
-}
-
-.training-report-summaries > * {
-    min-width: 0;
-}
-
-.training-reports-page {
-    gap: var(--section-gap);
-}
-
-.training-report-toolbar {
-    margin-bottom: 0;
-}
-
-.training-report-toolbar .entity-toolbar__search,
-.training-report-search,
-.training-report-search .app-input-shell {
-    width: 100%;
-    min-width: 0;
-}
-
-.training-report-search__input::-webkit-search-cancel-button {
-    cursor: pointer;
-}
-
-.training-report-filter {
-    position: static;
-    top: auto;
-    padding: var(--card-pad-sm);
-    background: var(--glass-fill-strong);
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-card);
-    box-shadow: var(--shadow-card);
-}
-
-.training-report-filter .app-filter-bar__desktop {
-    align-items: flex-end;
-}
-
-.training-report-filter .app-filter-bar__fields {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    flex: 1 1 auto;
-    gap: var(--control-gap);
-    width: 100%;
-    min-width: 0;
-}
-
-.training-report-filter__field,
-.training-report-filter__field > .app-field,
-.training-report-filter__field .date-display-field,
-.training-report-filter__field .date-display-input-wrap {
-    width: 100%;
-    min-width: 0;
-}
-
-.training-reports-page .training-kpi-grid {
-    min-width: 0;
-}
-
-.training-reports-page .kpi {
-    min-width: 0;
-}
-
+/* Reports use the shared filter grid and one consistent report snapshot. */
+.training-reports-page { gap: var(--section-gap); }
+.training-reports-page .training-report-summaries { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap); min-width: 0; }
+.training-reports-page .training-report-summaries > *,
 .training-reports-page .sov-card,
-.training-reports-page .sov-card__body {
-    min-width: 0;
+.training-reports-page .sov-card__body,
+.training-reports-page .training-report-kpis,
+.training-reports-page .kpi,
+.training-reports-page .training-report-table { min-width: 0; }
+.training-reports-page .training-report-summary-table .app-data-table__table { min-width: var(--table-min); }
+.training-reports-page .training-report-session-table .app-data-table__table { min-width: var(--table-min-wide); }
+.training-reports-page .training-report-resource-title { display: block; max-width: calc(var(--control-h) * 6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.training-reports-page .training-report-context { display: grid; gap: var(--space-2); color: var(--text-muted); font-size: var(--fs-body-sm); line-height: var(--lh-body); }
+.training-reports-page .training-report-context p,
+.training-reports-page .training-report-notice p { margin: var(--space-0); overflow-wrap: anywhere; }
+.training-reports-page .training-report-context strong { color: var(--text); font-weight: var(--fw-label); }
+.training-reports-page .training-report-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin: var(--space-0); padding: var(--card-pad-sm); border: var(--app-border-width) solid var(--glass-border); border-radius: var(--r-card); background: var(--glass-fill); color: var(--text); font-size: var(--fs-body-sm); line-height: var(--lh-body); overflow-wrap: anywhere; }
+.training-reports-page .training-report-notice p { flex: 1 1 calc(var(--control-h) * 4); min-width: 0; }
+.training-reports-page .training-report-lookup-status { margin: var(--space-0); color: var(--text-muted); font-size: var(--fs-body-sm); }
+.training-reports-page .training-report-kpis .kpi__value { min-height: calc(var(--fs-kpi) * var(--lh-tight)); }
+.training-reports-page .training-report-kpi-text { font-size: var(--fs-body); }
+.training-reports-page .training-report-table .mobile-data-card__title,
+.training-reports-page .training-report-table .mobile-data-card__meta,
+.training-reports-page .training-report-table .mobile-data-card__row dd { overflow-wrap: anywhere; }
+.training-reports-page .training-report-table .mobile-data-card__title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.training-reports-page .app-filter-bar__mobile-actions .training-report-apply { display: none; }
+@media (min-width: 48rem) and (max-width: 64rem) {
+    .training-reports-page .app-filter-bar__desktop { display: none; }
+    .training-reports-page .app-filter-bar__mobile { display: flex; align-items: center; justify-content: space-between; gap: var(--control-gap); }
+}
+@media (min-width: 64.0625rem) {
+    .training-reports-page .app-filter-bar.app-filter-bar--aligned > .app-filter-bar__desktop { display: grid; grid-template-columns: minmax(0, 1fr); }
+    .training-reports-page .app-filter-bar__fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .training-reports-page .app-filter-bar.app-filter-bar--aligned .app-filter-bar__actions { margin-block-start: var(--space-0); justify-content: flex-end; }
+}
+@media (min-width: 80rem) {
+    .training-reports-page .app-filter-bar__fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 120rem) {
+    .training-reports-page .app-filter-bar__fields { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 }
 
-.training-report-table {
-    min-width: 0;
+/* Viewer source and render state ownership: page-scoped only. */
+.training-viewer-page .training-viewer-content { display: grid; gap: var(--section-gap); min-width: 0; }
+.training-viewer-page .training-viewer-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.training-viewer-page .training-resource-details__item { min-width: 0; }
+.training-viewer-page .training-viewer-meta .training-resource-details__item strong { min-height: calc(var(--fs-body) * var(--lh-body) * 2); overflow-wrap: anywhere; }
+.training-viewer-page .training-tracking-notice:not(.training-captions-note) .training-tracking-notice__copy > p:first-of-type { min-height: calc(var(--fs-body-sm) * var(--lh-body) * 4); }
+.training-viewer-page .training-viewer-stage { height: calc(var(--control-h) * 12); min-height: 0; }
+.training-viewer-page .training-viewer-media-region { position: relative; height: 100%; min-width: 0; }
+.training-viewer-page .training-viewer-skeleton,
+.training-viewer-page .training-viewer-source-error { display: flex; height: 100%; min-height: 0; padding: var(--card-pad); align-items: center; justify-content: center; flex-direction: column; gap: var(--space-3); text-align: center; border: 0; }
+.training-viewer-page .training-viewer-source-error { color: var(--text-soft); background: var(--surface); overflow: auto; }
+.training-viewer-page .training-viewer-source-error > * { margin: var(--space-0); }
+.training-viewer-page .training-viewer-source-error > h2 { font-size: var(--fs-card-title); color: var(--text); }
+.training-viewer-page .training-viewer-source-error > p { max-width: 100%; overflow-wrap: anywhere; }
+.training-viewer-page .training-viewer-source-error .app-button { flex: 0 0 auto; }
+.training-viewer-page .training-viewer-stage--video .training-viewer-media-region { display: grid; place-items: center; width: 100%; }
+.training-viewer-page .training-video-player { height: 100%; max-height: 100%; }
+.training-viewer-page .training-viewer-video-status { position: absolute; inset: var(--space-0); display: grid; place-items: center; padding: var(--card-pad); color: var(--text); background: var(--glass-fill-strong); pointer-events: none; }
+.training-viewer-page .training-pdf-viewer { height: 100%; min-height: 0; }
+.training-viewer-page .training-pdf-viewer__toolbar { flex: 0 0 auto; position: static; }
+.training-viewer-page .training-pdf-viewer__toolbar-group { flex: 1 1 0; }
+.training-viewer-page .training-pdf-viewer__page-status { flex: 1 1 0; white-space: normal; }
+.training-viewer-page .training-pdf-viewer__viewport { flex: 1 1 0; min-height: 0; height: auto; }
+.training-viewer-page .training-pdf-viewer__canvas[hidden] { display: none; }
+.training-viewer-page .training-pdf-viewer__loading,
+.training-viewer-page .training-pdf-viewer__error { min-height: 100%; box-sizing: border-box; }
+@media (min-width: 48rem) {
+    .training-viewer-page .training-viewer-meta { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .training-viewer-page .training-tracking-notice:not(.training-captions-note) .training-tracking-notice__copy > p:first-of-type { min-height: calc(var(--fs-body-sm) * var(--lh-body) * 2); }
 }
-
-.training-report-table caption.sr-only {
-    position: absolute;
-    width: var(--app-border-width);
-    height: var(--app-border-width);
-    padding: var(--space-0);
-    margin: calc(var(--app-border-width) * -1);
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: var(--space-0);
-}
-
-.training-report-summary-table .app-data-table__table {
-    min-width: var(--table-min);
-}
-
-.training-report-session-table .app-data-table__table {
-    min-width: var(--table-min-wide);
-}
-
-.training-report-resource-title {
-    display: block;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.training-report-table .mobile-data-card__title,
-.training-report-table .mobile-data-card__meta {
-    overflow-wrap: anywhere;
-}
-
-.training-report-table .mobile-data-card__title {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-}
-
-.training-report-table .mobile-data-card__row dd {
-    min-width: 0;
-    overflow-wrap: anywhere;
-}
-
-.training-reports-page .app-pagination:not(.is-attached) {
-    margin-top: var(--space-3);
-}
+/* End Viewer source and render state ownership. */
 
 /* Viewer and authenticated PDF renderer. */
 .training-viewer-page {
@@ -1115,51 +1093,6 @@
 .training-pdf-viewer__error {
     color: var(--danger);
     background: var(--color-danger-soft);
-}
-
-@media (max-width: 1024px) {
-    .training-reports-page .app-filter-bar__desktop {
-        display: none;
-    }
-
-    .training-reports-page .app-filter-bar__mobile {
-        display: flex;
-        width: 100%;
-    }
-
-    .training-reports-page .app-filter-bar__chips {
-        display: flex;
-    }
-
-    .training-report-filter .app-filter-bar__mobile > .app-button {
-        width: 100%;
-    }
-
-    .training-report-filter .app-filter-bar__mobile-actions {
-        display: none;
-    }
-
-    .training-kpi-skeleton-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-@media (min-width: 1280px) {
-    .training-report-filter .app-filter-bar__fields {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-}
-
-@media (min-width: 768px) and (max-width: 1279px) {
-    .training-manage-toolbar .app-filter-bar__fields,
-    .training-library-toolbar .app-filter-bar__fields {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .training-manage-toolbar .training-manage-search,
-    .training-library-toolbar .training-library-search {
-        grid-column: 1 / -1;
-    }
 }
 
 @media (max-width: 767px) {

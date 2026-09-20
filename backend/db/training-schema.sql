@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS training.engagement_sessions (
     account_type               TEXT NOT NULL
                                  CHECK (account_type IN ('admin', 'employee')),
     account_id                 BIGINT NOT NULL,
+    client_start_key           UUID,
     user_name                  TEXT NOT NULL,
     user_employee_code         TEXT,
     user_role                  TEXT NOT NULL,
@@ -83,6 +84,11 @@ CREATE TABLE IF NOT EXISTS training.engagement_sessions (
 -- Safe when this schema file is re-applied over an earlier training rollout.
 ALTER TABLE training.engagement_sessions
     ADD COLUMN IF NOT EXISTS user_branches JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE training.engagement_sessions
+    ADD COLUMN IF NOT EXISTS client_start_key UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_training_sessions_start_key
+    ON training.engagement_sessions (account_type, account_id, client_start_key)
+    WHERE client_start_key IS NOT NULL;
 ALTER TABLE training.engagement_sessions
     ADD COLUMN IF NOT EXISTS last_heartbeat_active_seconds INTEGER NOT NULL DEFAULT 0;
 

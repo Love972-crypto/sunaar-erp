@@ -1,17 +1,22 @@
 /* CRM-local shared pieces — thin wrappers over the MASTER components
- * (KpiCard / SectionCard / AppPagination / BrandLoader / AppSearchBar) plus the
- * small grid-table fragments every CRM page shares.
+ * (KpiCard / SectionCard / AppPagination / AppSearchBar) plus the small
+ * fragments every CRM page shares.
  *
- * Rules honoured here (docs/design-system/RULEBOOK.md):
- *   • CrmKpiCard = thin KpiCard wrapper (no fork).
- *   • RSO = emp-code chip (sky→indigo) + clean name, via utils/rso.js.
- *   • Locked tones only — no gold/heritage vars.
+ * Rules honoured here (docs/design-system/RULEBOOK.md, AGENTS.md):
+ *   • CrmKpiCard = thin KpiCard wrapper (no fork); `loading` renders the
+ *     KpiCard skeleton so a pending figure is never shown as 0.
+ *   • RSO = emp-code chip + clean name, via utils/rso.js.
+ *   • Pearl & Platinum tokens only (theme.css) — no hex literals here.
+ *   • MISSING IS NOT ZERO: fmtMaybe / pctMaybe render '—' for unknown values
+ *     and zero denominators instead of '0' / '0%'; the customer-ID pages use
+ *     countText / pctOf / pctText / knownOr, which read NO_DATA ("No data").
+ *   • RegistrationBasisNote: the one basis note of the customer-ID pages.
  *   • Toolbar = .sov-toolbar pattern (presets · dates · refresh).
  * Styles: styles/crm-pages.css (.crx) + global .sov-* (sales-overview.css).
  */
 
 import {
-    AppPagination, BrandLoader, KpiCard, AppButton, SectionCard, AppSearchBar,
+    AppPagination, KpiCard, AppButton, SectionCard, AppSearchBar, AppDatePicker,
 } from '../../../components/shared/index.js';
 import { useClientPager } from '../../../components/shared/useClientPager.js';
 import { IconRefresh, IconChevD } from '../../../components/ui/Icons.jsx';
@@ -63,37 +68,85 @@ export const fmtRsFull = (value) => fullRs(value);
 export const fmtRsLoss = (value) => compactRsLoss(value);
 export const formatDate = prettyDate;
 
+/* A value is known only when it is present and numeric. */
+export const isKnownNumber = (value) => (
+    value !== null && value !== undefined && value !== ''
+    && Number.isFinite(Number(value))
+);
+
+/* fmtMaybe — a real 0 renders '0'; null / undefined / non-numeric render '—'. */
+export const fmtMaybe = (value) => (isKnownNumber(value) ? fmtN(value) : '—');
+
 export const safePct = (num, den) => {
     const n = Number(num) || 0;
     const d = Number(den) || 0;
     return d > 0 ? Number(((n / d) * 100).toFixed(1)) : 0;
 };
 
+/* pctMaybe — '—' when either side is unknown or the denominator is zero
+   (a share of nothing is not 0%). */
+export const pctMaybe = (num, den) => (
+    !isKnownNumber(num) || !isKnownNumber(den) || Number(den) === 0
+        ? '—'
+        : `${safePct(num, den)}%`
+);
+
 export const pctStr = (num, den) => `${safePct(num, den).toFixed(1)}%`;
 
-/* ─── Locked tone palette (RULEBOOK §2 — no gold/heritage vars) ─────── */
+/* ─── Missing-data presentation (W5-09, U261) ─────────────────────────
+ * The customer-ID pages (CRM Overview, Conversion, Non-Conversion) share
+ * these instead of keeping local copies. A figure the API did not send reads
+ * NO_DATA, never 0, and a percentage over an unknown or zero base is null
+ * (NO_DATA), never 0.0%. */
+
+export const NO_DATA = 'No data';
+
+/* A figure is known only when the API sent a finite value; null, undefined
+   or blank means the source did not report it. Same rule as isKnownNumber. */
+export const known = isKnownNumber;
+
+/* A count, or NO_DATA when the figure is unknown. A real 0 stays '0'. */
+export const countText = (value) => (known(value) ? fmtN(value) : NO_DATA);
+
+/* Percentage (one decimal) of a known, positive base; null otherwise. */
+export const pctOf = (num, den) => (known(num) && known(den) && Number(den) > 0 ? safePct(num, den) : null);
+
+/* A percentage from pctOf (or the server), or NO_DATA when it is null. */
+export const pctText = (pct) => (known(pct) ? `${Number(pct).toFixed(1)}%` : NO_DATA);
+
+/* The server figure when it sent one, otherwise the local fallback (may be null). */
+export const knownOr = (value, fallback) => (known(value) ? Number(value) : fallback);
+
+/* ─── Tone palette — semantic Pearl & Platinum tokens ─────────────────
+ * Keys are kept for existing callers; values resolve through theme.css so
+ * light and dark themes both stay on the owner-approved palette. Every tone
+ * is paired with a text label wherever it is shown. */
 
 export const TONES = {
-    emerald: '#10b981',
-    sky:     '#0ea5e9',
-    amber:   '#f59e0b',
-    rose:    '#f43f5e',
-    indigo:  '#6366f1',
-    violet:  '#8b5cf6',
-    slate:   '#94a3b8',
+    emerald: 'var(--color-success)',
+    sky:     'var(--color-info)',
+    amber:   'var(--color-warning)',
+    rose:    'var(--color-danger)',
+    /* The two neutral data tones (D-tokens-8): plain share bars and dots
+       are ink, never provenance ice or a category colour. The
+       --color-category-* tokens stay on category rows only (CATS below). */
+    indigo:  'var(--color-text-soft)',
+    violet:  'var(--color-text-muted)',
+    slate:   'var(--color-text-faint)',
 };
 
-/* Category palette — single source, canonical slugs (crm rows use them) */
+/* Category palette — single source, canonical slugs (crm rows use them).
+   Antique and PJWS are one category (owner definition). */
 export const CATS = {
-    'gold-plain':        { label: 'Gold Plain', color: '#f59e0b' },
-    'diamond-jewellery': { label: 'Diamond',    color: '#06b6d4' },
-    pjws:                { label: 'PJWS',       color: '#f43f5e' },
-    others:              { label: 'Others',     color: '#8b5cf6' },
+    'gold-plain':        { label: 'Gold Plain', color: 'var(--color-category-gold)' },
+    'diamond-jewellery': { label: 'Diamond',    color: 'var(--color-category-diamond)' },
+    pjws:                { label: 'PJWS',       color: 'var(--color-category-pjws)' },
+    others:              { label: 'Others',     color: 'var(--color-category-others)' },
 };
 
 /* ─── KPI — thin wrapper over the master KpiCard ────────────────────── */
 
-export const CrmKpiCard = ({ label, value, title, sub, accent = 'indigo', icon, deltas }) => (
+export const CrmKpiCard = ({ label, value, title, sub, accent = 'indigo', icon, deltas, loading = false, className }) => (
     <KpiCard
         accent={accent}
         icon={icon}
@@ -102,6 +155,8 @@ export const CrmKpiCard = ({ label, value, title, sub, accent = 'indigo', icon, 
         title={title}
         sub={sub}
         deltas={deltas}
+        loading={loading}
+        className={className}
     />
 );
 
@@ -115,48 +170,44 @@ export const CrmToolbar = ({
 }) => {
     const preset = presetFor(from, to);
     return (
-        <div className="sov-toolbar" role="group" aria-label={ariaLabel}>
+        <div className="sov-toolbar crx-date-toolbar" role="group" aria-label={ariaLabel}>
             {lead}
             <div className="sov-toolbar__presets">
                 {PRESETS.map((p) => (
-                    <button
+                    <AppButton
                         key={p.key}
-                        type="button"
-                        className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
+                        size="sm" variant={preset === p.key ? 'secondary' : 'ghost'}
+                        aria-pressed={preset === p.key}
                         onClick={() => { const r = p.range(); onFrom(r.from); onTo(r.to); }}
                     >
                         {p.label}
-                    </button>
+                    </AppButton>
                 ))}
             </div>
 
             <div className="sov-toolbar__dates">
-                <input
-                    type="date" className="sov-date" value={from} max={to}
-                    onChange={(e) => e.target.value && onFrom(e.target.value)}
-                    aria-label="From date"
+                <AppDatePicker
+                    label="From date" value={from} max={to}
+                    onChange={(value) => value && onFrom(value)}
                 />
                 <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                <input
-                    type="date" className="sov-date" value={to} min={from} max={todayYMD()}
-                    onChange={(e) => e.target.value && onTo(e.target.value)}
-                    aria-label="To date"
+                <AppDatePicker
+                    label="To date" value={to} min={from} max={todayYMD()}
+                    onChange={(value) => value && onTo(value)}
                 />
             </div>
 
             <div className="sov-toolbar__end">
                 {end}
                 {onRefresh && (
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+                    <AppButton variant="secondary" size="sm" loading={busy}
                         onClick={onRefresh}
-                        disabled={busy}
                         aria-label="Refresh"
                         title="Refresh"
+                        icon={<IconRefresh size={15} />}
                     >
-                        <IconRefresh size={15} />
-                    </button>
+                        Refresh
+                    </AppButton>
                 )}
             </div>
         </div>
@@ -185,7 +236,7 @@ export const RsoCell = ({ name, empCode, raw }) => {
     );
 };
 
-/* Soft indigo chip for raw IDs (customer IDs, invoice numbers, months). */
+/* Soft provenance chip for raw IDs (customer IDs, invoice numbers, months). */
 export const SoftChip = ({ children, title }) => (
     <span className="sov-code sov-code--soft" title={title}>{children}</span>
 );
@@ -197,27 +248,33 @@ export const ChevCell = () => (
     </span>
 );
 
-/* ─── Bar list — histogram / category mix / payment-mode split ──────── */
+/* ─── Bar list — histogram / category mix / payment-mode split ────────
+ * A row whose pct is unknown (null / non-numeric) draws an empty track and
+ * reads '—', never '0.0%'. */
 
 export const CrmBars = ({ rows = [] }) => (
     <div className="crx-bars">
-        {rows.map((row) => (
-            <div className="crx-bar" key={row.key || row.label} title={row.title}>
-                <span className="crx-bar__label">{row.label}</span>
-                <span className="crx-bar__track" aria-hidden>
-                    <span
-                        className="crx-bar__fill"
-                        style={{
-                            width: `${Math.max(0, Math.min(100, Number(row.pct) || 0))}%`,
-                            background: row.tone || TONES.indigo,
-                        }}
-                    />
-                </span>
-                <span className="crx-bar__val">{row.value}</span>
-                <span className="crx-bar__pct">{Number(row.pct || 0).toFixed(1)}%</span>
-                <span className="crx-bar__meta">{row.meta || ''}</span>
-            </div>
-        ))}
+        {rows.map((row) => {
+            const pctKnown = isKnownNumber(row.pct);
+            const pct = pctKnown ? Number(row.pct) : 0;
+            return (
+                <div className="crx-bar" key={row.key || row.label} title={row.title}>
+                    <span className="crx-bar__label">{row.label}</span>
+                    <span className="crx-bar__track" aria-hidden>
+                        <span
+                            className="crx-bar__fill"
+                            style={{
+                                width: `${Math.max(0, Math.min(100, pct))}%`,
+                                background: row.tone || TONES.indigo,
+                            }}
+                        />
+                    </span>
+                    <span className="crx-bar__val">{row.value}</span>
+                    <span className="crx-bar__pct">{pctKnown ? `${pct.toFixed(1)}%` : '—'}</span>
+                    <span className="crx-bar__meta">{row.meta || ''}</span>
+                </div>
+            );
+        })}
     </div>
 );
 
@@ -231,6 +288,9 @@ export const CrmBars = ({ rows = [] }) => (
  * Searchable breakdowns are default-OPEN: a search box in a collapsed
  * header reads as broken, and these are the very lists the owner wants to
  * interrogate (search a showroom / RSO by name or code).
+ *
+ * States: first load renders SectionCard skeleton lines (no spinner, no
+ * layout jump); a failure renders one inline CrmErrorBanner with retry.
  */
 export const CrmBreakdown = ({
     id, title, sub, defaultOpen = true,
@@ -238,16 +298,26 @@ export const CrmBreakdown = ({
     searchable = false,
     searchPlaceholder = 'Search…',
     emptyText = 'Nothing in this window.',
+    /* CLEANUP-R1-G7-FU5: the OA-U093 Unavailable state, stated instead of
+       implied. A page whose source read failed passes unavailable, rather than
+       rows=[] plus an emptyText that happens to say "Unavailable" — the two
+       mean different things ("nothing to show" against "we cannot tell"), and
+       only this prop keeps the search box and the pager out of the way while
+       the figures are unknown. unavailableText is the reason and the recovery,
+       as OA-U093 requires; the caller always names its own. */
+    unavailable = false,
+    unavailableText = 'Unavailable because the figures did not load. Use Try again above.',
     loading = false,
     error = null,
     onRetry,
+    retrying = false,
     actions,
 }) => {
     const { q, setQ, qx, page, setPage, pages, filtered, pageRows, total } =
         useClientPager(rows);
 
     const subText = qx ? `${filtered.length} of ${total} matching “${q}”` : sub;
-    const showSearch = searchable && total > 0;
+    const showSearch = searchable && total > 0 && !unavailable;
     const tools = (showSearch || actions) ? (
         <div className="crx-tools">
             {showSearch && (
@@ -259,6 +329,7 @@ export const CrmBreakdown = ({
             {actions}
         </div>
     ) : undefined;
+    const firstLoad = Boolean(loading && !total && !error);
 
     return (
         <SectionCard
@@ -267,6 +338,8 @@ export const CrmBreakdown = ({
             sub={subText}
             defaultOpen={defaultOpen}
             right={tools}
+            loading={firstLoad}
+            skeletonRows={4}
             footer={(
                 <AppPagination
                     page={page}
@@ -281,9 +354,9 @@ export const CrmBreakdown = ({
         >
             <div id={`${id}-region`}>
             {error ? (
-                <CrmErrorBanner message={error} onRetry={onRetry} />
-            ) : loading && !total ? (
-                <BrandLoader label={`Loading ${title.toLowerCase()}…`} className="sov-pageloader" />
+                <CrmErrorBanner message={error} onRetry={onRetry} retrying={retrying} />
+            ) : unavailable ? (
+                <CrmEmptyState>{unavailableText}</CrmEmptyState>
             ) : filtered.length ? (
                 <CrmBars rows={pageRows} />
             ) : (
@@ -311,15 +384,22 @@ export const CrmMetrics = ({ items = [] }) => (
 
 /* ─── States ────────────────────────────────────────────────────────── */
 
-export const CrmErrorBanner = ({ message, onRetry }) => (
-    <div className="crx-error" role="alert">
+export const CrmErrorBanner = ({
+    title = 'Something went wrong',
+    message,
+    onRetry,
+    retrying = false,
+    retryLabel = 'Try again',
+    className = '',
+}) => (
+    <div className={['crx-error', className].filter(Boolean).join(' ')} role="alert">
         <div>
-            <strong>Something went wrong</strong>
+            <strong>{title}</strong>
             <span>{message || 'Could not load CRM data.'}</span>
         </div>
         {onRetry && (
-            <AppButton variant="secondary" size="sm" onClick={onRetry}>
-                Try again
+            <AppButton variant="secondary" size="sm" onClick={() => onRetry()} loading={retrying}>
+                {retryLabel}
             </AppButton>
         )}
     </div>
@@ -328,3 +408,40 @@ export const CrmErrorBanner = ({ message, onRetry }) => (
 export const CrmEmptyState = ({ children }) => (
     <div className="sov-empty">{children}</div>
 );
+
+/* ─── Registration basis note (owner decision OQ-03; W10-06, U260, U261) ──
+ * CRM Overview, Conversion and Non-Conversion count CRM customer IDs by
+ * created date, never showroom visits, and each states that in ONE note,
+ * shown in every state (loading and error included).
+ *
+ *   basis           the response's own `basis` field (crmInsights
+ *                   REGISTRATION_BASIS); before the first response, or from
+ *                   a server that does not send it (or sends one this page
+ *                   has no wording for), REGISTRATION_BASIS, so the tag and
+ *                   the wording always agree. The note carries it as
+ *                   data-basis, which is how the page fixture finds the one
+ *                   basis note.
+ *   subject         the page's sentence: what its figures are, ending
+ *                   "not showroom visits."
+ *   walkinSentence  optional: the reception-register sentence for the
+ *                   page's window. Its one home is CrmWalkins
+ *                   walkinBasisSentence (U260), which follows the register's
+ *                   coverage and also feeds the CSV "# Basis" row; the page
+ *                   passes walkinBasisSentence(walkins). Omitted, the note
+ *                   says nothing about walk-ins.
+ *
+ * The note is the only place a customer-ID page may use walk-in wording
+ * besides the walk-in figures themselves (data-walkin-basis). */
+export const REGISTRATION_BASIS = 'crm_customer_created_date';
+const BASIS_LEADS = {
+    [REGISTRATION_BASIS]: 'Basis: customer ID creation date.',
+};
+
+/* The basis a page states: the response's, when this page has wording for it. */
+export const registrationBasisOf = (basis) => (typeof basis === 'string' && Object.hasOwn(BASIS_LEADS, basis) ? basis : REGISTRATION_BASIS);
+
+export const RegistrationBasisNote = ({ basis, subject, walkinSentence }) => {
+    const shown = registrationBasisOf(basis);
+    const text = [BASIS_LEADS[shown], subject, walkinSentence].filter(Boolean).join(' ');
+    return <p className="crx-register-note" role="note" data-basis={shown}>{text}</p>;
+};

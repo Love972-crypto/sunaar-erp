@@ -1,0 +1,897 @@
+{
+  "fixtureOnly": true,
+  "matrix": [
+    {
+      "width": 360,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 360,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 360,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 360,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 360,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 360,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 360,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 360,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 360,
+      "key": "scheme-customer-active-group"
+    },
+    {
+      "width": 390,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 390,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 390,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 390,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 390,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 390,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 390,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 390,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 390,
+      "key": "scheme-customer-active-group"
+    },
+    {
+      "width": 430,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 430,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 430,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 430,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 430,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 430,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 430,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 430,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 430,
+      "key": "scheme-customer-active-group"
+    },
+    {
+      "width": 768,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 768,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 768,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 768,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 768,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 768,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 768,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 768,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 768,
+      "key": "scheme-customer-active-group"
+    },
+    {
+      "width": 1024,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 1024,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 1024,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 1024,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 1024,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 1024,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 1024,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 1024,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 1024,
+      "key": "scheme-customer-active-group"
+    },
+    {
+      "width": 1280,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 1280,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 1280,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 1280,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 1280,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 1280,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 1280,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 1280,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 1280,
+      "key": "scheme-customer-active-group"
+    },
+    {
+      "width": 1440,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 1440,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 1440,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 1440,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 1440,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 1440,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 1440,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 1440,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 1440,
+      "key": "scheme-customer-active-group"
+    },
+    {
+      "width": 1920,
+      "key": "stock-all-branches"
+    },
+    {
+      "width": 1920,
+      "key": "product-order-status-ho"
+    },
+    {
+      "width": 1920,
+      "key": "payment-wise-collection"
+    },
+    {
+      "width": 1920,
+      "key": "rso-daily-performance"
+    },
+    {
+      "width": 1920,
+      "key": "tag-wise-sale-details-ho"
+    },
+    {
+      "width": 1920,
+      "key": "sale-summary-prev-fy"
+    },
+    {
+      "width": 1920,
+      "key": "new-customer-create-datewise"
+    },
+    {
+      "width": 1920,
+      "key": "rso-wise-new-prematured"
+    },
+    {
+      "width": 1920,
+      "key": "scheme-customer-active-group"
+    }
+  ],
+  "checks": [
+    "complete17-row exact CSV including dotted columns, source identifiers and formula escaping",
+    "India calendar defaults and invalid range/fractional input guards with focused error",
+    "disabled mapping cannot select, valid source ID submission and photo focus restoration",
+    {
+      "width": 360,
+      "stableFrames": {
+        "loadingHeight": 407.640625,
+        "errorHeight": 407.640625,
+        "emptyHeight": 407.640625
+      }
+    },
+    {
+      "width": 1440,
+      "stableFrames": {
+        "loadingHeight": 399,
+        "errorHeight": 399,
+        "emptyHeight": 399
+      }
+    },
+    "report switch and stop discard old responses; optional dates retain true source defaults",
+    "catalog failure retry and backend-equivalent administrator read-only policy"
+  ],
+  "requests": [
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/product-order-status-ho",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/payment-wise-collection",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-daily-performance",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/tag-wise-sale-details-ho",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    },
+    {
+      "path": "/api/reports/new-customer-create-datewise",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13"
+      }
+    },
+    {
+      "path": "/api/reports/rso-wise-new-prematured",
+      "fresh": null,
+      "body": {
+        "fromDate": "2026-09-13",
+        "toDate": "2026-09-13",
+        "prematuredInstNo": "6"
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": null
+      }
+    },
+    {
+      "path": "/api/reports/scheme-customer-active-group",
+      "fresh": null,
+      "body": {
+        "boid": "2"
+      }
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/sale-summary-prev-fy",
+      "fresh": null,
+      "body": {
+        "fromDate": null,
+        "toDate": null
+      }
+    }
+  ],
+  "errors": []
+}

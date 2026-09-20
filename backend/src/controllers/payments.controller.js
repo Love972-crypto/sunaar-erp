@@ -13,19 +13,12 @@ import { operationalPagination } from '../utils/pagination.js';
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = 500) => {
     console.error('payments controller error:', err.message);
-    res.status(status).json({ message: 'Payments operation failed.', detail: err.message });
+    res.status(err.status || status).json({ message: (err.status || status) < 500 ? err.message : 'Payments report is unavailable. Try again.' });
 };
-
-const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
-const safeYmd = (v) => {
-    const s = String(v || '').trim();
-    return s && YMD_RE.test(s) ? s : null;
-};
-const isValidMonth = (s) => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s || ''));
 
 const parseRange = (req) => ({
-    from: safeYmd(req.query.from),
-    to:   safeYmd(req.query.to),
+    from: req.query.from,
+    to:   req.query.to,
 });
 
 const safeView = (v) => {
@@ -41,7 +34,7 @@ export const getInsights = async (req, res) => {
         const netOnly = String(req.query.net || '') === '1';
         const branchCode = String(req.query.branchCode || '').trim() || null;
         const data  = await insights.overviewInsights({
-            user: req.user, view, ...range, netOnly, branchCode,
+            user: req.user, view, ...range, netOnly, branchCode, branchCodes: req.query.branchCodes,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -66,13 +59,14 @@ export const getBillHealth = async (req, res) => {
              *   DIFF_OTHER — diff bills without return component (actionable)
              *   DIFF_GRN   — diff bills with return component
              *   DIFF       — both (legacy / aggregate) */
-            status:  ['all', 'MATCH', 'DIFF', 'DIFF_OTHER', 'DIFF_GRN', 'MISSING']
+            status:  ['all', 'MATCH', 'DIFF', 'DIFF_OTHER', 'DIFF_GRN', 'MISSING', 'ONLY_PAY', 'ONLY_SALES', 'UNAVAILABLE']
                         .includes(req.query.status)
                         ? req.query.status : 'all',
             page,
             perPage,
             q:       (req.query.q || '').trim(),
             branchCode: String(req.query.branchCode || '').trim() || null,
+            branchCodes: req.query.branchCodes,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -90,6 +84,7 @@ export const getTransactions = async (req, res) => {
             perPage,
             q:       (req.query.q || '').trim(),
             branchCode: String(req.query.branchCode || '').trim() || null,
+            branchCodes: req.query.branchCodes,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }
@@ -178,7 +173,7 @@ export const getGepIssued = async (req, res) => {
         const branchCode = String(req.query.branchCode || '').trim() || null;
         const withRows   = String(req.query.rows || '') === '1';
         const data = await insights.gepIssuedReport({
-            user: req.user, ...parseRange(req), branchCode, withRows,
+            user: req.user, ...parseRange(req), branchCode, branchCodes: req.query.branchCodes, withRows,
         });
         ok(res, data);
     } catch (err) { fail(res, err); }

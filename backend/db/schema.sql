@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS identity.admins (
                   CHECK (role IN ('super_admin', 'admin')),
     is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
     last_login_at TIMESTAMPTZ,
+    session_version INTEGER NOT NULL DEFAULT 0,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS hr.employees (
     branch_id     INTEGER      NOT NULL REFERENCES core.branches(id),
     is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
     last_login_at TIMESTAMPTZ,
+    session_version INTEGER NOT NULL DEFAULT 0,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -201,6 +203,15 @@ CREATE INDEX IF NOT EXISTS idx_stock_date_desc   ON inventory.stock_snapshots (s
 CREATE INDEX IF NOT EXISTS idx_stock_date_cat    ON inventory.stock_snapshots (snapshot_date DESC, _category);
 CREATE INDEX IF NOT EXISTS idx_stock_date_branch ON inventory.stock_snapshots (snapshot_date DESC, _branch_code);
 CREATE INDEX IF NOT EXISTS idx_stock_tag         ON inventory.stock_snapshots (_tag_id);
+-- GAP-06. category.service.js refuses to delete or rename a category that
+-- labels stock history, with EXISTS over UPPER(BTRIM(_category)). When the
+-- category HAS history, EXISTS stops at the first row; when it has none -- the
+-- ordinary delete of an unused entry -- it must read every row before it can
+-- answer false, and this is the largest table in the database (one row per tag
+-- per showroom per day, kept forever). That scan runs inside the admin's own
+-- request transaction while the category row is held FOR UPDATE, so it needs
+-- an index on the exact expression the check compares.
+CREATE INDEX IF NOT EXISTS idx_stock_category_upper ON inventory.stock_snapshots ((UPPER(BTRIM(_category))));
 
 -- ─── Stock helper columns: link each row to its branch + main_category ─
 -- _branch_id      :  branches.id where branches.code matches the SP's
@@ -210,6 +221,47 @@ CREATE INDEX IF NOT EXISTS idx_stock_tag         ON inventory.stock_snapshots (_
 --                    matched against the SP's CATEGORY value.
 ALTER TABLE inventory.stock_snapshots ADD COLUMN IF NOT EXISTS _branch_id     INTEGER;
 ALTER TABLE inventory.stock_snapshots ADD COLUMN IF NOT EXISTS _main_category VARCHAR(80);
+
+-- ─── The natural key includes the showroom ─────────────────────────────
+-- The SP returns one row per (date, tag, branch), so a tag transferred
+-- between showrooms legitimately produces TWO rows for one snapshot_date.
+-- The narrow (snapshot_date, _tag_id) key above silently dropped one of them
+-- through ON CONFLICT and under-counted the receiving showroom, and
+-- stockStorage.service.js inserts against the widened key by name. The widen
+-- belongs to migrations/2026_05_28_stock_uk_branch_fix.sql (which also dedupes
+-- and backfills _branch_id); it is repeated here, under the SAME constraint
+-- name so that file then finds it and does nothing, so a freshly created
+-- database is correct on its own and the stock import cannot fail on its very
+-- first run. Idempotent: it only ever runs while the narrow key is still in
+-- place.
+DO $stock_uk$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conrelid = 'inventory.stock_snapshots'::regclass
+           AND conname  = 'stock_snapshots_snapshot_date_tag_branch_key'
+    ) THEN
+        RETURN;                                     -- already widened (the live database)
+    END IF;
+    -- Only the migration dedupes. If this database somehow holds rows that
+    -- would violate the widened key, leave it to that file rather than abort
+    -- the deploy here. This scan runs only while the key is still narrow.
+    IF EXISTS (
+        SELECT 1 FROM inventory.stock_snapshots
+         WHERE _tag_id IS NOT NULL AND _branch_id IS NOT NULL
+         GROUP BY snapshot_date, _tag_id, _branch_id
+        HAVING COUNT(*) > 1
+    ) THEN
+        RAISE NOTICE '[schema] stock_snapshots holds duplicate (date, tag, branch) rows; migrations/2026_05_28_stock_uk_branch_fix.sql dedupes and widens the key.';
+        RETURN;
+    END IF;
+    ALTER TABLE inventory.stock_snapshots
+        DROP CONSTRAINT IF EXISTS stock_snapshots_snapshot_date__tag_id_key;
+    ALTER TABLE inventory.stock_snapshots
+        ADD CONSTRAINT stock_snapshots_snapshot_date_tag_branch_key
+        UNIQUE (snapshot_date, _tag_id, _branch_id);
+END
+$stock_uk$;
 CREATE INDEX IF NOT EXISTS idx_stock_branch_id     ON inventory.stock_snapshots (snapshot_date DESC, _branch_id);
 CREATE INDEX IF NOT EXISTS idx_stock_main_category ON inventory.stock_snapshots (snapshot_date DESC, _main_category);
 

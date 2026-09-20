@@ -11,14 +11,18 @@
 
    LEGACY rows: pre-migration photos still live on disk at
      <UPLOAD_ROOT>/vendor-products/<vendor_id>/<product_id>/img-<n>.webp
-   and `file_path` for those rows IS the relative disk path. The
-   /api/photos/:id route reads file_data first; if NULL, it falls back to
-   reading the file off disk using uploadAbsPath().
+   and `file_path` for those rows IS the relative disk path. Every photo
+   route reads file_data first; if NULL, it falls back to reading the file
+   off disk using uploadAbsPath().
 
    The disk helpers (uploadAbsPath / uploadFileExistsSync / etc.) remain
-   exported because the fallback path + uploads static middleware still
-   need them. nginx /uploads passthrough also continues to work for
-   anything that's still on disk.
+   exported because that fallback and the legacy /api/uploads and /uploads
+   mounts (photo.routes.js createLegacyUploadsRouter) still need them. Owner
+   decision OQ-17 (U244): those mounts answer 404 unless the request carries
+   a valid signed photo link, and send private, no-store. A web server must
+   therefore NOT serve /uploads straight from disk: an nginx passthrough
+   would bypass the check. Production nginx has to route /uploads to this
+   app (or deny it); confirming that needs production server access.
    ─────────────────────────────────────────────────────────────────── */
 
 import 'dotenv/config';

@@ -53,12 +53,18 @@ export const advanceOrdersApi = {
             attention,
         })}`).then((response) => response.data),
 
-    /** Orders bucketed by booking month. Retained for backward compatibility. */
-    byMonth: ({ branch } = {}) =>
-        api.get(`/advance-orders/by-month${buildQS({ branch })}`).then((response) => response.data),
+    /** Orders bucketed by booking month, under the list's source status and
+     *  search (every month is listed; the month filter itself is not sent).
+     *  Without a source status the server counts every source record. */
+    byMonth: ({ branch, sourceStatus, status, q } = {}) =>
+        api.get(`/advance-orders/by-month${buildQS({
+            branch,
+            sourceStatus: sourceStatus || status,
+            q,
+        })}`).then((response) => response.data),
 
-    /** Full XLSX report respecting command-center filters. */
-    exportReport: ({ queue, attention, sourceStatus, status, branch, month, q } = {}) =>
+    /** Full XLSX report respecting command-center filters and the list's sort. */
+    exportReport: ({ queue, attention, sourceStatus, status, branch, month, q, sortBy } = {}) =>
         api.get(`/advance-orders/export${buildQS({
             queue,
             attention,
@@ -67,10 +73,17 @@ export const advanceOrdersApi = {
             branch,
             month,
             q,
+            sortBy,
         })}`, { responseType: 'blob', timeout: 120_000 }).then((response) => response.data),
 
-    markDone: ({ key, note }) =>
-        api.post('/advance-orders/fulfilment/mark-done', { ...key, note }).then((response) => response.data),
+    /** Admin close outside the workflow. The receipt reference is its own
+     *  field (fulfilment.controller.js markDone), never part of the order key. */
+    markDone: ({ key, note, receiptReference }) =>
+        api.post('/advance-orders/fulfilment/mark-done', {
+            ...key,
+            note,
+            receipt_reference: receiptReference,
+        }).then((response) => response.data),
     status: () => api.get('/advance-orders/status').then((response) => response.data),
     syncNow: () => api.post('/advance-orders/sync').then((response) => response.data),
 
@@ -83,6 +96,10 @@ export const advanceOrdersApi = {
         api.get(`/advance-orders/fulfilment${buildQS(key)}`).then((response) => response.data),
     fulfilmentVendors: () =>
         api.get('/advance-orders/fulfilment/vendors').then((response) => response.data),
+    /** Ageing of orders already with a vendor (RCPT-06): group_by=vendor|branch,
+     *  optional vendor_id and branch_id. Inventory, admin and showroom managers. */
+    ageing: (params = {}) =>
+        api.get(`/advance-orders/fulfilment/ageing${buildQS(params)}`).then((r) => r.data),
 
     /** Shared searchable, creatable Diamond brief options. */
     specOptions: () =>
@@ -117,19 +134,31 @@ export const advanceOrdersApi = {
         api.post('/advance-orders/fulfilment/branch-receive', { ...key }).then((response) => response.data),
     deliver: ({ key }) =>
         api.post('/advance-orders/fulfilment/deliver', { ...key }).then((response) => response.data),
-    cancelFulfilment: ({ key, reason }) =>
-        api.post('/advance-orders/fulfilment/cancel', { ...key, reason }).then((response) => response.data),
+    /** After dispatch the owner's OQ-11 rule needs what happened to the piece
+     *  (disposition) and its reference: named fields, never part of the key. */
+    cancelFulfilment: ({ key, reason, disposition, dispositionReference }) =>
+        api.post('/advance-orders/fulfilment/cancel', {
+            ...key,
+            reason,
+            disposition,
+            disposition_reference: dispositionReference,
+        }).then((response) => response.data),
 
-    /* Vendor-facing API. String argument remains the public legacy contract. */
+    /* Vendor-facing API. q (order number, product or showroom) and month
+       (YYYY-MM, IST month sent) search the vendor's whole register on the
+       server, not the visible page. A string argument remains the legacy
+       status-only contract. */
     vendorList: (input = 'confirm') => {
-        const params = typeof input === 'object' ? input : { status: input };
-        return api.get(`/advance-orders/fulfilment/vendor/list${buildQS(params)}`)
+        const { status = 'confirm', page, perPage, q, month } = typeof input === 'object' && input !== null
+            ? input
+            : { status: input };
+        return api.get(`/advance-orders/fulfilment/vendor/list${buildQS({ status, page, perPage, q, month })}`)
             .then((response) => response.data);
     },
     vendorCounts: () =>
         api.get('/advance-orders/fulfilment/vendor/counts').then((response) => response.data),
-    vendorExport: ({ status = 'confirm' } = {}) =>
-        api.get(`/advance-orders/fulfilment/vendor/export.xlsx${buildQS({ status })}`, {
+    vendorExport: ({ status = 'confirm', q, month } = {}) =>
+        api.get(`/advance-orders/fulfilment/vendor/export.xlsx${buildQS({ status, q, month })}`, {
             responseType: 'blob',
             timeout: 120_000,
         }).then((response) => response.data),

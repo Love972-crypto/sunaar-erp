@@ -1,3 +1,5 @@
+import { AppCheckbox } from './AppCheckbox.jsx';
+
 export const MobileDataCard = ({
     title,
     meta,
@@ -13,12 +15,16 @@ export const MobileDataCard = ({
     <article className={['mobile-data-card', selected ? 'is-selected' : '', className].filter(Boolean).join(' ')}>
         <header className="mobile-data-card__head">
             {selectable && (
+                /* CLEANUP-R3-G2-FU4: the shared checkbox in its `inline` variant,
+                   because .mobile-data-card__select is already the clickable
+                   <label> and the 44px hit area — a wrapped AppCheckbox would
+                   nest one label inside another. */
                 <label className="mobile-data-card__select">
-                    <input
-                        type="checkbox"
+                    <AppCheckbox
+                        inline
                         checked={selected}
                         disabled={selectionDisabled}
-                        onChange={(event) => onSelect?.(event.target.checked)}
+                        onChange={(checked) => onSelect?.(checked)}
                     />
                     <span className="sr-only">{selectionLabel}</span>
                 </label>

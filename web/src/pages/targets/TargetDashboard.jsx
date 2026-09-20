@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
-import { PageContainer, AppButton, AppPagination, KpiCard, SectionCard, BrandLoader } from '../../components/shared/index.js';
-import { IconChevR, IconChevD, IconTarget, IconGem, IconSparkle, IconStore, IconDownload } from '../../components/ui/Icons.jsx';
+import { PageContainer, AppButton, AppSearchBar, AppPagination, DisclosureButton, KpiCard, SectionCard } from '../../components/shared/index.js';
+import { IconChevR, IconChevD, IconTarget, IconLayers, IconTags, IconStore, IconDownload } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, prettyMonth } from '../../utils/numberFormat.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { toReportCsv, downloadCsv } from '../../utils/csv.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { AsyncContentRegion, BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
+import { summarizeTargetHead } from '../../utils/targetReporting.js';
+import { validMonthParam } from './targetEditorModel.js';
+import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
+import './TargetDashboard.css';
 
 const STORE_HEADS = [
     { slug: 'sale',    label: 'Sale' },
@@ -66,69 +71,64 @@ const Bar = ({ pct }) => (
     </span>
 );
 
-/** One head inside the expanded panel. target is the resolved ₹ value. */
+const money = (value, missing = 'No data') => value == null ? missing : compactRs(value);
+const fullMoney = (value) => value == null ? 'No data' : Number(value).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
+const Amount = ({ value, missing }) => <span title={value == null ? missing || 'No data' : fullMoney(value)}>{money(value, missing)}</span>;
+const coverageText = (row) => ({ registered: 'Registered · not yet trading', not_open: 'Not open in this month', missing: 'No actual records available', data_present: 'Observed records' }[row.coverage_state] || '');
+
+/** Currency, source presence and target configuration remain independent. */
 const HeadMini = ({ label, head }) => {
-    if (!head) return (
-        <div className="tva-mini">
-            <div className="tva-mini__top"><span className="tva-mini__label">{label}</span><span className="tva-pill tva-pill--na">—</span></div>
-            <div className="tva-mini__sub">no target</div>
-        </div>
-    );
-    const pending = !!head.pending;
-    const pct = pending ? null : head.achievement_pct;        // drives bar + colour
-    // % target → show the CURRENT mix %; ₹ target → show achievement %
-    const headline = pending ? '—'
-        : head.is_ratio
-            ? (head.actual_ratio == null ? '—' : `${head.actual_ratio}%`)
-            : (pct == null ? '—' : `${pct}%`);
-    const sub = pending
-        ? <>target <span className="tgx-tgt">{compactRs(head.target)}</span> · pending</>
-        : head.is_ratio
-            ? <>of total sale · target {head.param}% · <span className="tgx-ach">{compactRs(head.actual)}</span></>
-            : <><span className="tgx-ach">{compactRs(head.actual)}</span> <span className="tgx-tgt">/ {compactRs(head.target)}</span></>;
+    const pct = head?.pending ? null : head?.achievement_pct;
+    const headline = head?.is_ratio ? head.actual_ratio : pct;
     return (
         <div className="tva-mini">
             <div className="tva-mini__top">
-                <span className="tva-mini__label">{label}{head.is_ratio && <span className="tva-tag">% of sale</span>}</span>
-                <span className={`tva-pill ${pctClass(pct)}`}>{headline}</span>
+                {/* A multi-tier head is scored against the tier it is currently in,
+                    while the KPI strip above aggregates the base tier — so the row
+                    says which one this percentage belongs to. */}
+                <span className="tva-mini__label">{label}{head?.is_ratio && <span className="tva-tag">% of sale</span>}{head?.tiers?.length > 1 && <span className="tva-tag">current tier</span>}</span>
+                <span className={`tva-pill ${pctClass(pct)}`}>{headline == null ? 'Not available' : `${headline}%`}</span>
             </div>
-            <div className="tva-mini__sub">{sub}</div>
-            {head.tiers && head.tiers.length > 1 && (
-                <div className="tva-tierline">
-                    {head.tiers.map((t) => {
-                        const met = t.target > 0 && Number(head.actual || 0) >= t.target;
-                        const active = t.tier === head.active_tier;
-                        const lbl = t.is_ratio ? `${t.param}%` : compactRs(t.target);
-                        return (
-                            <span key={t.tier} className={`tva-tierbadge ${met ? 'is-met' : ''} ${active ? 'is-active' : ''}`}>
-                                {lbl}
-                            </span>
-                        );
-                    })}
-                </div>
-            )}
-            {!pending && <Bar pct={pct} />}
+            <div className="tva-mini__sub">
+                Actual <span className="tgx-ach"><Amount value={head?.actual} /></span>
+                {' · '}Target <span className="tgx-tgt">{head?.is_ratio ? `${head.param}% of actual sale` : <Amount value={head?.target} missing={!head || head.state === 'not-set' ? 'Not set' : 'Not available'} />}</span>
+                {head?.is_ratio && <> · effective <Amount value={head.target} missing="Not available" /></>}
+            </div>
+            {head?.tiers?.length > 1 && <div className="tva-tierline">
+                {head.tiers.map((tier) => <span key={tier.tier} className={`tva-tierbadge ${head.actual != null && tier.target > 0 && head.actual >= tier.target ? 'is-met' : ''} ${tier.tier === head.active_tier ? 'is-active' : ''}`}>
+                    {tier.is_ratio ? `${tier.param}%` : money(tier.target, 'Not available')}
+                </span>)}
+            </div>}
+            {pct != null && <Bar pct={pct} />}
         </div>
     );
 };
 
 /** Expandable performance row. kind = 'store' | 'rso'. */
 const PerfRow = ({ row, kind, heads, open, onToggle }) => {
+    const reducedMotion = useReducedMotion();
     const sale = row.heads?.sale;
     const salePct = sale?.achievement_pct ?? null;
     const id   = kind === 'store' ? row.branch_code : row.emp_code;
     const name = kind === 'store' ? (row.branch_name || row.branch_code) : row.rso_name;
+    /* The region this head opens, so aria-controls names something real
+       (CLEANUP-R3-G2-FU5). */
+    const panelId = `tva-perf-${kind}-${String(id ?? 'row').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
     return (
         <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
-            <button
-                type="button"
+            <DisclosureButton
                 className={`tva-perf-head tva-perf-head--${kind}`}
                 onClick={onToggle}
-                aria-expanded={open}
+                expanded={open}
+                /* The region exists only while the row is open (it is animated in
+                   and out), so the id is named only then: aria-controls must never
+                   point at an element that is not in the document. */
+                controls={open ? panelId : undefined}
             >
                 <span className={`tva-perf-id tgx-code${kind === 'rso' ? ' tgx-code--emp' : ''}`}>{id}</span>
                 <span className="tva-perf-name">
-                    <span className="tva-rso-name__text">{name}</span>
+                    <span className="tva-rso-name__text" title={name}>{name}</span>
+                    {kind === 'store' && <span className="tva-coverage">{coverageText(row)}</span>}
                 </span>
                 {kind === 'rso' && (
                     <span className="tva-perf-showroom">
@@ -139,27 +139,27 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
                 <span className="tva-perf-metric">
                     {salePct == null ? (
                         <span className="tva-perf-metric__val">
-                            {Number(sale?.actual) ? `${compactRs(sale.actual)} sold` : ''} · no sale target
+                            <Amount value={sale?.actual} /> · {sale?.state === 'not-set' || !sale ? 'Sale target not set' : 'Achievement unavailable'}
                         </span>
                     ) : (
                         <>
                             <span className={`tva-pill ${pctClass(salePct)}`}>{salePct}%</span>
                             <span className="tva-perf-metric__val">
-                                <span className="tgx-ach">{compactRs(sale?.actual || 0)}</span>
+                                <span className="tgx-ach"><Amount value={sale?.actual} /></span>
                                 {' '}
-                                <span className="tgx-tgt">/ {compactRs(sale?.target || 0)}</span>
+                                <span className="tgx-tgt">/ <Amount value={sale?.target} missing="Not set" /></span>
                             </span>
                         </>
                     )}
                 </span>
                 <span className="tva-perf-bar">{salePct != null && <Bar pct={salePct} />}</span>
                 <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-            </button>
+            </DisclosureButton>
             <AnimatePresence initial={false}>
                 {open && (
-                    <motion.div key="body" className="tva-rso-body"
-                        initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.22, ease: [0.4, 0, 0.2, 1] }}>
+                    <motion.div key="body" id={panelId} className="tva-rso-body"
+                        initial={reducedMotion ? false : { height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.4, 0, 0.2, 1] }}>
                         <div className="tva-perf-grid">
                             {heads.map((h) => <HeadMini key={h.slug} label={h.label} head={row.heads?.[h.slug]} />)}
                         </div>
@@ -170,52 +170,21 @@ const PerfRow = ({ row, kind, heads, open, onToggle }) => {
     );
 };
 
-const sumHead = (rows, slug, field) => rows.reduce((acc, r) => acc + Number(r.heads?.[slug]?.[field] || 0), 0);
-const round1 = (n) => Math.round(n * 10) / 10;
+const KPI_META = { sale: { accent: 'amber', icon: <IconTarget size={16} /> }, diamond: { accent: 'cyan', icon: <IconLayers size={16} /> }, antique: { accent: 'rose', icon: <IconTags size={16} /> } };
 
-const KPI_META = {
-    sale:    { accent: 'indigo', icon: <IconTarget size={16} /> },
-    diamond: { accent: 'cyan',   icon: <IconGem size={16} /> },
-    antique: { accent: 'violet', icon: <IconSparkle size={16} /> },
-};
-
-/** KPI card — always showroom-based. % (mix) head → current overall mix %;
- *  ₹ head → achievement %. Bar/colour always = achievement vs target.
- *  `prevStores` (last month, same scope) drives a MoM delta on the actual ₹. */
 const Kpi = ({ label, stores, prevStores, slug }) => {
-    const actual = sumHead(stores, slug, 'actual');
-    const target = sumHead(stores, slug, 'target');           // effective ₹
-    const saleActual = sumHead(stores, 'sale', 'actual');
-    const isRatio = stores.some((s) => s.heads?.[slug]?.is_ratio);
-    const achievement = target > 0 ? round1((actual / target) * 100) : null;   // bar + colour
-    const mix = saleActual > 0 ? round1((actual / saleActual) * 100) : null;
-    const value = isRatio ? mix : achievement;
-    const meta = KPI_META[slug] || KPI_META.sale;
-
-    // MoM: this month's actual ₹ vs last month's actual ₹ (same role scope).
-    const prevActual = prevStores ? sumHead(prevStores, slug, 'actual') : null;
-    const momPct = (prevActual && prevActual > 0)
-        ? round1(((actual - prevActual) / prevActual) * 100) : null;
-
-    return (
-        <KpiCard
-            accent={meta.accent}
-            icon={meta.icon}
-            label={isRatio ? `${label} · % of sale` : label}
-            value={value == null ? '—' : `${value}%`}
-            deltas={momPct == null ? [] : [{ value: momPct, label: 'vs LM' }]}
-            sub={
-                <span className="tgx-kpi-sub">
-                    <span>
-                        {isRatio
-                            ? <><span className="tgx-ach">{compactRs(actual)}</span> of total sale</>
-                            : <><span className="tgx-ach">{compactRs(actual)}</span> <span className="tgx-tgt">/ {compactRs(target)}</span></>}
-                    </span>
-                    <Bar pct={achievement} />
-                </span>
-            }
-        />
-    );
+    const summary = summarizeTargetHead(stores, prevStores, slug);
+    const value = summary.isRatio ? summary.mix : summary.achievement;
+    const meta = KPI_META[slug];
+    return <KpiCard accent={meta.accent} icon={meta.icon}
+        label={summary.isRatio ? `${label} · % of sale` : label}
+        value={value == null ? 'Not available' : `${value}%`}
+        deltas={summary.momPct == null ? [] : [{ value: summary.momPct, label: `vs LM · ${summary.comparedShowrooms} same showrooms` }]}
+        sub={<span className="tgx-kpi-sub">
+            <span>Observed <Amount value={summary.actual} /></span>
+            <span>{summary.targetedShowrooms} with actual + target · <Amount value={summary.targetActual} /> / <Amount value={summary.target} missing="Not available" /></span>
+            {summary.achievement != null && <Bar pct={summary.achievement} />}
+        </span>} />;
 };
 
 const bySaleDesc = (a, b) => (b.heads?.sale?.achievement_pct ?? -1) - (a.heads?.sale?.achievement_pct ?? -1);
@@ -240,8 +209,28 @@ const LeaderRow = ({ rank, r }) => {
 
 export default function TargetDashboard() {
     const { user } = useAuth();
+    const navigate = useNavigate();
     const canSet = SET_ROLES.includes(user?.role);
-    const [month, setMonth] = useState(activeMonth());
+    /* ?month is the scope every link into this page carries — the target
+       editors' Dashboard button and ShowroomTargetTable's "Open achievement"
+       both pass the month being worked on. Read it here (a missing, malformed
+       or future month falls back to the month-transition default) and write it
+       back when the month changes, so the URL is shareable and Back works. */
+    const [params, setParams] = useSearchParams();
+    const month = validMonthParam(params.get('month'), currentMonth()) || activeMonth();
+    const setMonth = (value) => {
+        const next = validMonthParam(value, currentMonth());
+        if (!next || next === month) return;
+        /* Replace, never push: changing the month is a filter change, not a new
+           page, so Back still returns to wherever the user came from instead of
+           walking back through every month they looked at. Any other query
+           parameter on this route is carried over rather than dropped. */
+        setParams((current) => {
+            const nextParams = new URLSearchParams(current);
+            nextParams.set('month', next);
+            return nextParams;
+        }, { replace: true });
+    };
 
     const [tab, setTab] = useState('showrooms');   // 'showrooms' | 'rsos'
     const [q, setQ] = useState('');
@@ -257,11 +246,9 @@ export default function TargetDashboard() {
     /* Achievement dashboard — cached 60s, instant on revisit. */
     const dashQ = useApiQuery(['targets', 'dashboard', { month }], () => targetsApi.dashboard(month), { refetchInterval: 60_000 });
     const data    = dashQ.data;
-    const loading = dashQ.loading;
     const error   = dashQ.error;
 
-    /* Last month, same role scope → drives the MoM deltas. Best-effort: a
-       failure just hides the deltas (no retry, never blocks the page). */
+    /* Last month, same role scope. A separate retry keeps current actuals usable. */
     const prevQ = useApiQuery(
         ['targets', 'dashboard', { month: prevMonthOf(month) }],
         () => targetsApi.dashboard(prevMonthOf(month)),
@@ -329,57 +316,57 @@ export default function TargetDashboard() {
         page * PAGINATION_PAGE_SIZE,
     );
     const heads = tab === 'showrooms' ? STORE_HEADS : RSO_HEADS;
-    const onTrack = stores.filter((s) => (s.heads?.sale?.achievement_pct ?? 0) >= 100).length;
+    const assessable = stores.filter((s) => s.heads?.sale?.achievement_pct != null);
+    const onTrack = assessable.filter((s) => s.heads.sale.achievement_pct >= 100).length;
 
     /* Export the current view (Showrooms or Salespeople) with every head's
        actual / target / achievement% — matches what's on screen (filtered). */
     const exportPerf = () => {
         if (!rows.length) return;
         const isStore = tab === 'showrooms';
-        const num = (v) => (v == null || v === '' ? '' : Math.round(Number(v)));
+        const num = (v) => (v == null || v === '' ? '' : Number(v));
         const pctFmt = (v) => (v == null ? '' : v);
+        /* Identifier columns stay text (SEC-19): a spreadsheet must keep an
+           employee or showroom code such as 0012 exactly as recorded. */
         const idCols = isStore
-            ? [{ key: 'branch_code', label: 'Showroom Code' }, { key: 'branch_name', label: 'Showroom' }]
-            : [{ key: 'emp_code', label: 'Emp Code' }, { key: 'rso_name', label: 'RSO Name' }, { key: 'branch_code', label: 'Showroom' }];
+            ? [{ key: 'branch_code', label: 'Showroom Code', text: true }, { key: 'branch_name', label: 'Showroom' }, { key: 'coverage_state', label: 'Coverage' }, { key: 'active_since', label: 'Trading Since' }]
+            : [{ key: 'emp_code', label: 'Emp Code', text: true }, { key: 'rso_name', label: 'RSO Name' }, { key: 'branch_code', label: 'Showroom', text: true }];
         const headCols = heads.flatMap((h) => [
             { key: `heads.${h.slug}.actual`,          label: `${h.label} Actual (₹)`, format: num },
             { key: `heads.${h.slug}.target`,          label: `${h.label} Target (₹)`, format: num },
             { key: `heads.${h.slug}.achievement_pct`, label: `${h.label} Ach %`,      format: pctFmt },
         ]);
-        downloadCsv(`achievement-${tab}-${month}.csv`, toCsv(rows, [...idCols, ...headCols]));
+        const meta = {
+            report: isStore ? 'Target achievement by showroom' : 'Target achievement by salesperson',
+            scope: user?.role === 'user' ? 'Your own showroom' : 'Showrooms within your access',
+            filters: [['Month', prettyMonth(month)], ['Search', q.trim() || 'None'],
+                ['Showrooms', 'All showrooms in scope']],
+            dateBasis: `Calendar month ${month} (IST), actuals as observed so far`,
+            coverage: 'Observed source records; complete synchronization is unverified. A missing actual, target or achievement is blank, never 0.',
+        };
+        downloadCsv(`achievement-${tab}-${month}.csv`, toReportCsv(meta, rows, [...idCols, ...headCols]));
         toast.success(`${rows.length} ${isStore ? 'showrooms' : 'RSOs'} downloaded.`);
     };
 
     return (
-        <PageContainer className="tgx">
+        <PageContainer className="tgx tgx--achievement">
             <div className="tva-toolbar">
-                <input type="month" className="sov-date"
-                    value={month} max={currentMonth()} onChange={(e) => setMonth(e.target.value)} aria-label="Select month" />
+                <TargetMonthFilter month={month} max={currentMonth()} onChange={setMonth} />
                 {scheme && (
                     <span className={`tva-status tva-status--${scheme.status}`}>
                         {scheme.status === 'locked' ? 'Locked' : 'Draft'} · {prettyMonth(month)}
                     </span>
                 )}
                 <span className="tva-toolbar__spacer" />
-                {canSet && <Link to={`/targets/set/showroom?month=${month}`}><AppButton variant="primary" size="sm">Set Targets</AppButton></Link>}
+                {canSet && <AppButton variant="primary" size="sm" onClick={() => navigate(`/targets/set/showroom?month=${month}`)}>Set Targets</AppButton>}
             </div>
 
-            {loading && <BrandLoader label="Loading targets…" className="tgx-loader" />}
-            {!loading && error && <div className="tva-empty">{error}</div>}
-
-            {!loading && !error && !scheme && (
-                <div className="tva-card">
-                    <div className="tva-empty">
-                        No targets set for {prettyMonth(month)}.
-                        {canSet && <> <Link to={`/targets/set/showroom?month=${month}`}>Set targets →</Link></>}
-                    </div>
-                </div>
-            )}
-
-            {!loading && !error && scheme && (
-                <>
+            <>
+                    {data && !scheme && <p className="tva-coverage-note">Targets are not set for {prettyMonth(month)}. Observed actuals remain visible.</p>}
+                    <p className="tva-coverage-note">Observed source records · complete synchronization is unverified. Kitty uses gross new value for the month.</p>
+                    {prevQ.error && <p className="tva-coverage-note">Last-month comparison is unavailable. <AppButton variant="ghost" size="sm" onClick={() => prevQ.refetch()}>Retry comparison</AppButton></p>}
                     {/* KPI summary — scoped to what the role can see (own showroom for 'user'). */}
-                    <div className="kpi-strip tgx-kpis">
+                    {data && !error && <div className="kpi-strip tgx-kpis">
                         <Kpi label="Sale" stores={stores} prevStores={prevStores} slug="sale" />
                         <Kpi label="Diamond" stores={stores} prevStores={prevStores} slug="diamond" />
                         <Kpi label="Antique / PJWS" stores={stores} prevStores={prevStores} slug="antique" />
@@ -387,15 +374,15 @@ export default function TargetDashboard() {
                             accent="emerald"
                             icon={<IconStore size={16} />}
                             label="Showrooms on track"
-                            value={<>{onTrack}<span className="tgx-kpi-of"> / {stores.length}</span></>}
+                            value={<>{assessable.length ? onTrack : 'Not available'}<span className="tgx-kpi-of"> / {assessable.length} assessed</span></>}
                             sub={
                                 <span className="tgx-kpi-sub">
-                                    <span>≥ 100% of sale target</span>
-                                    <Bar pct={stores.length ? (onTrack / stores.length) * 100 : null} />
+                                    <span>{stores.length} registered showrooms · assessed only with actual + positive target</span>
+                                    {assessable.length > 0 && <Bar pct={(onTrack / assessable.length) * 100} />}
                                 </span>
                             }
                         />
-                    </div>
+                    </div>}
 
                     {/* RSO leaderboard — at-a-glance best & worst by sale % */}
                     {rankedRsos.length > 1 && (
@@ -426,10 +413,10 @@ export default function TargetDashboard() {
                         sub={`${rows.length} ${tab === 'showrooms' ? 'showrooms' : 'RSOs'} · ${prettyMonth(month)}`}
                         right={
                             <div className="tgx-tools">
-                                <input type="search" className="tva-input tva-search"
+                                <AppSearchBar className="tva-search"
                                     placeholder={tab === 'showrooms' ? 'Search showroom…' : 'Search name / emp code…'}
-                                    value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
-                                <AppButton variant="secondary" size="sm" onClick={exportPerf} disabled={!rows.length}
+                                    value={q} onChange={setQ} ariaLabel="Search" />
+                                <AppButton variant="secondary" size="sm" onClick={exportPerf} disabled={!rows.length || Boolean(error) || dashQ.isFetching}
                                     icon={<IconDownload size={13} />} aria-label="Download CSV" title="Download CSV">
                                     CSV
                                 </AppButton>
@@ -449,21 +436,22 @@ export default function TargetDashboard() {
                             />
                         )}
                     >
-                        <div className="tgx-tabs" role="tablist" aria-label="Performance view">
-                            <button type="button" role="tab" aria-selected={tab === 'showrooms'}
-                                className={`sov-chip ${tab === 'showrooms' ? 'is-on' : ''}`}
+                        {/* The shared toggle pattern (Celebrations presets): the
+                            active view is the secondary button, the other ghost. */}
+                        <div className="tgx-tabs" role="group" aria-label="Performance view">
+                            <AppButton size="sm" variant={tab === 'showrooms' ? 'secondary' : 'ghost'} aria-pressed={tab === 'showrooms'}
                                 onClick={() => setTab('showrooms')}>
                                 Showrooms ({stores.length})
-                            </button>
-                            <button type="button" role="tab" aria-selected={tab === 'rsos'}
-                                className={`sov-chip ${tab === 'rsos' ? 'is-on' : ''}`}
+                            </AppButton>
+                            <AppButton size="sm" variant={tab === 'rsos' ? 'secondary' : 'ghost'} aria-pressed={tab === 'rsos'}
                                 onClick={() => setTab('rsos')}>
                                 Salespeople ({allRsos.length})
-                            </button>
+                            </AppButton>
                         </div>
 
-                        {rows.length === 0 ? (
-                            <div className="tva-empty">{q ? `No match for “${q}”.` : 'No targets for this month.'}</div>
+                        <AsyncContentRegion className="target-performance-body" busy={dashQ.isFetching} ready={Boolean(data || error)} minHeight="calc(var(--space-24) * 4 + var(--space-12))" skeleton={<BarListSkeleton rows={8} />}>
+                        {error ? <div className="tva-empty" role="alert">{error}<AppButton variant="secondary" onClick={() => dashQ.refetch()}>Retry achievement</AppButton></div> : rows.length === 0 ? (
+                            <div className="tva-empty">{q ? `No match for “${q}”.` : tab === 'showrooms' ? 'No authorized showrooms are available.' : 'No saved salespeople for this month.'}</div>
                         ) : (
                             <>
                                 <div
@@ -486,9 +474,9 @@ export default function TargetDashboard() {
                                 </div>
                             </>
                         )}
+                        </AsyncContentRegion>
                     </SectionCard>
-                </>
-            )}
+            </>
         </PageContainer>
     );
 }

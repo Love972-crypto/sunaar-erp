@@ -83,6 +83,25 @@ BEGIN
 END
 $migrate_matviews_v3$;
 
+/* W2-04 (2026-09-14): payments.v_bill_net gains customer_identity_count and
+   linked_unique_customer_id, appended after every existing column. The
+   DROP VIEW payments.v_collections CASCADE above already rebuilds this
+   matview on each apply; this guard keeps the rebuild explicit if that drop
+   order ever changes, so an old matview can never hide the new columns. */
+DO $bill_net_identity_v1$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_class
+                WHERE oid = to_regclass('payments.v_bill_net') AND relkind = 'm')
+       AND NOT EXISTS (SELECT 1 FROM pg_attribute
+                        WHERE attrelid = to_regclass('payments.v_bill_net')
+                          AND attname = 'linked_unique_customer_id'
+                          AND NOT attisdropped) THEN
+        DROP MATERIALIZED VIEW payments.v_bill_net CASCADE;
+        RAISE NOTICE 'Dropped payments.v_bill_net to rebuild with deterministic customer identity columns.';
+    END IF;
+END
+$bill_net_identity_v1$;
+
 /* Legacy transition (kept from v1): if a prior deploy left these as
    REGULAR views (when they should now be MATERIALIZED), drop them. */
 DO $$
@@ -220,7 +239,9 @@ SELECT
     p.app, p.cash, p.cc, p.cheque, p.cn, p.credit, p.neft, p.upi,
     p.adv, p.bok, p.coa, p.gep, p.grn, p.ibt, p.sep, p.sls,
     p.synced_at,
-    p.raw_row
+    p.raw_row,
+    -- Stable source-record key: the existing collection primary key, without delimiter ambiguity.
+    jsonb_build_array(TO_CHAR(p.invoice_date,'YYYY-MM-DD'),p.code,p.doc_id)::text AS source_row_id
   FROM payments.collections p
   LEFT JOIN core.branches b ON b.id = p._branch_id
   /* JOIN includes fy_year so the row attaches to ITS OWN FY's origin row
@@ -301,6 +322,20 @@ pay_agg AS (
         MAX(customer_name)                                  AS customer_name,
         MAX(cut_name)                                       AS cut_name,
         MAX(unique_customer_id)                             AS unique_customer_id,
+        /* W2-04 deterministic identity. MAX() above is kept for existing
+           payments/reports readers, but it silently credits a bill whose
+           documents carry two customer IDs to the text maximum. CRM readers
+           use linked_unique_customer_id instead: set only when exactly one
+           distinct non-blank customer key appears on the bill's documents,
+           NULL when none or several do (ambiguous bills link to nobody). */
+        COUNT(DISTINCT unique_customer_id)
+            FILTER (WHERE NULLIF(TRIM(customer_id), '') IS NOT NULL)::int
+                                                            AS customer_identity_count,
+        CASE WHEN COUNT(DISTINCT unique_customer_id)
+                      FILTER (WHERE NULLIF(TRIM(customer_id), '') IS NOT NULL) = 1
+             THEN MIN(unique_customer_id)
+                      FILTER (WHERE NULLIF(TRIM(customer_id), '') IS NOT NULL)
+        END                                                 AS linked_unique_customer_id,
         MAX(rso_name)                                       AS rso_name,
         MAX(rso_emp_code)                                   AS rso_emp_code,
         COUNT(*)::int                                       AS doc_count,
@@ -363,7 +398,12 @@ SELECT
     sr.sale_last_date,
 
     (p.total_paid + COALESCE(sr.sale_return_value, 0))::numeric(18,2)
-                                                                    AS net_corrected
+                                                                    AS net_corrected,
+
+    /* W2-04 — appended LAST so every existing column keeps its name, type
+       and position for the payments and reports readers. */
+    p.customer_identity_count,
+    p.linked_unique_customer_id
   FROM pay_agg p
   LEFT JOIN sales_returns sr ON sr.unique_bill_id = p.unique_bill_id;
 
@@ -375,6 +415,16 @@ CREATE INDEX IF NOT EXISTS ix_pay_bill_net_branch
     ON payments.v_bill_net (_branch_id);
 CREATE INDEX IF NOT EXISTS ix_pay_bill_net_customer
     ON payments.v_bill_net (unique_customer_id);
+/* CRM directory, search, bills section, profile and calling context filter on
+   the deterministic key (W2-04). */
+CREATE INDEX IF NOT EXISTS ix_pay_bill_net_linked_customer
+    ON payments.v_bill_net (linked_unique_customer_id);
+/* Customer directory exact bill search (W4-05, C360-19): invoice_no = $q
+   finds every FY and showroom that reused the number, then keeps only bills
+   linked to exactly one customer. A btree serves only the exact form; the
+   directory no longer runs a substring ILIKE over invoice numbers. */
+CREATE INDEX IF NOT EXISTS ix_pay_bill_net_invoice
+    ON payments.v_bill_net (invoice_no);
 
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -436,7 +486,16 @@ SELECT
                                            AS rso_emp_code,
     s.vendorname,
     s.sourcename,
-    s.grndate
+    s.grndate,
+    /* Append-only source projection for category material profiles and the
+       existing tag-line drill. Keep earlier columns and types unchanged.
+       The source PK includes the ORIGINAL code and signed quantity: the
+       same invoice/tag can have a same-day sale and return, and several
+       historical source codes can resolve to one current showroom. */
+    s.code AS source_code,
+    jsonb_build_array(s.sale_date::text, s.code, s.invno, s.tagid, s.qty)::text AS source_row_id,
+    s.rawmaterial, s.cswt, s.goldrate, s.mrpwithtax, s.margin,
+    s.age, s.age_in_ho, s.size, s.design, s.gender, s.synced_at
   FROM sales.transactions s
   LEFT JOIN core.branches b ON b.id = s._branch_id
   /* fy_year-aware JOIN (v3) — see v_collections above for the same

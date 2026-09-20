@@ -1,0 +1,45 @@
+{
+  "date": "2026-09-13",
+  "fixtureOnly": true,
+  "database": "owned empty localhost PostgreSQL 18.6",
+  "sourceHealingBundle": {"passed":24,"failed":0,"skipped":0},
+  "stockReadRegression": {"passed":14,"failed":0,"skipped":0},
+  "capacityReceiptSourceRegression": {"passed":36,"failed":0,"skipped":0},
+  "countsOverlap": true,
+  "checks": [
+    "complete zero heals while nonempty unverified observations remain pending",
+    "failed refresh invalidates unchanged old rows only for its attempted date and current trading roster",
+    "later complete source recovers pending and stuck cells",
+    "changed fingerprint, expired current proof, wrong source date and malformed column identities are rejected",
+    "bounded active-roster calendar detects full outages and new openings; registered, inactive and pre-opening cells are excluded",
+    "today-only source does not endlessly retry historical missing cells",
+    "actual concurrent workers execute one source call, release capacity gate during I/O and reacquire before decisions",
+    "uncertain advisory unlock destroys the connection",
+    "source status and repair events commit with stock; final audit failure rolls back and logs zero committed inserts",
+    "prior-day failure cannot revoke newer current capacity proof",
+    "older failed or unverified in-flight attempt cannot revoke or alter newer publication",
+    "out-of-order complete source is rejected without invalidating newer proof",
+    "missing tag identity raises a source failure instead of caching success",
+    "new failure after healing resets retry budget; first retry delay is ten minutes",
+    "full source publication reaps proven cells beyond the five-cell worker batch"
+  ],
+  "migration": {
+    "path": "backend/db/migrations/2026_09_13_stock_source_proof_index.sql",
+    "newBusinessTables": 0,
+    "index": "audit.idx_stock_source_snapshot",
+    "freshAndRerun": "passed",
+    "defaultExplainAnalyzeUsesIndex": true,
+    "unrelatedAuditFixtureRows": 20000,
+    "productionApplied": false
+  },
+  "liveSourceInvoked": false,
+  "productionDatabaseUsed": false,
+  "syntheticSchemasCleaned": true,
+  "finalIndependentReread": "completed: no further blocker in reviewed cross-date, newer-publication and lease cleanup fixes",
+  "limits": [
+    "source-owned completeness and production mappings are not certified by fixtures",
+    "historical today-only-source gaps remain unresolved provenance",
+    "legacy default-one catalog and receipt baseline provenance remain reviewed activation work",
+    "shared filter-bar UI follow-up is separate from these backend results"
+  ]
+}

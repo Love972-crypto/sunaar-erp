@@ -1,0 +1,153 @@
+[
+  {
+    "width": 360,
+    "mobileActionHeights": [
+      {
+        "label": "Edit Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Activate Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Delete Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Show Fixture user 2 access",
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 360,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 390,
+    "mobileActionHeights": [
+      {
+        "label": "Edit Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Activate Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Delete Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Show Fixture user 2 access",
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 430,
+    "mobileActionHeights": [
+      {
+        "label": "Edit Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Activate Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Delete Fixture user 2",
+        "height": 44
+      },
+      {
+        "label": "Show Fixture user 2 access",
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 430,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 768,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1024,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1280,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1440,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1920,
+    "fixed15": "pass",
+    "canonicalAssignmentsAndUnknownStatus": "pass",
+    "sameEmailDifferentAccountNotSelf": "pass",
+    "filtersAndPopup": "pass",
+    "firstInvalidAndDirtyDiscard": "pass",
+    "employeeRoleRestriction": "pass",
+    "historicalOptions": "pass",
+    "overflow": "none"
+  }
+]

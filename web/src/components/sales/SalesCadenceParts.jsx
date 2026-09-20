@@ -4,8 +4,10 @@
  * pages (Showroom-wise / RSO-wise / Category-wise) render with the
  * exact same motion + glass + token system. No HTML tables. */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { salesTrendGeometry } from '../../utils/salesTrendGeometry.js';
+import { paymentMoneyTitle } from '../../utils/paymentPresentation.js';
 
 import { AnimatedRupee, MetricSplit } from '../shared/index.js';
 import { IconChevD } from '../ui/Icons.jsx';
@@ -15,21 +17,65 @@ import {
 } from '../../utils/numberFormat.js';
 
 /* Category meta — same vocabulary the dashboard uses. Local copy so
- * each consumer can render without poking into SalesDashboard. */
+ * each consumer can render without poking into SalesDashboard.
+ * Antique and PJWS are one category (owner definition), so the 'pjws' slug
+ * reads 'Antique / PJWS' — the same name as the target head. The slug itself
+ * never changes. Colours are the validated category tokens in
+ * styles/theme.css (light and dark values; Others is #6d5bb0 per OQ-18). */
 export const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', shortLabel: 'Gold',  color: 'var(--gold-deep)' },
-    'diamond-jewellery': { label: 'Diamond',    shortLabel: 'Dia',   color: 'var(--sapphire)'  },
-    'pjws':              { label: 'PJWS',       shortLabel: 'PJWS',  color: 'var(--ruby)'      },
-    'others':            { label: 'Others',     shortLabel: 'Other', color: 'color-mix(in srgb, var(--sapphire) 55%, var(--ruby))' },
+    'gold-plain':        { label: 'Gold Plain',     shortLabel: 'Gold',  color: 'var(--color-category-gold)'    },
+    'diamond-jewellery': { label: 'Diamond',        shortLabel: 'Dia',   color: 'var(--color-category-diamond)' },
+    'pjws':              { label: 'Antique / PJWS', shortLabel: 'PJWS',  color: 'var(--color-category-pjws)'    },
+    'others':            { label: 'Others',         shortLabel: 'Other', color: 'var(--color-category-others)'  },
+    /* Sales with no main category (W8-06, U154): its own fifth reporting
+       bucket, never folded into Others. Muted ink, not a category hue. */
+    'unclassified':      { label: 'Unclassified',   shortLabel: 'Uncl.', color: 'var(--color-text-muted)'       },
 };
+/* The five disjoint reporting buckets, in grid order. CAT_ORDER stays the four
+   mapped categories (mix strips and older payloads). */
+export const BUCKET_ORDER = [...CAT_ORDER, 'unclassified'];
 export const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
-export const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--text-muted)';
+export const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--color-text-muted)';
 
 const fmtRs     = (n) => compactRs(n);
 const fmtRsFull = (n) => fullRs(n);
 const fmtN      = (n) => fullN(n, 0);
 const fmtMixPct = (n) => Number(n) === 0 ? '0%' : formatPct(n);
+/* Signed compact rupees: a net-negative (return) amount reads "-₹1.2k",
+ * never "₹-1.2k". Positive values are unchanged. */
+const fmtSignedRs = (n) => (Number(n) < 0 ? `-${compactRs(Math.abs(Number(n)))}` : compactRs(n));
+const isKnownNumber = (value) => value != null && value !== '' && Number.isFinite(Number(value));
+
+/* Weight under a category cell: carats for diamond, grams for Gold Plain,
+ * Antique / PJWS and Others. Shown only when the payload reports the field;
+ * a reported but unknown weight reads "No weight data", never 0. */
+const WEIGHT_FIELDS = {
+    'diamond-jewellery': { keys: ['dmd_carat', 'dmdCarat'], unit: 'ct', digits: 2 },
+    default:             { keys: ['net_weight_g', 'netWeight'], unit: 'g', digits: 1 },
+};
+const categoryWeight = (slug, row) => {
+    if (!row || typeof row !== 'object') return null;
+    const spec = WEIGHT_FIELDS[slug] || WEIGHT_FIELDS.default;
+    const key = spec.keys.find((name) => Object.hasOwn(row, name));
+    if (key == null) return null;
+    return isKnownNumber(row[key]) ? `${fullN(row[key], spec.digits)} ${spec.unit}` : 'No weight data';
+};
+
+/* Sales with no main category stay inside Others (so the four buckets still
+ * add up to the total) and are disclosed on the Others cell. */
+const unclassifiedNote = (row) => {
+    const unclassified = row?.unclassified;
+    if (!unclassified || typeof unclassified !== 'object') return null;
+    const pieces = isKnownNumber(unclassified.pieces) ? Number(unclassified.pieces) : null;
+    const known = isKnownNumber(unclassified.value);
+    const value = known ? Number(unclassified.value) : null;
+    if (!(pieces > 0) && !(known && value !== 0)) return null;
+    const lines = pieces == null ? '' : ` (${fmtN(pieces)} ${pieces === 1 ? 'line' : 'lines'})`;
+    return known
+        ? { text: `Includes ${fmtSignedRs(value)} unclassified${lines}`, title: `${paymentMoneyTitle(value)} of Others has no main category` }
+        : { text: `Includes unclassified records with no known amount${lines}`, title: 'Some Others records have no main category and no amount' };
+};
 
 const canonicalCategorySlug = (slug) => (
     slug === 'diamond' ? 'diamond-jewellery'
@@ -41,7 +87,7 @@ const canonicalCategorySlug = (slug) => (
  * Visible category percentages for dense dashboard rows and summary cards.
  * Colour is retained as a secondary cue, but never carries the data alone.
  */
-export const SalesCategoryMixValues = ({ byCategory = [], className = '' }) => {
+export const SalesCategoryMixValues = ({ byCategory = [], className = '', preserveMissing = false }) => {
     const normalised = (byCategory || []).map((row) => ({
         ...row,
         slug: canonicalCategorySlug(row?.slug),
@@ -64,9 +110,9 @@ export const SalesCategoryMixValues = ({ byCategory = [], className = '' }) => {
         return {
             key: slug,
             label: meta.shortLabel,
-            value: fmtMixPct(pct),
+            value: preserveMissing && !hasSuppliedPct ? 'Not available' : fmtMixPct(pct),
             color: meta.color,
-            title: `${meta.label}: ${fmtRsFull(row?.value || 0)} · ${fmtMixPct(pct)}`,
+            title: `${meta.label}: ${preserveMissing && row?.value == null ? 'No data' : fmtRsFull(row?.value || 0)} · ${preserveMissing && !hasSuppliedPct ? 'Not available' : fmtMixPct(pct)}`,
         };
     });
 
@@ -96,47 +142,69 @@ export const DAILY_LIST_VARIANTS = {
 const MONTH_BADGES = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 
 /* ─── Category breakdown grid ──────────────────────────────────────
- * 4 mini-cards (Gold / Diamond / PJWS / Others) + a TOTAL footer.
- * Replaces the old <table>-based layouts everywhere. */
-export const SalesCategoryGrid = ({ byCategory = [], totalValue = 0, totalPieces = 0 }) => {
-    const cats = CAT_ORDER.map((slug) => {
-        const c = (byCategory || []).find((x) => x.slug === slug);
+ * Mini-cards per category + a TOTAL footer. Replaces the old <table>-based
+ * layouts everywhere. When the rows carry weights (net_weight_g / dmd_carat)
+ * each cell shows grams or carats.
+ * - `buckets` (the API's five disjoint reporting buckets: gold-plain,
+ *   diamond-jewellery, pjws, others, unclassified) renders five cells:
+ *   Unclassified is its own visible bucket and Others is mapped Others only.
+ * - Without `buckets` (an older payload) it falls back to the four canonical
+ *   categories from `byCategory`, where Unclassified sits inside Others and
+ *   the Others cell discloses it ("Includes ... unclassified"). */
+export const SalesCategoryGrid = ({ byCategory = [], buckets = null, totalValue = 0, totalPieces = 0,
+    pieceLabel = 'pieces', pieceShortLabel = 'pcs', totalShare = 100, preserveMissing = false, animateValues = true }) => {
+    const fiveBuckets = Array.isArray(buckets);
+    const source = fiveBuckets ? buckets : byCategory;
+    const cats = (fiveBuckets ? BUCKET_ORDER : CAT_ORDER).map((slug) => {
+        const c = (source || []).find((x) => canonicalCategorySlug(x?.slug) === slug);
         return {
             slug,
             label: CAT_LABEL(slug),
             color: CAT_COLOR(slug),
-            value: Number(c?.value) || 0,
-            pct:   Number(c?.pct)   || 0,
-            pieces: Number(c?.pieces) || 0,
+            value: preserveMissing && c?.value == null ? null : Number(c?.value) || 0,
+            pct:   preserveMissing && c?.pct == null ? null : Number(c?.pct) || 0,
+            pieces: preserveMissing && c?.pieces == null ? null : Number(c?.pieces) || 0,
+            weight: categoryWeight(slug, c),
+            unclassified: !fiveBuckets && slug === 'others' ? unclassifiedNote(c) : null,
         };
     });
     return (
-        <div className="sales-cat-grid">
+        <div className="sales-cat-grid" data-category-buckets={fiveBuckets ? BUCKET_ORDER.length : undefined}>
             {cats.map((c) => (
                 <div
                     className="sales-cat-grid__cell"
                     key={c.slug}
+                    data-bucket={c.slug}
                     style={{ '--sales-cat-color': c.color }}
                 >
                     <div className="sales-cat-grid__cell-head">
                         <span className="sales-cat-grid__dot" aria-hidden style={{ background: c.color }} />
                         <strong>{c.label}</strong>
-                        <span className="sales-cat-grid__cell-pct">{c.pct.toFixed(1)}%</span>
+                        <span className="sales-cat-grid__cell-pct">{c.pct == null ? 'Not available' : `${c.pct.toFixed(1)}%`}</span>
                     </div>
-                    <div className="sales-cat-grid__cell-value" title={fmtRsFull(c.value)}>
-                        <AnimatedRupee value={c.value} />
+                    <div className="sales-cat-grid__cell-value" title={c.value == null ? 'No observed amount' : (preserveMissing ? paymentMoneyTitle : fmtRsFull)(c.value)}>
+                        {c.value == null ? 'No data' : <AnimatedRupee value={c.value} animateValue={animateValues} />}
                     </div>
                     <div className="sales-cat-grid__cell-meta">
-                        {fmtN(c.pieces)} pieces
+                        {c.pieces == null ? 'No data' : fmtN(c.pieces)} {pieceLabel}
+                        {c.weight && <> · <span data-category-weight={c.slug}>{c.weight}</span></>}
                     </div>
+                    {c.unclassified && (
+                        <div className="sales-cat-grid__cell-meta" data-category-unclassified="true" title={c.unclassified.title}>
+                            {c.unclassified.text}
+                        </div>
+                    )}
+                    {c.slug === 'unclassified' && (
+                        <div className="sales-cat-grid__cell-meta">No main category mapped · counted in the total, never dropped</div>
+                    )}
                 </div>
             ))}
             <div className="sales-cat-grid__total">
                 <span className="sales-cat-grid__total-label">TOTAL</span>
-                <strong className="sales-cat-grid__total-value" title={fmtRsFull(totalValue)}>
-                    <AnimatedRupee value={totalValue} />
+                <strong className="sales-cat-grid__total-value" title={preserveMissing && totalValue == null ? 'No observed amount' : (preserveMissing ? paymentMoneyTitle : fmtRsFull)(totalValue)}>
+                    {preserveMissing && totalValue == null ? 'No data' : <AnimatedRupee value={totalValue} animateValue={animateValues} />}
                 </strong>
-                <span className="sales-cat-grid__total-meta">{fmtN(totalPieces)} pcs · 100.0%</span>
+                <span className="sales-cat-grid__total-meta">{preserveMissing && totalPieces == null ? 'No data' : fmtN(totalPieces)} {pieceShortLabel}{totalShare != null ? ` · ${Number(totalShare).toFixed(1)}%` : ''}</span>
             </div>
         </div>
     );
@@ -151,7 +219,15 @@ export const SalesTrendLineChart = ({
     xKey = 'date',
     xLabel = prettyDate,
     headTitle = 'Daily trend',
+    preserveMissing = false,
+    pieceLabel = 'pcs',
+    /* Label for a slot with no records (preserveMissing only), e.g. 'No records'. */
+    missingLabel = 'No data',
 }) => {
+    /* Signed compact amounts inside the chart: returns can make a day negative. */
+    const fmtRs = fmtSignedRs;
+    const chartId = useId().replace(/:/g, '');
+    const chartFullRs = preserveMissing ? paymentMoneyTitle : fmtRsFull;
     const containerRef = useRef(null);
     const [containerW, setContainerW] = useState(800);
     const [hoverIdx, setHoverIdx] = useState(null);
@@ -161,67 +237,22 @@ export const SalesTrendLineChart = ({
         if (!el || typeof ResizeObserver === 'undefined') return undefined;
         const ro = new ResizeObserver((entries) => {
             for (const entry of entries) {
-                setContainerW(Math.max(280, Math.round(entry.contentRect.width)));
+                setContainerW(Math.max(preserveMissing ? 1 : 280, Math.round(entry.contentRect.width)));
             }
         });
         ro.observe(el);
         return () => ro.disconnect();
-    }, []);
+    }, [preserveMissing]);
 
-    const sorted = useMemo(
-        () => [...(data || [])].sort((a, b) => String(a[xKey]).localeCompare(String(b[xKey]))),
-        [data, xKey],
-    );
-
-    const H = 220;
-    const padL = 56;
-    const padR = 28;
-    const padT = 16;
-    const padB = 36;
+    const H = 220, padL = 56, padR = 28, padT = 16;
     const W = containerW;
-    const innerW = Math.max(0, W - padL - padR);
-    const innerH = H - padT - padB;
-
-    const stats = useMemo(() => {
-        if (!sorted.length) return null;
-        const values = sorted.map((d) => Number(d.value) || 0);
-        const sum = values.reduce((a, v) => a + v, 0);
-        return {
-            min: Math.min(...values),
-            max: Math.max(...values),
-            avg: sum / values.length,
-        };
-    }, [sorted]);
-
-    if (!sorted.length || innerW <= 0) {
-        return (
-            <div ref={containerRef} className="sales-trend-line-chart is-empty">
-                No trend data.
-            </div>
-        );
+    const { sorted, stats, points, baseY, linePath, areaPath, yTicks, innerWidth } = useMemo(
+        () => salesTrendGeometry(data, { xKey, width: W, height: H, preserveMissing }),
+        [data, xKey, W, preserveMissing],
+    );
+    if (!sorted.length || innerWidth <= 0) {
+        return <div ref={containerRef} className="sales-trend-line-chart is-empty">No trend data.</div>;
     }
-
-    const max = Math.max(stats.max, 1);
-
-    const points = sorted.map((d, i) => ({
-        x: padL + (sorted.length > 1 ? (i / (sorted.length - 1)) * innerW : innerW / 2),
-        y: padT + innerH - ((Number(d.value) || 0) / max) * innerH,
-        xv: d[xKey],
-        value:    Number(d.value)     || 0,
-        bills:    Number(d.bills)     || 0,
-        pieces:   Number(d.pieces)    || 0,
-        avgTicket: Number(d.avgTicket) || 0,
-        byCategory: d.byCategory || [],
-    }));
-
-    const linePath = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-    const baseY = padT + innerH;
-    const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baseY} L ${points[0].x.toFixed(1)} ${baseY} Z`;
-
-    const yTicks = [1, 0.75, 0.5, 0.25, 0].map((t) => ({
-        v: max * t,
-        y: padT + innerH - t * innerH,
-    }));
 
     /* Adaptive x-axis labels — the long "DD-MMM-YYYY" labels need
      * ≈100px each not to collide. Width breakpoints are tuned for
@@ -248,7 +279,8 @@ export const SalesTrendLineChart = ({
     const tooltipW = Math.min(280, Math.max(200, W - PAD * 2));
     const tooltipH = 200;
     const tipGap = 12;
-    const hoverPoint = hoverIdx != null ? points[hoverIdx] : null;
+    const candidatePoint = hoverIdx != null ? points[hoverIdx] : null;
+    const hoverPoint = candidatePoint?.value != null ? candidatePoint : null;
 
     let tipPlacement = 'top';
     let tipLeft = 0;
@@ -270,11 +302,14 @@ export const SalesTrendLineChart = ({
             <div className="sales-trend-line-chart__head">
                 <strong>{headTitle}</strong>
                 <span>
-                    Min <b title={fmtRsFull(stats.min)}>{fmtRs(stats.min)}</b>
-                    {' · '}Max <b title={fmtRsFull(stats.max)}>{fmtRs(stats.max)}</b>
-                    {' · '}Avg <b title={fmtRsFull(stats.avg)}>{fmtRs(stats.avg)}</b>
+                    {stats ? <>Min <b title={chartFullRs(stats.min)}>{fmtRs(stats.min)}</b>
+                    {' · '}Max <b title={chartFullRs(stats.max)}>{fmtRs(stats.max)}</b>
+                    {' · '}Avg <b title={chartFullRs(stats.avg)}>{fmtRs(stats.avg)}</b></> : 'No observed amounts'}
                 </span>
             </div>
+            {preserveMissing && <ul className="sr-only" aria-label={`${headTitle} values`}>
+                {points.map(point => <li key={point.xv} data-missing={point.value == null || undefined}>{xLabel(point.xv)}: {point.value == null ? (point.missingLabel || missingLabel) : chartFullRs(point.value)}</li>)}
+            </ul>}
             <div className="sales-trend-line-chart__viewport">
                 <svg
                     width={W} height={H}
@@ -284,10 +319,12 @@ export const SalesTrendLineChart = ({
                     className="sales-trend-line-chart__svg"
                     onMouseLeave={() => setHoverIdx(null)}
                 >
+                    {/* The series is data, not an action: soft ink (Pearl),
+                        never the action gold (D-tokens-8). */}
                     <defs>
-                        <linearGradient id="sales-cadence-area" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0" stopColor="var(--accent)" stopOpacity="0.32" />
-                            <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+                        <linearGradient id={`sales-cadence-area-${chartId}`} x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stopColor="var(--color-text-soft)" stopOpacity="0.32" />
+                            <stop offset="1" stopColor="var(--color-text-soft)" stopOpacity="0" />
                         </linearGradient>
                     </defs>
                     {yTicks.map((t, i) => (
@@ -315,11 +352,13 @@ export const SalesTrendLineChart = ({
                             {xLabel(points[i].xv)}
                         </text>
                     ))}
+                    {preserveMissing && <line data-zero-baseline="true" x1={padL} x2={W - padR}
+                        y1={baseY} y2={baseY} stroke="var(--text-muted)" strokeWidth="1" />}
                     <motion.path
                         key={`area-${dataKey}`}
                         d={areaPath}
-                        fill="url(#sales-cadence-area)"
-                        initial={{ opacity: 0 }}
+                        fill={`url(#sales-cadence-area-${chartId})`}
+                        initial={preserveMissing ? false : { opacity: 0 }}
                         animate={{ opacity: 1 }}
                         transition={{ duration: 0.4, ease: STAGGER_EASE, delay: 0.4 }}
                     />
@@ -327,11 +366,12 @@ export const SalesTrendLineChart = ({
                         key={`line-${dataKey}`}
                         d={linePath}
                         fill="none"
-                        stroke="var(--accent)"
+                        stroke="var(--color-text-soft)"
                         strokeWidth="2"
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        initial={{ pathLength: 0 }}
+                        data-trend-line="true"
+                        initial={preserveMissing ? false : { pathLength: 0 }}
                         animate={{ pathLength: 1 }}
                         transition={{ duration: 0.9, ease: STAGGER_EASE }}
                     />
@@ -339,23 +379,37 @@ export const SalesTrendLineChart = ({
                         <line
                             x1={hoverPoint.x} y1={padT}
                             x2={hoverPoint.x} y2={baseY}
-                            stroke="var(--accent)" strokeOpacity="0.32"
+                            stroke="var(--color-text-soft)" strokeOpacity="0.32"
                             strokeWidth="1" strokeDasharray="3 4"
                         />
                     )}
                     {points.map((p, i) => {
+                        if (p.value == null) {
+                            /* A gap stays visible: a hollow marker on the zero
+                               baseline, never a drawn zero or a skipped day. */
+                            if (!preserveMissing) return null;
+                            return (
+                                <g key={`gap-${dataKey}-${i}`} data-missing-point={p.xv} aria-hidden="true">
+                                    <title>{`${xLabel(p.xv)}: ${p.missingLabel || missingLabel}`}</title>
+                                    <line x1={p.x} x2={p.x} y1={baseY - 6} y2={baseY + 6}
+                                        stroke="var(--text-muted)" strokeWidth="1" strokeDasharray="2 2" />
+                                    <circle cx={p.x} cy={baseY} r={3}
+                                        fill="var(--surface)" stroke="var(--text-muted)" strokeWidth="1" />
+                                </g>
+                            );
+                        }
                         const active = hoverIdx === i;
                         return (
                             <g key={`pt-${dataKey}-${i}`}>
                                 {active && (
                                     <circle cx={p.x} cy={p.y} r={9}
-                                        fill="var(--accent)" fillOpacity="0.18" />
+                                        fill="var(--color-text-soft)" fillOpacity="0.18" />
                                 )}
                                 <motion.circle
                                     cx={p.x} cy={p.y} r={active ? 5 : 3}
-                                    fill="var(--accent)"
+                                    fill="var(--color-text-soft)"
                                     stroke="var(--surface)" strokeWidth="1.5"
-                                    initial={{ scale: 0, opacity: 0 }}
+                                    initial={preserveMissing ? false : { scale: 0, opacity: 0 }}
                                     animate={{ scale: 1, opacity: 1 }}
                                     transition={{
                                         duration: 0.18, ease: STAGGER_EASE,
@@ -363,10 +417,11 @@ export const SalesTrendLineChart = ({
                                     }}
                                 />
                                 <circle
-                                    cx={p.x} cy={p.y} r={16}
+                                    cx={p.x} cy={p.y} r={preserveMissing ? 22 : 16}
                                     fill="transparent"
                                     style={{ cursor: 'pointer' }}
                                     tabIndex={0}
+                                    aria-label={`${xLabel(p.xv)}: ${chartFullRs(p.value)}`}
                                     onMouseEnter={() => setHoverIdx(i)}
                                     onFocus={() => setHoverIdx(i)}
                                     onBlur={() => setHoverIdx(null)}
@@ -393,10 +448,10 @@ export const SalesTrendLineChart = ({
                         >
                             <div className="sales-trend-line-chart__tooltip-head">
                                 <strong>{xLabel(hoverPoint.xv)}</strong>
-                                <b title={fmtRsFull(hoverPoint.value)}>{fmtRs(hoverPoint.value)}</b>
+                                <b title={chartFullRs(hoverPoint.value)}>{fmtRs(hoverPoint.value)}</b>
                             </div>
                             <div className="sales-trend-line-chart__tooltip-meta">
-                                {fmtN(hoverPoint.bills)} bills · {fmtN(hoverPoint.pieces)} pcs · avg <span title={fmtRsFull(hoverPoint.avgTicket)}>{fmtRs(hoverPoint.avgTicket)}</span>
+                                {hoverPoint.bills == null ? 'No data' : fmtN(hoverPoint.bills)} bills · {hoverPoint.pieces == null ? 'No data' : fmtN(hoverPoint.pieces)} {pieceLabel} · avg <span title={hoverPoint.avgTicket == null ? 'No data' : chartFullRs(hoverPoint.avgTicket)}>{hoverPoint.avgTicket == null ? 'No data' : fmtRs(hoverPoint.avgTicket)}</span>
                             </div>
                             {hoverPoint.byCategory && hoverPoint.byCategory.length > 0 && (
                                 <>
@@ -415,16 +470,16 @@ export const SalesTrendLineChart = ({
                                     <div className="sales-trend-line-chart__tooltip-cats">
                                         {CAT_ORDER.map((slug) => {
                                             const c = hoverPoint.byCategory.find((x) => x.slug === slug);
-                                            const value = Number(c?.value) || 0;
-                                            const pct = Number(c?.pct) || 0;
-                                            if (value <= 0 && pct <= 0) return null;
+                                            const value = preserveMissing && c?.value == null ? null : Number(c?.value) || 0;
+                                            const pct = preserveMissing && c?.pct == null ? null : Number(c?.pct) || 0;
+                                            if (!preserveMissing && value <= 0 && pct <= 0) return null;
                                             return (
                                                 <div className="sales-trend-line-chart__tooltip-cat-row" key={slug}>
                                                     <span className="sales-trend-line-chart__tooltip-cat-dot"
                                                         style={{ background: CAT_COLOR(slug) }} aria-hidden />
                                                     <strong>{CAT_LABEL(slug)}</strong>
-                                                    <span>{pct.toFixed(1)}%</span>
-                                                    <b title={fmtRsFull(value)}>{fmtRs(value)}</b>
+                                                    <span>{pct == null ? 'Not available' : `${pct.toFixed(1)}%`}</span>
+                                                    <b title={value == null ? 'No data' : chartFullRs(value)}>{value == null ? 'No data' : fmtRs(value)}</b>
                                                 </div>
                                             );
                                         })}

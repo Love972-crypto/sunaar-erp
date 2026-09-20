@@ -1,16 +1,15 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import toast from 'react-hot-toast';
 
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, BrandLoader, EntityEmptyState, KpiCard, SectionCard,
+    AppButton, AppDataTable, MobileDataCard, PageContainer, ResponsiveGrid, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { IconArrowR, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { fullN } from '../../utils/numberFormat.js';
+import { orgCount, orgFullCount, orgDate, knownOrgCount } from './orgReportModel.js';
 
 import '../../styles/org-pages.css';
 
@@ -59,15 +58,12 @@ const IconCategoryStack = (props) => (
     </MetricSvg>
 );
 
-const fmtTime = (value) => value
-    ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-    : '-';
-
 const ROLE_PILL = {
     super_admin: { label: 'Super Admin', cls: 'pill-deep' },
     admin: { label: 'Admin', cls: 'pill-mid' },
     branch_manager: { label: 'Branch Manager', cls: 'pill-soft' },
     manager: { label: 'Manager', cls: 'pill-soft' },
+    floor_manager: { label: 'Floor Manager', cls: 'pill-soft' },
     inventory: { label: 'Inventory', cls: 'pill-soft' },
     user: { label: 'User', cls: 'pill-light' },
 };
@@ -79,209 +75,70 @@ const MAIN_PILL = {
     others: 'Others',
 };
 
-/* Horizontal count rows with share bars — one bar style for both the
-   role and category breakdowns (mirrors the Sales category-mix rows). */
-const DistributionRows = ({ rows, emptyText }) => {
-    const total = useMemo(() => rows.reduce((sum, row) => sum + Number(row.count || 0), 0), [rows]);
-    if (rows.length === 0) return <div className="orgx-dist-empty">{emptyText}</div>;
-    return (
-        <div className="orgx-dist">
-            {rows.map((row) => {
-                const value = Number(row.count || 0);
-                const pct = total > 0 ? (value / total) * 100 : 0;
-                return (
-                    <div key={row.key} className="orgx-dist__row">
-                        <span className={`pill ${row.pillClass}`}>{row.label}</span>
-                        <span
-                            className="orgx-dist__bar"
-                            role="img"
-                            aria-label={`${row.label}: ${fullN(value)}`}
-                        >
-                            <span className="orgx-dist__fill" style={{ width: `${Math.max(2, pct)}%` }} />
-                        </span>
-                        <strong className="orgx-dist__count">{fullN(value)}</strong>
-                        <span className="orgx-dist__pct">{pct > 0 ? `${pct.toFixed(0)}%` : '—'}</span>
-                    </div>
-                );
-            })}
-        </div>
-    );
-};
+const countCell = (value) => <span title={orgFullCount(value)}>{orgCount(value)}</span>;
+const snapshot = (row) => row.last_login_at && new Date(row.last_login_at) > new Date(row.created_at)
+    ? { label: 'Latest recorded login', time: row.last_login_at } : { label: 'Account created', time: row.created_at };
 
 export const OrgDashboard = () => {
-    usePageHeaderSet({
-        label: 'Organisation',
-        title: 'Org Dashboard',
-        tag: 'Branches, users and categories in one control view.',
-    });
-
+    usePageHeaderSet({ label: 'Organisation', title: 'Org Dashboard', tag: 'Showrooms, employee accounts and category masters.' });
     const dashQ = useApiQuery(['org', 'dashboard', {}], () => orgApi.dashboard());
     const data = dashQ.data;
+    const kpis = data?.kpis;
     const busy = dashQ.isFetching;
-    const loadError = dashQ.error || '';
-    const load = dashQ.refetch;
-
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (dashQ.error) toast.error(dashQ.error); }, [dashQ.error]);
-
-    const kpis = data?.kpis || {};
-    const roleRows = useMemo(() => (
-        (data?.users_by_role || [])
-            .filter((row) => !['super_admin', 'admin'].includes(row.role))
-            .map((row) => {
-                const pill = ROLE_PILL[row.role] || { label: row.role, cls: 'pill-light' };
-                return {
-                    key: row.role,
-                    label: pill.label,
-                    pillClass: pill.cls,
-                    count: row.c,
-                };
-            })
-    ), [data?.users_by_role]);
-
-    const categoryRows = useMemo(() => (
-        (data?.categories_by_main || []).map((row) => ({
-            key: row.main_category,
-            label: MAIN_PILL[row.main_category] || row.main_category,
-            pillClass: row.main_category === 'gold-plain' ? 'pill-mid' : 'pill-soft',
-            count: row.c,
-        }))
-    ), [data?.categories_by_main]);
-
-    const activities = data?.recent_activities || [];
-    const ready = !!data && !loadError;
-
-    return (
-        <div className="page orgx">
-            {loadError && !data ? (
-                <EntityEmptyState
-                    title="Could not load organisation dashboard"
-                    hint={loadError}
-                    action={(
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            icon={<IconRefresh size={13} />}
-                            onClick={load}
-                        >
-                            Retry
-                        </AppButton>
-                    )}
-                />
-            ) : (
-                <AsyncContentRegion
-                    busy={busy}
-                    ready={ready}
-                    minHeight={360}
-                    className="orgx-dash-region"
-                    skeleton={<BrandLoader label="Loading organisation…" className="orgx-loader" />}
-                >
-                    {/* ── KPI strip — each card opens its page ── */}
-                    <div className="orgx-kpis" aria-label="Organisation totals">
-                        <Link to="/org/branches" className="orgx-kpilink" aria-label="Open branches">
-                            <KpiCard
-                                accent="blue"
-                                icon={<IconShowroom size={16} />}
-                                label="Branches"
-                                value={fullN(kpis.branches)}
-                                sub="Showrooms across the house"
-                            />
-                        </Link>
-                        <Link to="/org/users" className="orgx-kpilink" aria-label="Open users">
-                            <KpiCard
-                                accent="emerald"
-                                icon={<IconUsersGroup size={16} />}
-                                label="Users"
-                                value={fullN(kpis.users)}
-                                sub="All role-based accounts"
-                            />
-                        </Link>
-                        <Link to="/org/users" className="orgx-kpilink" aria-label="Open users (active)">
-                            <KpiCard
-                                accent="violet"
-                                icon={<IconUserActive size={16} />}
-                                label="Active Users"
-                                value={fullN(kpis.active_users)}
-                                sub="Currently enabled accounts"
-                            />
-                        </Link>
-                        <Link to="/org/categories" className="orgx-kpilink" aria-label="Open categories">
-                            <KpiCard
-                                accent="amber"
-                                icon={<IconCategoryStack size={16} />}
-                                label="Categories"
-                                value={fullN(kpis.categories)}
-                                sub="Master product categories"
-                            />
-                        </Link>
-                    </div>
-
-                    {/* ── Breakdowns ── */}
-                    <div className="orgx-dash__duo">
-                        <SectionCard
-                            id="orgx-roles"
-                            title="Users by Role"
-                            sub="employee accounts by access level"
-                        >
-                            <DistributionRows rows={roleRows} emptyText="No employee users yet." />
-                        </SectionCard>
-                        <SectionCard
-                            id="orgx-cats"
-                            title="Categories by Main"
-                            sub="master buckets and their counts"
-                        >
-                            <DistributionRows rows={categoryRows} emptyText="No categories yet." />
-                        </SectionCard>
-                    </div>
-
-                    {/* ── Recent activity ── */}
-                    <SectionCard
-                        id="orgx-activity"
-                        title="Recent Activity"
-                        sub="latest account creates and logins"
-                        right={(
-                            <Link to="/org/users" className="orgx-link">
-                                View users <IconArrowR size={13} />
-                            </Link>
-                        )}
-                    >
-                        {activities.length === 0 ? (
-                            <div className="orgx-table-empty">No activity yet.</div>
-                        ) : (
-                            <div className="orgx-table orgx-table--act" role="table" aria-label="Recent activity">
-                                <div className="orgx-tr orgx-tr--head" role="row">
-                                    <span role="columnheader">User</span>
-                                    <span role="columnheader" className="hide-sm">Role</span>
-                                    <span role="columnheader">Activity</span>
-                                </div>
-                                {activities.map((row) => {
-                                    const pill = ROLE_PILL[row.role] || { label: row.role, cls: 'pill-light' };
-                                    const loggedIn = row.last_login_at
-                                        && new Date(row.last_login_at) > new Date(row.created_at);
-                                    return (
-                                        <div key={`${row.account_type}-${row.id}`} className="orgx-tr" role="row">
-                                            <span className="orgx-entity" role="cell">
-                                                <span className="orgx-entity__name">{row.full_name}</span>
-                                                <span className="orgx-entity__sub">{row.email}</span>
-                                            </span>
-                                            <span className="hide-sm" role="cell">
-                                                <span className={`pill ${pill.cls}`}>{pill.label}</span>
-                                            </span>
-                                            <span className="orgx-when" role="cell">
-                                                {loggedIn
-                                                    ? <><strong>Logged in</strong> · {fmtTime(row.last_login_at)}</>
-                                                    : <><strong>Created</strong> · {fmtTime(row.created_at)}</>}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </SectionCard>
-                </AsyncContentRegion>
-            )}
+    const initialLoading = dashQ.loading && !dashQ.error;
+    const roleRows = useMemo(() => (data?.users_by_role || []).filter((row) => !['super_admin', 'admin'].includes(row.role))
+        .map((row) => ({ key: row.role, label: ROLE_PILL[row.role]?.label || row.role || 'Role not recorded', count: row.c })), [data?.users_by_role]);
+    const categoryRows = useMemo(() => (data?.categories_by_main || []).map((row) => ({ key: row.main_category,
+        label: MAIN_PILL[row.main_category] || row.main_category || 'Main category not recorded', count: row.c })), [data?.categories_by_main]);
+    const metrics = [
+        { key: 'branches', label: 'Active showrooms', sub: 'All active registered showrooms', to: '/org/branches', icon: <IconShowroom size={16} /> },
+        { key: 'users', label: 'Employee users', sub: 'Employee accounts · all statuses', to: '/org/users', icon: <IconUsersGroup size={16} /> },
+        { key: 'active_users', label: 'Active users', sub: 'Enabled employee accounts', to: '/org/users', icon: <IconUserActive size={16} /> },
+        { key: 'categories', label: 'Categories', sub: 'Master product categories', to: '/org/categories', icon: <IconCategoryStack size={16} /> },
+    ];
+    const metricGrid = (skeleton = false) => <ResponsiveGrid mobile={2} tablet={2} desktop={4} aria-label="Organisation totals">
+        {metrics.map((metric) => <Link key={metric.key} to={metric.to} className="org-report-kpi-link" aria-label={`Manage ${metric.key === 'branches' ? 'showrooms' : metric.key === 'categories' ? 'categories' : 'employee users'}`}>
+            <KpiCard label={metric.label} sub={metric.sub} icon={metric.icon} accent="blue"
+                title={orgFullCount(kpis?.[metric.key])} value={skeleton ? <span className="sk-cell sk-card-value" /> : orgCount(kpis?.[metric.key])} />
+        </Link>)}
+    </ResponsiveGrid>;
+    const distribution = (rows, sourceKey, emptyTitle) => {
+        const total = rows.reduce((sum, row) => sum + (knownOrgCount(row.count) ? Number(row.count) : 0), 0);
+        const share = (row) => knownOrgCount(row.count) && total > 0 ? `${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(Number(row.count) / total * 100)}%` : '—';
+        return <AppDataTable caption={emptyTitle} minRows={4} density="compact" className="org-report-breakdown" rows={rows} getRowId={(row) => row.key}
+            loading={initialLoading} refreshing={busy && Boolean(data)} error={dashQ.error || (data && !Array.isArray(data[sourceKey]) ? 'This breakdown is unavailable.' : null)} onRetry={dashQ.refetch}
+            columns={[{ key: 'label', label: 'Group' }, { key: 'count', label: 'Count', align: 'right', render: (row) => countCell(row.count) }, { key: 'share', label: 'Share of known counts', align: 'right', render: share }]}
+            mobileCard={(row) => <MobileDataCard title={row.label} fields={[{ label: 'Count', value: countCell(row.count) }, { label: 'Share of known counts', value: share(row) }]} />}
+            emptyTitle={emptyTitle} emptyMessage="A saved master record will appear in its group." />;
+    };
+    return <PageContainer className="org-report-page">
+        <div className="org-report-toolbar"><p className="org-report-note">Employee accounts only; admin accounts are managed separately.</p>
+            <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={busy} onClick={dashQ.refetch}>Refresh dashboard</AppButton>
         </div>
-    );
+        {dashQ.backgroundError && <p role="status" className="org-report-notice">Refresh failed. Previously loaded organization data remains visible.</p>}
+        <AsyncContentRegion ready={Boolean(data) || Boolean(dashQ.error)} busy={busy} minHeight="var(--space-24)" skeleton={metricGrid(true)}>
+            {metricGrid()}
+        </AsyncContentRegion>
+        <ResponsiveGrid mobile={1} tablet={1} desktop={2}>
+            <SectionCard id="org-report-roles" title="Users by role" sub="Employee account groups">{distribution(roleRows, 'users_by_role', 'No Employee Users Yet')}</SectionCard>
+            <SectionCard id="org-report-categories" title="Categories by main" sub="Master groups">{distribution(categoryRows, 'categories_by_main', 'No Categories Yet')}</SectionCard>
+        </ResponsiveGrid>
+        <SectionCard id="org-report-snapshot" title="Recent account snapshots" sub="Latest 8 employee accounts · creation or latest login"
+            right={<Link className="org-report-link" to="/org/activity">Open account activity <IconArrowR size={13} /></Link>}>
+            <AppDataTable caption="Recent employee account snapshots" minRows={4} rows={data?.recent_activities || []}
+                getRowId={(row) => `${row.account_type}-${row.id}`} loading={initialLoading} refreshing={busy && Boolean(data)}
+                error={dashQ.error || (data && !Array.isArray(data.recent_activities) ? 'Account snapshots are unavailable.' : null)} onRetry={dashQ.refetch}
+                columns={[
+                    { key: 'full_name', label: 'Employee', render: (row) => <div className="org-report-cell"><strong title={row.full_name}>{row.full_name || 'Name not recorded'}</strong><small title={row.email}>{row.email || 'Email not recorded'}</small></div> },
+                    { key: 'role', label: 'Role', render: (row) => ROLE_PILL[row.role]?.label || row.role || 'Not recorded' },
+                    { key: 'activity', label: 'Latest snapshot · IST', render: (row) => <div className="org-report-cell"><span>{snapshot(row).label}</span><small>{orgDate(snapshot(row).time, true)}</small></div> },
+                ]}
+                mobileCard={(row) => <MobileDataCard title={row.full_name || 'Name not recorded'} meta={row.email || 'Email not recorded'} fields={[
+                    { label: 'Role', value: ROLE_PILL[row.role]?.label || row.role || 'Not recorded' }, { label: snapshot(row).label + ' · IST', value: orgDate(snapshot(row).time, true) },
+                ]} />}
+                emptyTitle="No Account Snapshots Yet" emptyMessage="Account creations and latest recorded logins appear here. This is not a full login-event history." />
+        </SectionCard>
+    </PageContainer>;
 };
 
 export default OrgDashboard;

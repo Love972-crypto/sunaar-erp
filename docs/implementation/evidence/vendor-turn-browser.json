@@ -1,0 +1,179 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    "static: shared controls only, tokenised page + stylesheet, a real .page.vtx rhythm rule, no dead hooks, no toast on the list error",
+    "filters live in a drawer below 768 with >=44px targets, no horizontal overflow at 360/390/430/768/1024/1280/1440/1920",
+    "shared controls, real table semantics, attached pager, \"—\" for unreported figures, measured zeros kept, \"updated\" chip",
+    "aria-sort: exactly one sorted th (descending for the figures, ascending for rotation days), the rest \"none\", and it moves with the sort",
+    "keyboard expansion on a real Details button; a 500 breakdown shows an alert plus a working Retry, never \"No activity\"; no toast",
+    "a failed background refresh shows a role=status stale note with Retry while the loaded figures stay on screen",
+    "an invalid min-pieces entry shows a field error and keeps the last good threshold instead of coercing to 0",
+    "a failed load after a filter change shows the table error state, never the previous filters’ rows under a stale note",
+    "the printable calculation guide is Oswald-only with token colours, no gradient, and a real print button",
+    "a failed first load renders one inline alert with a working Try again and no toast"
+  ],
+  "viewports": [
+    {
+      "width": 360,
+      "compact": true
+    },
+    {
+      "width": 390,
+      "compact": true
+    },
+    {
+      "width": 430,
+      "compact": true
+    },
+    {
+      "width": 768,
+      "compact": false
+    },
+    {
+      "width": 1024,
+      "compact": false
+    },
+    {
+      "width": 1280,
+      "compact": false
+    },
+    {
+      "width": 1440,
+      "compact": false
+    },
+    {
+      "width": 1920,
+      "compact": false
+    }
+  ],
+  "errors": [],
+  "requests": [
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "100"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "250"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "250"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "250"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    },
+    {
+      "path": "/api/sales/vendor-turn",
+      "minPieces": "50"
+    }
+  ],
+  "rhythm": {
+    "filtersToNotice": 24,
+    "noticeToKpis": 24,
+    "kpisToScorecard": 24
+  },
+  "ariaSort": [
+    {
+      "text": "Turn %/mo",
+      "sort": "none"
+    },
+    {
+      "text": "Sell-through %",
+      "sort": "none"
+    },
+    {
+      "text": "Rotation (days)",
+      "sort": "ascending"
+    },
+    {
+      "text": "In stock (pcs)",
+      "sort": "none"
+    },
+    {
+      "text": "Stuck (₹)",
+      "sort": "none"
+    },
+    {
+      "text": "Window (₹)",
+      "sort": "none"
+    }
+  ],
+  "guide": {
+    "body": "Oswald, system-ui, sans-serif",
+    "formula": "Oswald, system-ui, sans-serif",
+    "badge": "rgb(233, 247, 239)",
+    "button": "none"
+  },
+  "listReads": 22,
+  "breakdownReads": 3
+}

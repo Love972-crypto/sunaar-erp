@@ -5,13 +5,12 @@
 
 import * as svc from '../services/googleReviews.service.js';
 import { operationalPagination } from '../utils/pagination.js';
+import { sendError } from '../utils/httpError.js';
 
 const ok   = (res, body) => res.json(body);
-const fail = (res, err, status = 500) => {
-    console.error('google-reviews controller error:', err.message);
-    res.status(err.status || status)
-       .json({ message: 'Google reviews request failed.', detail: err.message });
-};
+/* 4xx keeps the service's message; anything internal gets fixed copy. */
+const fail = (res, err) =>
+    sendError(res, err, 'Google reviews request failed.', 'google-reviews controller error:');
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const safeYmd = (v) => {
@@ -69,9 +68,22 @@ export const getRsoOptions = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
-// ─── PATCH /api/google-reviews/:id/rso  { empCode } ─────────────────
+// ─── GET /api/google-reviews/showroom-options ───────────────────────
+//     Roster showrooms for the register's showroom filter (W5-07): every
+//     active showroom in the viewer's scope, from core.v_active_branches with
+//     is_active = TRUE — not the window's review aggregate. → { showrooms }.
+export const getShowroomOptions = async (req, res) => {
+    try {
+        ok(res, await svc.showroomOptions({ user: req.user }));
+    } catch (err) { fail(res, err); }
+};
+
+// ─── PATCH /api/google-reviews/:id/rso  { empCode, reason } ─────────
 //     Map a review to a real employee. Managers once, admins unlimited
-//     (enforced in the service). Returns { ok, rso_emp_code, rso_name, ... }.
+//     (enforced in the service). Changing or clearing an existing mapping
+//     needs a reason (422 without one); every change is audited with the
+//     mapping before and after (W9-01, SEC-09).
+//     Returns { ok, rso_emp_code, rso_name, ... }.
 export const assignRso = async (req, res) => {
     try {
         const b = req.body || {};
@@ -79,6 +91,8 @@ export const assignRso = async (req, res) => {
             user: req.user,
             id: req.params.id,
             empCode: b.empCode ?? b.emp_code,
+            reason: b.reason,
+            sourceRef: 'PATCH /api/google-reviews/:id/rso',
         }));
-    } catch (err) { fail(res, err, err.status || 500); }
+    } catch (err) { fail(res, err); }
 };

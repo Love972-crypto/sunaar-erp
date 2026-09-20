@@ -1,0 +1,27 @@
+{
+  "fixtureOnly": true,
+  "matrix": [],
+  "checks": [
+    {
+      "width": 360,
+      "unsupportedBookmarkedParameters": "ignored"
+    },
+    {
+      "width": 1440,
+      "unsupportedBookmarkedParameters": "ignored"
+    }
+  ],
+  "requests": [
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    },
+    {
+      "path": "/api/reports/stock-all-branches",
+      "fresh": null,
+      "body": null
+    }
+  ],
+  "errors": []
+}

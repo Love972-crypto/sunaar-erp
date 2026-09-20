@@ -1,0 +1,618 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 360,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 390,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 390,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 430,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 430,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 768,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 768,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1024,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1024,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1280,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1280,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1440,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1440,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1920,
+      "route": "/training",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    },
+    {
+      "width": 1920,
+      "route": "/training/manage",
+      "clearRetainsUnappliedChoices": "pass",
+      "backResyncsAppliedScope": "pass",
+      "alreadyClearThenApply": "pass",
+      "unrelatedUrlContext": "pass"
+    }
+  ],
+  "requests": [
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "topic": "Pending topic",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "video",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "type": "pdf",
+      "status": "draft",
+      "page": "1",
+      "perPage": "15"
+    }
+  ],
+  "mutations": [],
+  "pageErrors": [],
+  "blockedExternal": []
+}

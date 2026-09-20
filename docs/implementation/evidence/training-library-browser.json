@@ -1,0 +1,395 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    {
+      "name": "equal-filter-row",
+      "width": 768,
+      "controls": [
+        {
+          "y": 225.1875,
+          "width": 103.78125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 103.796875,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 103.78125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 92.53125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 110.03125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 108.0625,
+          "height": 44
+        }
+      ]
+    },
+    {
+      "name": "equal-filter-row",
+      "width": 1024,
+      "controls": [
+        {
+          "y": 225.1875,
+          "width": 189.125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 189.125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 189.125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 92.53125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 110.03125,
+          "height": 44
+        },
+        {
+          "y": 225.1875,
+          "width": 108.0625,
+          "height": 44
+        }
+      ]
+    },
+    {
+      "name": "equal-filter-row",
+      "width": 1280,
+      "controls": [
+        {
+          "y": 231.578125,
+          "width": 197.125,
+          "height": 44
+        },
+        {
+          "y": 231.578125,
+          "width": 197.125,
+          "height": 44
+        },
+        {
+          "y": 231.578125,
+          "width": 197.125,
+          "height": 44
+        },
+        {
+          "y": 231.578125,
+          "width": 92.53125,
+          "height": 44
+        },
+        {
+          "y": 231.578125,
+          "width": 110.03125,
+          "height": 44
+        },
+        {
+          "y": 231.578125,
+          "width": 108.0625,
+          "height": 44
+        }
+      ]
+    },
+    {
+      "name": "equal-filter-row",
+      "width": 1440,
+      "controls": [
+        {
+          "y": 240.375,
+          "width": 250.453125,
+          "height": 44
+        },
+        {
+          "y": 240.375,
+          "width": 250.453125,
+          "height": 44
+        },
+        {
+          "y": 240.375,
+          "width": 250.453125,
+          "height": 44
+        },
+        {
+          "y": 240.375,
+          "width": 92.53125,
+          "height": 44
+        },
+        {
+          "y": 240.375,
+          "width": 110.03125,
+          "height": 44
+        },
+        {
+          "y": 240.375,
+          "width": 108.0625,
+          "height": 44
+        }
+      ]
+    },
+    {
+      "name": "equal-filter-row",
+      "width": 1920,
+      "controls": [
+        {
+          "y": 245.1875,
+          "width": 410.453125,
+          "height": 44
+        },
+        {
+          "y": 245.1875,
+          "width": 410.453125,
+          "height": 44
+        },
+        {
+          "y": 245.1875,
+          "width": 410.46875,
+          "height": 44
+        },
+        {
+          "y": 245.1875,
+          "width": 92.53125,
+          "height": 44
+        },
+        {
+          "y": 245.1875,
+          "width": 110.03125,
+          "height": 44
+        },
+        {
+          "y": 245.1875,
+          "width": 108.0625,
+          "height": 44
+        }
+      ]
+    },
+    {
+      "name": "stable-loading-error-empty",
+      "width": 360,
+      "height": 352
+    },
+    {
+      "name": "stable-loading-error-empty",
+      "width": 1440,
+      "height": 384
+    },
+    "same-query failed refresh retains data",
+    "malformed is error, not empty",
+    "canonical clear",
+    "stale response isolation",
+    "staff role actions hidden"
+  ],
+  "requests": [
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "topic": "Silver",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "topic": "Gold",
+      "type": "pdf",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "state-360",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "state-360",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "state-1440",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "state-1440",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "malformed",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "malformed",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Held query",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Latest query",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    }
+  ],
+  "errors": [],
+  "writes": []
+}

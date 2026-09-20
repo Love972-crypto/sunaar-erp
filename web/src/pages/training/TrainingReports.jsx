@@ -1,725 +1,232 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { downloadTrainingExport, trainingApi } from '../../api/training.js';
 import { orgApi } from '../../api/org.js';
-import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useOwnedDraft } from '../../hooks/useOwnedDraft.js';
 import { AppButton } from '../../components/shared/AppButton.jsx';
 import { AppDataTable } from '../../components/shared/AppDataTable.jsx';
 import { AppDatePicker } from '../../components/shared/AppDatePicker.jsx';
 import { AppDropdown } from '../../components/shared/AppDropdown.jsx';
 import { AppFilterBar } from '../../components/shared/AppFilterBar.jsx';
-import { AppInput } from '../../components/shared/AppInput.jsx';
-import { EntityToolbar } from '../../components/shared/EntityList.jsx';
+import { AppSearchBar } from '../../components/shared/AppSearchBar.jsx';
 import { KpiCard } from '../../components/shared/KpiCard.jsx';
+import { MobileDataCard } from '../../components/shared/MobileDataCard.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
 import { ResponsiveGrid } from '../../components/shared/ResponsiveGrid.jsx';
 import { SectionCard } from '../../components/shared/SectionCard.jsx';
-import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
-import { IconArrowL, IconClock, IconDownload, IconFile, IconReports, IconSearch, IconUsers } from '../../components/ui/Icons.jsx';
+import { IconArrowL, IconClock, IconDownload, IconFile, IconRefresh, IconReports, IconUsers } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { fetchAllPages } from '../../utils/csv.js';
-import {
-    branchText,
-    formatCount,
-    formatDateTime,
-    formatDuration,
-    friendlyError,
-    normalizeResource,
-    normalizeSession,
-    thisMonthRange,
-    typeLabel,
-} from './trainingPageUtils.js';
+import { formatDateTime, isoToday } from './trainingPageUtils.js';
+import { clearTrainingSearch } from './trainingLibraryModel.js';
+import { REPORT_ROLES, REPORT_TYPES, copyTrainingReportFilters, decodeTrainingReportBranches, emptyTrainingReportExport, reportBranchText, reportCount, reportDuration, reportFullCount, reportKpiDuration, reportRole, reportSessionStatus, reportType, sanitizeTrainingReportExport, trainingReportActorKey, trainingReportDefaults, trainingReportFilterError, trainingReportFilters, trainingReportPage, trainingReportParams, trainingReportScope } from './trainingReportsModel.js';
 import '../../styles/training-pages.css';
 
-const TYPE_OPTIONS = [
-    { value: '', label: 'All types' },
-    { value: 'video', label: 'Video' },
-    { value: 'pdf', label: 'PDF' },
-    { value: 'document', label: 'Document' },
+const knownText = value => value || 'Not recorded';
+const countCell = value => <span title={reportFullCount(value)}>{reportCount(value)}</span>;
+const durationCell = value => <span title={value == null ? 'Not reported' : `${reportFullCount(value)} seconds`}>{reportDuration(value)}</span>;
+const dateText = value => value ? formatDateTime(value) : 'Not recorded';
+const resourceTitle = row => row.title || `Resource ${row.resourceId} · title not recorded`;
+const userTitle = row => row.userName || `Account ${row.accountType}:${row.accountId} · name not recorded`;
+const endedText = row => row.endedAt ? dateText(row.endedAt) : row.status === 'open' ? 'Not ended' : 'Not recorded';
+const resourceColumns = [
+    { key: 'title', header: 'RESOURCE', render: row => <span className="training-report-resource-title" title={resourceTitle(row)}>{resourceTitle(row)}</span> },
+    { key: 'resourceType', header: 'TYPE', render: row => reportType(row.resourceType) },
+    { key: 'uniqueViewers', header: 'VIEWERS', align: 'right', render: row => countCell(row.uniqueViewers) },
+    { key: 'sessions', header: 'SESSIONS', align: 'right', render: row => countCell(row.sessions) },
+    { key: 'totalActiveSeconds', header: 'ACTIVE TIME', align: 'right', render: row => durationCell(row.totalActiveSeconds) },
 ];
-
-const ROLE_OPTIONS = [
-    { value: '', label: 'All roles' },
-    { value: 'super_admin', label: 'Super Admin' },
-    { value: 'admin', label: 'Admin' },
-    { value: 'branch_manager', label: 'Branch Manager' },
-    { value: 'manager', label: 'Manager' },
-    { value: 'floor_manager', label: 'Floor Manager' },
-    { value: 'inventory', label: 'Inventory' },
-    { value: 'user', label: 'User' },
+const userColumns = [
+    { key: 'userName', header: 'USER', render: row => <div className="training-table-title"><strong>{userTitle(row)}</strong><span>{knownText(row.employeeCode)}</span></div> },
+    { key: 'role', header: 'RECORDED ROLE', render: row => reportRole(row.role) },
+    { key: 'resourcesViewed', header: 'RESOURCES', align: 'right', render: row => countCell(row.resourcesViewed) },
+    { key: 'sessions', header: 'SESSIONS', align: 'right', render: row => countCell(row.sessions) },
+    { key: 'totalActiveSeconds', header: 'ACTIVE TIME', align: 'right', render: row => durationCell(row.totalActiveSeconds) },
 ];
-
-const defaultFilters = () => ({
-    ...thisMonthRange(),
-    resourceId: '',
-    type: '',
-    branchId: '',
-    role: '',
-});
-
-const humanize = (value, fallback = '-') => {
-    const text = String(value || '').trim();
-    if (!text) return fallback;
-    return text
-        .replaceAll('_', ' ')
-        .replace(/\b\w/g, (character) => character.toUpperCase());
-};
-
-const readValue = (source, keys, fallback = 0) => {
-    for (const key of keys) {
-        if (source?.[key] !== undefined && source?.[key] !== null) return source[key];
-    }
-    return fallback;
-};
-
-const positivePage = (value) => {
-    const number = Number(value);
-    return Number.isFinite(number) && number >= 1 ? Math.trunc(number) : 1;
-};
-
-const normalizeSummary = (value = {}) => {
-    const kpis = value.kpis || value.metrics || value;
-    return {
-        kpis: {
-            uniqueViewers: Number(readValue(kpis, ['uniqueViewers', 'unique_viewers'], 0)) || 0,
-            sessions: Number(readValue(kpis, ['sessions', 'sessionCount', 'session_count'], 0)) || 0,
-            resourcesViewed: Number(readValue(kpis, ['resourcesViewed', 'resources_viewed'], 0)) || 0,
-            totalActiveSeconds: Number(readValue(kpis, ['totalActiveSeconds', 'total_active_seconds', 'activeSeconds'], 0)) || 0,
-        },
-        byResource: (value.byResource || value.by_resource || []).map((row, index) => ({
-            ...row,
-            id: readValue(row, ['id', 'resourceId', 'resource_id'], `resource-${index}`),
-            title: readValue(row, ['title', 'resourceTitle', 'resource_title'], 'Untitled resource'),
-            type: readValue(row, ['type', 'resourceType', 'resource_type'], 'document'),
-            viewers: Number(readValue(row, ['viewers', 'uniqueViewers', 'unique_viewers'], 0)) || 0,
-            sessions: Number(readValue(row, ['sessions', 'sessionCount', 'session_count'], 0)) || 0,
-            activeSeconds: Number(readValue(row, ['activeSeconds', 'active_seconds', 'totalActiveSeconds'], 0)) || 0,
-        })),
-        byUser: (value.byUser || value.by_user || []).map((row, index) => ({
-            ...row,
-            id: `${readValue(row, ['accountType', 'account_type'], 'unknown')}:${readValue(row, ['accountId', 'account_id'], index)}`,
-            name: readValue(row, ['name', 'userName', 'user_name'], 'Unknown user'),
-            employeeCode: readValue(row, ['employeeCode', 'employee_code'], '-'),
-            role: readValue(row, ['role'], '-'),
-            resources: Number(readValue(row, ['resources', 'resourcesViewed', 'resources_viewed'], 0)) || 0,
-            sessions: Number(readValue(row, ['sessions', 'sessionCount', 'session_count'], 0)) || 0,
-            activeSeconds: Number(readValue(row, ['activeSeconds', 'active_seconds', 'totalActiveSeconds'], 0)) || 0,
-        })),
-    };
-};
-
-const KpiSkeleton = () => (
-    <div className="training-kpi-skeleton-grid" aria-hidden="true">
-        {Array.from({ length: 4 }, (_, index) => (
-            <div className="training-kpi-skeleton" key={index}>
-                <span className="training-skeleton-line training-skeleton-line--short" />
-                <span className="training-skeleton-line training-skeleton-line--metric" />
-            </div>
-        ))}
-    </div>
-);
+const sessionColumns = [
+    { key: 'userName', header: 'USER', render: row => <div className="training-table-title"><strong>{userTitle(row)}</strong><span>{knownText(row.employeeCode)} · {reportRole(row.role)}</span></div> },
+    { key: 'resourceTitle', header: 'RESOURCE', render: row => <div className="training-table-title"><strong>{row.resourceTitle || `Resource ${row.resourceId} · title not recorded`}</strong><span>{reportType(row.resourceType)}</span></div> },
+    { key: 'branchIds', header: 'RECORDED SHOWROOMS', render: reportBranchText },
+    { key: 'startedAt', header: 'START · IST', render: row => dateText(row.startedAt) },
+    { key: 'endedAt', header: 'END · IST', render: endedText },
+    { key: 'elapsedSeconds', header: 'ELAPSED', align: 'right', render: row => durationCell(row.elapsedSeconds) },
+    { key: 'activeSeconds', header: 'ACTIVE TIME', align: 'right', render: row => durationCell(row.activeSeconds) },
+    { key: 'lastPositionSeconds', header: 'LAST POSITION', align: 'right', render: row => row.resourceType === 'video' ? durationCell(row.lastPositionSeconds) : row.resourceType ? 'Not applicable' : 'Not recorded' },
+    { key: 'status', header: 'STATUS', render: row => reportSessionStatus(row.status) },
+    { key: 'endReason', header: 'END REASON', render: row => knownText(row.endReason)?.replaceAll('_', ' ') },
+];
+const resourceMobileCard = row => <MobileDataCard title={resourceTitle(row)} meta={reportType(row.resourceType)} fields={[
+    { label: 'Viewers', value: countCell(row.uniqueViewers) }, { label: 'Sessions', value: countCell(row.sessions) }, { label: 'Active time', value: durationCell(row.totalActiveSeconds) },
+]} />;
+const userMobileCard = row => <MobileDataCard title={userTitle(row)} meta={`${knownText(row.employeeCode)} · ${reportRole(row.role)}`} fields={[
+    { label: 'Resources', value: countCell(row.resourcesViewed) }, { label: 'Sessions', value: countCell(row.sessions) }, { label: 'Active time', value: durationCell(row.totalActiveSeconds) },
+]} />;
+const sessionMobileCard = row => <MobileDataCard title={row.resourceTitle || `Resource ${row.resourceId} · title not recorded`} meta={`${userTitle(row)} · ${knownText(row.employeeCode)}`} fields={[
+    { label: 'Type', value: reportType(row.resourceType) }, { label: 'Recorded role', value: reportRole(row.role) }, { label: 'Recorded showrooms', value: reportBranchText(row) },
+    { label: 'Started · IST', value: dateText(row.startedAt) }, { label: 'Ended · IST', value: endedText(row) }, { label: 'Elapsed', value: durationCell(row.elapsedSeconds) },
+    { label: 'Active time', value: durationCell(row.activeSeconds) }, { label: 'Last position', value: row.resourceType === 'video' ? durationCell(row.lastPositionSeconds) : row.resourceType ? 'Not applicable' : 'Not recorded' },
+    { label: 'Status', value: reportSessionStatus(row.status) }, { label: 'End reason', value: knownText(row.endReason).replaceAll('_', ' ') },
+]} />;
 
 export default function TrainingReports() {
-    usePageHeaderSet({
-        label: 'Training & Resources',
-        title: 'Engagement Reports',
-        tag: 'See who viewed each resource, when they viewed it, and for how long.',
-    });
+    const { user } = useAuth();
+    const actorKey = trainingReportActorKey(user);
+    return <ReportWorkspace key={actorKey} actorKey={actorKey} />;
+}
 
+function ReportWorkspace({ actorKey }) {
     const navigate = useNavigate();
-    const searchRef = useRef(null);
-    const [pendingFilters, setPendingFilters] = useState(defaultFilters);
-    const [appliedFilters, setAppliedFilters] = useState(defaultFilters);
-    const [search, setSearch] = useState('');
-    const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [resources, setResources] = useState([]);
-    const [branches, setBranches] = useState([]);
-    const [summary, setSummary] = useState(() => normalizeSummary());
-    const [summaryLoading, setSummaryLoading] = useState(true);
-    const [summaryError, setSummaryError] = useState('');
-    const [sessions, setSessions] = useState({ data: [], pagination: { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } });
-    const [sessionsLoading, setSessionsLoading] = useState(true);
-    const [sessionsError, setSessionsError] = useState('');
+    const [params, setParams] = useSearchParams();
+    const [today] = useState(isoToday);
+    const filters = useMemo(() => trainingReportFilters(params, today), [params, today]);
+    const filterKey = JSON.stringify(filters);
+    const [draft, setDraft] = useState(filters);
+    const [attempted, setAttempted] = useState(false);
+    const clearDraftRef = useRef(null);
+    const page = trainingReportPage(params.get('page'));
     const [resourcePage, setResourcePage] = useState(1);
     const [userPage, setUserPage] = useState(1);
-    const [sessionPage, setSessionPage] = useState(1);
-    const [reloadKey, setReloadKey] = useState(0);
-    const [exporting, setExporting] = useState(false);
-
-    const resetPages = useCallback(() => {
-        setResourcePage(1);
-        setUserPage(1);
-        setSessionPage(1);
-    }, []);
-
+    const appliedError = trainingReportFilterError(filters);
+    const draftError = attempted ? trainingReportFilterError(draft) : null;
+    const fieldError = field => draftError?.field === field ? draftError.message : undefined;
+    const commit = (next, nextPage = 1, replace = false) => setParams(trainingReportParams(params, next, nextPage), { replace });
     useEffect(() => {
-        const timer = window.setTimeout(() => {
-            setDebouncedSearch(search.trim());
-            resetPages();
-        }, 250);
-        return () => window.clearTimeout(timer);
-    }, [resetPages, search]);
-
-    useEffect(() => {
-        const focusSearch = (event) => {
-            const target = event.target;
-            const isEditing = target instanceof HTMLElement && (
-                ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
-                || target.isContentEditable
-            );
-            if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || isEditing) return;
-            event.preventDefault();
-            searchRef.current?.focus({ preventScroll: true });
-        };
-        window.addEventListener('keydown', focusSearch);
-        return () => window.removeEventListener('keydown', focusSearch);
-    }, []);
-
-    useEffect(() => {
-        const controller = new AbortController();
-        fetchAllPages(
-            async ({ page, perPage }) => {
-                const response = await trainingApi.listResources(
-                    { status: 'all', page, perPage },
-                    controller.signal,
-                );
-                return { rows: response.data, pagination: response.pagination };
-            },
-            {},
-            { perPage: PAGINATION_PAGE_SIZE },
-        )
-            .then(({ rows }) => setResources(rows.map(normalizeResource)))
-            .catch(() => setResources([]));
-        orgApi.branchesLookup().then(setBranches).catch(() => setBranches([]));
-        return () => controller.abort();
-    }, []);
-
-    const reportFilters = useMemo(() => ({
-        ...appliedFilters,
-        user: debouncedSearch,
-    }), [appliedFilters, debouncedSearch]);
-
-    const requestParams = useMemo(() => ({
-        ...reportFilters,
-        page: sessionPage,
-        perPage: PAGINATION_PAGE_SIZE,
-    }), [reportFilters, sessionPage]);
-
-    const loadReport = useCallback(() => {
-        const controller = new AbortController();
-        setSummaryLoading(true);
-        setSessionsLoading(true);
-        setSummaryError('');
-        setSessionsError('');
-
-        trainingApi.reportSummary(reportFilters, controller.signal)
-            .then((response) => setSummary(normalizeSummary(response.data)))
-            .catch((requestError) => {
-                if (requestError?.name !== 'CanceledError' && requestError?.code !== 'ERR_CANCELED') {
-                    setSummaryError(friendlyError(requestError, 'Could not load report totals. Try again.'));
-                }
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setSummaryLoading(false);
-            });
-
-        trainingApi.reportSessions(requestParams, controller.signal)
-            .then((response) => setSessions({ ...response, data: response.data.map(normalizeSession) }))
-            .catch((requestError) => {
-                if (requestError?.name !== 'CanceledError' && requestError?.code !== 'ERR_CANCELED') {
-                    setSessionsError(friendlyError(requestError, 'Could not load engagement sessions. Try again.'));
-                }
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setSessionsLoading(false);
-            });
-
-        return () => controller.abort();
-    }, [reportFilters, requestParams, reloadKey]);
-
-    useEffect(loadReport, [loadReport]);
-
-    const resourceTotal = summary.byResource.length;
-    const resourcePageCount = resourceTotal > 0
-        ? Math.ceil(resourceTotal / PAGINATION_PAGE_SIZE)
-        : 0;
-    const visibleResourceRows = useMemo(() => {
-        const validPage = Math.min(positivePage(resourcePage), resourcePageCount || 1);
-        const start = (validPage - 1) * PAGINATION_PAGE_SIZE;
-        return summary.byResource.slice(start, start + PAGINATION_PAGE_SIZE);
-    }, [resourcePage, resourcePageCount, summary.byResource]);
-
-    const userTotal = summary.byUser.length;
-    const userPageCount = userTotal > 0
-        ? Math.ceil(userTotal / PAGINATION_PAGE_SIZE)
-        : 0;
-    const visibleUserRows = useMemo(() => {
-        const validPage = Math.min(positivePage(userPage), userPageCount || 1);
-        const start = (validPage - 1) * PAGINATION_PAGE_SIZE;
-        return summary.byUser.slice(start, start + PAGINATION_PAGE_SIZE);
-    }, [summary.byUser, userPage, userPageCount]);
-
-    useEffect(() => {
-        if (summaryLoading || summaryError) return;
-        const validResourcePage = Math.min(positivePage(resourcePage), resourcePageCount || 1);
-        const validUserPage = Math.min(positivePage(userPage), userPageCount || 1);
-        if (resourcePage !== validResourcePage) setResourcePage(validResourcePage);
-        if (userPage !== validUserPage) setUserPage(validUserPage);
-    }, [resourcePage, resourcePageCount, summaryError, summaryLoading, userPage, userPageCount]);
-
-    useEffect(() => {
-        if (sessionsLoading || sessionsError) return;
-        const responsePage = positivePage(sessions.pagination.page);
-        const lastPage = positivePage(sessions.pagination.pages);
-        const validPage = Math.min(responsePage, lastPage);
-        if (sessionPage !== validPage) setSessionPage(validPage);
-    }, [sessionPage, sessions.pagination.page, sessions.pagination.pages, sessionsError, sessionsLoading]);
-
-    const updatePending = (key, value) => setPendingFilters((current) => ({ ...current, [key]: value }));
-
-    const applyFilters = () => {
-        resetPages();
-        setAppliedFilters({ ...pendingFilters });
-        setReloadKey((value) => value + 1);
+        setDraft(clearDraftRef.current?.key === filterKey ? clearDraftRef.current.draft : JSON.parse(filterKey));
+        clearDraftRef.current = null; setAttempted(false); setResourcePage(1); setUserPage(1);
+    }, [filterKey]);
+    const update = field => value => setDraft(current => ({ ...current, [field]: value }));
+    const apply = () => {
+        const next = trainingReportFilters(new URLSearchParams(draft), today);
+        const invalid = trainingReportFilterError(next); setAttempted(true);
+        if (invalid) {
+            requestAnimationFrame(() => [...document.querySelectorAll(`.training-report-field-${invalid.field} input, .training-report-field-${invalid.field} [role="combobox"]`)].find(node => node.offsetParent !== null)?.focus());
+            return false;
+        }
+        setDraft(next); setAttempted(false); commit(next);
+        if (JSON.stringify(next) === filterKey && page === 1) query.refetch();
+        return true;
     };
-
-    const resetFilters = () => {
-        const next = defaultFilters();
-        setPendingFilters(next);
-        setAppliedFilters(next);
-        setSearch('');
-        setDebouncedSearch('');
-        resetPages();
-        setReloadKey((value) => value + 1);
+    const reset = () => { const next = trainingReportDefaults(today); setDraft(next); setAttempted(false); commit(next); };
+    const changeSearch = q => {
+        update('q')(q);
+        if (!q && filters.q) {
+            const cleared = clearTrainingSearch(filters, draft);
+            clearDraftRef.current = { key: JSON.stringify(cleared.applied), draft: cleared.draft };
+            commit(cleared.applied);
+        }
     };
+    const request = { ...filters, page, perPage: PAGINATION_PAGE_SIZE };
+    const query = useApiQuery(['training', 'report-snapshot', actorKey, request], ({ signal }) => trainingApi.reportSnapshot(request, signal),
+        { enabled: !appliedError, retry: false, staleTime: 0 });
+    const result = query.data;
+    const error = appliedError ? `${appliedError.message} Apply corrected filters to load the report.` : query.error;
+    const loading = !error && !result;
+    const busy = !appliedError && query.isFetching;
+    const resources = result?.summary.byResource || [];
+    const users = result?.summary.byUser || [];
+    const resourcePages = Math.max(1, Math.ceil(resources.length / PAGINATION_PAGE_SIZE));
+    const userPages = Math.max(1, Math.ceil(users.length / PAGINATION_PAGE_SIZE));
+    const visibleResourcePage = Math.min(resourcePage, resourcePages);
+    const visibleUserPage = Math.min(userPage, userPages);
+    useEffect(() => {
+        if (result && !busy && !error && result.sessions.pagination.page !== page) commit(filters, result.sessions.pagination.page, true);
+    }, [result, busy, error, page]);
 
+    const resourceLookup = useApiQuery(['training', 'report-resource-lookup', actorKey], async ({ signal }) => {
+        const complete = await fetchAllPages(async args => {
+            const response = await trainingApi.listResources(args, signal);
+            return { rows: response.data, pagination: response.pagination };
+        }, { status: 'all' }, { perPage: PAGINATION_PAGE_SIZE });
+        const options = complete.rows.map(row => ({ value: String(Number(row.id ?? row.resourceId ?? row.resource_id)), label: row.title || row.name || `Resource ${row.id ?? row.resourceId ?? row.resource_id}` }));
+        if (new Set(options.map(option => option.value)).size !== options.length) throw new Error('The resource list contains repeated identities. Retry the resource list.');
+        return options;
+    }, { retry: false, staleTime: 0 });
+    const branchLookup = useApiQuery(['training', 'report-branch-lookup', actorKey], async () => decodeTrainingReportBranches(await orgApi.branchesLookup()), { retry: false, staleTime: 0 });
+    const withSaved = (options, value, label) => value && !options.some(option => option.value === value) ? [...options, { value, label, disabled: true }] : options;
+    const resourceOptions = withSaved([{ value: '', label: 'All resources' }, ...(resourceLookup.data || [])], draft.resourceId,
+        `Resource ${draft.resourceId} · ${resourceLookup.data ? 'outside current catalogue' : 'catalogue unavailable'}`);
+    const branchOptions = withSaved([{ value: '', label: 'All showrooms' }, ...(branchLookup.data || [])], draft.branchId,
+        `Showroom ${draft.branchId} · ${branchLookup.data ? 'outside active roster' : 'roster unavailable'}`);
+    const roleOptions = withSaved(REPORT_ROLES, draft.role, `${reportRole(draft.role)} · saved role`);
+    const exportOwner = useOwnedDraft(['training', 'report-export', actorKey], emptyTrainingReportExport, sanitizeTrainingReportExport, ['training', 'report-export']);
+    const exportState = exportOwner.state;
     const exportReport = async () => {
-        setExporting(true);
+        if (appliedError || !result) return;
+        const submitted = copyTrainingReportFilters(filters);
+        const ticket = exportOwner.begin('export', submitted);
+        if (!ticket) return;
+        exportOwner.update({ failure: '', failedScope: null }, ticket);
         try {
-            const file = await trainingApi.exportReport(reportFilters);
-            downloadTrainingExport(file);
-            toast.success('Engagement report downloaded');
-        } catch (requestError) {
-            toast.error(friendlyError(requestError, 'Could not download the report. Try again.'));
-        } finally {
-            setExporting(false);
-        }
+            const file = await trainingApi.exportReport(submitted);
+            if (!exportOwner.current(ticket)) return;
+            downloadTrainingExport(file); exportOwner.reset(ticket);
+            if (exportOwner.visible()) toast.success('Complete engagement report downloaded');
+        } catch {
+            if (exportOwner.current(ticket)) exportOwner.update({ failure: 'The report could not be downloaded. Retry when the connection is ready.', failedScope: submitted }, ticket);
+        } finally { exportOwner.finish(ticket); }
     };
-
-    const resourceOptions = useMemo(() => [
-        { value: '', label: 'All resources' },
-        ...resources.map((resource) => ({ value: resource.id, label: resource.title })),
-    ], [resources]);
-
-    const branchOptions = useMemo(() => [
-        { value: '', label: 'All branches' },
-        ...branches.map((branch) => ({
-            value: branch.id,
-            label: `${branch.code || branch.id} - ${branch.name || branch.city || branch.location || 'Branch'}`,
-        })),
-    ], [branches]);
-
-    const resourceColumns = useMemo(() => [
-        {
-            key: 'title',
-            header: 'RESOURCE',
-            render: (row) => <span className="training-report-resource-title" title={row.title}>{row.title}</span>,
-        },
-        { key: 'type', header: 'TYPE', render: (row) => typeLabel(row.type) },
-        { key: 'viewers', header: 'VIEWERS', align: 'right', render: (row) => formatCount(row.viewers) },
-        { key: 'sessions', header: 'SESSIONS', align: 'right', render: (row) => formatCount(row.sessions) },
-        { key: 'activeSeconds', header: 'ACTIVE TIME', align: 'right', render: (row) => formatDuration(row.activeSeconds) },
-    ], []);
-
-    const userColumns = useMemo(() => [
-        {
-            key: 'name',
-            header: 'USER',
-            render: (row) => (
-                <div className="training-table-title">
-                    <strong>{row.name}</strong>
-                    <span>{row.employeeCode}</span>
-                </div>
-            ),
-        },
-        { key: 'role', header: 'ROLE', render: (row) => humanize(row.role) },
-        { key: 'resources', header: 'RESOURCES', align: 'right', render: (row) => formatCount(row.resources) },
-        { key: 'sessions', header: 'SESSIONS', align: 'right', render: (row) => formatCount(row.sessions) },
-        { key: 'activeSeconds', header: 'ACTIVE TIME', align: 'right', render: (row) => formatDuration(row.activeSeconds) },
-    ], []);
-
-    const sessionColumns = useMemo(() => [
-        {
-            key: 'userName',
-            header: 'USER',
-            render: (row) => (
-                <div className="training-table-title">
-                    <strong>{row.userName}</strong>
-                    <span>{row.employeeCode} {'·'} {humanize(row.role)}</span>
-                </div>
-            ),
-        },
-        {
-            key: 'resourceTitle',
-            header: 'RESOURCE',
-            render: (row) => (
-                <div className="training-table-title">
-                    <strong>{row.resourceTitle}</strong>
-                    <span>{typeLabel(row.resourceType)}</span>
-                </div>
-            ),
-        },
-        { key: 'branchIds', header: 'BRANCHES', render: (row) => branchText(row.branchIds, row.branches) },
-        { key: 'startedAt', header: 'START', render: (row) => formatDateTime(row.startedAt) },
-        { key: 'endedAt', header: 'END', render: (row) => formatDateTime(row.endedAt) },
-        {
-            key: 'elapsedSeconds',
-            header: 'ELAPSED',
-            align: 'right',
-            render: (row) => formatDuration(row.elapsedSeconds || (
-                row.endedAt && row.startedAt
-                    ? Math.max(0, (new Date(row.endedAt) - new Date(row.startedAt)) / 1000)
-                    : 0
-            )),
-        },
-        { key: 'activeSeconds', header: 'ACTIVE TIME', align: 'right', render: (row) => formatDuration(row.activeSeconds) },
-        {
-            key: 'lastPositionSeconds',
-            header: 'LAST POSITION',
-            align: 'right',
-            render: (row) => row.resourceType === 'video' ? formatDuration(row.lastPositionSeconds) : '-',
-        },
-        { key: 'endReason', header: 'END REASON', render: (row) => humanize(row.endReason, 'Active') },
-    ], []);
-
-    const resourceMobileCard = useCallback((row) => ({
-        title: row.title,
-        meta: typeLabel(row.type),
-        fields: [
-            { key: 'viewers', label: 'Viewers', value: formatCount(row.viewers) },
-            { key: 'sessions', label: 'Sessions', value: formatCount(row.sessions) },
-            { key: 'active-time', label: 'Active time', value: formatDuration(row.activeSeconds) },
-        ],
-    }), []);
-
-    const userMobileCard = useCallback((row) => ({
-        title: row.name,
-        meta: `${row.employeeCode || '-'} · ${humanize(row.role)}`,
-        fields: [
-            { key: 'resources', label: 'Resources', value: formatCount(row.resources) },
-            { key: 'sessions', label: 'Sessions', value: formatCount(row.sessions) },
-            { key: 'active-time', label: 'Active time', value: formatDuration(row.activeSeconds) },
-        ],
-    }), []);
-
-    const sessionMobileCard = useCallback((row) => ({
-        title: row.resourceTitle,
-        meta: `${row.userName} · ${row.employeeCode || '-'}`,
-        fields: [
-            { key: 'role', label: 'Role', value: humanize(row.role) },
-            { key: 'branches', label: 'Branches', value: branchText(row.branchIds, row.branches) },
-            { key: 'start', label: 'Started', value: formatDateTime(row.startedAt) },
-            { key: 'end', label: 'Ended', value: formatDateTime(row.endedAt) },
-            {
-                key: 'elapsed',
-                label: 'Elapsed',
-                value: formatDuration(row.elapsedSeconds || (
-                    row.endedAt && row.startedAt
-                        ? Math.max(0, (new Date(row.endedAt) - new Date(row.startedAt)) / 1000)
-                        : 0
-                )),
-            },
-            { key: 'active-time', label: 'Active time', value: formatDuration(row.activeSeconds) },
-            ...(row.resourceType === 'video' ? [{
-                key: 'last-position',
-                label: 'Last position',
-                value: formatDuration(row.lastPositionSeconds),
-            }] : []),
-            { key: 'end-reason', label: 'End reason', value: humanize(row.endReason, 'Active') },
-        ],
-    }), []);
-
-    const clearAppliedFilter = useCallback((key, value = '') => {
-        setPendingFilters((current) => ({ ...current, [key]: value }));
-        setAppliedFilters((current) => ({ ...current, [key]: value }));
-        resetPages();
-    }, [resetPages]);
-
-    const activeFilters = useMemo(() => {
-        const defaults = defaultFilters();
-        const filters = [];
-        if (appliedFilters.from !== defaults.from || appliedFilters.to !== defaults.to) {
-            filters.push({
-                key: 'date',
-                label: `Date: ${appliedFilters.from} to ${appliedFilters.to}`,
-                onRemove: () => {
-                    setPendingFilters((current) => ({ ...current, from: defaults.from, to: defaults.to }));
-                    setAppliedFilters((current) => ({ ...current, from: defaults.from, to: defaults.to }));
-                    resetPages();
-                },
-            });
-        }
-        if (appliedFilters.resourceId) {
-            filters.push({
-                key: 'resource',
-                label: `Resource: ${resourceOptions.find((option) => String(option.value) === String(appliedFilters.resourceId))?.label || 'Selected'}`,
-                onRemove: () => clearAppliedFilter('resourceId'),
-            });
-        }
-        if (appliedFilters.type) {
-            filters.push({
-                key: 'type',
-                label: `Type: ${TYPE_OPTIONS.find((option) => option.value === appliedFilters.type)?.label || humanize(appliedFilters.type)}`,
-                onRemove: () => clearAppliedFilter('type'),
-            });
-        }
-        if (appliedFilters.branchId) {
-            filters.push({
-                key: 'branch',
-                label: `Branch: ${branchOptions.find((option) => String(option.value) === String(appliedFilters.branchId))?.label || 'Selected'}`,
-                onRemove: () => clearAppliedFilter('branchId'),
-            });
-        }
-        if (appliedFilters.role) {
-            filters.push({
-                key: 'role',
-                label: `Role: ${humanize(appliedFilters.role)}`,
-                onRemove: () => clearAppliedFilter('role'),
-            });
-        }
-        if (search.trim()) {
-            filters.push({
-                key: 'user',
-                label: `User: ${search.trim()}`,
-                onRemove: () => {
-                    setSearch('');
-                    setDebouncedSearch('');
-                    resetPages();
-                },
-            });
-        }
-        return filters;
-    }, [appliedFilters, branchOptions, clearAppliedFilter, resetPages, resourceOptions, search]);
-
-    return (
-        <PageContainer as="div" className="training-page training-reports-page">
-            <EntityToolbar
-                className="training-report-toolbar"
-                search={(
-                    <AppInput
-                        ref={searchRef}
-                        className="training-report-search"
-                        inputClassName="training-report-search__input"
-                        type="search"
-                        value={search}
-                        onChange={setSearch}
-                        onKeyDown={(event) => {
-                            if (event.key === 'Escape' && search) {
-                                event.preventDefault();
-                                setSearch('');
-                            }
-                        }}
-                        prefix={<IconSearch size={14} />}
-                        placeholder="Search user or employee code"
-                        aria-label="Search report by user name or employee code"
-                        aria-keyshortcuts="/"
-                    />
-                )}
-                actions={(
-                    <>
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            icon={<IconArrowL size={14} />}
-                            onClick={() => navigate('/training')}
-                        >
-                            Resource library
-                        </AppButton>
-                        <AppButton
-                            size="sm"
-                            icon={<IconDownload size={14} />}
-                            loading={exporting}
-                            onClick={exportReport}
-                        >
-                            Export Excel
-                        </AppButton>
-                    </>
-                )}
-            />
-
-            <AppFilterBar
-                className="training-report-filter"
-                mobileTitle="Report filters"
-                onApply={applyFilters}
-                onReset={resetFilters}
-                activeFilters={activeFilters}
-                activeCount={activeFilters.length}
-                applyLabel="Apply filters"
-                resetLabel="Reset filters"
-                actions={(
-                    <AppButton variant="secondary" size="sm" onClick={applyFilters}>Apply filters</AppButton>
-                )}
-            >
-                <div className="training-report-filter__field">
-                    <AppDatePicker label="FROM DATE" value={pendingFilters.from} onChange={(value) => updatePending('from', value)} max={pendingFilters.to} />
-                </div>
-                <div className="training-report-filter__field">
-                    <AppDatePicker label="TO DATE" value={pendingFilters.to} onChange={(value) => updatePending('to', value)} min={pendingFilters.from} />
-                </div>
-                <div className="training-report-filter__field">
-                    <AppDropdown
-                        label="RESOURCE"
-                        value={pendingFilters.resourceId}
-                        onChange={(value) => updatePending('resourceId', value)}
-                        options={resourceOptions}
-                        placeholder="All resources"
-                        allowClear={false}
-                    />
-                </div>
-                <div className="training-report-filter__field">
-                    <AppDropdown
-                        label="TYPE"
-                        value={pendingFilters.type}
-                        onChange={(value) => updatePending('type', value)}
-                        options={TYPE_OPTIONS}
-                        searchable={false}
-                        allowClear={false}
-                    />
-                </div>
-                <div className="training-report-filter__field">
-                    <AppDropdown
-                        label="BRANCH"
-                        value={pendingFilters.branchId}
-                        onChange={(value) => updatePending('branchId', value)}
-                        options={branchOptions}
-                        placeholder="All branches"
-                        allowClear={false}
-                    />
-                </div>
-                <div className="training-report-filter__field">
-                    <AppDropdown
-                        label="ROLE"
-                        value={pendingFilters.role}
-                        onChange={(value) => updatePending('role', value)}
-                        options={ROLE_OPTIONS}
-                        searchable={false}
-                        allowClear={false}
-                    />
-                </div>
-            </AppFilterBar>
-
-            <AsyncContentRegion busy={summaryLoading} ready={!summaryLoading} skeleton={<KpiSkeleton />}>
-                {summaryError ? (
-                    <section className="training-state training-state--compact glass" role="alert">
-                        <IconReports size={22} aria-hidden />
-                        <h2>Could Not Load Report Totals</h2>
-                        <p>{summaryError}</p>
-                        <AppButton variant="secondary" onClick={() => setReloadKey((value) => value + 1)}>Try again</AppButton>
-                    </section>
-                ) : (
-                    <ResponsiveGrid mobile={2} tablet={2} desktop={4} className="training-kpi-grid" aria-label="Report totals">
-                        <KpiCard accent="violet" label="UNIQUE VIEWERS" value={formatCount(summary.kpis.uniqueViewers)} title={formatCount(summary.kpis.uniqueViewers)} sub="People who opened a resource" icon={<IconUsers size={17} />} />
-                        <KpiCard accent="blue" label="SESSIONS" value={formatCount(summary.kpis.sessions)} title={formatCount(summary.kpis.sessions)} sub="Tracked viewing sessions" icon={<IconReports size={17} />} />
-                        <KpiCard accent="teal" label="RESOURCES VIEWED" value={formatCount(summary.kpis.resourcesViewed)} title={formatCount(summary.kpis.resourcesViewed)} sub="Distinct resources opened" icon={<IconFile size={17} />} />
-                        <KpiCard accent="amber" label="TOTAL ACTIVE TIME" value={formatDuration(summary.kpis.totalActiveSeconds)} title={formatDuration(summary.kpis.totalActiveSeconds)} sub="Playback and active view time" icon={<IconClock size={17} />} />
-                    </ResponsiveGrid>
-                )}
-            </AsyncContentRegion>
-
-            <section className="training-report-summaries" aria-label="Engagement summaries">
-                <SectionCard
-                    id="training-resource-summary"
-                    title="By Resource"
-                    sub={summaryLoading
-                        ? 'Loading resources…'
-                        : `${formatCount(summary.byResource.length)} resources viewed`}
-                >
-                    <AppDataTable
-                        className="training-report-table training-report-summary-table"
-                        caption="Engagement summary by training resource"
-                        columns={resourceColumns}
-                        rows={visibleResourceRows}
-                        loading={summaryLoading}
-                        error={summaryError}
-                        onRetry={() => setReloadKey((value) => value + 1)}
-                        emptyTitle="No resource activity found"
-                        emptyMessage="No resource activity matches the current report filters."
-                        pagination={{
-                            page: resourcePage,
-                            pageCount: summaryError ? 0 : resourcePageCount,
-                            totalRecords: summaryError ? 0 : resourceTotal,
-                            onChange: setResourcePage,
-                            loading: summaryLoading,
-                            ariaLabel: 'Resource engagement pagination',
-                        }}
-                        mobileCard={resourceMobileCard}
-                        minRows={3}
-                    />
-                </SectionCard>
-
-                <SectionCard
-                    id="training-user-summary"
-                    title="By User"
-                    sub={summaryLoading
-                        ? 'Loading users…'
-                        : `${formatCount(summary.byUser.length)} viewers`}
-                >
-                    <AppDataTable
-                        className="training-report-table training-report-summary-table"
-                        caption="Engagement summary by staff member"
-                        columns={userColumns}
-                        rows={visibleUserRows}
-                        loading={summaryLoading}
-                        error={summaryError}
-                        onRetry={() => setReloadKey((value) => value + 1)}
-                        emptyTitle="No user activity found"
-                        emptyMessage="No staff activity matches the current report filters."
-                        pagination={{
-                            page: userPage,
-                            pageCount: summaryError ? 0 : userPageCount,
-                            totalRecords: summaryError ? 0 : userTotal,
-                            onChange: setUserPage,
-                            loading: summaryLoading,
-                            ariaLabel: 'User engagement pagination',
-                        }}
-                        mobileCard={userMobileCard}
-                        minRows={3}
-                    />
-                </SectionCard>
-            </section>
-
-            <SectionCard
-                id="training-session-details"
-                title="Session Details"
-                sub={sessionsLoading
-                    ? 'Loading sessions…'
-                    : sessionsError
-                        ? 'Session count unavailable'
-                        : `${formatCount(sessions.pagination.total)} matching sessions`}
-            >
-                <AppDataTable
-                    className="training-report-table training-report-session-table"
-                    caption="Training engagement session details"
-                    columns={sessionColumns}
-                    rows={sessions.data}
-                    loading={sessionsLoading}
-                    error={sessionsError}
-                    onRetry={() => setReloadKey((value) => value + 1)}
-                    emptyTitle="No engagement sessions found"
-                    emptyMessage="Try a wider date range or clear one of the report filters."
-                    pagination={{
-                        page: sessions.pagination.page || sessionPage,
-                        pageCount: sessionsError ? 0 : sessions.pagination.pages,
-                        totalRecords: sessionsError ? 0 : sessions.pagination.total,
-                        onChange: setSessionPage,
-                        loading: sessionsLoading,
-                        ariaLabel: 'Training session pagination',
-                    }}
-                    mobileCard={sessionMobileCard}
-                    minRows={4}
-                />
+    const filterCount = Object.entries(filters).filter(([key, value]) => value && (key === 'from' ? value !== `${today.slice(0, 7)}-01` : key === 'to' ? value !== today : true)).length;
+    const summaryPager = (currentPage, total, pages, onChange, label) => ({ page: currentPage, totalRecords: result ? total : 0, pageCount: result ? pages : 0, onChange, loading: busy, ariaLabel: label });
+    const tableState = { loading, refreshing: busy && Boolean(result), error, onRetry: appliedError ? undefined : () => query.refetch(), minRows: 5 };
+    const kpis = [
+        { key: 'uniqueViewers', label: 'Unique viewers', sub: 'Distinct recorded accounts', icon: IconUsers, accent: 'blue' },
+        { key: 'sessions', label: 'Sessions', sub: 'Started within the applied dates', icon: IconReports, accent: 'violet' },
+        { key: 'resourcesViewed', label: 'Resources viewed', sub: 'Resources with recorded sessions', icon: IconFile, accent: 'emerald' },
+        { key: 'totalActiveSeconds', label: 'Active time', sub: 'Recorded engagement time', icon: IconClock, accent: 'amber' },
+    ];
+    return <PageContainer as="section" className="training-page training-reports-page" title="Training Reports"
+        subtitle="Review recorded engagement across resources and staff."
+        actions={<><AppButton variant="secondary" icon={<IconArrowL size={15} />} onClick={() => navigate('/training')}>Resource library</AppButton>
+            <AppButton icon={<IconDownload size={15} />} loading={exportState.operation === 'export'} disabled={Boolean(appliedError || !result)} onClick={exportReport}>Export Excel</AppButton></>}>
+        <AppFilterBar className="training-report-filter" mobileTitle="Report filters" activeCount={filterCount} onApply={apply} onReset={reset}
+            keyboardShortcut="/" shortcutFocusSelector=".training-report-search input"
+            actions={<><AppButton className="training-report-apply" onClick={apply}>Apply filters</AppButton><AppButton variant="secondary" icon={<IconRefresh size={15} />} loading={busy} disabled={Boolean(appliedError)} onClick={() => query.refetch()}>Refresh</AppButton></>}>
+            <AppSearchBar label="User search" className="training-report-search training-report-field-q" value={draft.q} onChange={changeSearch} onSubmit={apply} maxLength={160} placeholder="Name or employee code" error={fieldError('q')} />
+            <AppDatePicker className="training-report-field-from" label="From" value={draft.from} onChange={update('from')} max={draft.to || undefined} error={fieldError('from')} />
+            <AppDatePicker className="training-report-field-to" label="To" value={draft.to} onChange={update('to')} min={draft.from || undefined} error={fieldError('to')} />
+            <AppDropdown className="training-report-field-resourceId" label="Resource" value={draft.resourceId} onChange={update('resourceId')} options={resourceOptions} disabled={!resourceLookup.data} error={fieldError('resourceId')} />
+            <AppDropdown className="training-report-field-type" label="Type" value={draft.type} onChange={update('type')} options={REPORT_TYPES} searchable={false} error={fieldError('type')} />
+            <AppDropdown className="training-report-field-branchId" label="Showroom" value={draft.branchId} onChange={update('branchId')} options={branchOptions} disabled={!branchLookup.data} error={fieldError('branchId')} />
+            <AppDropdown className="training-report-field-role" label="Role" value={draft.role} onChange={update('role')} options={roleOptions} error={fieldError('role')} />
+        </AppFilterBar>
+        <div className="training-report-context">
+            <p><strong>Applied report:</strong> {trainingReportScope(filters)}</p>
+            {JSON.stringify(draft) !== filterKey && <p role="status">Filters have changed. Apply them to update the report and export.</p>}
+            <p>Dates include sessions started during the selected days in IST. Active time records engagement; elapsed time can include idle time. Open sessions are measured when the report loads and do not confirm current activity.</p>
+        </div>
+        {[[resourceLookup, 'resource', 'Resource'], [branchLookup, 'showroom', 'Active showroom']].map(([lookup, key, label]) => lookup.refreshError
+            ? <div className="training-report-notice" role="alert" key={key}><p>{label} choices could not {lookup.data ? 'refresh. Previously loaded choices remain available.' : 'load. Saved report filters remain applied.'}</p><AppButton variant="secondary" onClick={() => lookup.refetch()}>Retry {key} list</AppButton></div>
+            : !lookup.data ? <p className="training-report-lookup-status" role="status" key={key}>Loading {label.toLowerCase()} choices…</p> : null)}
+        {query.backgroundError && <div className="training-report-notice" role="alert"><p>The report could not refresh. The last successful snapshot for these applied filters remains visible.</p><AppButton variant="secondary" onClick={() => query.refetch()}>Retry report</AppButton></div>}
+        {exportState.operation && <p className="training-report-notice" role="status">Preparing the complete Excel file for {trainingReportScope(exportState.submitted)}. The request continues if you move to another page.</p>}
+        {exportState.failure && <div className="training-report-notice" role="alert"><p>{exportState.failure} Failed request: {trainingReportScope(exportState.failedScope)}. Export Excel uses the currently applied filters.</p><AppButton variant="secondary" disabled={!result || Boolean(appliedError)} onClick={exportReport}>Retry export</AppButton></div>}
+        <ResponsiveGrid mobile={2} tablet={4} desktop={4} className="training-report-kpis" aria-busy={loading || undefined}>
+            {kpis.map(({ key, label, sub, icon: Icon, accent }) => <KpiCard key={key} label={label} sub={sub} icon={<Icon size={17} />} accent={accent}
+                value={loading ? <span className="training-skeleton-line" aria-label="Loading metric" /> : !result || result.summary.kpis[key] == null ? <span className="training-report-kpi-text">{result ? 'Not reported' : 'Unavailable'}</span> : key === 'totalActiveSeconds' ? reportKpiDuration(result.summary.kpis[key]) : reportCount(result.summary.kpis[key])}
+                title={result ? `${reportFullCount(result.summary.kpis[key])}${key === 'totalActiveSeconds' && result.summary.kpis[key] != null ? ' seconds' : ''}` : undefined} />)}
+        </ResponsiveGrid>
+        <div className="training-report-summaries">
+            <SectionCard id="training-resource-summary" title="By Resource" sub={result ? `${reportFullCount(resources.length)} resources with recorded sessions` : error ? 'Resource count unavailable' : 'Loading resources…'}>
+                <AppDataTable className="training-report-table training-report-summary-table" caption="Engagement summary by resource" columns={resourceColumns}
+                    rows={resources.slice((visibleResourcePage - 1) * PAGINATION_PAGE_SIZE, visibleResourcePage * PAGINATION_PAGE_SIZE)} {...tableState}
+                    emptyTitle="No resource activity found" emptyMessage="No resource sessions match the applied report filters." mobileCard={resourceMobileCard}
+                    pagination={summaryPager(visibleResourcePage, resources.length, resourcePages, setResourcePage, 'Resource engagement pagination')} />
             </SectionCard>
-        </PageContainer>
-    );
+            <SectionCard id="training-user-summary" title="By User" sub={result ? `${reportFullCount(users.length)} viewers · role from each user's latest matching session` : error ? 'Viewer count unavailable' : 'Loading viewers…'}>
+                <AppDataTable className="training-report-table training-report-summary-table" caption="Engagement summary by staff member" columns={userColumns}
+                    rows={users.slice((visibleUserPage - 1) * PAGINATION_PAGE_SIZE, visibleUserPage * PAGINATION_PAGE_SIZE)} {...tableState}
+                    emptyTitle="No user activity found" emptyMessage="No staff sessions match the applied report filters." mobileCard={userMobileCard}
+                    pagination={summaryPager(visibleUserPage, users.length, userPages, setUserPage, 'User engagement pagination')} />
+            </SectionCard>
+        </div>
+        <SectionCard id="training-session-details" title="Session Details" sub={result ? `${reportFullCount(result.sessions.pagination.total)} matching sessions · role and showrooms recorded at session start` : error ? 'Session count unavailable' : 'Loading sessions…'}>
+            <AppDataTable className="training-report-table training-report-session-table" caption="Training engagement session details" columns={sessionColumns} rows={result?.sessions.data || []}
+                {...tableState} emptyTitle="No engagement sessions found" emptyMessage="Try a wider date range or clear a report filter." mobileCard={sessionMobileCard}
+                pagination={{ page: result?.sessions.pagination.page || page, pageCount: result?.sessions.pagination.pages || 0, totalRecords: result?.sessions.pagination.total || 0,
+                    loading: busy, onChange: nextPage => commit(filters, nextPage), ariaLabel: 'Training session pagination' }} />
+        </SectionCard>
+    </PageContainer>;
 }

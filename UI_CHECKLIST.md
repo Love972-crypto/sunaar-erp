@@ -3,7 +3,12 @@
 > **Audit campaign: 2026-06-12.** Senior UI/UX audit of every screen, from Login
 > through every sidebar destination. Governed by
 > [docs/design-system/RULEBOOK.md](docs/design-system/RULEBOOK.md) (owner-locked) —
-> where this checklist and older docs conflict, the RULEBOOK wins.
+> where this checklist and older docs conflict, the RULEBOOK wins. **Colour:**
+> Pearl & Platinum ([OWNER_DECISIONS OQ-18](docs/implementation/OWNER_DECISIONS_2026-09-14.md))
+> supersedes the indigo/violet Anvatrix direction of this 2026-06-12 campaign;
+> [`web/src/styles/theme.css`](web/src/styles/theme.css) is the runtime source
+> and [DESIGN_SYSTEM.md](docs/design-system/DESIGN_SYSTEM.md) "Color — Pearl &
+> Platinum" the reference.
 >
 > **Verification method:** live preview (`web`, :5173, view-only against live API —
 > never save/submit/delete), computed-style probes via `preview_eval`
@@ -45,18 +50,21 @@ desktop ≥1025 · ultra-wide content capped at `--content-max`.
 - [ ] Static weights only (200–700); no synthesized weights
 - [ ] Font sizes only from fluid tokens `--fs-2xs … --fs-4xl`; no fixed-px font-size in page CSS
 - [ ] Numbers use `tabular-nums` + `utils/numberFormat.js` (compactRs/fullRs/fullN/formatPct)
-- [ ] Headings `#101426`, body `#3c4357`, muted `#7a8398`, faint `#9aa3b5`
+- [ ] Text from tokens only: `--color-text` `#1c2024` (headings and body), `--color-text-soft`, muted `--color-text-muted` `#656c75`, faint `--color-text-faint` (placeholder/disabled only) — ~~`#101426` / `#3c4357` / `#7a8398` / `#9aa3b5`~~ superseded (OQ-18)
 - [ ] Long titles: `line-clamp: 2` (mobile/tablet), truncate+tooltip (desktop)
 - [ ] No emojis in UI copy
 
-### 1.2 Visual language (Anvatrix)
-- [ ] Canvas `#f6f8fc` + faint indigo grid; sidebar deep indigo rail; topbar white + lavender wash + 3px gradient hairline
-- [ ] Cards: white, border `rgba(18,28,60,0.07)`, radius 14–16, soft layered shadow
-- [ ] Zebra `rgba(99,102,241,0.035)`, hover `rgba(99,102,241,0.09)`
-- [ ] Content selection = SUBTLE (indigo tint + border + 3px left bar); gradient tile ONLY for sidebar active nav
-- [ ] No gold/heritage/cream (`--gold*`, `--bg-soft`), no `.glass` anywhere
-- [ ] Category palette consistent: gold-plain `#f59e0b` · diamond `#06b6d4` · pjws `#f43f5e` · others `#8b5cf6`
-- [ ] Aging palette (stock) and health-bar palette (targets) per rulebook §2
+### 1.2 Visual language (Pearl & Platinum)
+> Superseded by Pearl & Platinum (docs/implementation/OWNER_DECISIONS_2026-09-14.md, OQ-18). Runtime tokens: web/src/styles/theme.css; reference: docs/design-system/DESIGN_SYSTEM.md "Color — Pearl & Platinum".
+
+The indigo items that used to be here (canvas `#f6f8fc` + indigo grid, deep indigo rail, lavender wash and gradient hairline, indigo zebra/hover/selection, "no gold", the old category palette) are superseded.
+- [ ] Canvas `#f7f7f5` (`--color-canvas`); sidebar = light glass surface with a platinum border; brand hairline gold `#b8862f`
+- [ ] Cards: `--color-surface` white, border `#e3e5e8` (`--color-border`), radius 14–16, soft layered shadow
+- [ ] Zebra `--color-row-alt`; hover and selection `--color-row-hover` / `--color-row-selected` (ice, background only — row height never changes)
+- [ ] Content selection = SUBTLE (ice background only); a filled tile ONLY for the sidebar's active nav item
+- [ ] Gold `#94681e` (`--color-accent-hover`) for actions only (primary buttons, active nav, focus); ice `#48688f` / `#eef3f8` for provenance (scope, source, as-of labels); never gold body text; no `backdrop-filter` recomposed inline (use `.glass`)
+- [ ] Category palette consistent (`--color-category-*`, always with a label): gold-plain `#94681e` · diamond `#234f9d` · PJWS `#a63229` · others `#6d5bb0`
+- [ ] Aging palette (stock) = `--color-age-*` ramp and health-bar palette (targets) per rulebook §2 and DESIGN_SYSTEM.md
 - [ ] Motion: only `--ease-ios`/`--ease-lux`, 150–400ms, reduced-motion respected, ≤3 simultaneous animations
 
 ### 1.3 Geometry contract
@@ -133,10 +141,10 @@ One widget, same everywhere. **Fork = violation.**
 
 ### 2.6 Inputs/Buttons — AppInput / AppButton
 - [ ] Border-shell pattern, same focus ring, same disabled look
-- [ ] Button hierarchy (primary gradient / subtle / ghost / danger) consistent; same hover lift; same height per context (36 toolbar / 44 form)
+- [ ] Button hierarchy (primary gold `--color-accent-hover` fill / subtle / ghost / danger) consistent; same hover lift; same height per context (36 toolbar / 44 form)
 
 ### 2.7 SearchableSelect (.ss)
-- [ ] White panel, indigo highlight, keyboard nav, scrolls into view, closes on outside/Esc
+- [ ] White panel, token highlight (no indigo — Pearl & Platinum, OQ-18), keyboard nav, scrolls into view, closes on outside/Esc
 - [ ] Renders fully on mobile (not clipped by container), z-index above sticky bars
 
 ### 2.8 Drawers/Dialogs — FormDrawer / ConfirmDialog
@@ -160,7 +168,7 @@ One widget, same everywhere. **Fork = violation.**
 - [ ] Resize without overflow/blur at all sizes
 
 ### 2.12 RSO display (owner-locked)
-- [ ] ALWAYS emp-code chip (sky→indigo gradient) + clean name; never "Name-259" composite
+- [ ] ALWAYS emp-code chip (`.sov-code--emp`, platinum chip tokens; the old sky→indigo gradient is superseded) + clean name; never "Name-259" composite
 - [ ] ADMIN never appears in any RSO list/count (frontend `withoutAdminRso` + backend)
 - [ ] Drill URLs use `${name}-${emp_code}` composite
 
@@ -383,7 +391,7 @@ Format: `[page] [size] [severity H/M/L] issue → fix → verified-at-sizes`
 > §7.5 is intentionally empty until the Phase-2 audit execution is approved.
 
 ### 7.0 Scope, method & authority
-- **Authority order:** RULEBOOK (owner-locked) > AGENTS.md > specific design-system doc; two specific docs conflict → owner decides. Per the Phase-0 conflict map, the **gold / cream / `.glass` / variable-font** specifics in `DESIGN_SYSTEM.md` · `VISION.md` · `UX_RULES.md` (Law 2) · `COMPONENT_RULES.md` · `ACCESSIBILITY.md` are **STALE** — the live direction is indigo/violet Anvatrix. **Always verify the actual token in `theme.css` / `responsive-system.css` / `shell.css` before citing a value.**
+- **Authority order:** RULEBOOK > AGENTS.md > specific design-system doc; two specific docs conflict → owner decides. **Colour (updated 19-Sep-2026):** Pearl & Platinum ([OWNER_DECISIONS OQ-18](docs/implementation/OWNER_DECISIONS_2026-09-14.md)) supersedes the indigo/violet Anvatrix direction this campaign started with, and [`theme.css`](web/src/styles/theme.css) is the runtime source; [DESIGN_SYSTEM.md](docs/design-system/DESIGN_SYSTEM.md) "Color — Pearl & Platinum" is the reference. Gold is for actions only and ice marks provenance. ~~The Phase-0 conflict map called the gold specifics in `DESIGN_SYSTEM.md` · `VISION.md` · `UX_RULES.md` (Law 2) · `COMPONENT_RULES.md` · `ACCESSIBILITY.md` STALE with indigo/violet as the live direction~~ — no longer true for colour; the cream, variable-font and inline-glass specifics stay stale. **Always verify the actual token in `theme.css` / `responsive-system.css` / `shell.css` before citing a value.**
 - **Preview instance:** `web-audit` on **:5174** (view-only against the live API via local backend `:5000`). The owner's **:5173 is never touched.** Logged in as `admin@anvatrix.org` / `super_admin`.
 - **Discipline:** never save / submit / delete real business data during audit (no Finalize-&-Save, no target SET writes, no vendor approvals, no deletes) unless explicitly approved.
 - **Verification tools:** computed-style probes via `preview_eval` (set an explicit viewport first — the headless tab reports `0×0` until resized), `preview_snapshot` for structure, `preview_inspect` for CSS truth, `preview_network`/`preview_console_logs` for errors; `preview_screenshot` only for visual evidence.
@@ -439,7 +447,7 @@ Every dimension below is checked **per page, per binding breakpoint**. Grouped f
 **F. Typography & token compliance**
 - [ ] **Typography compliance** — token sizes/weights/line-height/letter-spacing only; uppercase labels carry `--ls-label`.
 - [ ] **Oswald-only compliance** — `*{font-family:var(--font)!important}` intact; no other family; static weights (not variable).
-- [ ] **Color token compliance** — no raw hex; live indigo tokens only; zero gold/cream/`.glass` (`--gold*`, `--bg-soft`) on sight.
+- [ ] **Color token compliance** — no raw hex; Pearl & Platinum `--color-*` role tokens only (theme.css; OQ-18 supersedes the indigo tokens); gold (`--color-accent*`) for actions only; zero cream (`--bg-soft`), no legacy `--gold*` aliases in new code, no inline `backdrop-filter`.
 - [ ] **Spacing token compliance** — 4/8/12/16/24/32/48/64 rhythm + layout tokens; no `5/7/10/13/17/22px` ad-hoc.
 - [ ] **Radius token compliance** — `--r-*` only; consistent nesting (controls < cards); no mixed 4px/12px on one screen.
 - [ ] **Shadow token compliance** — `--shadow-*` only; elevation reserved for true depth; no "make it pop" shadow spam.
@@ -486,7 +494,7 @@ Every dimension below is checked **per page, per binding breakpoint**. Grouped f
 **K. Accessibility**
 - [ ] **Accessibility** — WCAG 2.1 AA: semantic HTML, ARIA per pattern, contrast ≥4.5:1 body, state never by color alone.
 - [ ] **Keyboard navigation** — every action via Tab/Enter/Space; logical order; Esc closes overlays + returns focus; `/` search; arrows in lists.
-- [ ] **Focus rings** — visible `:focus-visible` on every interactive element (indigo accent, not gold); never bare `outline:none`.
+- [ ] **Focus rings** — visible `:focus-visible` on every interactive element from `--color-focus` / `--color-focus-ring` (gold-600 `#94681e`; Pearl & Platinum, OQ-18 — not indigo); never bare `outline:none`.
 - [ ] **Touch target size** — ≥44×44px on mobile, ≥8px gap; icon-only buttons get a padded 44px hit zone.
 
 **L. Validation & performance**

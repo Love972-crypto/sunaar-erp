@@ -1,0 +1,4589 @@
+{
+  "kind": "wave-1-integration",
+  "round": "re-check round 1 after repairs (round 0 found 6 regressions)",
+  "date": "2026-09-14",
+  "generatedAt": "2026-09-14T09:20:53.681Z",
+  "node": "v24.15.0",
+  "comparedAgainst": [
+    "docs/implementation/evidence/baseline-2026-09-14-backend.json",
+    "docs/implementation/evidence/baseline-2026-09-14-frontend.json"
+  ],
+  "passed": true,
+  "verdict": "Wave 1 is clean after the repairs. All 6 round-0 regressions now pass, and nothing else regressed. Backend: 95/95 files pass, 689 of 690 tests; the single skip is the intended normVariance PostgreSQL subtest, the same as baseline. That includes 27 PostgreSQL file runs on 26 fresh loopback databases, all dropped. Web node tests: 34/34 files, 155/155. Vite build: exit 0, 729 modules, no warnings. Browser: 16/16 selected fixtures pass. No test that passed at baseline fails now, and no fix a package claimed is broken.",
+  "regressions": [],
+  "preexisting_or_env": [
+    "backend/test/normVariance.service.test.js: 1 PostgreSQL subtest self-skips with 'PostgreSQL unavailable (3D000)' because DB_NAME=sunaar_guard_nonexistent. Same as baseline and round 0, and intended: the suite has no *_TEST_URL guard, so it was not given a database. This is the only skipped test across all 95 backend files.",
+    "Vite proxy: web/.env.local sets VITE_PROXY_TARGET=http://localhost:5000, and vite.config.js loadEnv() gives that precedence over the VITE_PROXY_TARGET=http://127.0.0.1:9 I set. Nothing listened on port 5000 or 9 before the browser run (netstat), so any unmocked /api or /uploads call still hit a dead loopback port. No failure resulted.",
+    "Baseline browser failures not re-run because no web file on their routes changed this wave: web/test/replacement-retry.browser.mjs (/sales/what-is-sold Retry button at 360) and web/test/training-viewer.browser.mjs (headless MediaRecorder produced a 110-byte undecodable webm, an environment issue).",
+    "Coverage gap, not a failure: no web/test fixture visits /crm/scheme-calling, so W1-06's SchemeCalling.jsx changes have backend and model tests only. W1-02's fixture w1-02-vendor-order-actions.browser.mjs lives only in the scratchpad and is not part of web/test."
+  ],
+  "repairsVerified": [
+    {
+      "file": "backend/test/celebrationsPagination.test.js",
+      "round0": "5/6 (test 4 expected 'Celebrations request failed.' for a 400)",
+      "now": "6/6",
+      "review": "git diff shows only test 4 changed: each invalid filter is paired with the service's own 400 message. The test still asserts status 400, the exact message, and zero queries. Matches W1-07's deliberate 4xx pass-through."
+    },
+    {
+      "file": "backend/test/orgAccountGuards.postgres.test.js",
+      "round0": "5/7 on a fresh DB (PUT /users/admin/2 with a password returned 500)",
+      "now": "7/7 on fresh empty DB sunaar_org_test_w1int_8 (DB_NAME=sunaar_guard_nonexistent), dropped afterwards",
+      "review": "The fixture DDL for identity.admins and hr.employees gains session_version INTEGER NOT NULL DEFAULT 0, the same column as migrations/2026_09_15_session_version.sql. No assertion changed."
+    },
+    {
+      "file": "backend/test/orgAdminConcurrency.postgres.test.js",
+      "round0": "0/9 (column session_version does not exist)",
+      "now": "9/9 on fresh empty DB sunaar_org_test_w1int_9 (DB_NAME matched), dropped afterwards",
+      "review": "After db/schema.sql the suite applies the identity.admins ALTER, extracted by regex from the real migration file, so it exercises production shape (schema plus migration) instead of a hand-copied column."
+    },
+    {
+      "file": "web/test/training-reports.browser.mjs",
+      "round0": "fail: evidence.writes = ['/api/auth/logout']",
+      "now": "pass (exit 0, 30.0s): all 8 report widths, recovered CSS and export lifecycle checks; pageErrors [] and writes []",
+      "review": "Only POST /api/auth/logout is answered 204 ahead of the write catch-all; every other non-GET is still recorded and 403'd, and the final assert.deepEqual(evidence.writes, []) is unchanged."
+    },
+    {
+      "file": "web/test/category-norm.browser.mjs",
+      "round0": "fail: timeout waiting for 'visibility change was not confirmed' (reason drawer came first)",
+      "now": "pass (exit 0, 42.8s): 'Category norms <width> PASS' at 360, 390, 430, 768, 1024, 1280, 1440 and 1920",
+      "review": "diff against W1-04's scratchpad copy category-norm.patched.browser.mjs: the only difference is line 8, the output path restored to path.resolve('docs/implementation/evidence'). The fixture fills 'Reason for this change' before Hide/Unhide."
+    },
+    {
+      "file": "web/test/norm-mfg.browser.mjs",
+      "round0": "fail: timeout waiting for the whole-pieces validation text (reason drawer came first)",
+      "now": "pass (exit 0, 38.1s): all 8 checks, including 'blank cannot silently save zero; explicit0 succeeds' and 'eight widths without page overflow'; errors []",
+      "review": "diff against W1-04's norm-mfg.patched.browser.mjs: only line 8 (output path) differs. saveWithReason is used for every save, and the 'Enter whole pieces for every edited cell' validation is still awaited (line 174)."
+    }
+  ],
+  "previousRound": {
+    "report": "round 0 of docs/implementation/evidence/wave-1-integration.json (overwritten by this round; round-0 inputs kept in <scratchpad>/w1-integration)",
+    "passed": false,
+    "regressions": [
+      "backend/test/celebrationsPagination.test.js test 4 (W1-07)",
+      "backend/test/orgAccountGuards.postgres.test.js (W1-01)",
+      "backend/test/orgAdminConcurrency.postgres.test.js (W1-01)",
+      "web/test/training-reports.browser.mjs (W1-01)",
+      "web/test/category-norm.browser.mjs (W1-04)",
+      "web/test/norm-mfg.browser.mjs (W1-04)"
+    ],
+    "totals": "backend 93/95 files; web node 34/34 files (155/155); vite build OK; browser 13/16"
+  },
+  "fixedSinceBaseline": [
+    "backend/test/normValidation.test.js: baseline 7/8 ('This account cannot edit MFG norms.'), now 10/10 (W1-04).",
+    "backend/test/authRateLimit.test.js: baseline 1/3 (environment: JWT_SECRET unset), now 8/8. The suite sets its own secret (W1-01).",
+    "backend/test/reportSource.test.js and reportsConsole.test.js: baseline failed without --experimental-test-module-mocks; run-tests.mjs adds the flag automatically, 2/2 and 7/7.",
+    "All 9 PostgreSQL suites that were skipped at baseline (their fixed-name databases already existed) now run on fresh databases and pass: orgAdminConcurrency 9/9, paymentsInsights 8/8, reportDate 1/1, salesAuditIdentity 14/14, salesDetail 22/22, targetsIntegrity 9/9, trainingLibrary 5/5, trainingReports 9/9 (baseline 1 pass + 8 skipped), trainingSession 10/10.",
+    "web/test/control-migration.browser.mjs: baseline fail (no 'Sort' combobox on /stock/dashboard at 360). It passed in round 0 and again this round (53.1s) across all its routes and widths. It covers the W1-09 target pages; which change fixed the /stock/dashboard step can't be pinned down from these runs."
+  ],
+  "packageClaimsChecked": {
+    "W1-01": "authSession 21/21 on a fresh DB, authRateLimit 8/8; auth, session and users-pending fixtures pass. The three breaks it predicted were repaired in test files and now pass: orgAdminConcurrency 9/9, orgAccountGuards 7/7, training-reports fixture.",
+    "W1-02": "vendorOrderApproval 17/17, vendorOrderValidation 10/10; receipts, vendor-filters and norm-orders fixtures.",
+    "W1-03": "eventBusScope 13/13, realtimeSession 9/9, vendorProductBulkApproval 6/6.",
+    "W1-04": "normAudit 23/23 (PG), normValidation 10/10, mfgNormCas 11/11 (PG), categoryNormRead 12/12 (PG). The category-norm and norm-mfg fixtures, now filling the reason drawer, pass at all 8 widths.",
+    "W1-05": "branchLookup 4/4, crmCustomer 7/7, crmCustomerMis PG 4/4, orgStaff PG 7/7.",
+    "W1-06": "schemeCallingService 13/13 (PG), customerWorkflow 10/10 + PG 2/2, celebrationsScope 3/3. The celebrationsPagination failure it reported (caused by W1-07) is repaired.",
+    "W1-07": "errorExposure 13/13; celebrationsPagination 6/6 after the test repair.",
+    "W1-08": "targetConfigGuards 16/16 (PG), targetsAuthorization 7/7, targetsIntegrity PG 9/9.",
+    "W1-09": "target-editor-model 14/14; target-editors, control-migration, rso-incentive, org-report and target-dashboard fixtures."
+  },
+  "followUps": [
+    "Deploy order (W1-01): migrations/2026_09_15_session_version.sql must run before the W1-01 code ships. Without the column every sign-in and authenticated request fails, which is exactly what the two org PostgreSQL suites showed before their fixtures were updated.",
+    "Deploy together (W1-08 + W1-09): the target editors' new save bodies and the W1-08 validation must ship together, or Staff Incentive, Scoring and Kitty saves return 422.",
+    "W1-09: KittySchemes.jsx posts its new body through the shared axios client because web/src/api/kitty.js had no wave-1 owner. Move it into kittyApi.saveConfig.",
+    "W1-03: vendorOrder.service.js comment (lines 72-74) and its explicit branchId for events are stale; a service-level test covers the behaviour.",
+    "W1-04 UX (not a regression): on StockNorms MFG save the reason drawer opens before cell validation, so a user with a blank cell types a reason first and only then sees 'Enter whole pieces for every edited cell'. No bad data is written.",
+    "W3-02 owns category-norm.browser.mjs and norm-mfg.browser.mjs later; it should start from the current versions that include the reason drawer."
+  ],
+  "backend": {
+    "runner": "backend/test/run-tests.mjs (npm test): refuses unsafe env; preloads a guard into every test process that blocks and records non-loopback TCP connects and .env reads; one node --test process per file; --experimental-test-module-mocks auto-added for mock.module files.",
+    "safeEnv": {
+      "DOTENV_CONFIG_PATH": "NUL",
+      "DB_HOST": "127.0.0.1",
+      "DB_PORT": "55432",
+      "DB_USER": "sunaar_test",
+      "DB_PASSWORD": "<from local cache file; never printed or recorded>",
+      "DB_NAME": "sunaar_guard_nonexistent (or the suite database where its guard requires DB_NAME)",
+      "DB_SSL": "false",
+      "removed": [
+        "DOTENV_CONFIG_OVERRIDE",
+        "DOTENV_KEY",
+        "JWT_SECRET",
+        "NODE_OPTIONS",
+        "*_TEST_URL",
+        "DATABASE_URL",
+        "PG*"
+      ]
+    },
+    "phases": {
+      "offline": {
+        "description": "All 95 *.test.js files, no suite URLs (PostgreSQL parts self-skip).",
+        "summary": {
+          "files": 95,
+          "pass": 510,
+          "fail": 0,
+          "skip": 113,
+          "tests": 623,
+          "cancelled": 0,
+          "todo": 0,
+          "files_passed": 80,
+          "files_skipped": 15,
+          "files_failed": 0,
+          "failed_files": [],
+          "blocked_network_attempts": 0,
+          "blocked_dotenv_reads": 0,
+          "module_mocks_files": [
+            "backend/test/errorExposure.test.js",
+            "backend/test/reportSource.test.js",
+            "backend/test/reportsConsole.test.js"
+          ],
+          "duration_ms": 57357
+        }
+      },
+      "postgres": {
+        "description": "Each PostgreSQL suite (and the 4 mixed unit files with a PostgreSQL part) re-run alone on a freshly created empty loopback database, dropped afterwards. paymentsInsights and reportDate shared one database (reportDate is literal-only, requireEmpty:false).",
+        "databasesCreated": 26,
+        "databasesDropped": 26,
+        "leftover": [],
+        "createErrors": []
+      }
+    },
+    "totals": {
+      "files": 95,
+      "filesPassed": 95,
+      "filesFailed": 0,
+      "filesSkippedOnly": 0,
+      "tests": 690,
+      "pass": 689,
+      "fail": 0,
+      "skipped": 1
+    },
+    "blockedNetworkAttempts": 0,
+    "blockedDotenvReads": 0,
+    "baselineTotals": {
+      "files": 89,
+      "filesPassed": 76,
+      "filesFailed": 4,
+      "filesSkippedOnly": 8,
+      "filesErrored": 0,
+      "tests": 554,
+      "pass": 462,
+      "fail": 5,
+      "skipped": 87,
+      "cancelled": 0,
+      "todo": 0,
+      "filesPartiallySkipped": 1
+    },
+    "files": [
+      {
+        "file": "backend/test/adminAccounts.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/adminAccounts.test.js",
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 284,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/advanceOrders.vendorBrief.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/advanceOrders.vendorBrief.test.js",
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 492,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/advanceOrdersPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/advanceOrdersPagination.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 922,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/authRateLimit.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "fail",
+          "tests": 3,
+          "pass": 1,
+          "fail": 2,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/authRateLimit.test.js",
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 11831,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/authSession.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 21,
+          "pass": 21,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/authSession.test.js",
+          "status": "pass",
+          "tests": 21,
+          "pass": 16,
+          "fail": 0,
+          "skipped": 5,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 3672,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/authSession.test.js",
+          "status": "pass",
+          "tests": 21,
+          "pass": 21,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 8180,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_auth_test_w1int_1",
+            "urlEnv": "AUTH_SESSION_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/branchLookup.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "absent",
+          "tests": null,
+          "pass": null,
+          "fail": null,
+          "skipped": null
+        },
+        "offlineRun": {
+          "file": "backend/test/branchLookup.test.js",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 224,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/categoryNormRead.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/categoryNormRead.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 216,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/categoryNormRead.postgres.test.js",
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 700,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_category_norm_test_915002",
+            "urlEnv": "CATEGORY_NORM_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/celebrationsPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/celebrationsPagination.test.js",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 297,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/celebrationsScope.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "absent",
+          "tests": null,
+          "pass": null,
+          "fail": null,
+          "skipped": null
+        },
+        "offlineRun": {
+          "file": "backend/test/celebrationsScope.test.js",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 311,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/crmCustomer.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/crmCustomer.test.js",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 237,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/crmCustomerMis.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/crmCustomerMis.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 232,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/crmCustomerMis.postgres.test.js",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 415,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_mis_test_w1int_3",
+            "urlEnv": "CUSTOMER_MIS_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/crmCustomerMis.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/crmCustomerMis.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 243,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/crmDailyReliability.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 15,
+          "pass": 15,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 15,
+          "pass": 15,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/crmDailyReliability.test.js",
+          "status": "pass",
+          "tests": 15,
+          "pass": 15,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 288,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/crmNonConversionPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/crmNonConversionPagination.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 205,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/crmRemainingPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/crmRemainingPagination.test.js",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 229,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/customerReferencePagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/customerReferencePagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 359,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/customerReferenceScope.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 11,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 11,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/customerReferenceScope.test.js",
+          "status": "pass",
+          "tests": 11,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 357,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/customerWorkflow.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/customerWorkflow.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 246,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/customerWorkflow.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 560,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_crm_test_w1int_4",
+            "urlEnv": "CUSTOMER_WORKFLOW_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/customerWorkflow.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/customerWorkflow.test.js",
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 274,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/errorExposure.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 13,
+          "pass": 13,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "absent",
+          "tests": null,
+          "pass": null,
+          "fail": null,
+          "skipped": null
+        },
+        "offlineRun": {
+          "file": "backend/test/errorExposure.test.js",
+          "status": "pass",
+          "tests": 13,
+          "pass": 13,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": true,
+          "wall_ms": 604,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/eventBusScope.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 13,
+          "pass": 13,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "absent",
+          "tests": null,
+          "pass": null,
+          "fail": null,
+          "skipped": null
+        },
+        "offlineRun": {
+          "file": "backend/test/eventBusScope.test.js",
+          "status": "pass",
+          "tests": 13,
+          "pass": 13,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 535,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/googleReviewsPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/googleReviewsPagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 276,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/ledgerPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/ledgerPagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 393,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/mfgNormCas.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 11,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/mfgNormCas.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 214,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/mfgNormCas.postgres.test.js",
+          "status": "pass",
+          "tests": 11,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 526,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_mfg_norm_test_w1int_5",
+            "urlEnv": "MFG_NORM_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/normAudit.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 23,
+          "pass": 23,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "absent",
+          "tests": null,
+          "pass": null,
+          "fail": null,
+          "skipped": null
+        },
+        "offlineRun": {
+          "file": "backend/test/normAudit.test.js",
+          "status": "pass",
+          "tests": 13,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 582,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/normAudit.test.js",
+          "status": "pass",
+          "tests": 23,
+          "pass": 23,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1358,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_norm_audit_test_w1int_6",
+            "urlEnv": "NORM_AUDIT_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/normValidation.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "fail",
+          "tests": 8,
+          "pass": 7,
+          "fail": 1,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/normValidation.test.js",
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 393,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/normVariance.service.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 1
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 1
+        },
+        "offlineRun": {
+          "file": "backend/test/normVariance.service.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1089,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/orderCapacity.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/orderCapacity.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 229,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/orderCapacity.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 867,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_capacity_test_w1int_7",
+            "urlEnv": "ORDER_CAPACITY_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/orderCapacity.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 19,
+          "pass": 19,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 19,
+          "pass": 19,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/orderCapacity.test.js",
+          "status": "pass",
+          "tests": 19,
+          "pass": 19,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 245,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/orgAccountGuards.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/orgAccountGuards.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 491,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/orgAccountGuards.postgres.test.js",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1926,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_org_test_w1int_8",
+            "urlEnv": "ORG_ACCOUNT_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/orgAdminConcurrency.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9
+        },
+        "offlineRun": {
+          "file": "backend/test/orgAdminConcurrency.postgres.test.js",
+          "status": "skip",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 485,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/orgAdminConcurrency.postgres.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1852,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_org_test_w1int_9",
+            "urlEnv": "ORG_CONCURRENCY_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/orgPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/orgPagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 389,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/orgReporting.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/orgReporting.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 407,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/orgReporting.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 626,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_org_test_w1int_10",
+            "urlEnv": "ORG_REPORT_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/orgStaff.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/orgStaff.postgres.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 215,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/orgStaff.postgres.test.js",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 392,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_org_test_w1int_11",
+            "urlEnv": "ORG_STAFF_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/orgUsers.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/orgUsers.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 203,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/orgUsers.postgres.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1771,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_org_test_w1int_12",
+            "urlEnv": "ORG_USERS_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/pagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/pagination.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 162,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/paymentsInsights.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 8,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 8
+        },
+        "offlineRun": {
+          "file": "backend/test/paymentsInsights.postgres.test.js",
+          "status": "skip",
+          "tests": 8,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 8,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 566,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/paymentsInsights.postgres.test.js",
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1665,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_payments_test_w1int_13",
+            "urlEnv": "PAYMENTS_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true,
+            "sharedWith": [
+              "paymentsInsights.postgres.test.js",
+              "reportDate.postgres.test.js"
+            ]
+          }
+        }
+      },
+      {
+        "file": "backend/test/paymentsPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/paymentsPagination.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 626,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/realtimeSession.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/realtimeSession.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 367,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/reportDate.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "offlineRun": {
+          "file": "backend/test/reportDate.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 186,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/reportDate.postgres.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 292,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_payments_test_w1int_13",
+            "urlEnv": "PAYMENTS_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true,
+            "sharedWith": [
+              "paymentsInsights.postgres.test.js",
+              "reportDate.postgres.test.js"
+            ]
+          }
+        }
+      },
+      {
+        "file": "backend/test/reportSource.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "fail (harness flag); supplementary pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/reportSource.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": true,
+          "wall_ms": 306,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/reportingDates.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/reportingDates.test.js",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 287,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/reportsConsole.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "fail (harness flag); supplementary pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/reportsConsole.test.js",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": true,
+          "wall_ms": 513,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/requestLogging.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/requestLogging.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 369,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesAuditIdentity.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 14,
+          "pass": 14,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 14,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 14
+        },
+        "offlineRun": {
+          "file": "backend/test/salesAuditIdentity.postgres.test.js",
+          "status": "skip",
+          "tests": 14,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 14,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 203,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/salesAuditIdentity.postgres.test.js",
+          "status": "pass",
+          "tests": 14,
+          "pass": 14,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 2969,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_sales_audit_test_w1int_14",
+            "urlEnv": "SALES_AUDIT_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/salesAuditPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesAuditPagination.test.js",
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 799,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesDetail.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 22,
+          "pass": 22,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 22,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 22
+        },
+        "offlineRun": {
+          "file": "backend/test/salesDetail.postgres.test.js",
+          "status": "skip",
+          "tests": 22,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 22,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 623,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/salesDetail.postgres.test.js",
+          "status": "pass",
+          "tests": 22,
+          "pass": 22,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 2225,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_sales_detail_test_w1int_15",
+            "urlEnv": "SALES_DETAIL_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/salesProductPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesProductPagination.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 647,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesRemainingPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesRemainingPagination.test.js",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 648,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesReportingContract.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesReportingContract.test.js",
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 660,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesShowroomRoster.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesShowroomRoster.test.js",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 373,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesShowroomScope.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesShowroomScope.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 672,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesTransactionPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesTransactionPagination.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 641,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/salesVendorPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/salesVendorPagination.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 634,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/schemeCallingService.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 13,
+          "pass": 13,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/schemeCallingService.test.js",
+          "status": "pass",
+          "tests": 13,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 249,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/schemeCallingService.test.js",
+          "status": "pass",
+          "tests": 13,
+          "pass": 13,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 616,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_scheme_calling_test_w1int_16",
+            "urlEnv": "SCHEME_CALLING_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/schemeCallingSource.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/schemeCallingSource.test.js",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 658,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/stockCategoryPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockCategoryPagination.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 707,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/stockDrilldown.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockDrilldown.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 689,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/stockDrilldown.postgres.test.js",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1037,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_stock_drill_test_915017",
+            "urlEnv": "STOCK_DRILL_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/stockHealing.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 17,
+          "pass": 17,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 17,
+          "pass": 17,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockHealing.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 554,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/stockHealing.postgres.test.js",
+          "status": "pass",
+          "tests": 17,
+          "pass": 17,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1796,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_stock_healing_test_915018",
+            "urlEnv": "STOCK_HEALING_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/stockHealing.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockHealing.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 565,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/stockOverviewPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockOverviewPagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 732,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/stockReceipt.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockReceipt.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 235,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/stockReporting.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockReporting.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 683,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/stockReporting.postgres.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1186,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_stock_reporting_test_915019",
+            "urlEnv": "STOCK_REPORTING_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/stockReportingRules.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockReportingRules.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 179,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/stockSourceCoverage.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockSourceCoverage.test.js",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 186,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/stockStorageSource.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/stockStorageSource.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 346,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/targetAlertPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/targetAlertPagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 639,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/targetConfigGuards.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 16,
+          "pass": 16,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "absent",
+          "tests": null,
+          "pass": null,
+          "fail": null,
+          "skipped": null
+        },
+        "offlineRun": {
+          "file": "backend/test/targetConfigGuards.test.js",
+          "status": "pass",
+          "tests": 16,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 5,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 718,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/targetConfigGuards.test.js",
+          "status": "pass",
+          "tests": 16,
+          "pass": 16,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1183,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_target_config_guards_test_w1int_20",
+            "urlEnv": "TARGET_CONFIG_GUARDS_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/targetDashboardIntegrity.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/targetDashboardIntegrity.test.js",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 349,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/targetsAuthorization.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/targetsAuthorization.test.js",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 774,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/targetsIntegrity.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9
+        },
+        "offlineRun": {
+          "file": "backend/test/targetsIntegrity.postgres.test.js",
+          "status": "skip",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 331,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/targetsIntegrity.postgres.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1434,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_targets_test_w1int_21",
+            "urlEnv": "TARGETS_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/targetsPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/targetsPagination.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 644,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/training.service.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 36,
+          "pass": 36,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 36,
+          "pass": 36,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/training.service.test.js",
+          "status": "pass",
+          "tests": 36,
+          "pass": 36,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 552,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/trainingLibrary.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 5,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 5
+        },
+        "offlineRun": {
+          "file": "backend/test/trainingLibrary.postgres.test.js",
+          "status": "skip",
+          "tests": 5,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 5,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 363,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/trainingLibrary.postgres.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 732,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_training_test_w1int_22",
+            "urlEnv": "TRAINING_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/trainingPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/trainingPagination.test.js",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 412,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/trainingReports.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "partial-skip",
+          "tests": 9,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 8
+        },
+        "offlineRun": {
+          "file": "backend/test/trainingReports.postgres.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 8,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 377,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/trainingReports.postgres.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1381,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_training_report_test_w1int_23",
+            "urlEnv": "TRAINING_REPORT_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/trainingSession.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 10,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 10
+        },
+        "offlineRun": {
+          "file": "backend/test/trainingSession.postgres.test.js",
+          "status": "skip",
+          "tests": 10,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 10,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 366,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/trainingSession.postgres.test.js",
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1267,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_training_session_test_w1int_24",
+            "urlEnv": "TRAINING_SESSION_TEST_URL",
+            "dbNameEnvMatched": true,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/vendorCatalogFilters.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorCatalogFilters.test.js",
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 383,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorFulfilmentPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorFulfilmentPagination.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 480,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorOrder.replacement.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorOrder.replacement.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 404,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorOrderApproval.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 17,
+          "pass": 17,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorOrderApproval.test.js",
+          "status": "pass",
+          "tests": 17,
+          "pass": 17,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 762,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorOrderExport.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorOrderExport.test.js",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 721,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorOrderPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorOrderPagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 544,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorOrderPdf.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorOrderPdf.test.js",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 1086,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorOrderSummary.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorOrderSummary.test.js",
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 176,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorOrderValidation.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorOrderValidation.test.js",
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 472,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorPagination.test.js",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 492,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorProduct.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorProduct.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 389,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/vendorProduct.postgres.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 964,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_vendor_product_test_w1int_25",
+            "urlEnv": "VENDOR_PRODUCT_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/vendorProductBulkApproval.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorProductBulkApproval.test.js",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 390,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorProductIntegrity.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorProductIntegrity.test.js",
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 392,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorProductPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorProductPagination.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 386,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/vendorTurnPagination.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/vendorTurnPagination.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 645,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/whatIsSold.postgres.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/whatIsSold.postgres.test.js",
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 407,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": {
+          "file": "backend/test/whatIsSold.postgres.test.js",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 574,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": [],
+          "database": {
+            "name": "sunaar_what_is_sold_test_w1int_26",
+            "urlEnv": "WHAT_IS_SOLD_TEST_URL",
+            "dbNameEnvMatched": false,
+            "createdFresh": true,
+            "dropped": true
+          }
+        }
+      },
+      {
+        "file": "backend/test/whatIsSold.service.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 26,
+          "pass": 26,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 26,
+          "pass": 26,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/whatIsSold.service.test.js",
+          "status": "pass",
+          "tests": 26,
+          "pass": 26,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 420,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      },
+      {
+        "file": "backend/test/whatsappBusinessSecurity.test.js",
+        "effective": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0
+        },
+        "offlineRun": {
+          "file": "backend/test/whatsappBusinessSecurity.test.js",
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "module_mocks_flag": false,
+          "wall_ms": 423,
+          "blocked_network": [],
+          "blocked_dotenv": [],
+          "reasons": [],
+          "failures": []
+        },
+        "postgresRun": null
+      }
+    ]
+  },
+  "web": {
+    "nodeTests": {
+      "command": "node --test --test-reporter=tap test/<file> (one process per file, cwd web/)",
+      "files": 34,
+      "totals": {
+        "tests": 155,
+        "pass": 155,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "failingFiles": [],
+      "baseline": {
+        "files": 33,
+        "tests": 141,
+        "pass": 141,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0
+      },
+      "results": [
+        {
+          "file": "web/test/admin-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 188,
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/branch-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 225,
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/cartQuantity.test.mjs",
+          "exitCode": 0,
+          "durationMs": 209,
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/category-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 157,
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/category-norm.test.mjs",
+          "exitCode": 0,
+          "durationMs": 173,
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/csv-pagination.test.js",
+          "exitCode": 0,
+          "durationMs": 156,
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/csv.test.js",
+          "exitCode": 0,
+          "durationMs": 157,
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/norm-mfg.test.mjs",
+          "exitCode": 0,
+          "durationMs": 159,
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/org-directory-draft.test.mjs",
+          "exitCode": 0,
+          "durationMs": 248,
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/org-report-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 173,
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/paymentPresentation.test.js",
+          "exitCode": 0,
+          "durationMs": 176,
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/payments-api.test.mjs",
+          "exitCode": 0,
+          "durationMs": 154,
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/report-console.test.mjs",
+          "exitCode": 0,
+          "durationMs": 206,
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/rso-detail-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 170,
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/rso-incentive-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 270,
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-audit-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 225,
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-category-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 170,
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-detail-navigation.test.mjs",
+          "exitCode": 0,
+          "durationMs": 160,
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-trend-geometry.test.mjs",
+          "exitCode": 0,
+          "durationMs": 171,
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/salesReporting.test.mjs",
+          "exitCode": 0,
+          "durationMs": 179,
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/staff-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 159,
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/stock-drill.test.mjs",
+          "exitCode": 0,
+          "durationMs": 178,
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/stockReporting.test.js",
+          "exitCode": 0,
+          "durationMs": 178,
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/target-editor-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 201,
+          "tests": 14,
+          "pass": 14,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/target-reporting.test.mjs",
+          "exitCode": 0,
+          "durationMs": 171,
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/training-filter-drafts.test.mjs",
+          "exitCode": 0,
+          "durationMs": 165,
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/training-library.test.mjs",
+          "exitCode": 0,
+          "durationMs": 165,
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/training-manage.test.mjs",
+          "exitCode": 0,
+          "durationMs": 152,
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/training-reports.test.mjs",
+          "exitCode": 0,
+          "durationMs": 187,
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/training-session-api.test.mjs",
+          "exitCode": 0,
+          "durationMs": 161,
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/training-session-protocol.test.mjs",
+          "exitCode": 0,
+          "durationMs": 176,
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/training-viewer.test.mjs",
+          "exitCode": 0,
+          "durationMs": 185,
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/trainingPdfLayout.test.js",
+          "exitCode": 0,
+          "durationMs": 175,
+          "tests": 15,
+          "pass": 15,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        },
+        {
+          "file": "web/test/user-model.test.mjs",
+          "exitCode": 0,
+          "durationMs": 201,
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "cancelled": 0,
+          "skipped": 0,
+          "todo": 0,
+          "failures": []
+        }
+      ]
+    },
+    "build": {
+      "command": "npx vite build",
+      "cwd": "web",
+      "exitCode": 0,
+      "success": true,
+      "modulesTransformed": 729,
+      "reportedDuration": "7.05s",
+      "warnings": [],
+      "baseline": {
+        "exitCode": 0,
+        "modulesTransformed": 728,
+        "warnings": []
+      }
+    }
+  },
+  "browser": {
+    "command": "node web/test/<fixture>.browser.mjs (cwd repository root, one at a time, 600s timeout)",
+    "env": {
+      "SUNAAR_QA_BASE": "http://127.0.0.1:5171",
+      "SUNAAR_QA_NODE_MODULES": "C:\\Users\\samir\\.cache\\codex-runtimes\\codex-primary-runtime\\dependencies\\node\\node_modules",
+      "SUNAAR_QA_EVIDENCE": "<scratchpad> (target-editors only)"
+    },
+    "devServer": {
+      "command": "VITE_PROXY_TARGET=http://127.0.0.1:9 npx vite --host 127.0.0.1 --port 5171 --strictPort (cwd web/)",
+      "processTree": "launch bash 41744 -> bash 38368 -> npx node 46704 -> cmd 45860 -> vite node 26428 (+ esbuild 26520)",
+      "stopped": true,
+      "stopMethod": "taskkill /PID 41744 /T /F; its parent 27660 (the harness) was not touched. Port 5171 verified free and no PID from that tree remains.",
+      "effectiveProxyTarget": "http://localhost:5000 from web/.env.local (loadEnv precedence); nothing listened on 5000 or 9 during the run"
+    },
+    "selection": {
+      "required": [
+        "shared-ui.browser.mjs",
+        "session.browser.mjs",
+        "dashboard.browser.mjs"
+      ],
+      "touchedThisWave": {
+        "auth.browser.mjs": "W1-01 web/src/api/auth.js + AuthContext (login / forgot / OTP / reset)",
+        "users-pending.browser.mjs": "W1-01 Sign out -> POST /api/auth/logout",
+        "training-reports.browser.mjs": "W1-01 Sign out (repaired fixture)",
+        "category-norm.browser.mjs": "W1-04 StockCategoryNorms (/stock/cat-norms) (repaired fixture)",
+        "norm-mfg.browser.mjs": "W1-04 StockNorms (/stock/norms/:main), permissions.js (repaired fixture)",
+        "norm-orders.browser.mjs": "W1-04 StockNorms + W1-02 vendor order send",
+        "receipts.browser.mjs": "W1-02 VendorOrderDetail (/vendors/orders/:id)",
+        "vendor-filters.browser.mjs": "W1-02 VendorOrdersList -> OrderPeekDrawer (/vendors/orders)",
+        "target-editors.browser.mjs": "W1-09 SetShowroomTargets, SetRsoTargets, KittySchemes, SetStaffIncentive, SetScoring",
+        "control-migration.browser.mjs": "W1-09 /targets/scoring, /targets/staff-incentive, /targets/set/showroom, /targets/incentive",
+        "rso-incentive.browser.mjs": "W1-09 targets-pages.css shared by /targets/incentive",
+        "org-report.browser.mjs": "W1-09 targets-pages.css via /targets/incentive",
+        "target-dashboard.browser.mjs": "W1-09 RsoIncentivePayout / targets routes under /sales"
+      },
+      "notSelected": "Fixtures on routes where no web file changed this wave. The repairs since round 0 touched only test files, so the selection is the same as round 0. W1-03/05/07/08 changed only the backend, and browser fixtures mock /api."
+    },
+    "totals": {
+      "run": 16,
+      "pass": 16,
+      "fail": 0
+    },
+    "results": [
+      {
+        "file": "web/test/shared-ui.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 12865,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/session.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 3187,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/dashboard.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 10036,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/auth.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 11966,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/users-pending.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 23657,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/training-reports.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 29963,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/category-norm.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 42845,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/norm-mfg.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 38106,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/norm-orders.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 30167,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/receipts.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 12886,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/vendor-filters.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 65631,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/target-editors.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 73564,
+        "baseline": "absent",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/control-migration.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 53130,
+        "baseline": "fail",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/rso-incentive.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 17110,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/org-report.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 27314,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      },
+      {
+        "file": "web/test/target-dashboard.browser.mjs",
+        "result": "pass",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 15209,
+        "baseline": "pass",
+        "failureSummary": null,
+        "attempts": [
+          "pass"
+        ]
+      }
+    ],
+    "evidenceFilesRewrittenByFixtures": {
+      "changed": 34,
+      "added": 0,
+      "addedFiles": [],
+      "preRunBackup": "<scratchpad>/w1-integration-r1/evidence-before (312 files, taken before this round)"
+    }
+  },
+  "hygiene": {
+    "databases": "26 created fresh on 127.0.0.1:55432 (names contain w1int, or _9150NN where the guard requires digits). Each was checked absent before CREATE and dropped WITH (FORCE) afterwards; 0 left over. The 18 pre-existing sunaar_*_test_* databases were not opened, reused or dropped. The cluster lists 21 databases, the same as before the run.",
+    "guard": "The run-tests.mjs guard recorded 0 non-loopback connection attempts and 0 .env reads across the offline run (95 files) and all 27 PostgreSQL file runs.",
+    "secrets": "The password was read from the local cache file into variables only. Saved logs and reports were redacted, and a scan of the round-1 scratchpad folder found 0 occurrences.",
+    "git": "Read-only git commands only (status, ls-files, diff). Porcelain entry count was 426 before and after this round. Round 0 counted 425; the extra entry matches the repair round editing the tracked backend/test/celebrationsPagination.test.js.",
+    "filesWritten": "docs/implementation/evidence/wave-1-integration.json (round-0 content replaced; round-0 inputs remain in <scratchpad>/w1-integration). web/dist (git-ignored) was rewritten by vite build. Browser fixtures rewrote their own evidence files in the untracked docs/implementation/evidence folder, which was backed up first (312 files, <scratchpad>/w1-integration-r1/evidence-before). All driver scripts, logs and reports are in <scratchpad>/w1-integration-r1.",
+    "processes": "Stopped only my own Vite tree. PostgreSQL on 55432 is still listening (pid 40528). Ports 3000/8080 untouched.",
+    "packages": "No npm packages added. No test or product file was edited in this round."
+  }
+}

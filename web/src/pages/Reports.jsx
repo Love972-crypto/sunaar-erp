@@ -1,498 +1,197 @@
-/* Reports Console — on-demand legacy report runner.
- *
- * Catalog chips (sov-chip row) switch the active report; the active
- * report shows as a dbx-link-style identity tile above the run
- * controls. All run mechanics kept 1:1: AbortController cancel,
- * elapsed timer, cached refresh (`fresh: 1`), FY-optional dates,
- * pre-matured instalment number, client-side result pagination.
- *
- * ONE BrandLoader, gated on catalogReady (the catalog request has
- * settled) — never a blank chip strip while the list loads.
- *
- * Styles: styles/payments-pages.css (.pmx) + global .sov-* primitives.
- */
-
 import { useEffect, useMemo, useRef, useState } from 'react';
-import toast from 'react-hot-toast';
-
+import { useSearchParams } from 'react-router-dom';
 import { reportsApi, runReport } from '../api/reports.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../context/PageHeaderContext.jsx';
-import { AppPagination, BrandLoader, AppButton, SectionCard as Section } from '../components/shared/index.js';
-import {
-    IconBox, IconCard, IconCart, IconCoins, IconFile, IconPlay, IconRefresh, IconReports,
-    IconRotate, IconStop, IconTags, IconUserCheck, IconUsers,
-} from '../components/ui/Icons.jsx';
+import { AppButton, AppDataTable, AppDatePicker, AppDropdown, AppFilterBar, AppInput, MobileDataCard, PageContainer, SectionCard } from '../components/shared/index.js';
+import { IconDownload, IconPlay, IconRefresh, IconStop } from '../components/ui/Icons.jsx';
 import { PhotoLightbox } from '../components/ui/PhotoLightbox.jsx';
-import { cleanUiText, getApiErrorMessage } from '../utils/errorText.js';
-import { fullN, prettyDate } from '../utils/numberFormat.js';
+import { getApiErrorMessage } from '../utils/errorText.js';
+import { toReportCsv, downloadCsv } from '../utils/csv.js';
+import { defaultReportParameters, normalizeReportParameters, reportParameterError, validateReportResponse, reportExactValue, reportCellText, reportCsvColumns, reportCsvMeta, reportPeriodLabel, reportSourceLabel } from '../utils/reportConsole.js';
 import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';
-import '../styles/payments-pages.css';
-
-const todayYMD = () => new Date().toISOString().slice(0, 10);
-
-/* Existing icons only (reuse mandate) — one identity per report. */
-const REPORT_ICONS = {
-    'stock-all-branches':           IconBox,
-    'product-order-status-ho':      IconCart,
-    'payment-wise-collection':      IconCard,
-    'rso-daily-performance':        IconUsers,
-    'tag-wise-sale-details-ho':     IconTags,
-    'sale-summary-prev-fy':         IconReports,
-    'new-customer-create-datewise': IconUserCheck,
-    'rso-wise-new-prematured':      IconCoins,
-};
-
-const fmtCellValue = (v) => {
-    if (v === null || v === undefined) return '-';
-    if (v instanceof Date)              return prettyDate(v.toISOString().slice(0, 10));
-    if (typeof v === 'object')          return JSON.stringify(v);
-    if (typeof v === 'number')          return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return prettyDate(v);
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
-        const d = new Date(v); if (!isNaN(d)) return prettyDate(d.toISOString().slice(0, 10));
-    }
-    return String(v);
-};
-
-const isNumericColumn = (rows, col) => {
-    for (let i = 0; i < Math.min(rows.length, 20); i++) {
-        const v = rows[i]?.[col];
-        if (v === null || v === undefined || v === '') continue;
-        if (typeof v !== 'number') return false;
-    }
-    return true;
-};
-
-const fmtElapsed = (ms) => {
-    const s = Math.floor(ms / 1000);
-    if (s < 60) return `${s}s`;
-    return `${Math.floor(s / 60)}m ${s % 60}s`;
-};
-
-const RunSkeleton = () => (
-    <div className="pmx-skel" aria-hidden>
-        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-    </div>
-);
+import './Reports.css';
 
 export const Reports = () => {
-    usePageHeaderSet({
-        label: 'Reports',
-        title: 'Reports Console',
-        tag: 'Choose a report and date range, then run live business results when you need them.',
-    });
-
-    const [catalog, setCatalog]     = useState([]);
-    /* True once the catalog request settles — gates the ONE Brand loader so
-       the page never sits blank (empty chip strip) while the list loads. */
-    const [catalogReady, setCatalogReady] = useState(false);
-    const [activeKey, setActiveKey] = useState(null);
-    const [from, setFrom]           = useState('');
-    const [to,   setTo]             = useState('');
-    const [instNo, setInstNo]       = useState(6);
-    const [boid, setBoid]           = useState('');     // optional @BOID (branch-office id); '' = SP default
-    const [busy, setBusy]           = useState(false);
-    const [elapsed, setElapsed]     = useState(0);
-    const [result, setResult]       = useState(null);
-    const [error, setError]         = useState(null);
-    const [page, setPage]           = useState(1);
-    const [zoomSrc, setZoomSrc]     = useState(null);   // product photo lightbox src
-
-    const abortRef = useRef(null);
-    const timerRef = useRef(null);
-
-    useEffect(() => {
-        reportsApi.catalog()
-            .then((d) => {
-                setCatalog(d.reports || []);
-                if (d.reports?.length) setActiveKey(d.reports[0].key);
-            })
-            .catch((err) => toast.error(getApiErrorMessage(err, 'Could not load reports.')))
-            .finally(() => setCatalogReady(true));
-    }, []);
-
-    const active = useMemo(
-        () => catalog.find((r) => r.key === activeKey) || null,
-        [catalog, activeKey],
-    );
-
-    useEffect(() => {
-        if (!active) return;
-        if (active.datesOptional) { setFrom(''); setTo(''); }
-        else if (active.needsDates) { setFrom(todayYMD()); setTo(todayYMD()); }
-        else { setFrom(''); setTo(''); }
-        if (active.needsPrematuredInstNo) setInstNo(active.prematuredInstNoDefault ?? 6);
-        setBoid('');                       // always start on the SP's own default
-        setResult(null);
-        setError(null);
-    }, [activeKey, active?.datesOptional, active?.needsDates, active?.needsPrematuredInstNo]);
-
-    // Cleanup on unmount: abort any in-flight request + clear timer.
-    useEffect(() => () => {
-        abortRef.current?.abort();
-        if (timerRef.current) clearInterval(timerRef.current);
-    }, []);
-
-    // Reset pagination when a new report result arrives.
-    useEffect(() => { setPage(1); }, [result]);
-
-    const pagedRows = useMemo(() => {
-        if (!result?.rows?.length) return [];
-        const start = (page - 1) * PAGINATION_PAGE_SIZE;
-        return result.rows.slice(start, start + PAGINATION_PAGE_SIZE);
-    }, [result, page]);
-
-    const onRun = async (opts = {}) => {
-        if (!active) return;
-
-        if (active.needsDates) {
-            const bothSet   = from && to;
-            const bothEmpty = !from && !to;
-            if (active.datesOptional) {
-                if (!bothSet && !bothEmpty) {
-                    toast.error('Either fill both dates or leave both empty (for current FY).');
-                    return;
-                }
-            } else if (!bothSet) {
-                toast.error('Please pick both dates.');
-                return;
-            }
-        }
-
-        // Set up abort + elapsed timer
-        const controller = new AbortController();
-        abortRef.current = controller;
-
-        const t0 = performance.now();
-        setBusy(true);
-        setResult(null);
-        setError(null);
-        setElapsed(0);
-        timerRef.current = setInterval(() => {
-            setElapsed(Math.round(performance.now() - t0));
-        }, 250);
-
-        try {
-            const data = await runReport(active.key, {
-                fromDate: from || null,
-                toDate:   to   || null,
-                prematuredInstNo: active.needsPrematuredInstNo ? instNo : undefined,
-                boid:     active.needsBoid ? (boid === '' ? null : boid) : undefined,
-                signal:   controller.signal,
-                ...opts,
-            });
-            const totalMs = Math.round(performance.now() - t0);
-            setResult({ ...data, _totalMs: totalMs });
-        } catch (err) {
-            if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
-                toast('Cancelled.', { icon: '!' });
-            } else {
-                const data = err.response?.data || {};
-                const detail = getApiErrorMessage(err, 'Unknown error.');
-                setError({
-                    message: cleanUiText(data.message || 'Report failed.'),
-                    detail,
-                    code:    data.code || err.code || null,
-                    status:  err.response?.status || null,
-                });
-                toast.error(detail);
-            }
-        } finally {
-            clearInterval(timerRef.current);
-            timerRef.current = null;
-            abortRef.current = null;
-            setBusy(false);
-        }
-    };
-
-    const onCancel = () => abortRef.current?.abort();
-    const clearDates = () => { setFrom(''); setTo(''); };
-
-    const ActiveIcon = (active && REPORT_ICONS[active.key]) || IconFile;
-    const pages = result ? Math.max(1, Math.ceil(result.rowCount / PAGINATION_PAGE_SIZE)) : 0;
-    const numericCols = useMemo(() => {
-        if (!result?.columns) return {};
-        const map = {};
-        for (const c of result.columns) map[c] = isNumericColumn(result.rows || [], c);
-        return map;
-    }, [result]);
-
-    return (
-        <div className="page pmx pmx--reports">
-            {/* ONE Brand loader while the catalog loads — never a blank
-               chip strip. */}
-            {!catalogReady ? (
-                <BrandLoader label="Loading reports…" className="sov-pageloader" />
-            ) : (
-            <>
-            {catalog.length === 0 && (
-                <div className="sov-empty">No reports available for your role.</div>
-            )}
-
-            {/* Catalog — sov-chip row (was the old tab strip) */}
-            {catalog.length > 0 && (
-                <div className="sov-toolbar" role="tablist" aria-label="Report catalog">
-                    <div className="sov-toolbar__presets">
-                        {catalog.map((r) => (
-                            <button
-                                key={r.key}
-                                type="button"
-                                role="tab"
-                                aria-selected={r.key === activeKey}
-                                className={`sov-chip ${r.key === activeKey ? 'is-on' : ''}`}
-                                onClick={() => { setActiveKey(r.key); setResult(null); setError(null); }}
-                            >
-                                {r.name}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            )}
-
-            {active && (
-                <Section
-                    id="pmx-report-runner"
-                    title="Run Report"
-                    sub={`${fullN(catalog.length)} reports in catalog`}
-                    right={!busy ? (
-                        <AppButton variant="primary" size="sm" onClick={() => onRun()} icon={<IconPlay size={13} />}>
-                            Run report
-                        </AppButton>
-                    ) : (
-                        <AppButton variant="secondary" size="sm" onClick={onCancel} icon={<IconStop size={13} />}>
-                            Cancel
-                        </AppButton>
-                    )}
-                    footer={(
-                        <AppPagination
-                            page={result ? page : 1}
-                            pageCount={result ? pages : 0}
-                            totalRecords={result?.rowCount || 0}
-                            onChange={setPage}
-                            loading={busy}
-                            ariaControls="pmx-report-result"
-                            ariaLabel="Report result pagination"
-                        />
-                    )}
-                >
-                    {/* Active report identity — dbx-link-style tile */}
-                    <div className="pmx-rpt">
-                        <span className="pmx-rpt__icon" aria-hidden><ActiveIcon size={17} /></span>
-                        <span className="pmx-rpt__body">
-                            <span className="pmx-rpt__name">{active.name}</span>
-                            <span className="pmx-rpt__desc">{active.desc}</span>
-                        </span>
-                    </div>
-
-                    {/* Run controls — 36px rhythm */}
-                    {(active.needsDates || active.needsPrematuredInstNo || active.needsBoid || active.cached) && (
-                        <div className="pmx-runbar">
-                            {active.needsDates && (
-                                <>
-                                    <div className="pmx-field">
-                                        <label htmlFor="pmx-rpt-from">From</label>
-                                        <input
-                                            id="pmx-rpt-from"
-                                            type="date" className="sov-date" value={from}
-                                            disabled={busy}
-                                            onChange={(e) => setFrom(e.target.value)}
-                                        />
-                                    </div>
-                                    <div className="pmx-field">
-                                        <label htmlFor="pmx-rpt-to">To</label>
-                                        <input
-                                            id="pmx-rpt-to"
-                                            type="date" className="sov-date" value={to}
-                                            disabled={busy}
-                                            onChange={(e) => setTo(e.target.value)}
-                                        />
-                                    </div>
-                                </>
-                            )}
-                            {active.needsPrematuredInstNo && (
-                                <div className="pmx-field">
-                                    <label htmlFor="pmx-rpt-inst">Pre-matured inst. no.</label>
-                                    <input
-                                        id="pmx-rpt-inst"
-                                        type="number"
-                                        className="sov-date pmx-numinput"
-                                        min={1}
-                                        step={1}
-                                        value={instNo}
-                                        disabled={busy}
-                                        onChange={(e) => {
-                                            const v = e.target.value;
-                                            setInstNo(v === '' ? '' : Math.max(1, parseInt(v, 10) || 1));
-                                        }}
-                                        aria-label="Pre-matured instalment number"
-                                    />
-                                </div>
-                            )}
-                            {active.needsBoid && (
-                                <div className="pmx-field">
-                                    <label htmlFor="pmx-rpt-boid">BOID (optional)</label>
-                                    <input
-                                        id="pmx-rpt-boid"
-                                        type="number"
-                                        className="sov-date pmx-numinput"
-                                        step={1}
-                                        placeholder="all"
-                                        value={boid}
-                                        disabled={busy}
-                                        onChange={(e) => setBoid(e.target.value)}
-                                        aria-label="Branch office id (BOID)"
-                                    />
-                                </div>
-                            )}
-                            {active.cached && !busy && (
-                                <div className="pmx-runbar__actions">
-                                    <AppButton variant="ghost" size="sm" onClick={() => onRun({ fresh: true })} icon={<IconRefresh size={13} />}>
-                                        Refresh
-                                    </AppButton>
-                                </div>
-                            )}
-                        </div>
-                    )}
-
-                    {active.datesOptional && !busy && (
-                        <div className="pmx-hint">
-                            <span>
-                                <strong>Tip:</strong> Leave both dates empty to use the <b>current financial year</b>.
-                                To view a specific financial year, enter any date from that year.
-                            </span>
-                            {(from || to) && (
-                                <button type="button" onClick={clearDates}>
-                                    Clear - use current FY
-                                </button>
-                            )}
-                        </div>
-                    )}
-
-                    {active.needsBoid && active.boidHint && !busy && (
-                        <div className="pmx-hint">
-                            <span><strong>Tip:</strong> {active.boidHint}</span>
-                            {boid !== '' && (
-                                <button type="button" onClick={() => setBoid('')}>
-                                    Clear - use SP default
-                                </button>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Running state with elapsed timer + skeleton */}
-                    {busy && (
-                        <div className="pmx-running">
-                            <div className="pmx-running__head">
-                                <span className="pmx-spinner" aria-hidden />
-                                <div>
-                                    <div className="pmx-running__title">Preparing report...</div>
-                                    <div className="pmx-running__sub">
-                                        Large reports can take a minute or more. Please keep this page open.
-                                    </div>
-                                </div>
-                                <span className="pmx-elapsed">{fmtElapsed(elapsed)}</span>
-                            </div>
-                            <RunSkeleton />
-                        </div>
-                    )}
-
-                    {/* Error */}
-                    {error && !busy && (
-                        <div className="pmx-errblock" role="alert">
-                            <div className="pmx-errblock__head">
-                                <span className="pmx-errblock__title">{error.message}</span>
-                                {error.status && <span className="pmx-pill pmx-pill--rose">HTTP {error.status}</span>}
-                                {error.code && <span className="pmx-pill pmx-pill--muted">{error.code}</span>}
-                            </div>
-                            {error.detail && <pre>{error.detail}</pre>}
-                            <div>
-                                <AppButton variant="secondary" size="sm" onClick={() => onRun()} icon={<IconRotate size={13} />}>
-                                    Retry
-                                </AppButton>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* Result meta */}
-                    {result && !busy && (
-                        <div className="pmx-runmeta">
-                            <span><strong>{fullN(result.rowCount)}</strong> rows</span>
-                            <span>Report <strong>{fullN(result.executionMs)}</strong> ms</span>
-                            <span>Total <strong>{fullN(result._totalMs)}</strong> ms</span>
-                            {result.cached && (
-                                <span className="pmx-pill pmx-pill--indigo">
-                                    cached · {Math.round(result.cacheAgeMs / 1000)}s old
-                                </span>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Result table — inner scroll, sticky header */}
-                    <div id="pmx-report-result" aria-busy={busy || undefined}>
-                    {result && !busy && result.rowCount > 0 && (
-                        <>
-                            <div className="pmx-rawwrap">
-                                <table className="pmx-rawtable">
-                                    <thead>
-                                        <tr>
-                                            {result.columns.map((c) => (
-                                                <th key={c} className={numericCols[c] ? 'num' : ''}>{c}</th>
-                                            ))}
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {pagedRows.map((row, i) => (
-                                            <tr key={i}>
-                                                {result.columns.map((c) => {
-                                                    const val = row[c];
-                                                    const isImg = typeof val === 'string' && val.startsWith('data:image');
-                                                    return (
-                                                        <td key={c} className={isImg ? 'img' : (numericCols[c] ? 'num' : '')}>
-                                                            {isImg ? (
-                                                                <button
-                                                                    type="button"
-                                                                    className="pmx-thumbbtn"
-                                                                    onClick={() => setZoomSrc(val)}
-                                                                    title="Click to enlarge"
-                                                                >
-                                                                    <img className="pmx-thumb" src={val} alt="Product" loading="lazy" />
-                                                                </button>
-                                                            ) : fmtCellValue(val)}
-                                                        </td>
-                                                    );
-                                                })}
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </>
-                    )}
-
-                    {result && !busy && result.rowCount === 0 && (
-                        <div className="sov-empty">No rows for this selection.</div>
-                    )}
-
-                    {!result && !busy && !error && (
-                        <div className="sov-empty">Click <b>Run report</b> to load data.</div>
-                    )}
-                    </div>
-                </Section>
-            )}
-
-            {/* Product photo zoom — reused PhotoLightbox (single-image mode) */}
-            <PhotoLightbox
-                open={!!zoomSrc}
-                src={zoomSrc}
-                onClose={() => setZoomSrc(null)}
-                alt="Product photo"
-                caption="Product photo"
-            />
-            </>
-            )}
-        </div>
-    );
+    const { user } = useAuth();
+    usePageHeaderSet({ label: 'Reports', title: 'Reports Console', tag: 'Choose a source report, review its parameters and inspect the returned records.' });
+    const actor = `${user?.account_type}:${user?.id}:${user?.role}:${JSON.stringify(user?.branch_ids || [])}`;
+    return <ReportWorkspace key={actor} user={user} />;
 };
 
+function ReportWorkspace({ user }) {
+    const [url, setUrl] = useSearchParams();
+    const [catalog, setCatalog] = useState(null);
+    const [catalogLoading, setCatalogLoading] = useState(true);
+    const [catalogError, setCatalogError] = useState('');
+    const [catalogRevision, setCatalogRevision] = useState(0);
+    const [activeKey, setActiveKey] = useState('');
+    const [parameters, setParameters] = useState(defaultReportParameters(null));
+    const [invalid, setInvalid] = useState(null);
+    const [busy, setBusy] = useState(false);
+    const [elapsed, setElapsed] = useState(0);
+    const [result, setResult] = useState(null);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [page, setPage] = useState(1);
+    const [zoomSrc, setZoomSrc] = useState(null);
+    const job = useRef(null);
+    const workspaceRef = useRef(null);
+    const initialUrl = useRef(new URLSearchParams(url));
+    const activeKeyRef = useRef(activeKey);
+    activeKeyRef.current = activeKey;
+    const active = catalog?.reports.find(report => report.key === activeKey);
+    const canRun = catalog?.canRun === true && user?.role === 'super_admin';
+
+    const stopJob = () => {
+        const old = job.current;
+        job.current = null;
+        if (old) { clearInterval(old.timer); old.controller.abort(); }
+        return Boolean(old);
+    };
+    useEffect(() => () => { stopJob(); }, []);
+    useEffect(() => {
+        const controller = new AbortController();
+        let current = true;
+        setCatalogLoading(true); setCatalogError('');
+        reportsApi.catalog(controller.signal).then(data => {
+            if (!current) return;
+            if (!Array.isArray(data?.reports)) throw new Error('Report catalog is unavailable.');
+            setCatalog(data);
+            if (!data.reports.some(report => report.key === activeKeyRef.current)) {
+                const selected = data.reports.find(report => report.key === initialUrl.current.get('report')) || data.reports[0];
+                const defaults = defaultReportParameters(selected);
+                for (const key of Object.keys(defaults)) if (initialUrl.current.has(key)) defaults[key] = initialUrl.current.get(key);
+                setParameters(normalizeReportParameters(selected, defaults));
+                setActiveKey(selected?.key || '');
+            }
+        }).catch(reason => { if (current && !controller.signal.aborted) setCatalogError(getApiErrorMessage(reason, 'Could not load reports. Try again.')); })
+            .finally(() => { if (current) setCatalogLoading(false); });
+        return () => { current = false; controller.abort(); };
+    }, [catalogRevision]);
+
+    const chooseReport = key => {
+        const next = catalog?.reports.find(report => report.key === key);
+        if (!next || key === activeKey) return;
+        const stopped = stopJob();
+        setBusy(false); setActiveKey(key); setParameters(defaultReportParameters(next));
+        setResult(null); setError(''); setInvalid(null); setPage(1); setZoomSrc(null);
+        setNotice(stopped ? 'Stopped waiting for the previous report. Its source job may still finish.' : '');
+        const nextUrl = new URLSearchParams(); nextUrl.set('report', key); setUrl(nextUrl, { replace: true });
+    };
+    const changeParameter = (key, value) => { setParameters(previous => ({ ...previous, [key]: value })); setInvalid(null); };
+    const validate = () => {
+        const issue = reportParameterError(active, parameters, catalog?.branchOptions || []);
+        setInvalid(issue);
+        if (issue) {
+            requestAnimationFrame(() => {
+                const controls = [...(workspaceRef.current?.querySelectorAll('[aria-invalid="true"]') || [])];
+                const target = controls.find(control => control.getClientRects().length && !control.closest('[inert]'));
+                if (target) target.focus();
+                else {
+                    workspaceRef.current?.querySelector('.app-filter-bar__mobile button[aria-haspopup="dialog"]')?.click();
+                    requestAnimationFrame(() => requestAnimationFrame(() => workspaceRef.current?.querySelector('.app-filter-drawer__body [aria-invalid="true"]')?.focus()));
+                }
+            });
+            return false;
+        }
+        return true;
+    };
+    const onRun = async ({ fresh = false } = {}) => {
+        if (!active || !canRun || job.current || !validate()) return;
+        const owner = { controller: new AbortController(), timer: null };
+        job.current = owner;
+        const start = performance.now(), used = normalizeReportParameters(active, parameters), name = active.name;
+        setBusy(true); setResult(null); setError(''); setNotice(''); setElapsed(0); setPage(1); setZoomSrc(null);
+        owner.timer = setInterval(() => { if (job.current === owner) setElapsed(Math.floor((performance.now() - start) / 1000)); }, 1000);
+        const nextUrl = new URLSearchParams({ report: active.key });
+        for (const [key, value] of Object.entries(used)) if (value !== '') nextUrl.set(key, value);
+        setUrl(nextUrl, { replace: true });
+        try {
+            const data = validateReportResponse(await runReport(active.key, {
+                fromDate: active.needsDates ? used.fromDate || null : undefined,
+                toDate: active.needsDates ? used.toDate || null : undefined,
+                prematuredInstNo: active.needsPrematuredInstNo ? used.prematuredInstNo : undefined,
+                boid: active.needsBoid ? used.boid || null : undefined,
+                fresh, signal: owner.controller.signal,
+            }));
+            if (job.current !== owner || owner.controller.signal.aborted) return;
+            setResult({ ...data, reportKey: active.key, name, parameters: used, receivedAt: new Date().toISOString() });
+        } catch (reason) {
+            if (job.current === owner && !owner.controller.signal.aborted) setError(getApiErrorMessage(reason, 'Could not load the report. Try again.'));
+        } finally {
+            clearInterval(owner.timer);
+            if (job.current === owner) { job.current = null; setBusy(false); }
+        }
+    };
+    const stopWaiting = () => {
+        if (stopJob()) { setBusy(false); setNotice('Stopped waiting. The source job may still finish; no result from that request will appear here.'); }
+    };
+    const exportRows = () => {
+        if (!result || busy) return;
+        downloadCsv(`${result.reportKey}-${result.parameters.fromDate || 'source-default'}.csv`, toReportCsv(reportCsvMeta(result), result.rows, reportCsvColumns(result.columns)));
+    };
+    const cell = (value, column, number) => typeof value === 'string' && value.startsWith('data:image/')
+        ? <AppButton variant="ghost" className="reports-console__photo" aria-label={`View ${column} for record ${number}`} onClick={() => setZoomSrc(value)}><img src={value} alt="Product preview" loading="lazy" /></AppButton>
+        : <span className="reports-console__value" title={reportExactValue(value)}>{reportCellText(value)}</span>;
+    const columns = useMemo(() => (result?.columns || ['Report records']).map(key => ({
+        key, header: key, render: item => cell(item.row[key], key, item.number),
+    })), [result]);
+    const rows = (result?.rows || []).slice((page - 1) * PAGINATION_PAGE_SIZE, page * PAGINATION_PAGE_SIZE)
+        .map((row, index) => ({ row, number: (page - 1) * PAGINATION_PAGE_SIZE + index + 1 }));
+    const optionError = catalog?.branchOptionsError;
+    const branchOptions = [{ value: '', label: 'Source default showrooms' }, ...(catalog?.branchOptions || []).map(option => ({
+        value: option.status === 'mapped' ? String(option.boid) : `unavailable-${option.id}`,
+        label: `${option.code} · ${option.name || option.code}${option.status === 'mapped' ? '' : option.status === 'mapping_ambiguous' ? ' · Ambiguous routing' : ' · No source mapping'}`,
+        disabled: option.status !== 'mapped',
+    }))];
+    const pendingDifferent = result && JSON.stringify(result.parameters) !== JSON.stringify(parameters);
+    return <PageContainer as="div" className="reports-console"><div ref={workspaceRef}>
+        <div className="reports-console__chooser">
+            <AppDropdown label="Report" value={activeKey} onChange={chooseReport} options={(catalog?.reports || []).map(report => ({ value: report.key, label: report.name }))}
+                allowClear={false} disabled={catalogLoading} placeholder={catalogLoading ? 'Loading reports…' : 'Choose a report'} />
+            {active && <p>{active.desc}</p>}
+        </div>
+        {catalogError && <p role="alert" className="reports-console__notice">{catalogError} <AppButton variant="secondary" onClick={() => setCatalogRevision(value => value + 1)}>Retry catalog</AppButton></p>}
+        {catalog && !canRun && <p className="reports-console__notice">Only a super administrator can run these source reports. You can browse the catalog.</p>}
+        {active && <>
+            {(active.needsDates || active.needsBoid || active.needsPrematuredInstNo) && <AppFilterBar mobileTitle="Report parameters" applyLabel="Use parameters" onApply={validate} className="reports-console__parameters"
+                onReset={() => { if (!busy) { setParameters(defaultReportParameters(active)); setInvalid(null); } }}
+                activeCount={Number(Boolean(active.needsDates && (parameters.fromDate || parameters.toDate))) + Number(Boolean(active.needsBoid && parameters.boid)) + Number(Boolean(active.needsPrematuredInstNo && parameters.prematuredInstNo !== String(active.prematuredInstNoDefault ?? 6)))}>
+                {active.needsDates && <>
+                    <AppDatePicker label="Start date" value={parameters.fromDate} onChange={value => changeParameter('fromDate', value)} disabled={busy} error={invalid?.field === 'fromDate' ? invalid.message : undefined} />
+                    <AppDatePicker label="End date" value={parameters.toDate} onChange={value => changeParameter('toDate', value)} disabled={busy} error={invalid?.field === 'toDate' ? invalid.message : undefined} />
+                </>}
+                {active.needsPrematuredInstNo && <AppInput label="Pre-matured instalment cutoff" inputMode="numeric" value={parameters.prematuredInstNo} onChange={value => changeParameter('prematuredInstNo', value)} disabled={busy} error={invalid?.field === 'prematuredInstNo' ? invalid.message : undefined} />}
+                {active.needsBoid && <AppDropdown label="Showroom" value={parameters.boid} onChange={value => changeParameter('boid', value)} options={branchOptions} disabled={busy} error={invalid?.field === 'boid' ? invalid.message : undefined} />}
+                {active.datesOptional && <p>Choose both dates or leave both empty for the source default period.</p>}
+            </AppFilterBar>}
+            {active.needsBoid && optionError && <p role="alert" className="reports-console__notice">{optionError} <AppButton variant="secondary" disabled={catalogLoading} onClick={() => setCatalogRevision(value => value + 1)}>Retry showroom routing</AppButton></p>}
+            <div className="reports-console__actions">
+                <AppButton variant="primary" icon={<IconPlay size={16} />} disabled={!canRun || busy || catalogLoading} onClick={() => onRun()}>Run report</AppButton>
+                {active.cached && <AppButton variant="secondary" icon={<IconRefresh size={16} />} disabled={!canRun || busy || catalogLoading} onClick={() => onRun({ fresh: true })}>Run fresh</AppButton>}
+                {busy && <AppButton variant="secondary" icon={<IconStop size={16} />} onClick={stopWaiting}>Stop waiting</AppButton>}
+                <span role="status">{busy ? `Waiting for source · ${elapsed}s` : pendingDifferent ? 'Parameters changed. Run to update results.' : ''}</span>
+            </div>
+        </>}
+        {notice && <p className="reports-console__notice" role="status">{notice}</p>}
+        <SectionCard id="reports-console-results" title="Report results" sub={result ? `${result.rowCount.toLocaleString('en-IN')} returned records` : 'Source records'}
+            right={<AppButton variant="secondary" icon={<IconDownload size={16} />} disabled={!result?.rows.length || busy} onClick={exportRows}>Export CSV</AppButton>}>
+            {result && <div className="reports-console__meta">
+                <strong>{result.name}</strong><span>Requested: {reportPeriodLabel(result.parameters)}</span>
+                {result.parameters.boid && <span>Requested showroom source ID: {result.parameters.boid}</span>}
+                <span>{reportSourceLabel(result.source)} · {result.cached ? result.cacheAgeMs == null ? 'Cached · age unavailable' : `Cached · ${Math.round(result.cacheAgeMs / 1000)}s old` : 'Retrieved for this run'}</span>
+                <span>Source reporting window and full showroom coverage are not independently confirmed.</span>
+                {result.warning && <p role="status" className="reports-console__notice">{result.warning}</p>}
+            </div>}
+            <AppDataTable columns={columns} rows={rows} caption={result?.name || 'Report records'} getRowId={item => item.number}
+                loading={busy || catalogLoading} error={error || (!catalog && catalogError)} onRetry={error ? () => onRun() : catalogError ? () => setCatalogRevision(value => value + 1) : undefined}
+                emptyTitle={result ? 'No records returned' : catalog?.reports.length === 0 ? 'No reports available' : 'Ready to run'}
+                emptyMessage={result ? 'The source returned no records for these parameters. This does not prove zero business activity.' : 'Choose a report and use Run report to load its source records.'}
+                pagination={{ page, pageCount: result?.rowCount ? Math.ceil(result.rowCount / PAGINATION_PAGE_SIZE) : 0, totalRecords: result?.rowCount ?? 0, onChange: setPage, ariaLabel: 'Report result pagination' }}
+                mobileCard={item => <MobileDataCard title={`Record ${item.number}`} fields={(result?.columns || []).map(key => ({ key, label: key, value: cell(item.row[key], key, item.number) }))} />} />
+        </SectionCard>
+        <PhotoLightbox open={Boolean(zoomSrc)} src={zoomSrc} onClose={() => setZoomSrc(null)} alt="Report product photo" caption="Product photo from report source" />
+    </div></PageContainer>;
+}
 export default Reports;

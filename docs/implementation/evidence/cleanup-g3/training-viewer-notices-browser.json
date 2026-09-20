@@ -1,0 +1,68 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "lines": 4,
+      "reserve": 82.56,
+      "activity": {
+        "text": "Active watch time is recorded only while this video is playing and this window is active.",
+        "minHeight": "82.56px",
+        "height": 82.546875,
+        "textHeight": 40.640625,
+        "lineHeight": 20.64
+      },
+      "captions": {
+        "text": "Captions are not available for this video.",
+        "minHeight": "auto",
+        "height": 20.640625,
+        "textHeight": 20,
+        "lineHeight": 20.64
+      }
+    },
+    {
+      "width": 1440,
+      "lines": 2,
+      "reserve": 44.16,
+      "activity": {
+        "text": "Active watch time is recorded only while this video is playing and this window is active.",
+        "minHeight": "44.16px",
+        "height": 44.15625,
+        "textHeight": 22,
+        "lineHeight": 22.08
+      },
+      "captions": {
+        "text": "Captions are not available for this video.",
+        "minHeight": "auto",
+        "height": 22.078125,
+        "textHeight": 22,
+        "lineHeight": 22.08
+      }
+    }
+  ],
+  "pageErrors": [],
+  "blockedExternal": [],
+  "simulatedWrites": [
+    {
+      "method": "POST",
+      "endpoint": "/api/training/resources/:id/media-ticket"
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/training/resources/:id/sessions"
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/training/resources/:id/media-ticket"
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/training/resources/:id/sessions"
+    }
+  ],
+  "unexpectedWrites": [],
+  "liveEvents": {
+    "tickets": 2,
+    "streams": 2
+  }
+}

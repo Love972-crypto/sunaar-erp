@@ -1,0 +1,18 @@
+{
+  "checkpoint": "8f6497",
+  "date": "2026-09-14",
+  "purpose": "Failing isolated correctness proof before Sales Audit identity implementation",
+  "database": "Existing owned loopback sales-detail fixture database",
+  "readOnlyTransaction": true,
+  "databaseWrites": 0,
+  "method": "Production sync SELECT statements extracted from both replaceMonth and replaceDay; production audit read SQL captured with pool stubs, then executed against VALUES CTEs in a PostgreSQL READ ONLY transaction.",
+  "proofs": [
+    { "name": "Unchanged two-showroom source rows invent month-sync RSO changes", "actual": 2, "correct": 0 },
+    { "name": "Unchanged two-showroom source rows invent day-sync RSO changes", "actual": 2, "correct": 0 },
+    { "name": "Two source rows collapse into one audit group", "actual": 1, "correct": 2 },
+    { "name": "An earlier review covers a later unreviewed event", "actualReviewed": 1, "correctReviewed": 0 },
+    { "name": "Branch-A manager receives branch-B historical event", "actual": true, "correct": false }
+  ],
+  "result": "All five correctness assertions fail as expected on the current implementation; the proof harness exits successfully after verifying each expected failure.",
+  "limitations": "Synthetic SQL evidence only. No production/provider records or schema were read or changed. Original legacy events cannot be reliably attributed from today's facts."
+}

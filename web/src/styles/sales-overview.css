@@ -1,19 +1,31 @@
 /* ============================================================
-   Sales Overview (.sov) — MD console
-   Light cards on the shell canvas, category-color discipline,
-   grid tables that collapse columns on small screens.
-   Rhythm = card gaps + one padding scale. No stray rules.
+   Sales Overview (.sov) — shared report primitives
+   Surface cards on the shell canvas, grid tables that collapse
+   columns on small screens. Loaded globally (main.jsx), so the
+   .sov-* classes below are reused by the CRM, stock and targets
+   pages.
+
+   Pearl & Platinum tokens only (theme.css + responsive-system.css,
+   owner decision 14-Sep-2026): ink = data, ice = row hover and
+   selection, gold = the selected chip (action), semantic = state.
+   No hex, rgba or gradients. Geometry is the pre-token geometry
+   exactly: values off the 4px step are multiples of --space-1
+   (e.g. 10px = --space-1 × 2.5). Grid column tracks stay in px:
+   they are measured content widths, not spacing.
+
+   Controls are the shared AppDatePicker / AppButton / AppDropdown
+   (U131 retired the legacy .sov-date, .sov-chip and .sov-iconbtn
+   control styles, the unused total row and the .sov-table--showrooms
+   template; web/test/vendor-turn.browser.mjs asserts their absence).
    ============================================================ */
 
 .sov {
     display: flex;
     flex-direction: column;
-    gap: clamp(12px, 1.6vw, 18px);
-    padding-top: clamp(12px, 1.6vw, 18px);
-    padding-bottom: 28px;
+    gap: clamp(var(--space-3), 1.6vw, calc(var(--space-1) * 4.5));
+    padding-top: clamp(var(--space-3), 1.6vw, calc(var(--space-1) * 4.5));
+    padding-bottom: var(--space-7);
 }
-
-.sov-pageloader { padding: 64px 0; }
 
 /* ---------- Toolbar ---------- */
 
@@ -21,117 +33,41 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 10px 14px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    gap: calc(var(--space-1) * 2.5) calc(var(--space-1) * 3.5);
+    padding: calc(var(--space-1) * 2.5) calc(var(--space-1) * 3.5);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
 }
 
 .sov-toolbar__presets {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-}
-
-.sov-chip {
-    padding: 8px 13px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 999px;
-    background: #ffffff;
-    color: #3c4357;
-    font-family: var(--font);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.sov-chip:hover { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
-
-.sov-chip.is-on {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    color: #ffffff;
-    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
+    gap: var(--space-1-5);
 }
 
 .sov-toolbar__dates {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: calc(var(--space-1) * 1.75);
 }
 
-.sov-toolbar__arrow { color: #9aa3b5; font-size: var(--fs-sm); }
-
-.sov-date {
-    height: 36px;
-    padding: 0 10px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 9px;
-    background: #fbfcfe;
-    font-family: var(--font);
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: #101426;
-    outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sov-date:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
-}
+.sov-toolbar__arrow { color: var(--color-text-faint); font-size: var(--fs-sm); }
 
 .sov-toolbar__end {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: calc(var(--space-1) * 2.5);
     margin-left: auto;
 }
-
-.sov-toolbar__sync {
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    letter-spacing: 0.10em;
-    text-transform: uppercase;
-    color: #9aa3b5;
-}
-
-.sov-iconbtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 9px;
-    background: #ffffff;
-    color: #3c4357;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.sov-iconbtn:hover:not(:disabled) {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.35);
-    color: #4f46e5;
-}
-
-.sov-iconbtn:disabled { opacity: 0.55; cursor: default; }
-
-.sov-iconbtn.is-busy svg { animation: sov-spin 0.9s linear infinite; }
-@keyframes sov-spin { to { transform: rotate(360deg); } }
 
 /* ---------- KPI row ---------- */
 
 .sov-kpis {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(216px, 1fr));
-    gap: clamp(10px, 1.4vw, 16px);
+    grid-template-columns: repeat(auto-fit, minmax(var(--cols-kpi-min), 1fr));
+    gap: clamp(calc(var(--space-1) * 2.5), 1.4vw, var(--space-4));
 }
 
 /* R3-008: 2-up KPI grid on phones (canonical Home-dashboard pattern) so every
@@ -144,42 +80,11 @@
     .sov-kpis { grid-template-columns: 1fr; }
 }
 
-/* (SectionCard + Pager styles moved to components/shared/section-card.css —
-   one shared component everywhere, per the uniformity mandate.) */
-
-/* ---------- Category mix ---------- */
-
-.sov-cats { display: flex; flex-direction: column; gap: 9px; }
-
-.sov-cats__row {
-    display: grid;
-    grid-template-columns: 10px 92px minmax(80px, 1fr) 86px 64px minmax(120px, auto);
-    align-items: center;
-    gap: 10px;
-}
-
-.sov-cats__dot { width: 10px; height: 10px; border-radius: 3px; }
-
-.sov-cats__name {
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    letter-spacing: 0.03em;
-    color: #1b2030;
-    white-space: nowrap;
-}
-
-.sov-cats__bar {
-    height: 9px;
-    border-radius: 5px;
-    background: rgba(18, 28, 60, 0.06);
-    overflow: hidden;
-}
-
-.sov-cats__fill { display: block; height: 100%; border-radius: 5px; }
-
-.sov-cats__val  { font-size: var(--fs-sm); font-weight: 600; color: #101426; text-align: right; }
-.sov-cats__pct  { font-size: var(--fs-xs); font-weight: 500; color: #4a5266; text-align: right; }
-.sov-cats__meta { font-size: var(--fs-xs); font-weight: 300; color: #7a8398; text-align: right; white-space: nowrap; }
+/* (SectionCard + Pager styles live in components/shared/section-card.css —
+   one shared component everywhere, per the uniformity mandate. The Sales
+   Dashboard category mix and daily trend render through the shared
+   SalesCategoryGrid and trend chart; #sov-cats / #sov-daily remain only as
+   section anchors, so their old class rules are gone.) */
 
 /* ---------- Tables (grid rows) ---------- */
 
@@ -189,28 +94,28 @@
 .sov-tr {
     display: grid;
     align-items: center;
-    gap: 10px;
-    padding: 9px 10px;
+    gap: calc(var(--space-1) * 2.5);
+    padding: calc(var(--space-1) * 2.25) calc(var(--space-1) * 2.5);
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     background: none;
     font-family: var(--font);
     text-align: left;
 }
 
-.sov-tr:nth-child(even):not(.sov-tr--head) { background: rgba(99, 102, 241, 0.035); }
+.sov-tr:nth-child(even):not(.sov-tr--head) { background: var(--color-row-alt); }
 
-.sov-tr--click { cursor: pointer; transition: background 0.14s ease; width: 100%; }
-.sov-tr--click:hover { background: rgba(99, 102, 241, 0.09); }
+.sov-tr--click { cursor: pointer; transition: background var(--duration-fast) var(--ease-standard); width: 100%; }
+.sov-tr--click:hover { background: var(--color-row-hover); }
 
 .sov-tr--head {
-    padding-top: 4px;
-    padding-bottom: 7px;
+    padding-top: var(--space-1);
+    padding-bottom: calc(var(--space-1) * 1.75);
     font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.10em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--letter-spacing-caps-10);
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 /* R3-013 / R3-020: on very narrow phones (≤374) the tightest grid columns can
@@ -218,276 +123,135 @@
    micro font token + tighter tracking so the full word fits — no abbreviation,
    no layout change above 374px. Applies to every .sov-table header app-wide. */
 @media (max-width: 374px) {
-    .sov-tr--head { font-size: var(--fs-3xs); letter-spacing: 0.03em; }
+    .sov-tr--head { font-size: var(--fs-3xs); letter-spacing: var(--letter-spacing-caps-03); }
 }
 
-/* TOTAL footer row — same visual contract as the stock pages' total row
-   (indigo tint, bold figures) so every grid speaks one language. */
-.sov-tr--total {
-    margin-top: 4px;
-    background: rgba(99, 102, 241, 0.07) !important;
-    border-radius: 10px;
-}
-
-.sov-tr--total > span { font-weight: 600; color: #101426; }
-
-.sov-totallabel {
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #4f46e5;
-}
-
-/* column templates */
-.sov-table--showrooms .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 92px minmax(96px, 1fr) 64px 64px 86px minmax(90px, 0.9fr); }
+/* column templates (measured content widths) */
 .sov-table--vendors   .sov-tr { grid-template-columns: minmax(170px, 1.6fr) 92px minmax(96px, 1fr) 64px 64px 84px; }
 .sov-table--rsos      .sov-tr { grid-template-columns: minmax(160px, 1.4fr) 100px 92px minmax(96px, 1fr) 58px 86px minmax(90px, 0.9fr); }
 
-.sov-tr .num { text-align: right; font-size: var(--fs-sm); font-weight: 400; color: #3c4357; font-variant-numeric: tabular-nums; }
-.sov-tr .num.strong { font-weight: 600; color: #101426; }
+.sov-tr .num { text-align: right; font-size: var(--fs-sm); font-weight: var(--font-weight-regular); color: var(--color-text-soft); font-variant-numeric: tabular-nums; }
+.sov-tr .num.strong { font-weight: var(--font-weight-heading); color: var(--color-text); }
 
-.sov-entity { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.sov-entity { display: inline-flex; align-items: center; gap: calc(var(--space-1) * 2.25); min-width: 0; }
 
 .sov-entity__name {
     font-size: var(--fs-sm);
-    font-weight: 500;
-    letter-spacing: 0.02em;
-    color: #1b2030;
+    font-weight: var(--font-weight-label);
+    letter-spacing: 0.02em; /* no caps token at 0.02em; stays a literal (U238) */
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
+/* Showroom / employee / secondary codes — one neutral ink chip (design
+   canvas `.code`). The hairline is an inset shadow so the chip keeps its
+   exact box size. */
 .sov-code {
     flex: 0 0 auto;
-    padding: 3px 8px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    padding: calc(var(--space-1) * 0.75) var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-inset);
+    box-shadow: inset 0 0 0 var(--app-border-width) var(--color-border);
+    color: var(--color-text);
     font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--letter-spacing-caps-08);
 }
 
-.sov-code--emp { background: linear-gradient(135deg, #0ea5e9, #6366f1); min-width: 38px; text-align: center; }
+.sov-code--emp { min-width: calc(var(--space-1) * 9.5); text-align: center; }
 
 .sov-code--soft {
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
+    background: var(--color-surface-inset);
+    color: var(--color-text);
 }
 
 .sov-rank {
     flex: 0 0 auto;
     display: inline-grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
+    width: var(--space-6);
+    height: var(--space-6);
     border-radius: 50%;
-    background: rgba(18, 28, 60, 0.06);
-    color: #4a5266;
+    background: var(--color-surface-inset);
+    color: var(--color-text-soft);
     font-size: var(--fs-2xs);
-    font-weight: 600;
+    font-weight: var(--font-weight-heading);
 }
 
-.sov-muted { color: #9aa3b5; }
+.sov-muted { color: var(--color-text-muted); }
 
-/* share bar inside numeric cells */
+/* share bar inside numeric cells (ink = data) */
 .sov-sharebar {
     display: block;
-    height: 5px;
-    margin-bottom: 4px;
-    border-radius: 3px;
-    background: rgba(18, 28, 60, 0.06);
+    height: calc(var(--space-1) * 1.25);
+    margin-bottom: var(--space-1);
+    border-radius: var(--radius-xs);
+    background: var(--color-surface-inset);
     overflow: hidden;
 }
 
 .sov-sharebar__fill {
     display: block;
     height: 100%;
-    border-radius: 3px;
-    background: linear-gradient(90deg, #6366f1, #8b5cf6);
+    border-radius: var(--radius-xs);
+    background: var(--color-text-soft);
 }
 
 .sov-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 16px;
-    margin-top: 10px;
-    padding: 0 10px;
+    gap: var(--space-1-5) var(--space-4);
+    margin-top: calc(var(--space-1) * 2.5);
+    padding: 0 calc(var(--space-1) * 2.5);
 }
 
 .sov-legend__item {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1-5);
     font-size: var(--fs-2xs);
-    font-weight: 400;
-    letter-spacing: 0.06em;
+    font-weight: var(--font-weight-regular);
+    letter-spacing: var(--letter-spacing-caps-06);
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
-.sov-legend__dot { width: 8px; height: 8px; border-radius: 2.5px; }
+.sov-legend__dot { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-dot); }
 
 .sov-empty {
-    padding: 18px 10px;
+    padding: calc(var(--space-1) * 4.5) calc(var(--space-1) * 2.5);
     text-align: center;
     font-size: var(--fs-sm);
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
-/* ---------- Search (pager lives in shared/section-card.css) ---------- */
+/* ---------- Section tools ---------- */
 
-.sov-rso-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-
-.sov-search {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-}
-
-.sov-search input {
-    height: 32px;
-    width: clamp(160px, 22vw, 230px);
-    padding: 0 28px 0 11px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 9px;
-    background: #fbfcfe;
-    font-family: var(--font);
-    font-size: var(--fs-xs);
-    color: #101426;
-    outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sov-search input:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
-}
-
-.sov-search__clear {
-    position: absolute;
-    right: 5px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: #8a93a8;
-    cursor: pointer;
-}
-
-.sov-search__clear:hover { background: rgba(18, 28, 60, 0.06); color: #3c4357; }
-
-/* ---------- Daily trend ---------- */
-
-.sov-daily {
-    display: flex;
-    align-items: flex-end;
-    gap: clamp(4px, 0.8vw, 10px);
-    height: 168px;
-    padding-top: 18px;
-}
-
-.sov-daily__col {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 5px;
-    height: 100%;
-    min-width: 0;
-}
-
-.sov-daily__val {
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    color: #4a5266;
-    white-space: nowrap;
-}
-
-.sov-daily__bar {
-    width: clamp(14px, 60%, 34px);
-    border-radius: 6px 6px 3px 3px;
-    background: linear-gradient(180deg, #8b5cf6 0%, #4f46e5 100%);
-    transition: filter 0.14s ease;
-}
-
-.sov-daily__col:hover .sov-daily__bar { filter: brightness(1.12); }
-
-.sov-daily__day {
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    color: #9aa3b5;
-    font-variant-numeric: tabular-nums;
-}
+.sov-rso-tools { display: flex; align-items: center; flex-wrap: wrap; gap: calc(var(--space-1) * 2.5); }
 
 /* ---------- Responsive column collapse ---------- */
 
 @media (max-width: 1100px) {
     .sov-tr .hide-md, .sov-tr--head .hide-md { display: none; }
-    .sov-table--showrooms .sov-tr { grid-template-columns: minmax(140px, 1.4fr) 90px minmax(90px, 1fr) 84px minmax(80px, 0.9fr); }
     .sov-table--vendors   .sov-tr { grid-template-columns: minmax(150px, 1.6fr) 90px minmax(90px, 1fr) 80px; }
     .sov-table--rsos      .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 90px minmax(90px, 1fr) 84px minmax(80px, 0.9fr); }
 }
 
 @media (max-width: 760px) {
     .sov-tr .hide-sm, .sov-tr--head .hide-sm { display: none; }
-    .sov-table--showrooms .sov-tr { grid-template-columns: minmax(120px, 1.5fr) 86px minmax(72px, 1fr); }
     .sov-table--vendors   .sov-tr { grid-template-columns: minmax(130px, 1.6fr) 86px minmax(72px, 1fr); }
     .sov-table--rsos      .sov-tr { grid-template-columns: minmax(120px, 1.5fr) 86px minmax(72px, 1fr); }
 
-    .sov-cats__row { grid-template-columns: 10px 80px minmax(60px, 1fr) 76px; }
-    .sov-cats__pct, .sov-cats__meta { display: none; }
-
-    .sov-daily { height: 132px; }
-    .sov-daily__val { display: none; }
-    .sov-daily__col:nth-child(even) .sov-daily__day { visibility: hidden; }
-
-    .sov-toolbar { padding: 9px 11px; }
+    .sov-toolbar { padding: calc(var(--space-1) * 2.25) calc(var(--space-1) * 2.75); }
     .sov-toolbar__end { margin-left: 0; }
 }
 
 /* Very small phones — the 760px templates' fixed mins (120+86+72 + gaps
    = 318px) overflow a 320px viewport; let the entity column shrink. */
 @media (max-width: 359px) {
-    .sov-tr { gap: 7px; padding: 9px 7px; }
-    .sov-table--showrooms .sov-tr,
+    .sov-tr { gap: calc(var(--space-1) * 1.75); padding: calc(var(--space-1) * 2.25) calc(var(--space-1) * 1.75); }
     .sov-table--rsos      .sov-tr { grid-template-columns: minmax(0, 1.5fr) 78px minmax(60px, 1fr); }
     .sov-table--vendors   .sov-tr { grid-template-columns: minmax(0, 1.6fr) 78px minmax(60px, 1fr); }
-    .sov-cats__row { grid-template-columns: 10px 72px minmax(40px, 1fr) 72px; }
-}
-
-/* ── Showroom filter in the toolbar ───────────────────────────────────
-   AppDropdown ships as a full form field: 48px tall on desktop, 44px on
-   tablet/phone, width:100%, min-width:160px. Dropped into .sov-toolbar as
-   is, it towers over the 36px .sov-date inputs beside it and breaks the
-   slim single-row rhythm the whole toolbar is built on.
-   Metrics below match .sov-date exactly. Same treatment as
-   vendors-pages.css does for .vnx-toolbar. Rendered label-less (the
-   placeholder carries "All showrooms"), so no .app-field__label row
-   appears and the flex line stays one row tall. */
-.sov .sov-toolbar__shop {
-    display: inline-block;
-    min-width: 150px;
-    max-width: 200px;
-}
-.sov .sov-toolbar__shop .ss { width: 100%; min-width: 0; }
-.sov .sov-toolbar__shop .app-dropdown__trigger,
-.sov .sov-toolbar__shop .ss-trigger {
-    min-height: 36px;
-    height: 36px;
-    padding: 0 10px;
-    border-radius: 9px;
-    font-size: var(--fs-sm);
-}
-
-@media (max-width: 760px) {
-    /* Own full row on phones rather than squeezing beside the dates. */
-    .sov .sov-toolbar__shop { min-width: 0; max-width: none; flex: 1 1 100%; }
 }

@@ -216,8 +216,12 @@ CREATE TABLE IF NOT EXISTS analytics.ledger_sync_log (
     started_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     finished_at   TIMESTAMPTZ,
     source        TEXT,                                       -- 'backfill' | 'daily-cron' | 'manual' | 'healing'
+    -- 'partial': the build finished but a roster showroom was missing from
+    -- the closing snapshot (ledgerStorage.service.js); the shortfall is
+    -- queued for heal. Existing tables are widened by
+    -- migrations/2026_09_23_ledger_sync_log_partial.sql.
     status        TEXT         NOT NULL DEFAULT 'running'
-                               CHECK (status IN ('running','success','failed')),
+                               CHECK (status IN ('running','success','partial','failed')),
     error         TEXT,
     rows_written  INTEGER                                     -- master rollup rows upserted
 );

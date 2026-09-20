@@ -1,33 +1,44 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
 import { targetsApi } from '../../api/targets.js';
+import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
     PageContainer,
     AppButton,
     AppDataTable,
     AppPagination,
-    BrandLoader,
+    AppSearchBar,
+    DisclosureButton,
     KpiCard,
     ResponsiveGrid,
     SectionCard,
 } from '../../components/shared/index.js';
-import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconGem, IconStore } from '../../components/ui/Icons.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { IconChevR, IconChevD, IconRupee, IconUsers, IconCoins, IconAward, IconChartBars, IconStore } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { compactRs, fullN, fullRs, prettyMonth } from '../../utils/numberFormat.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
+import { downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import {
+    TargetLoadFailure, TargetLoadingState, istDateTime, istTime, payoutBreakdownGap, payoutReportCsv, payoutShowroomRows, payoutTargetText,
+} from './targetEditorModel.js';
+import { TargetMonthFilter } from './TargetMonthFilter.jsx';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
 const currentMonth = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
-const rs = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+/** A known, finite amount. A missing figure is never shown as ₹0 — a real
+ *  zero payout and "we do not have this number" are different facts. */
+const known = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+const rs = (n) => (known(n) ? `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })}` : '—');
 
 /* Tabs — RSO uses the saved/finalized snapshot engine; the three non-RSO
    classes are store-level live computes (see Set Staff Incentive). */
@@ -38,19 +49,20 @@ const TABS = [
     { v: 'other_staff',    label: 'Other Staff',      unit: 'staff' },
 ];
 
-/* Incentive-head palette — aligned with the app's category colours. */
+/* Incentive-head tones — semantic runtime tokens, never literal colours, and
+   every bar is paired with its head's text label. */
 const HEAD_DEFS_RSO = [
-    { key: 'diamond',       label: 'Diamond',         tone: '#06b6d4' },
-    { key: 'antique',       label: 'Antique / PJWS',  tone: '#8b5cf6' },
-    { key: 'kitty',         label: 'Kitty',           tone: '#f59e0b' },
-    { key: 'collection',    label: 'Collection',      tone: '#10b981' },
-    { key: 'special_other', label: 'Special (other)', tone: '#f43f5e' },
+    { key: 'diamond',       label: 'Diamond',         tone: 'var(--color-info)' },
+    { key: 'antique',       label: 'Antique / PJWS',  tone: 'var(--color-accent)' },
+    { key: 'kitty',         label: 'Kitty',           tone: 'var(--color-warning)' },
+    { key: 'collection',    label: 'Collection',      tone: 'var(--color-success)' },
+    { key: 'special_other', label: 'Special (other)', tone: 'var(--color-danger)' },
 ];
 const HEAD_DEFS_STAFF = [
-    { key: 'sale',    label: 'Sale',           tone: '#6366f1' },
-    { key: 'diamond', label: 'Diamond',        tone: '#06b6d4' },
-    { key: 'antique', label: 'Antique / PJWS', tone: '#8b5cf6' },
-    { key: 'kitty',   label: 'Kitty',          tone: '#f59e0b' },
+    { key: 'sale',    label: 'Sale',           tone: 'var(--color-text-muted)' },
+    { key: 'diamond', label: 'Diamond',        tone: 'var(--color-info)' },
+    { key: 'antique', label: 'Antique / PJWS', tone: 'var(--color-accent)' },
+    { key: 'kitty',   label: 'Kitty',          tone: 'var(--color-warning)' },
 ];
 
 /* "2026-07-01".."2026-07-10" → "1–10 Jul" (period window label). */
@@ -88,7 +100,7 @@ const HeadLine = ({ label, h }) => {
     if (h.tag_bonus_pay)         bits.push(`tag bonus +${rs(h.tag_bonus_pay)}`);
     if (h.special_pay)           bits.push(`special ${rs(h.special_pay)}`);
     if (h.negative_cut)          bits.push(`pay ${rs(h.pay)} − cut ${rs(h.negative_cut)}`);
-    const netDiffers = h.net_value != null && Number(h.net_value) !== Number(h.actual);
+    const netDiffers = known(h.net_value) && Number(h.net_value) !== Number(h.actual);
     return (
         <div className="tva-mini">
             <div className="tva-mini__top">
@@ -98,12 +110,12 @@ const HeadLine = ({ label, h }) => {
             <div className="tva-mini__sub">
                 {h.target != null && (
                     <>
-                        target {compactRs(h.target)} · achieved {compactRs(h.actual)}
+                        target {payoutTargetText(h, compactRs)} · achieved {known(h.actual) ? compactRs(h.actual) : 'not reported'}
                         {h.achievement_pct != null && <> ({h.achievement_pct}%)</>}
                         {netDiffers && <> · net {compactRs(h.net_value)} ← paid on this</>}
                     </>
                 )}
-                {h.target == null && h.actual != null && <>value {compactRs(h.actual)}</>}
+                {h.target == null && h.actual != null && <>value {known(h.actual) ? compactRs(h.actual) : 'not reported'}</>}
                 {bits.length > 0 && <> · {bits.join(' · ')}</>}
             </div>
             {h.gates?.length > 0 && (
@@ -121,12 +133,12 @@ const HeadLine = ({ label, h }) => {
             {h.periods?.length > 0 && (
                 <div className="tva-mini__periods">
                     {h.periods.map((p) => {
-                        const pNetDiffers = p.net_value != null && Number(p.net_value) !== Number(p.actual);
+                        const pNetDiffers = known(p.net_value) && Number(p.net_value) !== Number(p.actual);
                         return (
                             <div className="tva-mini__prow" key={p.no}>
                                 <span className="tva-mini__pwin">P{p.no} · {fmtWin(p.from, p.to)}</span>
                                 <span className="tva-mini__pmid">
-                                    target {compactRs(p.target)} · achieved {compactRs(p.actual)} ({p.achievement_pct}%)
+                                    target {known(p.target) ? compactRs(p.target) : 'not set'} · achieved {known(p.actual) ? compactRs(p.actual) : 'not reported'} ({p.achievement_pct}%)
                                     {pNetDiffers && <> · net {compactRs(p.net_value)}</>}
                                     {(p.negative_cut > 0 || Number(p.net_value) < 0)
                                         ? <> · cut −{rs(p.negative_cut)}{p.cut_rate != null && <> @{p.cut_rate}%{p.cut_from_period ? ` (P${p.cut_from_period} slab)` : ''}</>}</>
@@ -337,10 +349,18 @@ const ScoringBreakdown = ({ row }) => {
     );
 };
 
-const ScoringUnavailable = () => (
+/* Two different facts, never merged: the scorecard returned no active
+   parameters (normal for a month with no scorecard — payout stays 100%), or
+   the scorecard could not be READ at all, in which case there is no payable
+   figure for this person and the pre-scoring ₹ must not be mistaken for one. */
+const ScoringUnavailable = ({ row }) => (
     <div className="tgx-score-empty" role="status">
-        <strong>Scoring unavailable</strong>
-        <span>No active scoring parameters were returned for this payout.</span>
+        <strong>{row?.scoring_unavailable ? 'Scorecard could not be read' : 'Scoring unavailable'}</strong>
+        <span>
+            {row?.scoring_unavailable
+                ? `The scored payout cannot be worked out, so no incentive is shown for this month. Before scoring this row came to ${rs(row?.base_incentive)} — that is not the amount to pay. Refresh to try again.`
+                : 'No active scoring parameters were returned for this payout.'}
+        </span>
     </div>
 );
 
@@ -349,12 +369,13 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
 
     return (
         <div className={`tva-rso-card ${open ? 'is-open' : ''}`}>
-            <button
-                type="button"
+            <DisclosureButton
                 className="tva-perf-head tva-perf-head--rso"
                 onClick={onToggle}
-                aria-expanded={open}
-                aria-controls={panelId}
+                expanded={open}
+                /* Named only while the region is in the document (see below): a
+                   dangling aria-controls is an error, not a hint. */
+                controls={open ? panelId : undefined}
             >
                 <span className="tva-perf-id tgx-code tgx-code--emp">{row.emp_code || '—'}</span>
                 <span className="tva-perf-name">
@@ -364,11 +385,15 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                     <span className="tva-perf-showroom__label">Showroom</span>
                     <span className="tva-perf-branch">{row.branch_code || '—'}</span>
                 </span>
+                {/* The visual column caption is decorative (aria-hidden), so the
+                    amount carries its own name here instead of being read as a
+                    bare number. */}
                 <span className="tva-perf-metric">
+                    <span className="sr-only">Incentive</span>
                     <span className="tva-pill tva-pill--good">{rs(row.total)}</span>
                 </span>
                 <span className="tva-rso-chev">{open ? <IconChevD size={16} /> : <IconChevR size={16} />}</span>
-            </button>
+            </DisclosureButton>
             <AnimatePresence initial={false}>
                 {open && (
                     <motion.div
@@ -387,7 +412,7 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
                         </div>
                         {row.scoring?.params?.length > 0
                             ? <ScoringBreakdown row={row} />
-                            : <ScoringUnavailable />}
+                            : <ScoringUnavailable row={row} />}
                     </motion.div>
                 )}
             </AnimatePresence>
@@ -395,14 +420,19 @@ const PayRow = ({ row, open, onToggle, headDefs }) => {
     );
 };
 
+/* Share of a total, 0.1% steps. The bar width is clamped to 0–100%: a ₹0 or
+   below-zero line (a kitty negative cut) draws an empty bar, never a full one. */
+const shareOf = (value, total) => (total > 0 && Number.isFinite(Number(value)) ? Math.round((Number(value) / total) * 1000) / 10 : 0);
+const barWidth = (pct) => `${Math.min(100, Math.max(0, pct))}%`;
+
 /* One breakdown line — label · share-bar · ₹ · % of total · optional meta. */
 const BreakdownBar = ({ label, value, total, tone, meta }) => {
-    const pct = total > 0 ? Math.round((value / total) * 1000) / 10 : 0;
+    const pct = shareOf(value, total);
     return (
         <div className="tgx-bd-row">
             <span className="tgx-bd-label">{label}</span>
             <span className="tgx-bd-track" aria-hidden>
-                <span className="tgx-bd-fill" style={{ width: `${Math.min(100, pct)}%`, background: tone }} />
+                <span className="tgx-bd-fill" style={{ width: barWidth(pct), background: tone }} />
             </span>
             <span className="tgx-bd-val tgx-ach">{rs(value)}</span>
             <span className="tgx-bd-pct">{pct}%</span>
@@ -411,28 +441,50 @@ const BreakdownBar = ({ label, value, total, tone, meta }) => {
     );
 };
 
+/* The small line under a showroom bar: who is on the payout there, and why a
+   ₹0 bar is ₹0 (nobody on the payout, or nobody earned). A showroom off the
+   viewer's roster is only known to be closed when the roster is every active
+   showroom (admins). For anyone else it may also be an active showroom outside
+   their own: a live RSO row carries the showroom the RSO mostly sold at, which
+   need not be the one they are assigned to. */
+const showroomMeta = (s, unit, allShowrooms) => {
+    const parts = [];
+    if (s.unassigned) parts.push(`${s.rsos} ${unit}${s.rsos === 1 ? '' : 's'} with no showroom on record`);
+    else if (s.rsos === 0) parts.push(`no ${unit}s on this payout`);
+    else parts.push(`${s.paid}/${s.rsos} ${unit} paid`);
+    if (s.missing > 0) parts.push(`${s.missing} without a figure`);
+    if (s.onRoster === false) {
+        /* Short enough to stay on the one-line meta at 360px. */
+        parts.push(allShowrooms ? 'not on the active showroom list' : 'closed, or not one of your showrooms');
+    }
+    return parts.join(' · ');
+};
+
 /* One showroom row — collapsed = share bar of grand total; expanded = head split. */
-const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit }) => {
-    const pct = grand > 0 ? Math.round((s.total / grand) * 1000) / 10 : 0;
+const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit, allShowrooms }) => {
+    const pct = shareOf(s.total, grand);
     const heads = headDefs
         .map((h) => ({ ...h, value: s.heads?.[h.key] || 0 }))
         .filter((h) => h.value > 0)
         .sort((a, b) => b.value - a.value);
+    /* The region this head opens (CLEANUP-R3-G2-FU5). */
+    const shroomPanelId = `tgx-shroom-${String(s.code || 'row').replace(/[^a-zA-Z0-9_-]/g, '-')}`;
     return (
         <div className={`tgx-shroom ${open ? 'is-open' : ''}`}>
-            <button type="button" className="tgx-shroom__head" onClick={onToggle} aria-expanded={open}>
+            <DisclosureButton className="tgx-shroom__head" onClick={onToggle} expanded={open}
+                controls={open ? shroomPanelId : undefined}>
                 <span className="tgx-bd-label">{s.code}</span>
                 <span className="tgx-bd-track" aria-hidden>
-                    <span className="tgx-bd-fill" style={{ width: `${Math.min(100, pct)}%`, background: '#6366f1' }} />
+                    <span className="tgx-bd-fill" style={{ width: barWidth(pct) }} />
                 </span>
                 <span className="tgx-bd-val tgx-ach">{rs(s.total)}</span>
                 <span className="tgx-bd-pct">{pct}%</span>
                 <span className="tgx-shroom__chev">{open ? <IconChevD size={15} /> : <IconChevR size={15} />}</span>
-                <span className="tgx-bd-meta">{s.paid}/{s.rsos} {unit} paid</span>
-            </button>
+                <span className="tgx-bd-meta">{showroomMeta(s, unit, allShowrooms)}</span>
+            </DisclosureButton>
             <AnimatePresence initial={false}>
                 {open && (
-                    <motion.div key="body" className="tgx-shroom__body"
+                    <motion.div key="body" id={shroomPanelId} className="tgx-shroom__body"
                         initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
                         transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}>
                         <div className="tgx-shroom__heads">
@@ -440,7 +492,7 @@ const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit }) => {
                                 ? heads.map((h) => (
                                     <BreakdownBar key={h.key} label={h.label} value={h.value} total={s.total} tone={h.tone} />
                                   ))
-                                : <div className="tva-empty">No head split for this showroom.</div>}
+                                : <div className="tva-empty">{s.rsos === 0 ? `No ${unit}s on this payout for this showroom.` : 'No incentive earned under any head here.'}</div>}
                         </div>
                     </motion.div>
                 )}
@@ -451,6 +503,7 @@ const ShowroomBar = ({ s, grand, open, onToggle, headDefs, unit }) => {
 
 export default function RsoIncentivePayout() {
     const [params, setParams] = useSearchParams();
+    const navigate = useNavigate();
     const month = params.get('month') || currentMonth();
 
     usePageHeaderSet({
@@ -475,6 +528,14 @@ export default function RsoIncentivePayout() {
     const [openShrooms, setOpenShrooms] = useState(() => new Set());
     const [live, setLive] = useState(false);          // admin: view live numbers even when finalized (RSO only)
     const [finalizing, setFinalizing] = useState(false);
+    const [confirmFinalize, setConfirmFinalize] = useState(false);
+    const [finalizeFailure, setFinalizeFailure] = useState('');
+    const [moreOpen, setMoreOpen] = useState(false);
+    /* A (re-)finalize that moved the frozen grand total stays visible until dismissed. */
+    const [totalChange, setTotalChange] = useState(null);
+    const finalizePending = useRef(false);
+    const finalizeRef = useRef(null);
+    const tabRefs = useRef({});
     const [shPage, setShPage] = useState(1);
 
     /* Branches → branch_id → code map for the showroom breakdown. Rarely
@@ -492,8 +553,9 @@ export default function RsoIncentivePayout() {
 
     /* Payout — cached 60s, instant on revisit. A finalized RSO snapshot is
        frozen (don't poll); live + staff tabs recompute every 10 min. */
+    const payoutKey = useMemo(() => ['targets', 'incentive-payout', { month, live, tab }], [month, live, tab]);
     const payoutQ = useApiQuery(
-        ['targets', 'incentive-payout', { month, live, tab }],
+        payoutKey,
         () => targetsApi.incentivePayout(month, live, tab),
         { refetchInterval: (query) => (query.state.data?.finalized && !live ? false : 10 * 60 * 1000) },
     );
@@ -501,26 +563,55 @@ export default function RsoIncentivePayout() {
     const loading = payoutQ.loading;
     const error   = payoutQ.error;
     const load    = payoutQ.refetch;
+    const loadMessage = error
+        ? getApiErrorMessage(queryClient.getQueryState(payoutKey)?.error, 'The incentive payout could not be computed.')
+        : '';
+    /* A live payout carries computed_at (when the engine ran). An older API
+       without it falls back to when this copy was last fetched successfully —
+       never a guess, and always IST. */
+    const computedSource = data?.computed_at || payoutQ.updatedAt;
+    const computedAt = istDateTime(computedSource);
+    const computedTime = istTime(computedSource);
+    const finalizedAt = istDateTime(data?.finalized_at);
 
     useEffect(() => { setPage(1); setOpenKeys(new Set()); }, [q, month, tab, live]);
     useEffect(() => { setShPage(1); setOpenShrooms(new Set()); }, [month, live, tab]);
 
+    /* Runs from the ConfirmDialog. The ref blocks a second activation that
+       lands before React re-renders the dialog as busy. */
     const finalize = async () => {
-        if (!window.confirm(`Finalize & save ${tabDef.label} incentive for ${prettyMonth(month)}? This freezes the month's payout (Re-finalize can update it later).`)) return;
-        setFinalizing(true);
+        if (finalizePending.current || !isAdmin) return;
+        finalizePending.current = true;
+        setFinalizing(true); setFinalizeFailure('');
+        const label = tabDef.label;
         try {
             const r = await targetsApi.finalizeIncentive(month, tab);
             toast.success(`Finalized — ${r.count} ${tabDef.unit}${r.count === 1 ? '' : 's'} · ${rs(r.grandTotal)}`);
-            if (r.grandTotalChanged && r.previousGrandTotal != null) {
-                toast(`Dhyan dein: pichhle finalize se total badla — ${rs(r.previousGrandTotal)} → ${rs(r.grandTotal)}`, { icon: '⚠️', duration: 7000 });
-            }
+            setTotalChange(r.grandTotalChanged && r.previousGrandTotal != null
+                ? { month, tab, label, from: r.previousGrandTotal, to: r.grandTotal }
+                : null);
             setLive(false); load();
-        } catch (e) { toast.error(getApiErrorMessage(e)); }
-        finally { setFinalizing(false); }
+        } catch (e) { setFinalizeFailure(getApiErrorMessage(e, `Could not finalize ${label} incentive.`)); }
+        finally { finalizePending.current = false; setFinalizing(false); setConfirmFinalize(false); }
     };
 
     const toggle = (k) => setOpenKeys((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
     const toggleShroom = (c) => setOpenShrooms((s) => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n; });
+
+    /* Tabs pattern: one tab stop for the whole list (roving tabIndex), arrows
+       and Home/End move focus, Enter/Space activates the focused tab. */
+    const selectTab = (value) => { if (tab !== value) { setTab(value); setLive(false); } };
+    const onTabKeyDown = (index) => (event) => {
+        const last = tabs.length - 1;
+        const target = event.key === 'ArrowRight' ? (index === last ? 0 : index + 1)
+            : event.key === 'ArrowLeft' ? (index === 0 ? last : index - 1)
+            : event.key === 'Home' ? 0
+            : event.key === 'End' ? last
+            : null;
+        if (target === null) return;
+        event.preventDefault();
+        tabRefs.current[tabs[target].v]?.focus();
+    };
 
     const rows = useMemo(() => {
         const src = data?.rows || [];
@@ -538,6 +629,14 @@ export default function RsoIncentivePayout() {
 
     /* ── Analysis (client-side from the full, unfiltered payout) ── */
     const allRows = data?.rows || [];
+    /* The scorecard could not be READ, so no row has a payable figure: every
+       total is null and the grand total is null. Nothing derived from them may
+       be shown — a ₹0 here would read as "this showroom earned nothing", which
+       is a different fact from "we do not have this number" (see `known`). */
+    const scoringUnavailable = Boolean(data?.scoring_unavailable);
+    /* Numeric ONLY for bar widths and share %, never for a displayed amount:
+       a null grand total collapses to 0 here, so every ₹ on screen is
+       formatted from data.grandTotal / the row figure through rs(). */
     const grand = Number(data?.grandTotal) || 0;
 
     const headTotals = useMemo(() => {
@@ -548,19 +647,26 @@ export default function RsoIncentivePayout() {
             .sort((a, b) => b.value - a.value);
     }, [data, headDefs]);
 
-    const byShowroom = useMemo(() => {
-        const m = {};
-        allRows.forEach((r) => {
-            if (r.branch_id == null) return;
-            const code = branchMap[r.branch_id] || r.branch_code || `#${r.branch_id}`;
-            const e = (m[code] ||= { code, total: 0, rsos: 0, paid: 0, heads: {} });
-            e.total += Number(r.total || 0);
-            e.rsos += 1;
-            if (Number(r.total) > 0) e.paid += 1;
-            headDefs.forEach((h) => { e.heads[h.key] = (e.heads[h.key] || 0) + Number(r.heads?.[h.key]?.total || 0); });
-        });
-        return Object.values(m).filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
-    }, [data, branchMap, headDefs]);
+    /* Owner decision OQ-16: the breakdown lists EVERY showroom in the viewer's
+       roster, even at ₹0, plus one "Unassigned" row for payout rows that carry
+       no showroom (an RSO saved by emp code with no user record), so it adds up
+       to the grand total by construction. The roster is GET /targets/branches
+       (scoped, active showrooms); a showroom that is on the payout but not on
+       the roster (closed since, or outside a scoped viewer's showrooms) is
+       still listed, and says so. */
+    const rosterKnown = Boolean(branchesQ.data) && !branchesQ.error;
+    const breakdown = useMemo(
+        () => payoutShowroomRows(allRows, {
+            branches: branchesQ.data || [], branchMap, headKeys: headDefs.map((head) => head.key), rosterKnown,
+        }),
+        [data, branchesQ.data, branchMap, headDefs, rosterKnown],
+    );
+    const byShowroom = breakdown.showrooms;
+    const unassigned = breakdown.unassigned;
+    /* 0 whenever every row is placed, which is always, unless the API's grand
+       total and its own rows disagree — then the card says so, with both figures. */
+    const unreconciled = payoutBreakdownGap(data?.grandTotal, breakdown);
+    const showroomSub = `${byShowroom.length} showroom${byShowroom.length === 1 ? '' : 's'}${unassigned ? ' + Unassigned' : ''} · ${rs(breakdown.total)} of ${rs(data?.grandTotal)} grand total`;
 
     const shPages = byShowroom.length > 0
         ? Math.ceil(byShowroom.length / PAGINATION_PAGE_SIZE)
@@ -579,112 +685,176 @@ export default function RsoIncentivePayout() {
 
     const topEarner = allRows.length ? allRows.reduce((b, r) => (r.total > (b?.total || 0) ? r : b), null) : null;
 
+    /* CSV (SEC-19): the report block names the month, class, view and as-of
+       time, then one row per person; emp and showroom codes are text columns. */
     const download = () => {
         const rowsAll = data?.rows || [];
         if (!rowsAll.length) return;
-
-        /* Union of scoring parameters across everyone — same scorecard per
-           class, but built defensively so columns line up even if a row is
-           missing one. Empty when the class has no scoring (RSO/staff pre-scoring). */
-        const scoreParams = [];
-        const seen = new Set();
-        for (const r of rowsAll) {
-            for (const p of (r.scoring?.params || [])) {
-                if (!seen.has(p.param_key)) { seen.add(p.param_key); scoreParams.push({ key: p.param_key, label: p.label }); }
-            }
-        }
-        const hasScoring = scoreParams.length > 0;
-        const num  = (v) => Math.round(Number(v || 0));
-        const pctF = (v) => (v == null ? '' : v);
-        const findP = (r, key) => (r.scoring?.params || []).find((x) => x.param_key === key);
-
-        const cols = [
-            { key: 'emp_code',    label: 'Emp Code', format: (v) => v || '' },
-            { key: 'name',        label: 'Name',     format: (v) => v || '' },
-            { key: 'branch_code', label: 'Branch',   format: (v) => v || '' },
-            ...headDefs.map((h) => ({ key: `heads.${h.key}.total`, label: `${h.label} (₹)`, format: num })),
-        ];
-        if (hasScoring) cols.push({ key: 'base_incentive', label: 'Base Incentive (₹)', format: (v, r) => num(v ?? r.total) });
-        cols.push({ key: 'total', label: 'Incentive Total (₹)', format: num });
-        if (hasScoring) {
-            cols.push({ key: 'scoring.total_score_pct', label: 'Score %',  format: pctF });
-            cols.push({ key: 'scoring.payout_pct',      label: 'Payout %', format: pctF });
-            for (const sp of scoreParams) {
-                cols.push({ key: `score:${sp.key}:score`, label: `${sp.label} Score`, format: (_v, r) => { const p = findP(r, sp.key); return p ? p.score : ''; } });
-                cols.push({ key: `score:${sp.key}:ach`,   label: `${sp.label} Ach %`, format: (_v, r) => { const p = findP(r, sp.key); return p ? pctF(p.ach_pct) : ''; } });
-            }
-        }
-        downloadCsv(`incentive-${tab}-${month}.csv`, toCsv(rowsAll, cols));
+        const snapshot = data?.finalized && !live;
+        const scope = ['super_admin', 'admin'].includes(user?.role) ? 'All showrooms'
+            : user?.role === 'user' ? 'Your own payout' : 'Your assigned showrooms';
+        const { csv, hasScoring } = payoutReportCsv({
+            rows: rowsAll,
+            headDefs,
+            meta: {
+                report: `${tabDef.label} incentive payout`,
+                scope,
+                filters: [['Month', prettyMonth(month)], ['Class', tabDef.label], ['View', snapshot ? 'Finalized snapshot' : 'Live estimate']],
+                dateBasis: `Sales, Kitty and collection in ${prettyMonth(month)} (IST)`,
+                asOf: snapshot ? (finalizedAt ? `Finalized ${finalizedAt}` : 'Finalized (time not recorded)')
+                    : (computedAt ? `Computed ${computedAt}` : 'Computed time unavailable'),
+                coverage: `${rowsAll.length} ${tabDef.unit}${rowsAll.length === 1 ? '' : 's'} · grand total ${rs(data?.grandTotal)}`,
+                /* The file must carry the same fact the page does. Without this
+                   line the export of a month whose scorecard could not be read
+                   looks ordinary: a blank Incentive Total column (toReportCsv
+                   never writes 0 for a missing figure) beside per-head rupees
+                   that are PRE-scoring, with nothing to say why. */
+                notes: [
+                    ...(scoringUnavailable
+                        ? [['Scorecard', 'Could not be read, so there is no payable figure for this month. '
+                            + 'The Incentive Total column is deliberately blank and the head columns are pre-scoring amounts. '
+                            + 'Do not pay from this file.']]
+                        : []),
+                    ...(unassigned ? [['Unassigned', `${unassigned.rsos} ${tabDef.unit}${unassigned.rsos === 1 ? '' : 's'} with no showroom on record carr${unassigned.rsos === 1 ? 'ies' : 'y'} ${rs(unassigned.total)}`]] : []),
+                ],
+            },
+        });
+        downloadCsv(`incentive-${tab}-${month}.csv`, csv);
         toast.success(`${rowsAll.length} ${tabDef.unit}${rowsAll.length === 1 ? '' : 's'} downloaded${hasScoring ? ' (with scoring)' : ''}.`);
     };
 
     return (
         <PageContainer className="tgx tgx--payout">
             <div className="tva-toolbar">
-                <input type="month" className="sov-date" value={month} max={currentMonth()}
-                    onChange={(e) => setParams({ month: e.target.value || currentMonth() })} aria-label="Select month" />
-                {data?.scheme && <span className={`tva-status tva-status--${data.scheme.status}`}>{data.locked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
-                {data?.finalized && !live && <span className="tva-status tva-status--locked">✓ Finalized{data.finalized_at ? ` · ${new Date(data.finalized_at).toLocaleDateString('en-IN')}` : ''}</span>}
-                {live && <span className="tva-status tva-status--draft">Live (unsaved)</span>}
-                {!isRso && !data?.finalized && !live && <span className="tva-status tva-status--draft">Live · config-driven</span>}
+                <TargetMonthFilter month={month} max={currentMonth()}
+                    onChange={(value) => setParams({ month: value || currentMonth() })} />
+                <div className="tgx-toolbar-status">
+                    {data?.scheme && <span className={`tva-status tva-status--${data.scheme.status}`}>{data.locked ? 'Locked' : 'Draft'} · {prettyMonth(month)}</span>}
+                    {data?.finalized && !live && <span className="tva-status tva-status--locked">✓ Finalized{finalizedAt ? ` · ${finalizedAt}` : ''}</span>}
+                    {live && <span className="tva-status tva-status--draft">Live (unsaved)</span>}
+                    {!isRso && !data?.finalized && !live && <span className="tva-status tva-status--draft">Live · config-driven</span>}
+                    {data && !(data.finalized && !live) && (
+                        <span className="tva-resolved">{computedAt ? `Computed ${computedAt}` : 'Computed time unavailable'}</span>
+                    )}
+                </div>
                 <span className="tva-toolbar__spacer" />
-                <AppButton variant="ghost" size="sm" loading={payoutQ.isFetching} onClick={load}>Refresh</AppButton>
-                {isAdmin && data?.finalized && (
-                    <AppButton variant="ghost" size="sm" onClick={() => setLive((v) => !v)}>{live ? 'View saved' : 'View live'}</AppButton>
-                )}
                 {isAdmin && (
-                    <AppButton variant="primary" size="sm" loading={finalizing} onClick={finalize}>{data?.finalized ? 'Re-finalize' : 'Finalize & Save'}</AppButton>
+                    <AppButton ref={finalizeRef} variant="primary" size="sm" loading={finalizing}
+                        disabled={!data || Boolean(error) || Boolean(data?.scoring_unavailable)}
+                        onClick={() => { if (!finalizePending.current) { setFinalizeFailure(''); setConfirmFinalize(true); } }}>
+                        {data?.finalized ? 'Re-finalize' : 'Finalize & Save'}
+                    </AppButton>
                 )}
-                {isAdmin && (
-                    <Link to={isRso ? `/targets/incentive?month=${month}` : `/targets/staff-incentive?month=${month}`}>
-                        <AppButton variant="ghost" size="sm">{isRso ? 'Incentive config' : 'Staff config'}</AppButton>
-                    </Link>
-                )}
-                {data?.rows?.length > 0 && <AppButton variant="ghost" size="sm" onClick={download}>Download CSV</AppButton>}
+                {/* Secondary actions: inline from 768px, behind one button on a phone. */}
+                <div className="tgx-more">
+                    <AppButton variant="secondary" size="sm" className="tgx-more__toggle"
+                        aria-expanded={moreOpen} aria-controls="payout-more-actions"
+                        onClick={() => setMoreOpen((open) => !open)}>
+                        More actions
+                    </AppButton>
+                    <div id="payout-more-actions" className={`tgx-more__group${moreOpen ? '' : ' is-collapsed'}`}>
+                        <AppButton variant="ghost" size="sm" loading={payoutQ.isFetching} onClick={load}>Refresh</AppButton>
+                        {isAdmin && data?.finalized && (
+                            <AppButton variant="ghost" size="sm" onClick={() => setLive((v) => !v)}>{live ? 'View saved' : 'View live'}</AppButton>
+                        )}
+                        {isAdmin && (
+                            <AppButton variant="secondary" size="sm"
+                                onClick={() => navigate(isRso ? `/targets/incentive?month=${month}` : `/targets/staff-incentive?month=${month}`)}>
+                                {isRso ? 'Incentive config' : 'Staff config'}
+                            </AppButton>
+                        )}
+                        {data?.rows?.length > 0 && <AppButton variant="ghost" size="sm" onClick={download}>Download CSV</AppButton>}
+                    </div>
+                </div>
             </div>
 
+            {finalizeFailure && <p className="tgx-feedback" role="alert">{finalizeFailure}</p>}
+            {/* The scorecard read FAILED (not "the scorecard is empty"): the
+                scored payout cannot be worked out, so the page says so beside
+                the grand total and Finalize is blocked — an un-scored total must
+                never reach the official snapshot. */}
+            {data?.scoring_unavailable && (
+                <div className="tgx-feedback tgx-feedback--warning" role="alert">
+                    <p>
+                        The scorecard could not be read, so no {tabDef.label} incentive figure can be shown or saved
+                        for {prettyMonth(month)}. The amounts below are the pre-scoring figures
+                        {known(data.base_grand_total) ? ` (${rs(data.base_grand_total)} in total)` : ''} — they are not
+                        what is payable. Finalizing is blocked until the scorecard reads again; use Refresh to retry.
+                    </p>
+                </div>
+            )}
+            {totalChange && totalChange.month === month && totalChange.tab === tab && (
+                <div className="tgx-feedback tgx-feedback--warning" role="status">
+                    <p>
+                        Grand total changed from {rs(totalChange.from)} to {rs(totalChange.to)} since the previous finalize
+                        of {totalChange.label} incentive for {prettyMonth(totalChange.month)}. Review before paying out.
+                    </p>
+                    <AppButton variant="secondary" size="sm" onClick={() => setTotalChange(null)}>Dismiss</AppButton>
+                </div>
+            )}
+
             {/* class tabs */}
-            <div className="tva-tabs" role="tablist"
-                 style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', margin: 'var(--space-2) 0 var(--space-3)' }}>
-                {tabs.map((t) => (
-                    <AppButton key={t.v} role="tab" aria-selected={tab === t.v}
-                        variant={tab === t.v ? 'primary' : 'ghost'} size="sm"
-                        onClick={() => { if (tab !== t.v) { setTab(t.v); setLive(false); } }}>
+            <div className="tva-tabs" role="tablist" aria-label="Incentive class">
+                {tabs.map((t, index) => (
+                    <AppButton
+                        key={t.v}
+                        ref={(node) => { tabRefs.current[t.v] = node; }}
+                        role="tab"
+                        id={`payout-tab-${t.v}`}
+                        aria-selected={tab === t.v}
+                        aria-controls="payout-panel"
+                        tabIndex={tab === t.v ? 0 : -1}
+                        variant={tab === t.v ? 'secondary' : 'ghost'}
+                        size="sm"
+                        onKeyDown={onTabKeyDown(index)}
+                        onClick={() => selectTab(t.v)}
+                    >
                         {t.label}
                     </AppButton>
                 ))}
             </div>
 
-            {loading && <BrandLoader label="Computing payout…" className="tgx-loader" />}
-            {!loading && error && <div className="tva-empty">{error}</div>}
+            <div className="tva-tabpanel" role="tabpanel" id="payout-panel" aria-labelledby={`payout-tab-${tab}`}>
+            {loading && <TargetLoadingState label="Computing payout" rows={8} />}
+            {!loading && error && (
+                <TargetLoadFailure title={`Could not load ${tabDef.label} incentive`} message={loadMessage}>
+                    <AppButton variant="secondary" loading={payoutQ.isFetching} onClick={() => load()}>Try again</AppButton>
+                </TargetLoadFailure>
+            )}
 
             {!loading && !error && (
                 <>
                     {(() => {
                         const all = data?.rows || [];
                         const paid = all.filter((r) => r.total > 0);
-                        const avg = paid.length ? (data.grandTotal || 0) / paid.length : 0;
+                        const avg = paid.length ? (data.grandTotal || 0) / paid.length : null;
                         const unitCap = tabDef.unit.charAt(0).toUpperCase() + tabDef.unit.slice(1);
                         return (
                             <div className="kpi-strip tgx-kpis">
                                 <KpiCard
-                                    accent="indigo"
+                                    accent="neutral"
                                     icon={<IconRupee size={16} />}
                                     label={`Total incentive · ${prettyMonth(month)}`}
                                     value={rs(data?.grandTotal)}
-                                    sub={data?.finalized && !live ? '✓ Finalized' : 'Live estimate'}
+                                    sub={data?.scoring_unavailable
+                                        ? 'Scorecard could not be read — no payable figure'
+                                        : data?.finalized && !live
+                                            ? `✓ Finalized${finalizedAt ? ` · ${finalizedAt}` : ''}`
+                                            : `Live estimate${computedTime ? ` · computed ${computedTime}` : ''}`}
                                 />
                                 {all.length >= 1 && (
                                     <>
                                         <KpiCard
-                                            accent="blue"
+                                            accent="info"
                                             icon={<IconUsers size={16} />}
                                             label={`${unitCap} paid`}
-                                            value={paid.length}
+                                            /* Nobody is KNOWN to be paid or unpaid while the
+                                               scorecard cannot be read: "0" would be a claim. */
+                                            value={scoringUnavailable ? '—' : paid.length}
                                             sub={`of ${all.length} total`}
                                         />
                                         <KpiCard
-                                            accent="violet"
+                                            accent="neutral"
                                             icon={<IconCoins size={16} />}
                                             label={`Avg / paid ${tabDef.unit}`}
                                             value={rs(avg)}
@@ -692,7 +862,7 @@ export default function RsoIncentivePayout() {
                                         />
                                         {topEarner && topEarner.total > 0 && (
                                             <KpiCard
-                                                accent="amber"
+                                                accent="warning"
                                                 icon={<IconAward size={16} />}
                                                 label="Top earner"
                                                 value={rs(topEarner.total)}
@@ -708,7 +878,8 @@ export default function RsoIncentivePayout() {
                     {grand > 0 && (
                         <SectionCard
                             id="tgx-by-head"
-                            title={<span className="tgx-sc-ttl"><IconGem size={15} /> Incentive by head</span>}
+                            ariaLabel="Incentive by head"
+                            title={<span className="tgx-sc-ttl"><IconChartBars size={15} /> Incentive by head</span>}
                             sub={`share of ${rs(grand)} · ${prettyMonth(month)}`}
                             defaultOpen
                         >
@@ -722,9 +893,15 @@ export default function RsoIncentivePayout() {
                         </SectionCard>
                     )}
 
-                    {grand > 0 && (
+                    {/* Hidden while the scorecard cannot be read, for the same reason
+                        "Incentive by head" above is: with every row total null there is
+                        no share to split, and a card of ₹0 bars beside a "—" grand total
+                        would show missing data as zero. The people are still listed, with
+                        "—" amounts, in "Payout by ..." below. */}
+                    {allRows.length > 0 && !scoringUnavailable && (
                         <SectionCard
                             id="tgx-by-showroom"
+                            ariaLabel="Incentive by showroom"
                             footer={(
                                 <AppPagination
                                     page={shPageSafe}
@@ -737,28 +914,53 @@ export default function RsoIncentivePayout() {
                                 />
                             )}
                             title={<span className="tgx-sc-ttl"><IconStore size={15} /> Incentive by showroom</span>}
-                            sub={`${byShowroom.length} showroom${byShowroom.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}
+                            sub={showroomSub}
                             defaultOpen
                         >
                             <div className="tgx-bd-list">
                                 {!branchReady ? (
                                     <div className="tva-empty">Resolving showrooms…</div>
-                                ) : shroomRows.length ? (
+                                ) : (
                                     <>
                                         {shroomRows.map((s) => (
-                                            <ShowroomBar key={s.code} s={s} grand={grand} headDefs={headDefs} unit={tabDef.unit}
-                                                open={openShrooms.has(s.code)} onToggle={() => toggleShroom(s.code)} />
+                                            <ShowroomBar key={s.key} s={s} grand={grand} headDefs={headDefs} unit={tabDef.unit}
+                                                allShowrooms={isAdmin}
+                                                open={openShrooms.has(s.key)} onToggle={() => toggleShroom(s.key)} />
                                         ))}
+                                        {/* Always shown, on every page: it is part of the total. */}
+                                        {unassigned && (
+                                            <ShowroomBar key={unassigned.key} s={unassigned} grand={grand} headDefs={headDefs} unit={tabDef.unit}
+                                                open={openShrooms.has(unassigned.key)} onToggle={() => toggleShroom(unassigned.key)} />
+                                        )}
+                                        {shroomRows.length === 0 && !unassigned && <div className="tva-empty">No showroom breakdown.</div>}
                                     </>
-                                ) : (
-                                    <div className="tva-empty">No showroom breakdown.</div>
                                 )}
                             </div>
+                            {branchReady && !rosterKnown && (
+                                <p className="tgx-bd-note" role="status">
+                                    The showroom list could not be loaded, so only showrooms with {tabDef.unit}s on this payout are listed.
+                                </p>
+                            )}
+                            {branchReady && unreconciled !== null && unreconciled !== 0 && (
+                                <p className="tgx-bd-note" role="status">
+                                    The payout rows add up to {rs(breakdown.total)}, {rs(Math.abs(unreconciled))} {unreconciled > 0 ? 'short of' : 'above'} the
+                                    {' '}{rs(grand)} grand total. Refresh, and check the CSV before paying out.
+                                </p>
+                            )}
+                            {branchReady && breakdown.missing > 0 && (
+                                <p className="tgx-bd-note" role="status">
+                                    {breakdown.missing} {tabDef.unit}{breakdown.missing === 1 ? '' : 's'} came back without an incentive figure and {breakdown.missing === 1 ? 'is' : 'are'} not counted in any showroom total.
+                                </p>
+                            )}
                         </SectionCard>
                     )}
 
                     <SectionCard
                         id="tgx-payout-list"
+                        backgroundError={payoutQ.backgroundError}
+                        updatedAt={payoutQ.updatedAt}
+                        onRetry={load}
+                        retrying={payoutQ.isFetching}
                         footer={(
                             <AppPagination
                                 page={validPage}
@@ -773,8 +975,12 @@ export default function RsoIncentivePayout() {
                         title={`Payout by ${tabDef.label}`}
                         sub={`${rows.length} ${tabDef.unit}${rows.length === 1 ? '' : 's'} · ${prettyMonth(month)}`}
                         right={
-                            <input type="search" className="tva-input tva-search" placeholder="Search name / emp code / showroom…"
-                                value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+                            <AppSearchBar
+                                value={q}
+                                onChange={setQ}
+                                placeholder="Search name, emp code or showroom"
+                                ariaLabel="Search payout rows"
+                            />
                         }
                     >
                         {rows.length === 0 ? (
@@ -799,7 +1005,7 @@ export default function RsoIncentivePayout() {
                                 </div>
                             </>
                         )}
-                        <p className="tva-card__hint" style={{ marginTop: 'var(--space-3)' }}>
+                        <p className="tva-card__hint">
                             {isRso
                                 ? (data?.finalized && !live
                                     ? <>Saved snapshot — finalized payout for {prettyMonth(month)} (frozen). {isAdmin && '“Re-finalize” recomputes and saves again; “View live” shows current numbers.'}</>
@@ -811,6 +1017,19 @@ export default function RsoIncentivePayout() {
                     </SectionCard>
                 </>
             )}
+            </div>
+
+            <ConfirmDialog
+                open={confirmFinalize}
+                tone="primary"
+                title={`${data?.finalized ? 'Re-finalize' : 'Finalize'} ${tabDef.label} incentive — ${prettyMonth(month)}?`}
+                message={`Showing ${allRows.length} ${tabDef.unit}${allRows.length === 1 ? '' : 's'} with a ${data?.finalized && !live ? 'saved snapshot' : 'live'} total of ${rs(data?.grandTotal)}. Finalizing recomputes and freezes the payout snapshot for ${prettyMonth(month)}; Re-finalize can update it later.`}
+                confirmLabel="Finalize & save"
+                busy={finalizing}
+                fallbackFocusRef={finalizeRef}
+                onCancel={() => { if (!finalizePending.current) setConfirmFinalize(false); }}
+                onConfirm={finalize}
+            />
         </PageContainer>
     );
 }

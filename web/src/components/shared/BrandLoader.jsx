@@ -1,15 +1,24 @@
+import { BrandMark } from '../Brand.jsx';
 import './brand-loader.css';
 
-/* BrandLoader — THE loading state for the whole app (Anvatrix brand).
+/* BrandLoader — the app-level wait state (Sunaar typographic brand).
  *
- * One shared component, used everywhere something waits:
- *   • app boot / session check   → <BrandLoader fullscreen label="Preparing your session…" />
- *   • route (page) switches      → Suspense fallback in App.jsx
- *   • data loading inside a page → <BrandLoader label="Loading sales…" /> (inline block)
+ * Contract (W7-02; owner decision OQ-18, 14-Sep-2026). Two uses only:
+ *   • session boot            → <BrandLoader fullscreen label="Preparing your session…" />
+ *                               (ProtectedRoute)
+ *   • route (page chunk) load → the Suspense fallback in App.jsx
  *
- * Lightweight by design (SVG + CSS only — no canvas/WebGL) so it can mount
- * and unmount dozens of times without cost. The heavy particle intro lives
- * separately in AnvatrixIntro.jsx (login hero only).
+ * Data loading inside a page is NOT a BrandLoader. Pages render a
+ * layout-matched skeleton that holds the final layout height (STATE_PATTERNS,
+ * AGENTS rule 12): SectionCard `loading` for sections, AppDataTable `loading`
+ * (TableSkeleton) for tables, EntitySkeletonList for card lists and the
+ * KpiCard skeleton for KPI rows. The inline (non-fullscreen) render still
+ * works so the pages that have not migrated yet keep a loading state; do not
+ * add new in-page uses.
+ *
+ * Brand renders as typography only (AGENTS rule 4): the shared BrandMark on
+ * the fullscreen splash, hidden from assistive tech because the status label
+ * is what gets announced. No logo, no canvas/WebGL; CSS only, cheap to mount.
  */
 export const BrandLoader = ({
     label = 'Loading…',
@@ -27,16 +36,15 @@ export const BrandLoader = ({
         role="status"
         aria-live="polite"
     >
-        <div className="brand-loader__stage">
-            <span className="brand-loader__ring" aria-hidden />
-            <img
-                className="brand-loader__logo"
-                src="/brand/anvatrix.svg"
-                alt=""
-                draggable="false"
-            />
+        <div className="brand-loader__stage" aria-hidden="true">
+            <span className="brand-loader__ring" />
         </div>
         {label && <p className="brand-loader__label">{label}</p>}
+        {fullscreen && (
+            <div className="brand-loader__wordmark" aria-hidden="true">
+                <BrandMark className="brand-loader__brand" />
+            </div>
+        )}
     </div>
 );
 

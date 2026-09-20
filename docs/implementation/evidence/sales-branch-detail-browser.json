@@ -1,0 +1,233 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "requests": [
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "BB",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "BB",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-16"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "CC",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "HH",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "DD",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "OUTSIDE",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "ERROR",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "ERROR",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "ERROR",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    }
+  ],
+  "errors": [],
+  "states": [
+    "missing",
+    "observed zero",
+    "registered",
+    "unauthorized",
+    "error",
+    "retry"
+  ],
+  "passed": true
+}

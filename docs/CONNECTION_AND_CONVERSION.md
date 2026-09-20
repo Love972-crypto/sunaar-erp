@@ -4,7 +4,9 @@
 > Sunaar ERP (CRM ↔ Sales ↔ Payments). Read this before writing a single
 > query or component that mixes the three pipelines.
 >
-> **Last updated:** 2026-05-22
+> **Last updated:** 2026-05-22. Amended 2026-09-19: the bill-to-customer
+> link rule (W2-04) and the "Customer IDs registered" label (owner decision
+> OQ-03), both in section 1.
 
 ---
 
@@ -12,7 +14,7 @@
 
 | Pipeline       | Table / View                 | Grain                                 | What it means in the business |
 |----------------|------------------------------|---------------------------------------|--------------------------------|
-| **CRM**        | `crm.customers`              | One row per **walk-in customer ID**   | Customer ne showroom me apni ID banwa li — chahe khareeda ho ya nahi. |
+| **CRM**        | `crm.customers`              | One row per **customer ID registered** (legacy wording: "walk-in customer ID"; see the OQ-03 note below) | Customer ne showroom me apni ID banwa li — chahe khareeda ho ya nahi. |
 | **Sales**      | `sales.transactions`         | One row per **bill line / tag**       | Item-level. `qty = -1` ⇒ return (mal wapas). NO customer_id here. |
 | **Payments**   | `payments.collections`       | One row per **payment doc on a bill** | Bill-level. Has `customer_id`, `invoice_no`, `invoice_amt`, and a full breakdown of *how* the bill was paid (CC / CN / CASH / APP / ADV / BOK / CC / GEP / GRN / IBT / SEP / SLS / UPI / NEFT / CHEQUE / CREDIT / COA). |
 
@@ -27,6 +29,25 @@ crm.customers ── unique_customer_id ──> payments.collections
                                               ▼
                                         sales.transactions
 ```
+
+**Bill-to-customer link (W2-04).** A bill converts or credits a CRM
+customer **only** through `payments.v_bill_net.linked_unique_customer_id`.
+That column is set only when exactly one distinct non-blank customer key
+appears on the bill's payment documents. A bill with no key, or with
+several different keys, links to nobody: it converts no customer and adds
+nothing to any customer's purchases (`backend/db/payments-views.sql`, the
+`payments.v_bill_net` view). The older `unique_customer_id` column on that
+view is `MAX()` over the documents; it stays for payment and report readers
+and must never be used to credit a customer.
+
+**Label (owner decision OQ-03).** `crm.customers` records customer IDs
+registered, not showroom visits. Until reception-register visits are
+imported, every figure that counts customer-ID creation is labelled
+**"Customer IDs registered"**, not "walk-ins". A real "Walk-ins" figure
+comes only from imported register visits and is never mixed with this
+count. Where this rulebook still says "walked-in" or "walk-in date"
+(sections 4, 6, 8 and 10), it means that customer-ID count and the
+customer's `created_date`.
 
 ---
 
@@ -86,9 +107,11 @@ SELECT c.unique_customer_id,
        b.sale_has_return
   FROM crm.v_customers       c
   LEFT JOIN payments.v_bill_net b
-         ON b.unique_customer_id = c.unique_customer_id;
+         ON b.linked_unique_customer_id = c.unique_customer_id;
 ```
 
+- Join on `linked_unique_customer_id`, never on the view's `MAX()`
+  `unique_customer_id` (see "Bill-to-customer link" in section 1).
 - `LEFT JOIN`, not INNER — a customer with zero bills is a
   **non-conversion** and must stay in the result set.
 - `payments.v_bill_net` is already **net of returns** (the matview
@@ -128,14 +151,14 @@ CEO needs to know data gaps before trusting any conversion number.
 
 | Term                    | Definition (SQL terms)                                                                                                                                |
 |-------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Walked-in**           | `crm.customers` row exists with `created_date` in the window.                                                                                          |
-| **Bill-buyer**          | At least one `payments.v_bill_net` row exists for the same `unique_customer_id`, irrespective of bill date.                                            |
+| **Customer ID registered** (legacy "Walked-in") | `crm.customers` row exists with `created_date` in the window. It counts customer IDs, not showroom visits (OQ-03); label it "Customer IDs registered". |
+| **Bill-buyer**          | At least one `payments.v_bill_net` row whose `linked_unique_customer_id` equals the customer's `unique_customer_id`, irrespective of bill date. Bills with no customer key or several keys link to nobody. |
 | **Kitty member**        | `crm.customers.kitty = TRUE` for the same `unique_customer_id`.                                                                                        |
-| **Converted (in window)** | Walked-in **AND** ( bill-buyer **OR** kitty member ). The bill itself may pre- or post-date the walk-in.                                              |
+| **Converted (in window)** | Customer ID registered **AND** ( bill-buyer **OR** kitty member ). The bill itself may pre- or post-date the registration.                           |
 | **Bill-only**           | Bill-buyer but not a kitty member.                                                                                                                     |
 | **Kitty-only**          | Kitty member with no bill yet — committed-but-unredeemed segment. CEO uses this as a follow-up opportunity (nudge them to redeem the scheme).          |
 | **Bill + Kitty**        | Has both — high-value relationship; their kitty redemptions show up as bills.                                                                          |
-| **Non-conversion**      | Walked-in, **no bill ever**, **and** `kitty = FALSE`. Cold leads — the "Non-Conversion" page lists exactly this segment.                               |
+| **Non-conversion**      | Customer ID registered, **no linked bill ever**, **and** `kitty = FALSE`. Cold leads — the "Non-Conversion" page lists exactly this segment.                               |
 | **Repeat buyer**        | `unique_customer_id` with ≥ 2 distinct `unique_bill_id` (any window).                                                                                  |
 | **One-time buyer**      | `unique_customer_id` with exactly 1 distinct `unique_bill_id`.                                                                                         |
 | **Returner**            | Any `unique_customer_id` whose linked bills have `has_return = TRUE` on **at least one** bill.                                                         |
@@ -148,13 +171,17 @@ customers have never bought. Don't use it.
 
 **Conversion rate** in a window:
 ```
-conversion_rate = converted_count / walked_in_count
+conversion_rate = converted_count / customer_ids_registered_count
 ```
 Reported as a percentage. Be explicit about the window in every chart
-title (e.g. "FY 2025-26 walk-in conversion: 73.6%").
+title (e.g. "FY 2025-26 conversion of Customer IDs registered: 73.6%").
+Never call this a walk-in conversion rate until reception-register visits
+are imported (OQ-03).
 
-**Current numbers (May 2026 only, kitty-included rule):**
-- Walked-in: 1,475
+**Numbers as of 2026-05-22 (May 2026 only, kitty-included rule).** They
+were computed with the older `MAX()` customer key, before W2-04, and have
+not been re-run with `linked_unique_customer_id`:
+- Customer IDs registered: 1,475
 - Converted: 982 (**66.6 %**)
   - Bill-only: 523
   - Kitty-only: 403  ← committed-but-unredeemed; CEO follow-up segment
@@ -183,11 +210,12 @@ always `-1`). Treat them at three grains:
 
 3. **Customer-level** (for CEO ranking):
    ```sql
-   SELECT b.unique_customer_id,
+   SELECT b.linked_unique_customer_id AS unique_customer_id,
           COUNT(*) FILTER (WHERE b.sale_has_return)    AS bills_with_return,
           SUM(b.sale_return_value)                     AS lifetime_return_value,
           SUM(b.net_corrected)                         AS lifetime_net_purchase
      FROM payments.v_bill_net b
+    WHERE b.linked_unique_customer_id IS NOT NULL
     GROUP BY 1;
    ```
 
@@ -202,8 +230,9 @@ match sale↔return by date proximity or amount — use `unique_bill_id`.
 
 Always pin a window. Two flavours:
 
-- **By walk-in date** — "of customers who walked in during X, how many
-  bought?" ⇒ filter `crm.customers.created_date` to window;
+- **By registration date** (legacy "walk-in date") — "of customer IDs
+  registered during X, how many bought?" ⇒ filter
+  `crm.customers.created_date` to window;
   aggregate buyer status across all-time bills.
 - **By purchase date** — "of bills closed in X, how many came from new
   vs returning customers?" ⇒ filter `payments.v_bill_net.bill_first_date`
@@ -314,7 +343,8 @@ shipping the fix.
    `branch_code` can change. Use `_branch_id` (numeric).
 
 3. ❌ Treating `crm.v_customers.created_date` as "first purchase date".
-   It is **walk-in date** — could be before, after, or same day as
+   It is the **customer-ID registration date** (legacy "walk-in date";
+   not a showroom visit, OQ-03) — could be before, after, or same day as
    the first bill.
 
 4. ❌ Summing `payments.collections.invoice_amt` to get sales revenue.
@@ -327,6 +357,14 @@ shipping the fix.
 
 6. ❌ Using `last_synced_at` as the window dimension.
    That's pipeline metadata, not business activity date.
+
+7. ❌ Crediting a customer through `payments.v_bill_net.unique_customer_id`.
+   It is `MAX()` over the bill's payment documents, so a bill carrying two
+   customer keys lands on whichever sorts last. Use
+   `linked_unique_customer_id` (section 1).
+
+8. ❌ Calling a count of `crm.customers` rows "walk-ins". It counts
+   customer IDs registered (OQ-03).
 
 ---
 
@@ -342,7 +380,10 @@ See [project_pipeline_parity.md] memory.
 
 ## 10. Quick recipes
 
-### Walked-in vs converted (window-bound, kitty included)
+### Customer IDs registered vs converted (window-bound, kitty included)
+
+Legacy name: "Walked-in vs converted". Label the first count "Customer IDs
+registered" (OQ-03).
 ```sql
 WITH window_customers AS (
     SELECT unique_customer_id, kitty
@@ -350,12 +391,13 @@ WITH window_customers AS (
      WHERE created_date BETWEEN $1 AND $2
 ),
 bill_buyers AS (
-    SELECT DISTINCT unique_customer_id
+    -- Linked bills only: a bill with no customer key or several keys converts nobody.
+    SELECT DISTINCT linked_unique_customer_id AS unique_customer_id
       FROM payments.v_bill_net
-     WHERE unique_customer_id IS NOT NULL
+     WHERE linked_unique_customer_id IS NOT NULL
 )
 SELECT
-    COUNT(*)                                                            AS walked_in,
+    COUNT(*)                                                            AS customer_ids_registered,
     COUNT(*) FILTER (WHERE kitty = TRUE
                       OR EXISTS (SELECT 1 FROM bill_buyers b
                                   WHERE b.unique_customer_id = wc.unique_customer_id))
@@ -369,7 +411,7 @@ SELECT
 
 ### Top returners (lifetime)
 ```sql
-SELECT b.unique_customer_id,
+SELECT b.linked_unique_customer_id AS unique_customer_id,
        b.customer_id,
        b.customer_name,
        b.branch_code,
@@ -377,14 +419,17 @@ SELECT b.unique_customer_id,
        SUM(-b.sale_return_value)                  AS total_return_value_inr,
        SUM(b.net_corrected)                       AS lifetime_net_purchase
   FROM payments.v_bill_net b
- WHERE b.unique_customer_id IS NOT NULL
+ WHERE b.linked_unique_customer_id IS NOT NULL
  GROUP BY 1,2,3,4
 HAVING COUNT(*) FILTER (WHERE b.sale_has_return) > 0
  ORDER BY total_return_value_inr DESC NULLS LAST
  LIMIT 50;
 ```
 
-### Non-conversions (walked-in, no bill ever, not in kitty scheme)
+### Non-conversions (customer ID registered, no linked bill ever, not in kitty scheme)
+
+Legacy name: "walked-in, no bill ever". The age column counts days since
+the customer ID was registered, not since a showroom visit (OQ-03).
 ```sql
 SELECT c.unique_customer_id,
        c.customer_id,
@@ -393,12 +438,12 @@ SELECT c.unique_customer_id,
        c.branch_code,
        c.rso_name,
        c.created_date,
-       (CURRENT_DATE - c.created_date) AS days_since_walkin
+       (CURRENT_DATE - c.created_date) AS days_since_registration
   FROM crm.v_customers c
  WHERE COALESCE(c.kitty, FALSE) = FALSE
    AND NOT EXISTS (
      SELECT 1 FROM payments.v_bill_net b
-      WHERE b.unique_customer_id = c.unique_customer_id
+      WHERE b.linked_unique_customer_id = c.unique_customer_id
    )
  ORDER BY c.created_date DESC;
 ```
@@ -411,7 +456,7 @@ SELECT c.unique_customer_id, c.customer_id, c.customer_name,
  WHERE c.kitty = TRUE
    AND NOT EXISTS (
      SELECT 1 FROM payments.v_bill_net b
-      WHERE b.unique_customer_id = c.unique_customer_id
+      WHERE b.linked_unique_customer_id = c.unique_customer_id
    )
  ORDER BY c.created_date DESC;
 ```

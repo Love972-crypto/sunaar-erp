@@ -1,0 +1,78 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    {
+      "width": 360,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    },
+    {
+      "width": 390,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    },
+    {
+      "width": 430,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    },
+    {
+      "width": 768,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    },
+    {
+      "width": 1024,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    },
+    {
+      "width": 1280,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    },
+    {
+      "width": 1440,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    },
+    {
+      "width": 1920,
+      "closeControl": {
+        "control": 44,
+        "icon": 16,
+        "background": "none"
+      },
+      "mappingAndGallery": "pass"
+    }
+  ],
+  "errors": []
+}

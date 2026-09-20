@@ -79,6 +79,10 @@ export const orgApi = {
     staffTemplate:    ()                       => downloadCsv('/org/staff/template', 'staff-template.csv'),
 
     // ─── Stock Norms ─────────────────────────────────────────────────
+    // Structure writes (products, slabs) send `reason` in the body. Deletes
+    // send { reason, confirm_value_count }: the server answers 409
+    // NORM_HAS_DEPENDENCIES or 422 NORM_DELETE_CONFIRMATION_REQUIRED
+    // (details.value_count) and never deletes past either.
     normsListProducts: (main_category = 'gold-plain', norm_type = 'product') =>
         api.get(`/org/norms/products${qs({ main_category, norm_type })}`).then(r => r.data.products),
     normsCreateProduct: (body)        => api.post('/org/norms/products', body).then(r => r.data),
@@ -86,21 +90,42 @@ export const orgApi = {
     normsProductSuggestions: (main, norm_type = 'product') =>
         api.get(`/org/norms/product-suggestions${qs({ main_category: main, norm_type })}`).then(r => r.data),
     normsUpdateProduct: (id, body)    => api.put(`/org/norms/products/${id}`, body).then(r => r.data),
-    normsDeleteProduct: (id)          => api.delete(`/org/norms/products/${id}`).then(r => r.data),
+    normsDeleteProduct: (id, body)    => api.delete(`/org/norms/products/${id}`, { data: body }).then(r => r.data),
     normsGrid:          (productId, date) => api.get(`/org/norms/products/${productId}/grid${date ? `?date=${date}` : ''}`).then(r => r.data),
     normsCreateSlab:    (productId, body) => api.post(`/org/norms/products/${productId}/slabs`, body).then(r => r.data),
     normsUpdateSlab:    (id, body)    => api.put(`/org/norms/slabs/${id}`, body).then(r => r.data),
-    normsDeleteSlab:    (id)          => api.delete(`/org/norms/slabs/${id}`).then(r => r.data),
-    normsSaveValues:    (items)       => api.put('/org/norms/values', { values: items }).then(r => r.data),
+    normsDeleteSlab:    (id, body)    => api.delete(`/org/norms/slabs/${id}`, { data: body }).then(r => r.data),
+    // Fixed-15 pages, newest first; values outside the viewer's showrooms are filtered server-side.
+    normsSlabHistory:   (slabId, page = 1) => api.get(`/org/norms/slabs/${slabId}/history${qs({ page })}`).then(r => r.data),
+    // Returns { saved, changed, unchanged }. A reason is required when any cell changes.
+    normsSaveValues:    (items, reason) => api.put('/org/norms/values', { values: items, reason }).then(r => r.data),
+
+    // ─── Norm governance (W9-04, owner decision OQ-12) ───────────────
+    // A branch manager's higher Product PCS norm is a proposal until inventory
+    // or admin approves it (allowNormApprove); a lower norm applies at once.
+    // Proposals are fixed-15 pages. Approve and reject carry a required reason.
+    normsProposals:       ({ main_category, status, page } = {}) =>
+        api.get(`/org/norms/proposals${qs({ main_category, status, page })}`).then(r => r.data),
+    normsApproveProposal: (id, reason) =>
+        api.post(`/org/norms/proposals/${encodeURIComponent(id)}/approve`, { reason }).then(r => r.data),
+    normsRejectProposal:  (id, reason) =>
+        api.post(`/org/norms/proposals/${encodeURIComponent(id)}/reject`, { reason }).then(r => r.data),
+    // Saves a product's whole slab layout; ordered lines move with it after a
+    // remap preview. The body carries the slabs, reason and remap choice.
+    normsSaveSlabLayout:  (productId, body) =>
+        api.put(`/org/norms/products/${encodeURIComponent(productId)}/slab-layout`, body).then(r => r.data),
 
     // ─── Category-level Norms (per product × branch in weight/carat) ─
     catNormsGrid:       (main, date, norm_type = 'product') =>
         api.get(`/org/cat-norms/${main}${qs({ date, norm_type })}`).then(r => r.data),
-    catNormsSave:       (items)       => api.put('/org/cat-norms/values', { values: items }).then(r => r.data),
+    catNormsSave:       (items, reason) => api.put('/org/cat-norms/values', { values: items, reason }).then(r => r.data),
 
     // ─── MFG-Type norms nested under a product ───────────────────────
     mfgGrid:            (productId, date) =>
         api.get(`/org/norms/products/${productId}/mfg-types${date ? `?date=${date}` : ''}`).then(r => r.data),
     mfgSuggestions:     (productId)   => api.get(`/org/norms/products/${productId}/mfg-type-suggestions`).then(r => r.data),
-    mfgSaveValues:      (items)       => api.put('/org/norms/mfg-values', { values: items }).then(r => r.data),
+    // Each edited cell carries expected_revision (exact server text or null for confirmed absence).
+    // 409 requires explicit comparison; 428 requires a current page/grid. Never auto-retry this write.
+    // The reason is required; the MFG editor's save(reason) passes the one typed in the reason drawer.
+    mfgSaveValues:      (items, reason) => api.put('/org/norms/mfg-values', { values: items, reason }).then(r => r.data),
 };

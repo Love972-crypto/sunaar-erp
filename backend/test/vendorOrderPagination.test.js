@@ -92,3 +92,36 @@ test('vendor order service defaults direct list calls to 15 records', async () =
         pool.query = originalQuery;
     }
 });
+
+test('listOrders retries without dispatch columns on 42703 and never answers RECEIPTS_NOT_CONFIGURED', async () => {
+    const originalQuery = pool.query;
+    try {
+        const calls = [];
+        pool.query = async (sql, params = []) => {
+            calls.push({ sql, params });
+            if (/\bo\.dispatched_at\b/.test(sql)) {
+                throw Object.assign(new Error('column "dispatched_at" does not exist'), { code: '42703' });
+            }
+            if (/^\s*SELECT COUNT\(\*\)::int AS total/i.test(sql)) {
+                return { rows: [{ total: 1 }], rowCount: 1 };
+            }
+            return {
+                rows: [{
+                    id: 1, order_no: 'VO-1', status: 'draft_cart',
+                    dispatched_at: null, dispatch_reference: null,
+                    cover_photo_id: null, cover_photo_path: null, receipt_state: null,
+                }],
+                rowCount: 1,
+            };
+        };
+        const listed = await listOrders({ actor: { account_type: 'admin', sub: 1, role: 'admin' } });
+        assert.equal(listed.total, 1);
+        assert.equal(listed.rows[0].order_no, 'VO-1');
+        assert.equal(listed.receiptsAvailable, true, 'receipt joins still ran; only dispatch columns were omitted');
+        assert.ok(calls.some(({ sql }) => /NULL::timestamptz AS dispatched_at/.test(sql)));
+        assert.doesNotMatch(calls.map(({ sql }) => sql).join('\n'), /RECEIPTS_NOT_CONFIGURED/);
+        assert.equal(listed.rows[0].code, undefined);
+    } finally {
+        pool.query = originalQuery;
+    }
+});

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import * as XLSX from 'xlsx';
 import {
     buildReplacementLine,
+    buildWhatIsSoldMetadataQuery,
     buildWhatIsSoldRowsQuery,
     buildWhatIsSoldWorkbook,
     deriveQueueStatus,
@@ -13,11 +15,21 @@ import {
     getSyncFreshness,
     mapWhatIsSoldRow,
     normalizeActionRequest,
+    normalizeCapacityPreviewRequest,
     normalizeSendToVendorRequest,
     normalizeVendorMappingRequest,
     normalizeWhatIsSoldFilters,
+    previewWhatIsSoldCapacity,
+    replacementSourceItems,
     sendWhatIsSoldToVendors,
 } from '../src/services/whatIsSold.service.js';
+import { beginOrderRequestTx, finishOrderBatchRequestTx, lockCapacityTx } from '../src/services/orderCapacity.service.js';
+import { capacityFailure } from '../src/services/orderCapacity.rules.js';
+import {
+    attachReplacementFailureItems,
+    createAndSendReplacementOrderTx,
+    previewReplacementOrderCapacityTx,
+} from '../src/services/vendorOrder.service.js';
 
 const fixedNow = new Date('2026-07-20T06:30:00.000Z'); // 12:00 IST
 
@@ -218,11 +230,46 @@ test('queue status follows the live portal order lifecycle', () => {
     assert.equal(deriveQueueStatus({ workflowStatus: 'ordered' }), 'manual_ordered');
     assert.equal(deriveQueueStatus({ workflowStatus: 'ordered', portalOrderId: 1, portalOrderStatus: 'confirmed_by_vendor' }), 'confirmed');
     assert.equal(deriveQueueStatus({ workflowStatus: 'ordered', portalOrderId: 1, portalOrderStatus: 'rejected_by_vendor' }), 'rejected');
+    /* Owner decision (seventh batch): a vendor-dispatched replacement order is
+       in transit, never 'blocked', and it is not reopenable. */
+    assert.equal(deriveQueueStatus({ workflowStatus: 'ordered', portalOrderId: 1, portalOrderStatus: 'dispatched' }), 'dispatched');
+    assert.equal(isPortalOrderReopenable('dispatched'), false);
     assert.equal(isPortalOrderReopenable('rejected_by_vendor'), true);
     assert.equal(isPortalOrderReopenable('cancelled_by_manager'), true);
     assert.equal(isPortalOrderReopenable('sent_to_vendor'), false);
     assert.equal(isPortalOrderReopenable('confirmed_by_vendor'), false);
     assert.equal(isPortalOrderReopenable('completed'), false);
+});
+
+test('a dispatched portal order maps to its own queue status, label, filter and count', () => {
+    const row = mapWhatIsSoldRow({
+        source_sale_date: '2026-07-19', branch_code: 'BR1', invoice_no: 'INV1', tag_id: 'TAG1',
+        category: 'pjws', workflow_status: 'ordered', vendor_order_id: 91, vendor_order_no: 'VO-91',
+        portal_order_status: 'dispatched',
+        portal_dispatched_at: '2026-07-21T09:00:00.000Z',
+        portal_dispatch_reference: 'AWB-1',
+    });
+    assert.equal(row.queueStatus, 'dispatched');
+    assert.equal(row.portalOrderStatusLabel, 'Dispatched by Vendor');
+    assert.equal(row.portalDispatchedAt, '2026-07-21T09:00:00.000Z');
+    assert.equal(row.portalDispatchReference, 'AWB-1');
+    assert.equal(normalizeWhatIsSoldFilters({ from: '2026-07-19', to: '2026-07-19', status: 'dispatched' }, fixedNow).status, 'dispatched');
+
+    const query = buildWhatIsSoldRowsQuery({
+        from: '2026-07-19', to: '2026-07-19', category: null, branch: null,
+        vendor: null, q: '', status: 'dispatched', sortBy: 'vendor', page: 1, perPage: 15,
+    });
+    /* The dispatched arm must precede the 'ordered' fallback to 'blocked'. */
+    const dispatchedArm = query.text.indexOf("r.portal_order_status = 'dispatched' THEN 'dispatched'");
+    const blockedFallback = query.text.indexOf("WHEN r.workflow_status = 'ordered' THEN 'blocked'");
+    assert.ok(dispatchedArm > 0 && dispatchedArm < blockedFallback);
+    assert.match(query.text, /portal_order\.dispatched_at AS portal_dispatched_at/);
+    assert.match(query.text, /portal_order\.dispatch_reference AS portal_dispatch_reference/);
+    /* Dispatched is in transit, not an attention case. */
+    assert.doesNotMatch(query.text, /portal_order_status = 'dispatched'\)\) AS needs_attention/);
+    assert.match(buildWhatIsSoldMetadataQuery({
+        from: '2026-07-19', to: '2026-07-19', category: null, branch: null, vendor: null, q: '', status: 'all',
+    }).text, /queue_status = 'dispatched'\) AS dispatched_count/);
 });
 
 test('list query resolves explicit vendor mapping, live portal status, and open queue state', () => {
@@ -294,7 +341,7 @@ test('workbook helper preserves report sheets, detail rows, headers, and summary
     const metadata = {
         summary: {
             eligible: 2, pending: 1, ordered: 1, skipped: 0, attention: 1,
-            ready: 1, blocked: 0, sent: 1, confirmed: 0, rejected: 0,
+            ready: 1, blocked: 0, sent: 1, confirmed: 0, dispatched: 1, rejected: 0,
             cancelled: 0, completed: 0, manualOrdered: 0,
         },
         dataQuality: { invalidAgeCount: 3 },
@@ -324,7 +371,22 @@ test('workbook helper preserves report sheets, detail rows, headers, and summary
     ];
 
     const workbook = buildWhatIsSoldWorkbook({ filters, freshness, metadata, rows });
-    assert.deepEqual(workbook.SheetNames, ['Summary', 'Sold Pieces', 'By Showroom', 'By Vendor']);
+    assert.deepEqual(workbook.SheetNames, ['Report info', 'Summary', 'Sold Pieces', 'By Showroom', 'By Vendor']);
+
+    /* SEC-19: filters, generation time and sync freshness are on Report info. */
+    const info = new Map(XLSX.utils.sheet_to_json(workbook.Sheets['Report info'], { header: 1, raw: true }));
+    assert.equal(info.get('Report'), 'What Is Sold — Replenishment Report');
+    assert.equal(info.get('Filter: From'), '2026-07-18');
+    assert.equal(info.get('Filter: To'), '2026-07-19');
+    assert.equal(info.get('Filter: Category'), 'All');
+    assert.equal(info.get('Filter: Showroom'), 'All');
+    assert.equal(info.get('Filter: Vendor'), 'All');
+    assert.equal(info.get('Filter: Status'), 'all');
+    assert.ok(info.has('Filter: Search'));
+    assert.ok(info.has('Generated (IST)'));
+    assert.match(String(info.get('Authoritative sync')), /2026/);
+    assert.equal(info.get('Date basis'), 'Closed sale date 2026-07-18 to 2026-07-19');
+    assert.equal(info.get('Exported rows'), '2');
 
     const sold = XLSX.utils.sheet_to_json(workbook.Sheets['Sold Pieces'], { header: 1, raw: true });
     assert.equal(sold.length, 3);
@@ -339,6 +401,8 @@ test('workbook helper preserves report sheets, detail rows, headers, and summary
     assert.ok(sold[0].includes('Queue Status'));
     assert.ok(sold[0].includes('Portal Order No'));
     assert.ok(sold[0].includes('Portal Confirmed At'));
+    assert.ok(sold[0].includes('Portal Dispatched At'));
+    assert.ok(sold[0].includes('Dispatch Reference'));
     assert.ok(sold[0].includes('Vendor Remarks'));
     assert.ok(sold[0].includes('Block Reason'));
     assert.equal(sold[1][sold[0].indexOf('Product Name')], 'FINGER RING LADIES');
@@ -359,6 +423,12 @@ test('workbook helper preserves report sheets, detail rows, headers, and summary
     assert.equal(summary.get('Sent to vendor'), 1);
     assert.equal(summary.get('Exported rows'), 2);
     assert.equal(summary.get('Invalid age records excluded'), 3);
+    assert.equal(summary.get('Dispatched by vendor'), 1);
+    for (const moved of ['From', 'To', 'Category', 'Showroom', 'Vendor', 'Status', 'Search', 'Generated (IST)', 'Authoritative sync']) {
+        assert.equal(summary.has(moved), false, `${moved} belongs on Report info, not Summary`);
+    }
+    assert.ok(summary.has('Diamond rule'));
+    assert.ok(summary.has('PJWS rule'));
 });
 
 const sendItem = (tagId, branchCode = 'BR1', invoiceNo = `INV-${tagId}`, expectedPortalVendorId = 7) => ({
@@ -402,13 +472,18 @@ const createSendHarness = ({ rows, createOrder, insertTransitions, notifyOrder }
         },
         release: () => commands.push('RELEASE'),
     };
-    const calls = { create: [], insert: 0, insertRequest: null, notify: 0 };
+    const calls = { create: [], insert: 0, insertRequest: null, notify: 0, rejections: [] };
     return {
         commands,
         calls,
         dependencies: {
             ensureSchema: async () => {},
             connect: async () => client,
+            recordCapacityRejection: async (actor, orderId, error) => { calls.rejections.push({ actor, orderId, error }); },
+            lockCapacityTx: async () => {},
+            beginOrderRequestTx: async () => ({ requestId: 1 }),
+            finishOrderBatchRequestTx: async () => {},
+            authorizeStockBranchTx: async () => {},
             getSyncFreshness: async () => ({ ready: true }),
             lockRequestedItems: async () => {},
             lockCurrentActions: async () => {},
@@ -554,6 +629,7 @@ test('a blocked mapping/spec rejects the complete send batch with typed item det
     );
     assert.equal(harness.calls.create.length, 0);
     assert.ok(harness.commands.includes('ROLLBACK'));
+    assert.equal(harness.calls.rejections.length, 0, 'a queue readiness block is not a capacity rejection');
 });
 
 test('send re-resolves under vendor mapping locks and rejects a changed source vendor', async () => {
@@ -610,4 +686,428 @@ test('send rejects a stale or concurrently changed portal mapping instead of sil
     assert.equal(resolutionCount, 2);
     assert.equal(concurrentHarness.calls.create.length, 0);
     assert.ok(concurrentHarness.commands.includes('ROLLBACK'));
+});
+
+test('replacement timeout retry returns the committed batch before mutable eligibility, without new orders or notifications', async () => {
+    const harness = createSendHarness({ rows: [resolvedRow('TAG1'), resolvedRow('TAG2', { branchCode: 'BR2', branchId: 2 })] });
+    const client = await harness.dependencies.connect();
+    const baseQuery = client.query;
+    const stored = new Map();
+    client.query = async (sql, params = []) => {
+        await baseQuery(sql);
+        const key = params.slice(0, 3).join(':');
+        if (sql.includes('FROM vendors.order_requests')) return { rows: stored.has(key) ? [stored.get(key)] : [], rowCount: stored.has(key) ? 1 : 0 };
+        if (sql.includes('INSERT INTO vendors.order_requests')) {
+            const row = { id: stored.size + 1, payload_hash: params[3], response_body: null };
+            stored.set(key, row); return { rows: [{ id: row.id }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE vendors.order_requests')) {
+            [...stored.values()].find(row => row.id === params[0]).response_body = JSON.parse(params[1]);
+        }
+        return { rows: [], rowCount: 0 };
+    };
+    Object.assign(harness.dependencies, { beginOrderRequestTx, finishOrderBatchRequestTx, lockCapacityTx });
+    const actor = { account_type: 'admin', sub: 1, role: 'super_admin' };
+    const body = { requestKey: 'replacement-fixture-retry-1', items: [sendItem('TAG1'), sendItem('TAG2', 'BR2')], vendorInstructions: 'Make the same designs' };
+    const first = await sendWhatIsSoldToVendors(body, actor, harness.dependencies);
+    assert.equal(first.orders.length, 2);
+    assert.equal(harness.commands[1], 'SELECT PG_ADVISORY_XACT_LOCK(19860913,');
+    harness.dependencies.getSyncFreshness = async () => { throw new Error('Retry must return before freshness or eligibility checks'); };
+    const authorizedBranches = [];
+    harness.dependencies.authorizeStockBranchTx = async (_client, branchId) => authorizedBranches.push(branchId);
+    const repeated = await sendWhatIsSoldToVendors({ ...body, items: [...body.items].reverse() }, actor, harness.dependencies);
+    assert.deepEqual(repeated.orders, JSON.parse(JSON.stringify(first.orders)));
+    assert.equal(repeated.batchId, first.batchId);
+    assert.equal(repeated.replayed, true);
+    assert.equal(repeated.notificationFailures, null);
+    assert.deepEqual(authorizedBranches, [1, 2]);
+    assert.equal(harness.calls.create.length, 2);
+    assert.equal(harness.calls.insert, 1);
+    assert.equal(harness.calls.notify, 2);
+    await assert.rejects(sendWhatIsSoldToVendors({ ...body, internalNote: 'Changed payload' }, actor, harness.dependencies), error => error.code === 'IDEMPOTENCY_CONFLICT');
+    harness.dependencies.authorizeStockBranchTx = async () => { throw Object.assign(new Error('Access changed'), { status: 403 }); };
+    await assert.rejects(sendWhatIsSoldToVendors(body, actor, harness.dependencies), error => error.status === 403);
+    await assert.rejects(sendWhatIsSoldToVendors({ ...body, requestKey: undefined }, actor, harness.dependencies), error => error.code === 'IDEMPOTENCY_KEY_REQUIRED');
+});
+
+/* ─── W4-06: capacity preview and piece-level send failures ─────────── */
+
+const capacityActor = { account_type: 'admin', sub: 1, role: 'super_admin', full_name: 'Capacity Fixture' };
+const emptyResult = { rows: [], rowCount: 0 };
+const istDay = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
+
+/* The capacity service's reads for branch 1: one reviewed PJWS scope (id 10,
+   slab 12 of norm product 11) with verified stock, and `incoming` outstanding
+   pcs from other orders. Only the replacement codes listed in `mappedCodes`
+   have a reviewed norm-product mapping for their vendor. */
+const capacityReads = ({ mappedCodes, norm = 10, stock = 7, incoming = 1 }) => {
+    const asOf = new Date(Date.now() - 1000);
+    const scope = {
+        id: 10, branch_id: 1, norm_product_id: 11, norm_slab_id: 12, measurement_basis: 'net_weight_g', state: 'active',
+        min_weight: 0, max_weight: 50, upper_inclusive: true, norm_pcs: norm,
+        stock_product_column: 'Product', stock_product_value: 'BANGLE', stock_measurement_column: 'NW', stock_category_value: 'pjws',
+        stock_state: 'complete', stock_pcs: stock, stock_source_reference: 'isolated-test', stock_snapshot_fingerprint: 'fixture',
+        stock_snapshot_date: istDay(asOf), stock_as_of: asOf.toISOString(),
+        stock_valid_until: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    return (sql, params = []) => {
+        const result = (rows) => ({ rows, rowCount: rows.length });
+        if (/FROM core\.v_active_branches WHERE/.test(sql)) return result([{ id: Number(params[0]), code: 'BR1', active_since: '2020-01-01' }]);
+        if (/FROM inventory\.vendor_product_norm_mappings m/.test(sql)) {
+            const [vendorIds, , codes] = params;
+            return result(mappedCodes
+                .filter(({ vendorId, code }) => vendorIds.map(Number).includes(vendorId) && codes.includes(code))
+                .map(({ vendorId, code }, index) => ({
+                    id: 90 + index, vendor_id: vendorId, vendor_product_id: null, replacement_product_code: code,
+                    norm_product_id: 11, main_category: 'pjws', norm_type: 'product', norm_product_active: true, is_active: true,
+                })));
+        }
+        if (/MAX\(max_weight\) OVER/.test(sql)) return result([{ id: 12, product_id: 11, min_weight: 0, max_weight: 50, top_weight: 50 }]);
+        if (/SELECT s\.\*,v\.norm_pcs/.test(sql)) return result([scope]);
+        if (/AS unresolved_scopes/.test(sql)) return result([{ unresolved_scopes: [] }]);
+        if (/AS unresolved\b/.test(sql)) return result([{ unresolved: false }]);
+        if (/SUM\(committed_pcs-cancelled_pcs-reflected_pcs\)/.test(sql)) return result(incoming ? [{ scope_id: 10, pcs: incoming }] : []);
+        if (/SELECT s\.\* FROM inventory\.order_capacity_scopes s WHERE s\.branch_id/.test(sql)) return result([scope]);
+        return undefined;
+    };
+};
+
+test('a send refused for an unmapped piece names that sold piece and records a capacity rejection', async () => {
+    const rows = [resolvedRow('TAG1'), resolvedRow('TAG2')];
+    const reads = capacityReads({ mappedCodes: [{ vendorId: 7, code: 'VC-TAG1' }] });
+    const insertedLines = [];
+    const harness = createSendHarness({ rows });
+    const client = await harness.dependencies.connect();
+    client.query = async (sql, params = []) => {
+        const text = String(sql);
+        harness.commands.push(text.trim().split(/\s+/).slice(0, 2).join(' ').toUpperCase());
+        if (/^(BEGIN|COMMIT|ROLLBACK|LOCK TABLE)\b/.test(text.trim())) return emptyResult;
+        const capacity = reads(text, params);
+        if (capacity) return capacity;
+        if (/pg_advisory_xact_lock/.test(text)) return { rows: [{}], rowCount: 1 };
+        if (text.includes("o.order_type = 'replacement'")) return emptyResult;
+        if (/FROM core\.branches/.test(text)) return { rows: [{ id: 1 }], rowCount: 1 };
+        if (/FROM vendors\.accounts/.test(text)) return { rows: [{ id: 7, vendor_name: 'Portal Vendor 7', is_active: true }], rowCount: 1 };
+        if (text.includes('MAX((SUBSTRING(order_no')) return { rows: [{ c: 0 }], rowCount: 1 };
+        if (/INSERT INTO vendors\.orders/.test(text)) {
+            return { rows: [{ id: 501, order_no: params[0], vendor_id: 7, branch_id: 1, order_type: 'replacement', status: 'sent_to_vendor' }], rowCount: 1 };
+        }
+        if (/INSERT INTO vendors\.order_items/.test(text)) {
+            const line = {
+                id: 900 + insertedLines.length, order_id: params[0], product_id: null, source_line_key: params[1], quantity: params[2],
+                snapshot_name: params[3], snapshot_vendor_tag_id: params[4], snapshot_master_category: params[5],
+                snapshot_gross_weight: params[6], snapshot_net_weight: params[7], snapshot_diamond_carat: params[8],
+            };
+            insertedLines.push(line);
+            return { rows: [line], rowCount: 1 };
+        }
+        if (/SELECT oi\.\*,c\.id AS commitment_id/.test(text)) {
+            return { rows: insertedLines.map((line) => ({ ...line, commitment_id: null })), rowCount: insertedLines.length };
+        }
+        throw new Error(`Unexpected SQL: ${text}`);
+    };
+    harness.dependencies.createOrder = createAndSendReplacementOrderTx;
+
+    let refusal;
+    await assert.rejects(
+        () => sendWhatIsSoldToVendors({
+            items: [sendItem('TAG1'), sendItem('TAG2')],
+            vendorInstructions: 'Make the same designs',
+        }, capacityActor, harness.dependencies),
+        (err) => { refusal = err; return true; },
+    );
+    assert.equal(refusal.status, 409);
+    assert.equal(refusal.code, 'PRODUCT_MAPPING_MISSING');
+    assert.equal(refusal.details.source_line_key, buildReplacementLine(rows[1]).sourceLineKey,
+        'the capacity service names the private source line, not a rolled-back line id');
+    assert.deepEqual(refusal.details.items, [{
+        saleDate: '2026-07-19', branchCode: 'BR1', invoiceNo: 'INV-TAG2', tagId: 'TAG2',
+        code: 'PRODUCT_MAPPING_MISSING', message: refusal.message,
+    }]);
+    assert.equal(harness.calls.rejections.length, 1, 'the refused send is written to the capacity audit');
+    assert.equal(harness.calls.rejections[0].actor, capacityActor);
+    assert.equal(harness.calls.rejections[0].orderId, null, 'every order of the batch was rolled back');
+    assert.equal(harness.calls.rejections[0].error, refusal);
+    assert.ok(harness.commands.includes('ROLLBACK'));
+    assert.equal(harness.commands.includes('COMMIT'), false);
+    assert.equal(harness.commands.indexOf('ROLLBACK') >= 0 && harness.calls.insert, 0, 'nothing was marked ordered');
+    assert.equal(harness.calls.notify, 0);
+});
+
+test('a scope-level send refusal names every piece of the scope; an order-level refusal names the whole order', () => {
+    const rows = [resolvedRow('TAG1'), resolvedRow('TAG2'), resolvedRow('TAG3')];
+    const [group] = groupReplacementRows(rows);
+    const items = replacementSourceItems(group);
+    const [first, second] = group.lines;
+
+    const scopeRefusal = capacityFailure('NORM_CAP_EXCEEDED', 'Only 1 additional pcs can be ordered for this norm scope.', {
+        scope_id: 10, norm: 10, stock: 8, commitments: 1, requested: 2, allowance: 1,
+        lines: [{ line_id: 71, source_line_key: first.sourceLineKey }, { line_id: 72, source_line_key: second.sourceLineKey }],
+    });
+    attachReplacementFailureItems(scopeRefusal, items);
+    assert.deepEqual(scopeRefusal.details.items.map((item) => item.tagId), ['TAG1', 'TAG2']);
+    assert.equal(scopeRefusal.details.allowance, 1, 'capacity facts are kept beside the named pieces');
+
+    const branchRefusal = capacityFailure('BRANCH_NOT_TRADING', 'This branch is registered but has not started trading.', { branch_id: 1 });
+    attachReplacementFailureItems(branchRefusal, items);
+    assert.deepEqual(branchRefusal.details.items.map((item) => item.tagId), ['TAG1', 'TAG2', 'TAG3']);
+    const named = branchRefusal.details.items;
+    attachReplacementFailureItems(branchRefusal, new Map());
+    assert.equal(branchRefusal.details.items, named, 'attaching is idempotent');
+
+    const uncoded = Object.assign(new Error('Portal vendor account not found.'), { status: 404 });
+    assert.equal(attachReplacementFailureItems(uncoded, items).details, undefined, 'only coded capacity decisions are mapped');
+});
+
+test('capacity preview input requires the same Ready-row recipients as a send', () => {
+    const request = normalizeCapacityPreviewRequest({ items: [sendItem('tag1', 'br1', 'INV-TAG1'), sendItem('TAG1')] }, fixedNow);
+    assert.equal(request.items.length, 1);
+    assert.equal(request.items[0].expectedPortalVendorId, 7);
+    assert.throws(
+        () => normalizeCapacityPreviewRequest({ items: [{ ...sendItem('TAG1'), expectedPortalVendorId: undefined }] }, fixedNow),
+        (err) => err.status === 400 && err.code === 'INVALID_EXPECTED_PORTAL_VENDOR',
+    );
+    assert.throws(() => normalizeCapacityPreviewRequest({ items: [] }, fixedNow), (err) => err.code === 'INVALID_ITEMS');
+});
+
+const previewRun = async ({ rows, items, reads }) => {
+    const statements = [];
+    let released = 0;
+    const client = {
+        query: async (sql, params = []) => {
+            const text = String(sql);
+            statements.push({ text: text.trim(), params });
+            if (/^(BEGIN|COMMIT|ROLLBACK)\b/.test(text.trim())) return emptyResult;
+            const answer = reads(text, params);
+            if (answer) return answer;
+            throw new Error(`Unexpected SQL: ${text}`);
+        },
+        release: () => { released += 1; },
+    };
+    const result = await previewWhatIsSoldCapacity({ items }, capacityActor, {
+        ensureSchema: async () => {},
+        connect: async () => client,
+        getSyncFreshness: async () => ({ ready: true }),
+        findResolvedEligibleItems: async () => rows,
+    });
+    return { result, statements, released };
+};
+
+test('capacity preview names an unmapped piece, sums one scope across vendor groups and only reads inside a rolled-back snapshot', async () => {
+    const blockedRow = { ...resolvedRow('TAG5', { ready: false }), block_reason_code: 'MISSING_VENDOR_PRODUCT_CODE', block_reason: 'Vendor Product Code is missing.' };
+    const rows = [
+        resolvedRow('TAG1', { vendorId: 7 }), resolvedRow('TAG2', { vendorId: 7 }),
+        resolvedRow('TAG3', { vendorId: 8 }), resolvedRow('TAG4', { vendorId: 8 }),
+        blockedRow,
+    ];
+    const items = [
+        sendItem('TAG1'), sendItem('TAG2'),
+        sendItem('TAG3', 'BR1', 'INV-TAG3', 8), sendItem('TAG4', 'BR1', 'INV-TAG4', 8),
+        sendItem('TAG5'),
+    ];
+    const mappedCodes = [{ vendorId: 7, code: 'VC-TAG1' }, { vendorId: 7, code: 'VC-TAG2' }, { vendorId: 8, code: 'VC-TAG3' }];
+
+    // Norm 10, stock 7, one incoming: allowance 2. Each vendor group fits alone; the batch needs 3.
+    const { result, statements, released } = await previewRun({ rows, items, reads: capacityReads({ mappedCodes }) });
+    const byTag = new Map(result.items.map((item) => [item.tagId, item]));
+    assert.equal(result.ready, false);
+    assert.deepEqual(result.summary, { pieces: 5, ready: 0, blocked: 5 });
+
+    const unmapped = byTag.get('TAG4');
+    assert.deepEqual(
+        { saleDate: unmapped.saleDate, branchCode: unmapped.branchCode, invoiceNo: unmapped.invoiceNo, tagId: unmapped.tagId },
+        { saleDate: '2026-07-19', branchCode: 'BR1', invoiceNo: 'INV-TAG4', tagId: 'TAG4' },
+    );
+    assert.equal(unmapped.code, 'PRODUCT_MAPPING_MISSING');
+    assert.equal(unmapped.ready, false);
+    assert.match(unmapped.message, /reviewed norm-product mapping/);
+    for (const key of ['norm', 'stock', 'commitments', 'requested', 'allowance']) {
+        assert.equal(unmapped[key], null, `an unmapped piece has no ${key}; it is never shown as zero`);
+    }
+
+    for (const tag of ['TAG1', 'TAG2', 'TAG3']) {
+        const item = byTag.get(tag);
+        assert.equal(item.code, 'NORM_CAP_EXCEEDED', tag);
+        assert.equal(item.requested, 3, `${tag}: requested is the same-scope sum across both vendor groups`);
+        assert.deepEqual([item.norm, item.stock, item.commitments, item.allowance, item.scopeId], [10, 7, 1, 2, 10]);
+    }
+    assert.equal(byTag.get('TAG5').code, 'MISSING_VENDOR_PRODUCT_CODE');
+    assert.equal(byTag.get('TAG5').message, 'Vendor Product Code is missing.');
+    assert.deepEqual(result.scopes.map(({ scopeId, requested, allowance, code }) => ({ scopeId, requested, allowance, code })),
+        [{ scopeId: 10, requested: 3, allowance: 2, code: 'NORM_CAP_EXCEEDED' }]);
+
+    assert.equal(statements[0].text, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    assert.equal(statements.at(-1).text, 'ROLLBACK');
+    assert.equal(statements.some(({ text }) => text === 'COMMIT'), false);
+    assert.equal(released, 1);
+    const writesOrLocks = statements.filter(({ text }) => /\b(INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE|pg_advisory|LOCK TABLE)\b/i.test(text));
+    assert.deepEqual(writesOrLocks, [], 'the preview neither writes nor takes the capacity gate or a lock');
+    assert.equal(statements.some(({ params }) => params.length === 1 && Number(params[0]) === -1), false,
+        'the unsaved preview lines are answered in memory, never read from vendors.order_items');
+
+    // Norm 20: allowance 12. The same three pieces are within the allowance, still summed.
+    const roomy = await previewRun({
+        rows: rows.slice(0, 3),
+        items: items.slice(0, 3),
+        reads: capacityReads({ mappedCodes, norm: 20 }),
+    });
+    assert.equal(roomy.result.ready, true);
+    assert.deepEqual(roomy.result.summary, { pieces: 3, ready: 3, blocked: 0 });
+    for (const item of roomy.result.items) {
+        assert.equal(item.code, null);
+        assert.equal(item.requested, 3);
+        assert.equal(item.allowance, 12);
+    }
+});
+
+test('capacity preview reports the sync gate for the batch and still rolls back', async () => {
+    let statements = [];
+    const client = { query: async (sql) => { statements.push(String(sql).trim()); return emptyResult; }, release: () => {} };
+    await assert.rejects(
+        () => previewWhatIsSoldCapacity({ items: [sendItem('TAG1')] }, capacityActor, {
+            ensureSchema: async () => {},
+            connect: async () => client,
+            getSyncFreshness: async () => ({ ready: false, missingMonths: [{ monthKey: '2026-07' }] }),
+            findResolvedEligibleItems: async () => { throw new Error('eligibility must not be read before the sync gate'); },
+        }),
+        (err) => err.status === 409 && err.code === 'SYNC_NOT_READY',
+    );
+    assert.deepEqual(statements, ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'ROLLBACK']);
+});
+
+/* The row enforceOrderCapacityTx reads for a staged replacement line: the
+   vendors.order_items shape of a line never inserted (U174). */
+const PREVIEW_LINE_ROW_KEYS = ['cancelled_pcs', 'commitment_id', 'commitment_scope_id', 'committed_pcs', 'id', 'order_id', 'product_id',
+    'quantity', 'reflected_pcs', 'snapshot_diamond_carat', 'snapshot_gross_weight', 'snapshot_master_category', 'snapshot_name',
+    'snapshot_net_weight', 'snapshot_primary_photo', 'snapshot_vendor_tag_id', 'source_line_key'];
+const assertPreviewLineRows = (rows) => {
+    assert.ok(Array.isArray(rows) && rows.length > 0, 'the staged lines reach the capacity check as options.lines');
+    for (const row of rows) {
+        assert.deepEqual(Object.keys(row).sort(), PREVIEW_LINE_ROW_KEYS);
+        assert.equal(row.order_id, -1, 'a preview line belongs to no real order');
+        assert.equal(row.id, null);
+        assert.equal(row.commitment_id, null, 'a staged line holds no commitment');
+        assert.match(row.source_line_key, /^[A-Z]$/);
+        assert.equal(row.snapshot_vendor_tag_id, `VC-${row.source_line_key}`);
+    }
+};
+/* What enforceOrderCapacityTx returns: one result per scope, naming its lines. */
+const scopeResult = (scopeId, rows, extra = {}) => ({ scope_id: scopeId, norm: 10, stock: 0, commitments: 0, requested: rows.length,
+    allowance: 10, over_norm: 0, ...extra,
+    lines: rows.map((row) => ({ line_id: null, product_id: null, vendor_product_code: row.snapshot_vendor_tag_id,
+        source_line_key: row.source_line_key, quantity: row.quantity, committed: false })) });
+
+test('replacement capacity preview checks each group once, without the gate, and fails loudly if lines cannot be staged', async () => {
+    const calls = [];
+    const client = { query: async () => { throw new Error('the fake capacity check performs no other read'); } };
+    const enforce = async (passedClient, options) => {
+        calls.push(options);
+        assert.equal(passedClient, client, 'the caller\'s snapshot client is passed unchanged; no staged-lines wrapper');
+        assertPreviewLineRows(options.lines);
+        return [scopeResult(10, options.lines)];
+    };
+    const line = (key) => ({ sourceLineKey: key, vendorProductCode: `VC-${key}`, productName: 'BANGLE', category: 'pjws', grossWeight: 12, netWeight: 10, diamondCarat: null, quantity: 1 });
+    const preview = await previewReplacementOrderCapacityTx(client, {
+        groups: [{ vendorId: 7, branchId: 1, lines: [line('A'), line('B')] }, { vendorId: 8, branchId: 1, lines: [line('C'), { ...line('D'), grossWeight: 0 }] }],
+        actor: capacityActor,
+    }, { enforce });
+    assert.equal(calls.length, 2, 'one capacity check per group');
+    for (const options of calls) {
+        assert.equal(options.lock, false);
+        assert.equal(options.newSubmission, true);
+        assert.equal(options.commit, undefined);
+        assert.equal(options.order.order_type, 'replacement');
+        assert.equal(options.order.id, -1);
+    }
+    assert.deepEqual(calls.map((options) => options.lines.map((row) => row.source_line_key)), [['A', 'B'], ['C']],
+        'the malformed line D is never staged');
+    const byKey = new Map(preview.lines.map((entry) => [entry.sourceLineKey, entry]));
+    assert.equal(byKey.get('A').requested, 3);
+    assert.equal(byKey.get('C').ready, true);
+    assert.equal(byKey.get('D').code, 'INVALID_REPLACEMENT_LINE', 'a malformed line is named without hiding the others');
+    assert.equal(byKey.get('D').requested, null);
+    assert.equal(preview.ready, false);
+
+    await assert.rejects(
+        () => previewReplacementOrderCapacityTx(client, { groups: [{ vendorId: 7, branchId: 1, lines: [line('A')] }], actor: capacityActor },
+            { enforce: async () => { throw capacityFailure('ORDER_EMPTY', 'An empty order cannot be submitted.', { order_id: -1 }); } }),
+        /could not stage its replacement lines/,
+    );
+    /* A piece no result covers was never checked: the preview fails loudly. */
+    await assert.rejects(
+        () => previewReplacementOrderCapacityTx(client, { groups: [{ vendorId: 7, branchId: 1, lines: [line('A'), line('B')] }], actor: capacityActor },
+            { enforce: async (_client, options) => [scopeResult(10, options.lines.slice(0, 1))] }),
+        /did not report replacement line "B"/,
+    );
+});
+
+test('replacement capacity preview maps a multi-scope group from one check, and falls back per piece only for a capacity refusal', async () => {
+    const client = { query: async () => { throw new Error('the fake capacity check performs no other read'); } };
+    const line = (key, quantity = 1) => ({ sourceLineKey: key, vendorProductCode: `VC-${key}`, productName: 'BANGLE', category: 'pjws', grossWeight: 12, netWeight: 10, diamondCarat: null, quantity });
+
+    /* Two scopes in one group: one check, each piece recorded against its own scope. */
+    const calls = [];
+    const split = await previewReplacementOrderCapacityTx(client, {
+        groups: [{ vendorId: 7, branchId: 1, lines: [line('A'), line('B', 2), line('C')] }], actor: capacityActor,
+    }, { enforce: async (_client, options) => {
+        calls.push(options.lines.map((row) => row.source_line_key));
+        assertPreviewLineRows(options.lines);
+        const rows = options.lines;
+        return [scopeResult(10, rows.filter((row) => row.source_line_key !== 'B')), scopeResult(20, rows.filter((row) => row.source_line_key === 'B'), { norm: 5 })];
+    } });
+    assert.deepEqual(calls, [['A', 'B', 'C']], 'a multi-scope group is one check, not one per piece');
+    const byKey = new Map(split.lines.map((entry) => [entry.sourceLineKey, entry]));
+    assert.deepEqual(['A', 'B', 'C'].map((key) => byKey.get(key).scopeId), [10, 20, 10]);
+    assert.equal(byKey.get('A').requested, 2, 'scope 10 sums A and C');
+    assert.equal(byKey.get('B').requested, 2, 'scope 20 holds B alone');
+    assert.equal(byKey.get('B').norm, 5);
+    assert.equal(split.ready, true);
+
+    /* A capacity refusal of the whole group: each piece is checked alone, so the
+       refused piece never hides the others. */
+    const perPiece = [];
+    const refused = await previewReplacementOrderCapacityTx(client, {
+        groups: [{ vendorId: 7, branchId: 1, lines: [line('A'), line('B'), line('C')] }], actor: capacityActor,
+    }, { enforce: async (_client, options) => {
+        const keys = options.lines.map((row) => row.source_line_key);
+        perPiece.push(keys);
+        if (keys.length > 1 || keys[0] === 'B') {
+            throw capacityFailure('CAPACITY_SCOPE_NOT_REVIEWED', 'This branch and norm slab need a reviewed stock-source scope.', { source_line_key: 'B' });
+        }
+        return [scopeResult(keys[0] === 'A' ? 10 : 30, options.lines)];
+    } });
+    assert.deepEqual(perPiece, [['A', 'B', 'C'], ['A'], ['B'], ['C']]);
+    const refusedByKey = new Map(refused.lines.map((entry) => [entry.sourceLineKey, entry]));
+    assert.equal(refusedByKey.get('B').code, 'CAPACITY_SCOPE_NOT_REVIEWED');
+    assert.equal(refusedByKey.get('A').ready, true, 'A keeps its own decision');
+    assert.equal(refusedByKey.get('C').ready, true, 'C keeps its own decision');
+    assert.equal(refused.ready, false);
+
+    /* Anything that is not a capacity decision is never swallowed by the fallback. */
+    await assert.rejects(
+        () => previewReplacementOrderCapacityTx(client, { groups: [{ vendorId: 7, branchId: 1, lines: [line('A')] }], actor: capacityActor },
+            { enforce: async () => { throw new Error('database unavailable'); } }),
+        /database unavailable/,
+    );
+});
+
+test('What Is Sold branch joins resolve recorded sales and snapshots, never the active roster', () => {
+    const filters = {
+        from: '2026-07-19', to: '2026-07-19', category: null, branch: null,
+        vendor: null, q: '', status: 'open', sortBy: 'vendor', page: 1, perPage: 15,
+    };
+    for (const text of [buildWhatIsSoldRowsQuery(filters).text, buildWhatIsSoldMetadataQuery(filters).text]) {
+        const joins = text.match(/JOIN core\.branches\b/g) || [];
+        const historical = text.match(/-- HISTORICAL:[^\n]*\n\s*LEFT JOIN core\.branches\b/g) || [];
+        assert.ok(joins.length > 0);
+        assert.equal(historical.length, joins.length, 'every core.branches join is classified HISTORICAL');
+    }
+});
+
+test('capacity preview is a replenishment-only POST that forwards piece details', async () => {
+    const routes = await readFile(new URL('../src/routes/sales.routes.js', import.meta.url), 'utf8');
+    const controller = await readFile(new URL('../src/controllers/whatIsSold.controller.js', import.meta.url), 'utf8');
+    assert.match(routes, /router\.post\('\/what-is-sold\/capacity-preview',\s*allowReplenishment,\s*whatIsSold\.capacityPreview\)/);
+    assert.match(controller, /export const capacityPreview[\s\S]*previewWhatIsSoldCapacity\(req\.body, req\.user\)/);
+    assert.match(controller, /if \(err\?\.details\) body\.details = err\.details;/);
 });

@@ -1,0 +1,11 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    "Dispatched tile follows Confirmed and drills with status=dispatched; Completed reads \"Vendor marked complete — receipt may be pending\"",
+    "ageing by vendor: bucket, undated, overdue and totals counts link with status, age_basis, age range or age_undated and vendor_id",
+    "ageing by showroom: a showroom row links with branch_id; the \"No showroom recorded\" row stays figures",
+    "Summary CSV opens with the SEC-19 preamble and one table per section; a branch code stays text",
+    "vendor Orders XLSX is one GET /api/vendor/orders/export.xlsx with the window dates; no browser paging of /api/vendor/orders"
+  ],
+  "failures": []
+}

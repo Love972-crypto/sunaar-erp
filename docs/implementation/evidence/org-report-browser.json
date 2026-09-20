@@ -1,0 +1,183 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "dashboardUnknownVsZero": "pass",
+      "activeRosterLabel": "pass",
+      "activityPagination": "fixed15",
+      "appliedUrlFilters": "pass",
+      "statusScope": "pass",
+      "overflow": "none"
+    },
+    {
+      "invalidDateFocus": "pass",
+      "noRequestOnInvalidApply": "pass",
+      "failedRefreshRetainsRows": "pass",
+      "refreshRetry": "pass",
+      "duplicateDownloadGuard": "pass",
+      "fullFilteredCsv": "16 records",
+      "csvEscaping": "pass",
+      "failedSecondPageNoPartialDownload": "pass",
+      "exportRetry": "pass"
+    },
+    {
+      "width": 360,
+      "stableActivity": {
+        "loadingBox": {
+          "x": 30,
+          "y": 375.59375,
+          "width": 300,
+          "height": 308
+        },
+        "errorBox": {
+          "x": 30,
+          "y": 375.59375,
+          "width": 300,
+          "height": 308
+        },
+        "emptyBox": {
+          "x": 30,
+          "y": 375.59375,
+          "width": 300,
+          "height": 308
+        }
+      },
+      "stableDashboard": {
+        "dashLoading": {
+          "x": 30,
+          "y": 1025,
+          "width": 300,
+          "height": 308
+        },
+        "dashError": {
+          "x": 30,
+          "y": 1025,
+          "width": 300,
+          "height": 308
+        },
+        "dashEmpty": {
+          "x": 30,
+          "y": 1025,
+          "width": 300,
+          "height": 308
+        }
+      },
+      "emptyAndErrorRetry": "pass"
+    },
+    {
+      "width": 1440,
+      "stableActivity": {
+        "loadingBox": {
+          "x": 276,
+          "y": 382.5625,
+          "width": 1120,
+          "height": 336
+        },
+        "errorBox": {
+          "x": 276,
+          "y": 382.5625,
+          "width": 1120,
+          "height": 336
+        },
+        "emptyBox": {
+          "x": 276,
+          "y": 382.5625,
+          "width": 1120,
+          "height": 336
+        }
+      },
+      "stableDashboard": {
+        "dashLoading": {
+          "x": 276,
+          "y": 630.015625,
+          "width": 1120,
+          "height": 336
+        },
+        "dashError": {
+          "x": 276,
+          "y": 630.015625,
+          "width": 1120,
+          "height": 336
+        },
+        "dashEmpty": {
+          "x": 276,
+          "y": 630.015625,
+          "width": 1120,
+          "height": 336
+        }
+      },
+      "emptyAndErrorRetry": "pass"
+    },
+    {
+      "incentiveBackgroundErrorNotice": "pass",
+      "incentiveDraftRetainedThroughRefreshRetry": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "writes": [],
+  "blockedExternal": []
+}

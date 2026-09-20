@@ -79,6 +79,7 @@
 }
 
 .app-button {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -110,14 +111,25 @@
     cursor: wait;
 }
 
+/* An icon-only AppButton still renders its label span (AppButton.jsx). Empty,
+   it would take the flex gap and push the icon off-centre (U087). */
+.app-button__label:empty {
+    display: none;
+}
+
+.app-button.is-loading > .app-button__label,
+.app-button.is-loading > .app-button__icon {
+    visibility: hidden;
+}
+
 .app-button:not(:disabled):active {
     transform: translateY(var(--app-space-1));
 }
 
 .app-button--primary {
-    background: var(--color-primary);
+    background: var(--color-accent-hover);
     color: var(--color-text-inverse);
-    border-color: var(--color-primary);
+    border-color: var(--color-accent-hover);
     box-shadow: var(--shadow-card);
 }
 
@@ -139,16 +151,39 @@
     border-color: var(--color-danger);
 }
 
+/* variant="text": an inline action such as a Retry link inside a sentence
+   (U109). No box and the gold action colour; it keeps AppButton's focus
+   ring, disabled state and phone touch-target height. The two-class
+   selector keeps the size modifiers from adding horizontal padding. Case
+   and tracking stay the base button's; a page may add its own label look
+   (vendors-pages.css). */
+.app-button.app-button--text {
+    padding-inline: var(--space-0);
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--color-accent-hover);
+}
+
+/* The hover stays box-less wherever a page's own .app-button:hover would
+   paint a fill (D-Norm-coverage-to-order-t-3). Padding stays zero: most
+   text buttons sit inside a sentence ("... could not load. Retry"). */
+.app-button.app-button--text:not(:disabled):hover {
+    text-decoration: underline;
+    background: none;
+    border-color: transparent;
+}
+
 .app-button--primary:not(:disabled):hover {
-    background: var(--color-primary-hover);
-    border-color: var(--color-primary-hover);
+    background: var(--color-accent-active);
+    border-color: var(--color-accent-active);
 }
 
 .app-button--secondary:not(:disabled):hover,
 .app-button--ghost:not(:disabled):hover {
-    background: var(--color-primary-soft);
-    border-color: var(--color-primary-border);
-    color: var(--color-primary);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
+    color: var(--color-text);
 }
 
 .app-button--danger:not(:disabled):hover {
@@ -168,6 +203,10 @@
     font-size: var(--app-font-md);
 }
 
+@media (max-width: 47.9375rem) {
+    .app-button.app-button--sm { min-height: var(--touch-target); }
+}
+
 .app-button--full {
     width: 100%;
 }
@@ -181,8 +220,11 @@
 }
 
 .app-button__spinner {
-    width: 1rem;
-    height: 1rem;
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: var(--space-4);
+    height: var(--space-4);
     border: var(--app-border-width) solid currentColor;
     border-right-color: transparent;
     border-radius: 50%;
@@ -306,6 +348,103 @@
     inset: -6px;
 }
 
+/* AppCheckbox (U107). The root always carries .app-checkbox: a label that
+   wraps the input, or the bare input in the inline variant. The box stays
+   small; on phones the label grows to the 44px touch minimum (below). */
+.app-checkbox {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-width: 100%;
+    color: var(--color-text);
+    font: inherit;
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.app-checkbox__input {
+    flex: 0 0 auto;
+    width: var(--space-5);
+    height: var(--space-5);
+    margin: 0;
+    accent-color: var(--color-accent-hover);
+    cursor: pointer;
+}
+
+.app-checkbox.app-checkbox--inline {
+    display: inline-block;
+}
+
+/* No visible text (named by aria-label): the box sits centred in its area. */
+.app-checkbox--box-only {
+    justify-content: center;
+}
+
+.app-checkbox__input:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 2);
+    box-shadow: 0 0 0 calc(var(--app-border-width) * 5) var(--color-focus-ring);
+}
+
+.app-checkbox.is-disabled,
+.app-checkbox__input:disabled {
+    cursor: default;
+}
+
+.app-checkbox__label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.app-checkbox.is-disabled .app-checkbox__label {
+    color: var(--color-text-muted);
+}
+
+/* DisclosureButton (U095). :where() keeps this reset at zero specificity, so
+   the page's own head class (for example .ledger-row__head) always wins,
+   whichever stylesheet loads last. */
+:where(.app-disclosure) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: inherit;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    width: 100%;
+    cursor: pointer;
+}
+
+:where(.app-disclosure):disabled {
+    cursor: default;
+}
+
+:where(.app-disclosure):focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
+}
+
+@media (max-width: 767px) {
+    .app-input__action {
+        width: var(--touch-target);
+        height: var(--touch-target);
+        right: var(--space-1);
+    }
+    .app-input__action::before { content: none; }
+    .app-input.has-suffix {
+        padding-right: calc(var(--touch-target) + var(--space-2));
+    }
+    /* Touch minimum for the wrapped checkbox's label; the inline variant
+       takes its hit area from the label that encloses it. */
+    .app-checkbox:not(.app-checkbox--inline) {
+        min-width: var(--touch-target-min);
+        min-height: var(--touch-target-min);
+    }
+    :where(.app-disclosure) {
+        min-height: var(--touch-target-min);
+    }
+}
+
 .app-field__hint,
 .app-field__error {
     margin: 0;
@@ -375,9 +514,11 @@
     color: var(--text-faint);
 }
 
+/* D-Main-Dashboard-desktop-1-11: the page buttons meet the 44px control
+   rule at every width, not only on phones. */
 .app-pagination__cluster {
     display: inline-grid;
-    grid-template-columns: repeat(2, var(--control-height-sm)) minmax(max-content, auto) repeat(2, var(--control-height-sm));
+    grid-template-columns: repeat(2, var(--touch-target)) minmax(max-content, auto) repeat(2, var(--touch-target));
     align-items: center;
     justify-content: end;
     gap: var(--space-2);
@@ -389,9 +530,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: var(--control-height-sm);
-    min-width: var(--control-height-sm);
-    height: var(--control-height-sm);
+    width: var(--touch-target);
+    min-width: var(--touch-target);
+    height: var(--touch-target);
+    min-height: var(--touch-target);
     padding: var(--space-0);
     border: var(--app-border-width) solid transparent;
     border-radius: var(--r-control);
@@ -505,7 +647,10 @@
     margin-bottom: var(--app-space-6);
 }
 
-.app-page-header h1 {
+/* PageContainer renders its title as an h2 (AppShell owns the page h1);
+   headingLevel={1} renders the same class on an h1. */
+.app-page-header h1,
+.app-page-header .app-page-title {
     margin: 0;
     color: var(--text);
     font-size: clamp(1.5rem, 2vw, 2rem);
@@ -551,6 +696,7 @@
 .app-filter-bar__actions,
 .app-filter-bar__mobile-actions {
     display: flex;
+    min-width: 0;
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--app-space-3);
@@ -560,12 +706,87 @@
     display: none;
 }
 
+/* Filter rows share one control height. Helper/error text occupies the space
+   below the row instead of changing an individual control's baseline. */
+.app-filter-bar--aligned {
+    --filter-label-height: calc(var(--fs-label) * var(--lh-ui));
+    --filter-label-offset: calc(var(--filter-label-height) + var(--space-2));
+}
+.app-filter-bar--inline-labels { --filter-label-offset: var(--space-0); }
+.app-filter-bar--inline-labels .app-filter-bar__desktop .app-field__label { flex: 0 0 auto; align-self: center; }
+.app-filter-bar.app-filter-bar--aligned .app-filter-bar__desktop,
+.app-filter-bar.app-filter-bar--aligned .app-filter-bar__fields { align-items: start; }
+.app-filter-bar.app-filter-bar--aligned .app-filter-bar__fields { flex: 1 1 auto; }
+.app-filter-bar--aligned .app-filter-bar__fields > :is(.app-field, .app-searchbar, .date-display-field) { flex: 1 1 0; }
+.app-filter-bar.app-filter-bar--aligned .app-filter-bar__actions {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    align-items: start;
+}
+.app-filter-bar--aligned :is(.app-field, .date-display-field) {
+    gap: var(--space-2);
+    align-self: start;
+    min-width: 0;
+}
+.app-filter-bar--aligned :is(.app-field__label, .date-display-field > span) {
+    display: block;
+    height: var(--filter-label-height);
+    min-height: var(--filter-label-height);
+    margin: var(--space-0);
+    font-size: var(--fs-label);
+    line-height: var(--lh-ui);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.app-filter-bar.app-filter-bar--aligned :is(.app-input-shell, .ss-trigger, .date-display-input-wrap, .app-searchbar > input, .app-button) {
+    box-sizing: border-box;
+    height: var(--control-height-md);
+    min-height: var(--control-height-md);
+}
+.app-filter-bar.app-filter-bar--aligned .app-input-shell > .app-input {
+    height: calc(var(--control-height-md) - var(--app-border-width) * 2);
+    min-height: calc(var(--control-height-md) - var(--app-border-width) * 2);
+    padding-block: var(--space-0);
+}
+@media (min-width: 48rem) {
+    .app-filter-bar--aligned .app-filter-bar__desktop:has(.app-field__label, .date-display-field > span) > .app-filter-bar__actions,
+    .app-filter-bar--aligned .app-filter-bar__fields:has(.app-field__label, .date-display-field > span) > :is(.app-button, .app-searchbar) {
+        align-self: start;
+        margin-block-start: var(--filter-label-offset);
+    }
+}
+@media (min-width: 80rem) {
+    .app-filter-bar.app-filter-bar--aligned > .app-filter-bar__desktop {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content;
+        align-items: start;
+    }
+    .app-filter-bar.app-filter-bar--aligned .app-filter-bar__fields { min-width: 0; }
+}
+/* A master-data toolbar can contain six actions. Keep that action group
+   together below the fields until there is room for both groups, rather
+   than shrinking a dropdown underneath its own clear target. */
+@media (min-width: 48rem) and (max-width: 100rem) {
+    .app-filter-bar.app-filter-bar--aligned > .app-filter-bar__desktop:has(> .app-filter-bar__actions > :nth-child(5)) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .app-filter-bar.app-filter-bar--aligned > .app-filter-bar__desktop:has(> .app-filter-bar__actions > :nth-child(5)) > .app-filter-bar__actions {
+        margin-block-start: var(--space-0);
+        justify-content: flex-end;
+    }
+}
+
 .app-filter-bar__chips {
-    display: none;
+    /* Owner decision U071 (19-Sep-2026): removable active-filter chips show
+       at every width, not only on phones. On computers they wrap onto a new
+       line so no chip hides off-screen; phones keep one scrolling row. */
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--app-space-2);
     min-width: 0;
-    overflow-x: auto;
     padding-block-start: var(--app-space-3);
 }
 
@@ -575,9 +796,11 @@
     gap: var(--app-space-2);
     min-height: var(--touch-target);
     padding-inline: var(--app-space-3);
-    border: var(--app-border-width) solid var(--color-primary-border);
+    /* Pearl & Platinum role decision (W3-06): an applied-filter chip marks
+       scope, so it uses the ice provenance family. */
+    border: var(--app-border-width) solid var(--color-provenance-border);
     border-radius: var(--r-pill);
-    background: var(--color-primary-soft);
+    background: var(--color-provenance-soft);
     color: var(--color-text-soft);
     font: inherit;
     font-size: var(--fs-caption);
@@ -586,8 +809,8 @@
 }
 
 .app-filter-chip:hover {
-    border-color: var(--color-primary);
-    color: var(--color-primary);
+    border-color: var(--color-provenance);
+    color: var(--color-provenance);
 }
 
 .app-filter-drawer {
@@ -708,26 +931,33 @@
     min-height: var(--touch-target);
 }
 
-.mobile-data-card__select input,
-.app-data-table__selection input {
+/* Pearl & Platinum role decision (W3-06): a selection checkbox is an action
+   control, so it takes the gold action colour, not the retired emerald — which
+   .app-checkbox__input already gives, since CLEANUP-R3-G2-FU4 made both
+   selection checkboxes AppCheckbox. Only the box SIZE is page-specific here:
+   selection boxes are --icon-md, not the shared --space-5. */
+.mobile-data-card__select .app-checkbox__input,
+.app-data-table__selection .app-checkbox__input {
     width: var(--icon-md);
     height: var(--icon-md);
-    accent-color: var(--color-primary);
 }
 
 .mobile-data-card.is-selected {
-    border-color: var(--color-primary-border);
-    background: var(--color-primary-soft);
+    border-color: var(--color-provenance-border);
+    background: var(--color-row-selected);
 }
 
+/* D-Main-Dashboard-mobile-39-10: the card title reads louder than its meta
+   line, and the field rows use the table's own 13px cell size. */
 .mobile-data-card__title {
     color: var(--text);
-    font-weight: 600;
+    font-size: var(--fs-md);
+    font-weight: var(--font-weight-heading);
 }
 
 .mobile-data-card__meta {
     color: var(--text-muted);
-    font-size: var(--app-font-sm);
+    font-size: var(--fs-helper);
 }
 
 .mobile-data-card__list {
@@ -740,6 +970,12 @@
     display: flex;
     justify-content: space-between;
     gap: var(--app-space-3);
+    font-size: var(--fs-table-cell-compact);
+}
+
+.mobile-data-card__row dt,
+.mobile-data-card__row dd {
+    font-size: var(--fs-table-cell-compact);
 }
 
 .mobile-data-card__row dt {
@@ -760,6 +996,8 @@
 }
 
 .app-data-table {
+    display: flex;
+    flex-direction: column;
     position: relative;
     min-height: calc(var(--control-h) * 7);
     border: var(--app-border-width) solid var(--color-border);
@@ -770,6 +1008,40 @@
 
 .app-data-table.is-refreshing {
     opacity: 0.82;
+}
+
+.app-data-table > .app-pagination {
+    margin-top: auto;
+}
+
+/* Initial loading, empty and error share one content viewport. Pagination
+   stays attached at the same position; long recovery text scrolls inside. */
+.app-data-table.has-state > .app-data-table__content {
+    height: calc(var(--control-h) * 7);
+    min-height: calc(var(--control-h) * 7);
+    overflow: auto;
+}
+
+.app-data-table.is-loading > .app-data-table__content {
+    overflow: hidden;
+}
+
+/* Short analytical breakdowns retain the same recovery frame without the
+   minimum height reserved for operational lists. */
+.app-data-table--compact {
+    min-height: calc(var(--control-h) * 3);
+}
+.app-data-table--compact.has-state > .app-data-table__content {
+    height: calc(var(--control-h) * 3);
+    min-height: calc(var(--control-h) * 3);
+}
+
+/* Compact empty guidance occupies its own viewport, without the regular
+   six-row empty minimum or a wide table header pushing the action offscreen. */
+.app-data-table__compact-empty > .app-data-table__empty {
+    min-height: 100%;
+    padding: var(--app-space-2) var(--app-space-3);
+    gap: var(--app-space-1);
 }
 
 .app-data-table > .app-table-state {
@@ -812,7 +1084,8 @@
     color: var(--color-text-muted);
     font-size: var(--fs-table-header-compact);
     font-weight: var(--fw-label);
-    letter-spacing: var(--ls-label);
+    letter-spacing: var(--ls-table-header);
+    text-transform: uppercase;
     white-space: nowrap;
 }
 
@@ -835,19 +1108,69 @@
     font-weight: var(--fw-label);
 }
 
+/* Record links in a table (order numbers, customers…) read in the info
+   blue like the canvas; gold stays on buttons (D-Order-exceptions-10). */
+.app-data-table__table td a:not(.app-button) {
+    color: var(--color-info);
+}
+
+.app-data-table__table td a:not(.app-button):hover {
+    color: var(--color-info);
+    text-decoration: underline;
+}
+
 .app-data-table__table tbody tr:last-child td {
     border-bottom: 0;
 }
 
-.app-data-table__table tbody tr:hover,
+/* Pearl & Platinum: hover and selection are ice highlights. Background only,
+   never a border-width change, so row height stays stable on hover. */
+.app-data-table__table tbody tr:hover {
+    background: var(--color-row-hover);
+}
+
 .app-data-table__table tbody tr.is-selected {
-    background: var(--color-primary-soft);
+    background: var(--color-row-selected);
 }
 
 .app-data-table__table .is-number {
     text-align: right;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+/* AppDataTable summaryRow (U157): one totals row in <tfoot> on the inset
+   surface under a strong rule. It is not a record, so it is never sticky and
+   row hover or selection tints never reach it. */
+.app-data-table__table .app-data-table__summary-row > th,
+.app-data-table__table .app-data-table__summary-row > td {
+    position: static;
+    border-top: var(--app-border-width) solid var(--color-border-strong);
+    border-bottom: 0;
+    background: var(--color-surface-inset);
+    color: var(--color-text-strong);
+    font-size: inherit;   /* the table's own cell size, not the header size */
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--letter-spacing-normal);
+    text-transform: none;
+}
+
+.app-data-table__table .app-data-table__summary-row > th {
+    white-space: normal;
+}
+
+.app-data-table--sticky-actions .app-data-table__summary-row > .app-data-table__actions {
+    background: var(--color-surface-inset);
+}
+
+.app-data-table__mobile-summary {
+    display: grid;
+    min-width: 0;
+}
+
+.app-data-table__mobile-summary > .mobile-data-card {
+    border-color: var(--color-border-strong);
+    background: var(--color-surface-inset);
 }
 
 .app-data-table__selection {
@@ -870,6 +1193,51 @@
     white-space: nowrap;
 }
 
+/* AppDataTable stickyActions: on wide tables the ACTIONS column stays pinned
+   to the inline end of the horizontal scroll area, on an opaque surface with
+   a hairline divider, so the row action is never scrolled out of reach. Row
+   hover, selection and expansion tints are layered over the surface so the
+   pinned cell matches its row. */
+.app-data-table--sticky-actions .app-data-table__actions,
+.app-data-table--sticky-actions .app-data-table__actions-head {
+    position: sticky;
+    inset-inline-end: var(--space-0);
+    box-shadow: inset var(--app-border-width) 0 0 var(--color-border);
+}
+
+.app-data-table--sticky-actions .app-data-table__actions {
+    z-index: var(--layer-base);
+    background: var(--color-surface);
+}
+
+.app-data-table--sticky-actions .app-data-table__actions-head {
+    z-index: calc(var(--layer-base) + 1);
+    background: var(--color-surface-muted);
+}
+
+.app-data-table--sticky-actions tbody tr:hover > .app-data-table__actions {
+    background: linear-gradient(var(--color-row-hover), var(--color-row-hover)), var(--color-surface);
+}
+
+.app-data-table--sticky-actions tbody tr.is-selected > .app-data-table__actions,
+.app-data-table--sticky-actions tbody tr.is-expanded > .app-data-table__actions {
+    background: linear-gradient(var(--color-row-selected), var(--color-row-selected)), var(--color-surface);
+}
+
+/* BulkActionBar renders the shared AppButton (W3-06). These are layout hooks
+   only: AppButton owns colour, focus ring, loading state and the 44px mobile
+   touch target. On phones the actions stack full width under the count. */
+.bulk-action-bar__action,
+.bulk-action-bar__clear-button {
+    flex: 0 0 auto;
+}
+
+@media (max-width: 40rem) {
+    .bulk-action-bar__actions > .bulk-action-bar__action {
+        width: 100%;
+    }
+}
+
 .app-data-table__expand-head,
 .app-data-table__expand-cell {
     width: var(--touch-target);
@@ -877,13 +1245,16 @@
     white-space: nowrap;
 }
 
-.app-data-table__expand-button {
-    min-width: var(--control-height-sm);
+/* D-Main-Dashboard-desktop-1-11: 44 x 44 at every width (the small button
+   size is 36px tall on desktop). */
+.app-data-table__expand-button.app-button {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
 }
 
 .app-data-table__table tbody tr.is-expanded > td {
     border-bottom-color: transparent;
-    background: var(--color-primary-soft);
+    background: var(--color-row-selected);
 }
 
 .app-data-table__expanded-row > td {
@@ -904,16 +1275,39 @@
     min-width: 0;
 }
 
+/* The icon-only expand toggle (mobileExpandPlacement='head' + expandIconOnly):
+   a 44 × 44 line chevron at the top right of the card title row on phones.
+   Shared-component geometry, moved here from dashboard.css so a page-scoped
+   stylesheet no longer owns it (DESIGN-R2-G1-FU7). */
+.app-data-table__mobile-record.has-head-expand .mobile-data-card__identity { flex: 1 1 auto; }
+
+.app-data-table__mobile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.app-data-table__mobile-head-title { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+
+.app-data-table__expand-button--icon.app-button {
+    flex: 0 0 auto;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    padding: 0;
+}
+
 .app-data-table__mobile-record.is-expanded > .mobile-data-card {
-    border-color: var(--color-primary-border);
+    border-color: var(--color-provenance-border);
     border-bottom-right-radius: var(--radius-xs);
     border-bottom-left-radius: var(--radius-xs);
-    background: var(--color-primary-soft);
+    background: var(--color-row-selected);
 }
 
 .app-data-table__expanded-content--mobile {
     margin-top: calc(var(--app-border-width) * -1);
-    border: var(--app-border-width) solid var(--color-primary-border);
+    border: var(--app-border-width) solid var(--color-provenance-border);
     border-top: 0;
     border-radius: 0 0 var(--r-card) var(--r-card);
     background: var(--color-canvas-very-subtle);
@@ -937,7 +1331,7 @@
 }
 
 .app-data-table__empty-cell {
-    height: calc(var(--control-h) * 7);
+    height: auto;
 }
 
 .app-data-table__empty {
@@ -1023,10 +1417,14 @@
 
 .app-textarea {
     min-height: calc(var(--app-control-lg) * 2);
-    resize: vertical;
+    max-height: calc(var(--control-h) * 6);
+    overflow-y: auto;
+    resize: none;
     padding: var(--app-space-3) var(--app-space-4);
     line-height: var(--lh-body);
 }
+
+.resize-none { resize: none; }
 
 .entity-toolbar {
     display: flex;
@@ -1036,15 +1434,18 @@
     margin-bottom: var(--space-4);
     padding: var(--space-3) var(--space-4);
     min-height: calc(var(--control-height-md) + var(--space-4));
-    /* Sticks to the WINDOW scrollport just below the fixed 60px topbar.
+    /* Sticks to the WINDOW scrollport just below the fixed shell topbar
+       (--shell-topbar-h) and beneath it (--z-page-sticky).
        This only works while no ancestor (.page, the shell layers, body)
        is a scroll container — they all use overflow-x: clip (never
        hidden) for that reason. If sticky breaks, look for a re-introduced
        overflow-x: hidden on that chain before touching this offset. */
     position: sticky;
-    top: 60px;
-    z-index: 25;
-    background: rgba(255, 250, 240, 0.97);
+    top: var(--shell-topbar-h);
+    z-index: var(--z-page-sticky);
+    /* D-tokens-12: the canvas sticky-bar white (rgba 255,255,255,.96), not
+       the old warm cream; the token also follows the dark theme. */
+    background: var(--glass-fill-strong);
     border: var(--app-border-width) solid var(--glass-border);
     border-radius: var(--r-card);
     box-shadow: var(--shadow-card);
@@ -1291,7 +1692,6 @@
 }
 
 .entity-filter-section__count {
-    font-family: var(--font-mono);
     font-size: var(--fs-label);
     font-weight: var(--fw-label);
     letter-spacing: 0;
@@ -1378,7 +1778,7 @@
 .entity-filter__scrim {
     position: fixed;
     inset: 0;
-    background: rgba(8, 13, 12, 0.18);
+    background: color-mix(in srgb, var(--color-neutral-950) 18%, transparent);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
     z-index: calc(var(--z-dropdown) - 1);
@@ -1416,8 +1816,10 @@
     gap: var(--space-2);
     min-height: var(--control-height-sm);
     padding: var(--space-0) var(--space-3);
-    background: var(--gold-soft);
-    border: var(--app-border-width) solid var(--glass-border-hi);
+    /* Pearl & Platinum role decision (W3-06): active filters mark scope, so
+       they use provenance (ice), not gold (action) or emerald borders. */
+    background: var(--color-provenance-soft);
+    border: var(--app-border-width) solid var(--color-provenance-border);
     border-radius: var(--r-pill);
     color: var(--text);
     font-size: var(--fs-caption);
@@ -1425,7 +1827,7 @@
 }
 
 .entity-active-filters__kind {
-    color: var(--gold-deep);
+    color: var(--color-provenance);
 }
 
 .entity-active-filters__chip button,
@@ -1567,10 +1969,11 @@
     cursor: pointer;
 }
 
+/* D-tokens-7: hover is the platinum strong line, never a gold border. */
 .vp-card:hover {
-    box-shadow: 0 10px 32px rgba(20, 19, 17, 0.12);
+    box-shadow: var(--elevation-2);
     transform: translateY(-2px);
-    border-color: color-mix(in srgb, var(--gold, #c8a15a) 45%, var(--glass-border));
+    border-color: var(--glass-border-hi);
 }
 
 .vp-card:focus-visible {
@@ -1626,8 +2029,8 @@
             45deg,
             transparent 0,
             transparent 9px,
-            rgba(17, 24, 22, 0.035) 9px,
-            rgba(17, 24, 22, 0.035) 10px
+            color-mix(in srgb, var(--color-neutral-900) 3.5%, transparent) 9px,
+            color-mix(in srgb, var(--color-neutral-900) 3.5%, transparent) 10px
         );
 }
 
@@ -1717,7 +2120,7 @@
 .vp-card__tag {
     font-size: 10px;
     letter-spacing: 0.05em;
-    font-family: var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     background: var(--bg-soft);
     padding: 3px 8px;
@@ -1775,6 +2178,11 @@
     background: transparent;
     width: 28px;
     height: 28px;
+    /* Rendered as an icon-only AppButton (W5-05): drop its size padding
+       and control height so the square stays square. */
+    min-height: var(--space-0);
+    padding: var(--space-0);
+    gap: var(--space-0);
     border-radius: 8px;
     color: var(--text-muted);
     cursor: pointer;
@@ -1900,11 +2308,11 @@
     .vp-tabs {
         flex-wrap: nowrap;
         overflow-x: auto;
-        scrollbar-width: none;
+        scrollbar-width: thin;
+        scrollbar-color: inherit;
         padding: 4px;
         gap: 4px;
     }
-    .vp-tabs::-webkit-scrollbar { display: none; }
     .vp-tab {
         flex-shrink: 0;
         padding: 6px 10px;
@@ -1914,19 +2322,21 @@
     .vp-tab.is-active { font-size: 12px; padding: 6px 12px; }
 }
 
-/* Selected card — full gold ring + slight inner glow so it reads
-   strongly across the grid. */
+/* Selected card (D-tokens-7, the approved canvas selection): an ice fill,
+   the platinum strong line and an ink 3px inset bar, never a gold ring.
+   Only the elevation tokens add depth. */
 .vp-card.is-selected {
-    border-color: color-mix(in srgb, var(--gold, #c8a15a) 70%, var(--glass-border));
+    background: var(--color-row-selected);
+    border-color: var(--glass-border-hi);
     box-shadow:
-        0 0 0 2px color-mix(in srgb, var(--gold, #c8a15a) 38%, transparent),
-        0 8px 22px -8px rgba(54, 69, 79, 0.22);
+        inset calc(var(--app-border-width) * 3) 0 0 var(--color-text),
+        var(--elevation-1);
 }
 
 .vp-card.is-selected:hover {
     box-shadow:
-        0 0 0 2px color-mix(in srgb, var(--gold, #c8a15a) 55%, transparent),
-        0 12px 32px rgba(20, 19, 17, 0.14);
+        inset calc(var(--app-border-width) * 3) 0 0 var(--color-text),
+        var(--elevation-2);
 }
 
 /* Checkbox lives top-LEFT of the photo (status pill is top-right).
@@ -1960,7 +2370,7 @@
     width: 16px;
     height: 16px;
     cursor: pointer;
-    accent-color: var(--gold, #c8a15a);
+    accent-color: var(--color-accent-hover);
     margin: 0;
 }
 
@@ -2065,7 +2475,7 @@
     border-right: 1px solid var(--glass-border);
     background: transparent;
     text-align: center;
-    font-family: var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
     font-size: 13px;
     font-weight: 700;
     color: var(--text);
@@ -2102,6 +2512,21 @@
     background: color-mix(in srgb, var(--color-danger, #a4302a) 10%, var(--surface));
     color: var(--color-danger, #a4302a);
     border-color: color-mix(in srgb, var(--color-danger, #a4302a) 30%, var(--glass-border));
+}
+
+/* D-Norm-coverage-to-order-t-8: on phones every stepper control is a 44px
+   touch target. The pill grows with its buttons, so they are never clipped. */
+@media (max-width: 47.9375rem) {
+    .qty-stepper {
+        height: var(--touch-target);
+    }
+
+    .qty-stepper__btn,
+    .qty-stepper__remove,
+    .qty-stepper__input {
+        min-height: var(--touch-target);
+        min-width: var(--touch-target);
+    }
 }
 
 /* ─── Vendor cart drawer ─────────────────────────────────────────────
@@ -2374,7 +2799,9 @@
     display: grid;
     gap: var(--space-3, 16px);
     position: sticky;
-    top: calc(var(--topbar-h, 56px) + var(--space-3, 16px));
+    /* --topbar-h was never defined, so the old 56px fallback tucked this
+       panel 4px under the 60px topbar. */
+    top: calc(var(--shell-topbar-h) + var(--space-3, 16px));
 }
 
 @media (max-width: 64rem) {
@@ -2595,10 +3022,13 @@
     color: var(--color-info);
 }
 
+/* Pearl & Platinum role decision (W3-06): Antique / PJWS is a category, so
+   its eyebrow uses the validated category series colour (always shown with
+   its text label), not the retired emerald primary. */
 .entity-card[data-tone="pjws"] .entity-card__eyebrow {
-    background: var(--color-primary-soft);
-    border-color: var(--color-primary-border);
-    color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-category-pjws) 8%, var(--color-surface));
+    border-color: color-mix(in srgb, var(--color-category-pjws) 24%, var(--glass-border));
+    color: var(--color-category-pjws);
 }
 
 .entity-card[data-tone="others"] .entity-card__eyebrow {
@@ -2614,10 +3044,11 @@
     color: var(--gold-deep);
 }
 
+/* A branch manager's role is defined by showroom scope: provenance (ice). */
 .entity-card[data-tone="branch_manager"] .entity-card__eyebrow {
-    background: var(--color-primary-soft);
-    border-color: var(--color-primary-border);
-    color: var(--color-primary);
+    background: var(--color-provenance-soft);
+    border-color: var(--color-provenance-border);
+    color: var(--color-provenance);
 }
 
 .entity-card[data-tone="manager"] .entity-card__eyebrow {
@@ -3429,7 +3860,6 @@
 
 .org-distribution-row strong {
     color: var(--text);
-    font-family: var(--font-mono);
     font-size: var(--fs-caption);
     font-weight: var(--fw-label);
     text-align: right;
@@ -3467,9 +3897,11 @@
     justify-content: center;
     width: var(--control-height-sm);
     height: var(--control-height-sm);
-    color: var(--color-primary);
-    background: var(--color-primary-soft);
-    border: var(--app-border-width) solid var(--color-primary-border);
+    /* Pearl & Platinum role decision (W3-06): an activity glyph is data, so
+       it is the neutral ink chip used by KpiCard's neutral accent. */
+    color: var(--color-text-muted);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
     border-radius: var(--r-control);
 }
 
@@ -3552,10 +3984,10 @@
 
 @media (max-width: 47.9375rem) {
     .entity-toolbar {
-        /* The topbar is locked to 60px at EVERY width (globals.css
-           geometry lock) — 56px was the old mobile topbar height and
-           tucked the stuck toolbar 4px underneath it. */
-        top: 60px;
+        /* The topbar is locked to --shell-topbar-h (60px) at EVERY width
+           (globals.css geometry lock) — 56px was the old mobile topbar
+           height and tucked the stuck toolbar 4px underneath it. */
+        top: var(--shell-topbar-h);
         padding: var(--space-3);
         gap: var(--space-2);
     }
@@ -4041,92 +4473,6 @@
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
 }
 
-.stock-age-meter {
-    display: grid;
-    gap: var(--space-2);
-}
-
-.stock-age-meter__row {
-    display: grid;
-    grid-template-columns: minmax(var(--space-12), auto) minmax(0, 1fr) minmax(var(--space-8), auto);
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-}
-
-.stock-age-meter__row span,
-.stock-age-meter__row strong {
-    font-family: var(--font);
-    font-size: var(--fs-label);
-    font-weight: var(--fw-label);
-    letter-spacing: var(--ls-label);
-    text-transform: uppercase;
-}
-
-.stock-age-meter__row span {
-    color: var(--text-muted);
-}
-
-.stock-age-meter__row strong {
-    color: var(--text);
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-}
-
-.stock-age-meter progress {
-    width: 100%;
-    height: var(--space-2);
-    appearance: none;
-    border: 0;
-    border-radius: var(--r-pill);
-    overflow: hidden;
-    background: var(--bg-deep);
-}
-
-.stock-age-meter progress::-webkit-progress-bar {
-    background: var(--bg-deep);
-    border-radius: var(--r-pill);
-}
-
-.stock-age-meter progress::-webkit-progress-value {
-    border-radius: var(--r-pill);
-}
-
-.stock-age-meter progress::-moz-progress-bar {
-    border-radius: var(--r-pill);
-}
-
-.stock-age-meter__row.is-fresh progress::-webkit-progress-value,
-.stock-age-meter__row.is-fresh progress::-moz-progress-bar {
-    background: var(--color-success);
-}
-
-.stock-age-meter__row.is-watch progress::-webkit-progress-value,
-.stock-age-meter__row.is-watch progress::-moz-progress-bar {
-    background: #f59e0b;   /* amber-500 — Monitor (90–180 d) */
-}
-
-.stock-age-meter__row.is-push progress::-webkit-progress-value,
-.stock-age-meter__row.is-push progress::-moz-progress-bar {
-    background: #ea580c;   /* orange-600 — Push (180–270 d) */
-}
-
-.stock-age-meter__row.is-clear progress::-webkit-progress-value,
-.stock-age-meter__row.is-clear progress::-moz-progress-bar {
-    background: #d97706;   /* amber-600 — Clearance (270–365 d) */
-}
-
-/* Legacy aliases for any callers still passing the old 3-tier classes. */
-.stock-age-meter__row.is-aging progress::-webkit-progress-value,
-.stock-age-meter__row.is-aging progress::-moz-progress-bar {
-    background: var(--color-warning);
-}
-
-.stock-age-meter__row.is-dead progress::-webkit-progress-value,
-.stock-age-meter__row.is-dead progress::-moz-progress-bar {
-    background: var(--color-danger);
-}
-
 .stock-report-count {
     display: inline-flex;
     align-items: center;
@@ -4249,14 +4595,6 @@
     justify-content: flex-end;
     gap: var(--space-2);
     margin-bottom: var(--space-3);
-}
-
-.stock-age-meter-panel {
-    margin-top: var(--space-4);
-    padding: var(--card-pad-sm);
-    background: var(--bg-soft);
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-card);
 }
 
 .stock-category-share {
@@ -4496,15 +4834,17 @@
 
 .stock-matrix-page .norm-type-tab:hover,
 .stock-matrix-page .norm-type-tab:focus-visible {
-    color: var(--text);
-    background: var(--gold-soft);
+    color: var(--color-text);
+    background: var(--color-surface-muted);
 }
 
+/* Segmented tabs (canvas .seg-tabs): the selected segment is a white
+   raised chip on the inset track, never a gold fill. */
 .stock-matrix-page .norm-type-tab.is-active {
-    color: var(--text);
-    background: linear-gradient(180deg, var(--glass-fill-strong), var(--gold-soft));
-    border-color: var(--glass-border-hi);
-    box-shadow: var(--shadow-card);
+    color: var(--color-text);
+    background: var(--color-surface);
+    border-color: var(--color-border);
+    box-shadow: var(--elevation-1);
 }
 
 .stock-matrix-page .norms-grid-wrap {
@@ -4521,7 +4861,7 @@
 
 .stock-matrix-page .norms-grid th {
     background: linear-gradient(180deg, var(--glass-fill-strong), var(--bg-soft));
-    color: var(--gold-deep);
+    color: var(--color-text-muted);
     border-color: var(--glass-border);
 }
 
@@ -4587,9 +4927,9 @@
 .stock-matrix-page .np-icon:hover,
 .stock-matrix-page .cn-hide-btn:hover,
 .stock-matrix-page .cn-unhide-btn:hover {
-    color: var(--text);
-    background: var(--gold-soft);
-    border-color: var(--glass-border-hi);
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
 }
 
 .stock-matrix-page .np-icon.danger:hover {
@@ -4614,10 +4954,10 @@
 }
 
 .stock-matrix-page .np-item.is-active {
-    color: var(--text);
-    background: linear-gradient(180deg, var(--glass-fill-strong), var(--bg-soft));
-    border-color: var(--gold);
-    box-shadow: inset 0 0 0 var(--app-border-width) color-mix(in srgb, var(--gold) 36%, transparent), var(--shadow-card);
+    color: var(--color-text);
+    background: var(--color-row-selected);
+    border-color: var(--color-border-strong);
+    box-shadow: inset calc(var(--app-border-width) * 3) 0 0 var(--color-text);
 }
 
 .stock-matrix-page .np-item.is-active .np-name {
@@ -4646,13 +4986,13 @@
 }
 
 .stock-matrix-page .np-item.is-active .np-stat-norm {
-    color: var(--text);
-    background: color-mix(in srgb, var(--gold-soft) 72%, var(--bg-soft));
+    color: var(--color-text-soft);
+    background: var(--color-surface-inset);
 }
 
 .stock-matrix-page .np-item.is-active .np-stat-act {
-    color: var(--text);
-    background: color-mix(in srgb, var(--color-blue-500) 14%, var(--bg-soft));
+    color: var(--color-text);
+    background: var(--color-surface-muted);
 }
 
 .stock-matrix-page .np-item.is-active .np-stat-diff.is-pos {
@@ -4666,8 +5006,8 @@
 }
 
 .stock-matrix-page .np-item.is-active .np-stat-diff.is-zero {
-    color: var(--text-muted);
-    background: var(--bg-deep);
+    color: var(--color-text-muted);
+    background: var(--color-surface-inset);
 }
 
 .stock-matrix-page .np-stats {
@@ -4787,10 +5127,6 @@
         padding: var(--card-pad-sm);
     }
 
-    .stock-age-meter__row {
-        grid-template-columns: minmax(var(--space-10), auto) minmax(0, 1fr) minmax(var(--space-8), auto);
-    }
-
     .stock-report-toolbar .app-dropdown-field {
         min-width: 0;
     }
@@ -4896,7 +5232,8 @@
     }
 
     .app-filter-bar__chips {
-        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
     }
 
     .app-filter-bar__mobile-actions,
@@ -4932,139 +5269,10 @@
     }
 }
 
-
-/* ───────────────────────────────────────────────────────────────────────
-   Inventory age profile — 5-bucket grid (Normal / Monitor / Push /
-   Clearance / Dead). Renders five summary cards in a responsive grid
-   and shows each bucket's % share + weight + pieces + ₹ value.
-   ─────────────────────────────────────────────────────────────────── */
-.stock-category-age-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: var(--space-3);
-    margin-bottom: var(--space-4);
-}
-.stock-category-age-grid.is-5col {
-    /* Force 5-column on wide screens; falls back via the auto-fit min
-       below the breakpoint. */
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-@media (max-width: 1100px) {
-    .stock-category-age-grid.is-5col {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-}
-@media (max-width: 720px) {
-    .stock-category-age-grid.is-5col {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-.stock-age-summary-card {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    padding: var(--space-3) var(--space-3);
-    border-radius: var(--r-md);
-    background: var(--surface, #fffdf8);
-    border: 1px solid var(--glass-border, rgba(39, 32, 24, 0.10));
-    box-shadow: 0 1px 2px rgba(20, 19, 17, 0.04);
-    transition: transform 200ms ease, box-shadow 200ms ease;
-}
-.stock-age-summary-card:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 10px -2px rgba(20, 19, 17, 0.08);
-}
-
-.stock-age-summary-card .age-card-label {
-    font-family: var(--font);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-}
-.stock-age-summary-card .age-card-range {
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 10px;
-    color: var(--text-muted);
-    letter-spacing: 0.02em;
-}
-.stock-age-summary-card strong {
-    font-family: var(--font-display, 'Oswald', sans-serif);
-    font-size: 22px;
-    font-weight: 600;
-    line-height: 1.05;
-    color: var(--text);
-    margin-top: 2px;
-    font-variant-numeric: tabular-nums;
-}
-.stock-age-summary-card em {
-    font-style: normal;
-    font-size: 11px;
-    color: var(--text-soft);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.3;
-}
-.stock-age-summary-card .age-card-value {
-    margin-top: 2px;
-    padding-top: 4px;
-    border-top: 1px dashed rgba(39, 32, 24, 0.08);
-    font-weight: 700;
-    color: var(--text);
-}
-
-/* Tone-tinted variants — left accent + tinted background. */
-.stock-age-summary-card.is-fresh {
-    background: rgba(46, 139, 87, 0.06);
-    border-color: rgba(46, 139, 87, 0.22);
-    border-left: 3px solid #2e8b57;
-}
-.stock-age-summary-card.is-fresh strong { color: #1f6a3f; }
-
-.stock-age-summary-card.is-watch {
-    background: rgba(245, 158, 11, 0.06);
-    border-color: rgba(245, 158, 11, 0.24);
-    border-left: 3px solid #f59e0b;
-}
-.stock-age-summary-card.is-watch strong { color: #92560a; }
-
-.stock-age-summary-card.is-push {
-    background: rgba(234, 88, 12, 0.06);
-    border-color: rgba(234, 88, 12, 0.26);
-    border-left: 3px solid #ea580c;
-}
-.stock-age-summary-card.is-push strong { color: #b14210; }
-
-.stock-age-summary-card.is-clear {
-    background: rgba(217, 119, 6, 0.06);
-    border-color: rgba(217, 119, 6, 0.26);
-    border-left: 3px solid #d97706;
-}
-.stock-age-summary-card.is-clear strong { color: #8a4d09; }
-
-.stock-age-summary-card.is-dead {
-    background: rgba(192, 57, 43, 0.07);
-    border-color: rgba(192, 57, 43, 0.30);
-    border-left: 3px solid #c0392b;
-}
-.stock-age-summary-card.is-dead strong { color: #a4302a; }
-
-/* Legacy variants kept for any older 3-tier callers. */
-.stock-age-summary-card.is-aging {
-    background: rgba(245, 158, 11, 0.06);
-    border-color: rgba(245, 158, 11, 0.24);
-    border-left: 3px solid #f59e0b;
-}
-
 /* Stock norms matrix polish: compact ERP density with calmer decision colors. */
 .stock-matrix-page {
     --norm-matrix-cell: clamp(15.5rem, 17vw, 18rem);
     --norm-matrix-side: clamp(7.25rem, 8vw, 8.5rem);
-    --norm-blue-soft: color-mix(in srgb, var(--color-blue-500) 7%, var(--surface));
-    --norm-blue-border: color-mix(in srgb, var(--color-blue-500) 20%, var(--glass-border));
-    --norm-green-soft: color-mix(in srgb, var(--color-emerald-500) 7%, var(--surface));
-    --norm-green-border: color-mix(in srgb, var(--color-emerald-500) 20%, var(--glass-border));
     --norm-gold-soft: color-mix(in srgb, var(--gold-soft) 72%, var(--surface));
     --norm-red-soft: color-mix(in srgb, var(--color-danger) 7%, var(--surface));
     --norm-muted-soft: color-mix(in srgb, var(--text-muted) 7%, var(--surface));
@@ -5109,14 +5317,16 @@
 }
 
 .stock-matrix-page .np-item:focus-visible {
-    outline: var(--app-border-width) solid var(--gold);
+    outline: var(--app-border-width) solid var(--color-focus);
     outline-offset: var(--space-1);
 }
 
+/* Selected product (D-tokens-1): ice selection row, platinum border and a
+   3px ink bar — the old gold bar and gold border are retired. */
 .stock-matrix-page .np-item.is-active {
-    background: linear-gradient(180deg, var(--norm-gold-soft), var(--glass-fill-strong));
-    border-color: color-mix(in srgb, var(--gold) 44%, var(--glass-border));
-    box-shadow: inset var(--space-1) 0 0 var(--gold), var(--shadow-card);
+    background: var(--color-row-selected);
+    border-color: var(--color-border-strong);
+    box-shadow: inset calc(var(--app-border-width) * 3) 0 0 var(--color-text);
 }
 
 .stock-matrix-page .np-item-main {
@@ -5162,15 +5372,15 @@
 }
 
 .stock-matrix-page .np-stat-norm {
-    color: var(--gold-deep);
-    background: var(--norm-gold-soft);
-    border-color: color-mix(in srgb, var(--gold) 16%, var(--glass-border));
+    color: var(--color-text-soft);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border);
 }
 
 .stock-matrix-page .np-stat-act {
-    color: var(--color-info);
-    background: var(--norm-blue-soft);
-    border-color: var(--norm-blue-border);
+    color: var(--color-text);
+    background: var(--color-surface-muted);
+    border-color: var(--color-border);
 }
 
 .stock-matrix-page .np-stat-diff.is-pos {
@@ -5186,9 +5396,9 @@
 }
 
 .stock-matrix-page .np-stat-diff.is-zero {
-    color: var(--text-muted);
-    background: var(--norm-muted-soft);
-    border-color: var(--glass-border);
+    color: var(--color-text-muted);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border);
 }
 
 .stock-matrix-page .np-actions {
@@ -5214,7 +5424,7 @@
     overflow: auto;
     background: color-mix(in srgb, var(--surface) 90%, var(--bg-soft));
     box-shadow: inset 0 1px 0 var(--glass-rim-top);
-    scrollbar-color: color-mix(in srgb, var(--gold) 45%, var(--glass-border)) transparent;
+    scrollbar-color: var(--color-text-muted) transparent;
     scrollbar-width: thin;
 }
 
@@ -5228,7 +5438,7 @@
 }
 
 .stock-matrix-page .norms-grid-wrap::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--gold) 42%, var(--glass-border));
+    background: var(--color-text-muted);
     border-radius: var(--r-pill);
 }
 
@@ -5299,12 +5509,13 @@
     background: linear-gradient(180deg, var(--glass-fill-strong), var(--bg-soft));
 }
 
+/* Branch-group headers are structure, not state: ink on the inset surface. */
 .stock-matrix-page .norms-grid thead .ng-group {
     height: var(--control-height-lg);
-    color: var(--color-primary);
-    background: color-mix(in srgb, var(--color-emerald-500) 10%, var(--surface));
-    border-bottom-color: var(--norm-green-border);
-    letter-spacing: 0;
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border-bottom-color: var(--color-border);
+    letter-spacing: var(--ls-table-header);
 }
 
 .stock-matrix-page .norms-grid .ng-branch {
@@ -5323,8 +5534,8 @@
 .stock-matrix-page .ng-slab {
     min-width: 8.75rem;
     max-width: 11rem;
-    background: color-mix(in srgb, var(--gold-soft) 34%, var(--surface));
-    border-right-color: color-mix(in srgb, var(--gold) 18%, var(--glass-border));
+    background: var(--color-surface-muted);
+    border-right-color: var(--color-border);
 }
 
 .stock-matrix-page .ng-cell,
@@ -5357,14 +5568,19 @@
     box-shadow: inset 0 1px 0 var(--glass-rim-top);
 }
 
+/* DESIGN-R2-G2-FU7: the Stock and Sales columns were tinted blue and green,
+   which used hue to say which data a column holds. Both now read the same
+   platinum surface and the shared border; the column's own heading says
+   what it is. The danger tint on .is-zero below stays — that is a STATE,
+   not a label for a kind of data. */
 .stock-matrix-page .ng-stack-2col .ng-col-stock {
-    background: var(--norm-blue-soft);
-    border-color: var(--norm-blue-border);
+    background: var(--color-surface-muted);
+    border-color: var(--glass-border);
 }
 
 .stock-matrix-page .ng-stack-2col .ng-col-sales {
-    background: var(--norm-green-soft);
-    border-color: var(--norm-green-border);
+    background: var(--color-surface-muted);
+    border-color: var(--glass-border);
 }
 
 .stock-matrix-page .ng-stack-2col .ng-col-sales.is-zero {
@@ -5417,22 +5633,22 @@
    to the top-right corner inside the button bounds (not floating
    outside) so it stays close to the icon no matter how the parent grid
    resizes the button. */
-/* Force a true 38×38 square. The selectors include `body` and the page
-   wrapper so we win the specificity fight against the 4 conflicting
-   rules in globals.css that try to size icon-actions at 42px / 44px /
-   88px depending on breakpoint. Once those legacy rules are removed
-   this whole block can drop back to a plain `.norm-icon-action {…}`. */
+/* Force a true square on the 44px control rhythm (canvas .btn.icon,
+   D-tokens-2). The selectors include `body` and the page wrapper so we
+   win the specificity fight against the legacy globals.css rules that
+   size icon-actions at other heights per breakpoint. */
 body .stock-norms-page .norms-main-actions .norm-icon-action,
 body .stock-matrix-page .norms-main-actions .norm-icon-action,
 .norm-icon-action {
+    --norm-icon-size: var(--control-height-md);
     position: relative;
-    flex: 0 0 38px !important;
-    width: 38px !important;
-    min-width: 38px !important;
-    max-width: 38px !important;
-    height: 38px !important;
-    min-height: 38px !important;
-    max-height: 38px !important;
+    flex: 0 0 var(--norm-icon-size) !important;
+    width: var(--norm-icon-size) !important;
+    min-width: var(--norm-icon-size) !important;
+    max-width: var(--norm-icon-size) !important;
+    height: var(--norm-icon-size) !important;
+    min-height: var(--norm-icon-size) !important;
+    max-height: var(--norm-icon-size) !important;
     padding: 0 !important;
     overflow: visible !important;
     display: inline-flex !important;
@@ -5440,7 +5656,7 @@ body .stock-matrix-page .norms-main-actions .norm-icon-action,
     justify-content: center !important;
     gap: 0 !important;
     white-space: nowrap !important;
-    border-radius: 10px !important;
+    border-radius: var(--r-control) !important;
 }
 
 body .stock-norms-page .norms-main-actions .norm-icon-action svg,
@@ -5518,10 +5734,11 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     height: 18px;
     padding: 0 5px;
     border-radius: 999px;
-    background: var(--emerald, #1f7a4a);
-    color: #fff;
-    border: 2px solid var(--surface, #fff);
-    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    /* Canvas .count badge: ink pill, inverse text (emerald retired). */
+    background: var(--color-text);
+    color: var(--color-text-inverse);
+    border: 2px solid var(--color-surface);
+    font-variant-numeric: tabular-nums;
     font-size: 10px;
     font-weight: 900;
     line-height: 14px;
@@ -5537,11 +5754,13 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     z-index: 2;
 }
 
+/* Actual stock values (D-tokens-1): ink on the muted surface, platinum
+   border — the same chip as the product card's Actual stat. */
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-stack-act {
-    color: var(--color-info);
-    background: color-mix(in srgb, var(--color-blue-500) 11%, var(--surface));
-    border-color: var(--norm-blue-border);
-    box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    color: var(--color-text);
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
+    box-shadow: none;
 }
 
 /* Drill-down trigger inside the matrix uses .stock-metric-link globally,
@@ -5556,28 +5775,48 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-stack-act:hover,
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-stack-act:focus-visible {
-    background: color-mix(in srgb, var(--color-blue-500) 16%, var(--surface));
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
     outline: var(--app-border-width) solid var(--color-focus);
     outline-offset: var(--space-1);
 }
 
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-stack-actwt {
-    color: var(--color-info);
-    background: color-mix(in srgb, var(--color-blue-500) 7%, var(--surface));
+    color: var(--color-text-soft);
+    background: var(--color-surface-muted);
 }
 
+/* Sold pieces and weight are observed data, not a success: the same soft
+   ink on the platinum surface .ng-stack-actwt uses two rules above
+   (DESIGN-R2-G2-FU7). */
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-sale-pcs,
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-sale-wt {
-    color: var(--color-success);
-    background: color-mix(in srgb, var(--color-emerald-500) 8%, var(--surface));
+    color: var(--color-text-soft);
+    background: var(--color-surface-muted);
 }
 
+/* Stock-turn and computed norm weight are derived data: soft ink on the
+   inset surface (D-tokens-1). Gold stays on actions only. */
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-turn-pcs,
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-turn-wt,
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-norm-weight {
-    color: var(--gold-deep);
-    background: var(--norm-gold-soft);
-    border-color: color-mix(in srgb, var(--gold) 20%, var(--glass-border));
+    color: var(--color-text-soft);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
+}
+
+/* Norm-weight confidence keeps its meaning in Pearl tokens: a high-
+   confidence average (real sales / stock) reads as ink, a thin-data
+   average stays soft, and the geometry fallback — an estimate the staff
+   should double-check — is the only one in the warning pair. */
+.stock-matrix-page .ng-stack-2col .ng-row-value.ng-norm-weight.is-high {
+    color: var(--color-text);
+}
+
+.stock-matrix-page .ng-stack-2col .ng-row-value.ng-norm-weight.is-fallback {
+    color: var(--color-warning);
+    background: var(--color-warning-soft);
+    border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
 }
 
 .stock-matrix-page .ng-stack-2col .ng-col-sales.is-zero .ng-row-value {
@@ -5599,32 +5838,33 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 }
 
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-stack-diff.is-zero {
-    color: var(--text-muted);
-    background: var(--norm-muted-soft);
-    border: var(--app-border-width) solid var(--glass-border);
+    color: var(--color-text-muted);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
 }
 
 .stock-matrix-page .ng-stack-2col .ng-row-diff-last {
     margin-top: var(--space-1);
     padding-top: var(--space-1);
-    border-top: var(--app-border-width) dashed color-mix(in srgb, var(--color-blue-500) 22%, var(--glass-border));
+    border-top: var(--app-border-width) dashed var(--color-border);
 }
 
 .stock-matrix-page .ng-totals-row td,
 .stock-matrix-page .ng-totals-row .ng-total,
 .stock-matrix-page .ng-totals-row .ng-grand {
-    color: var(--text);
-    background: linear-gradient(180deg, var(--glass-fill-strong), var(--norm-gold-soft));
-    border-top: var(--app-border-width) solid color-mix(in srgb, var(--gold) 24%, var(--glass-border));
+    color: var(--color-text);
+    background: var(--color-surface);
+    border-top: var(--app-border-width) solid var(--color-border-strong);
 }
 
 .stock-matrix-page .ng-totals-row .ng-slab strong {
-    color: var(--text);
+    color: var(--color-text);
     letter-spacing: 0;
 }
 
 .stock-matrix-page .mfg-group-label {
-    background: color-mix(in srgb, var(--gold-soft) 52%, var(--surface));
+    background: var(--color-surface-inset);
+    color: var(--color-text);
 }
 
 @media (max-width: 80rem) {
@@ -6119,9 +6359,13 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         inset: 0;
         z-index: calc(var(--z-drawer) - 1);
         pointer-events: none;
-        /* Anvatrix scrim — deep indigo, same family as drawer/dialog scrims
-           (the old color-mix on --ink read greenish against the new canvas). */
-        background: rgba(16, 14, 36, 0.34);
+        /* Same background recipe as .drawer-scrim.is-open in shell.css, so the
+           picker scrim reads as one family with the drawer and dialog scrims
+           instead of carrying its own indigo literal. Only the colour was
+           unified: the blur below is intentionally left stronger than the
+           drawer scrim's blur(calc(var(--space-1) / 2)), so the two rules are
+           NOT interchangeable. */
+        background: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
         backdrop-filter: blur(var(--space-1));
         -webkit-backdrop-filter: blur(var(--space-1));
     }
@@ -6143,12 +6387,12 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        /* Anvatrix sheet skin — white surface + neutral indigo-grey border;
-           the old --glass-border-hi resolved to the legacy teal primary. */
-        background: #ffffff !important;
-        border: 1px solid rgba(18, 28, 60, 0.10) !important;
+        /* Sheet skin — white surface + platinum border (Pearl & Platinum
+           tokens; the old indigo-grey literals were retired 14-Sep-2026). */
+        background: var(--color-surface) !important;
+        border: 1px solid var(--color-border) !important;
         border-radius: var(--r-modal) var(--r-modal) var(--r-card) var(--r-card) !important;
-        box-shadow: 0 -20px 56px -18px rgba(18, 28, 60, 0.45) !important;
+        box-shadow: 0 -20px 56px -18px color-mix(in srgb, var(--color-neutral-950) 45%, transparent) !important;
         z-index: var(--z-drawer) !important;
         transform-origin: bottom center;
     }
@@ -6162,7 +6406,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         width: var(--space-8);
         height: var(--space-1);
         border-radius: var(--r-pill);
-        background: rgba(18, 28, 60, 0.18);
+        background: var(--color-border-strong);
         transform: translateX(-50%);
     }
 
@@ -6170,8 +6414,8 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     .stock-matrix-page .mobile-branch-switch .ss-search {
         flex: 0 0 auto;
         padding: var(--space-3);
-        background: #fbfcfe;
-        border-bottom: 1px solid rgba(18, 28, 60, 0.07);
+        background: var(--color-surface-muted);
+        border-bottom: 1px solid var(--color-border);
     }
 
     .stock-matrix-page .mobile-product-picker .ss-search input,
@@ -6274,21 +6518,22 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     }
 }
 
-/* Stock norms compact icon actions. */
+/* Stock norms icon actions: full 44px targets (canvas .btn.icon,
+   D-tokens-2). */
 .stock-matrix-page .np-actions,
 .stock-matrix-page .mobile-norm-actions {
     gap: var(--space-2) !important;
 }
 
 .stock-matrix-page .np-actions {
-    grid-template-columns: repeat(2, var(--control-height-sm)) !important;
+    grid-template-columns: repeat(2, var(--control-height-md)) !important;
 }
 
 .stock-matrix-page .np-icon {
-    width: var(--control-height-sm) !important;
-    min-width: var(--control-height-sm) !important;
-    height: var(--control-height-sm) !important;
-    min-height: var(--control-height-sm) !important;
+    width: var(--control-height-md) !important;
+    min-width: var(--control-height-md) !important;
+    height: var(--control-height-md) !important;
+    min-height: var(--control-height-md) !important;
     padding: var(--space-0) !important;
 }
 
@@ -6358,7 +6603,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     margin-bottom: var(--space-8) !important;
     box-shadow:
         inset 0 1px 0 var(--glass-rim-top),
-        0 6px 18px -10px rgba(8, 13, 12, 0.18);
+        0 6px 18px -10px color-mix(in srgb, var(--color-neutral-950) 18%, transparent);
     /* Solid translucent backdrop so content scrolling underneath
      * doesn't visually bleed through the date controls — same glass
      * vocabulary as the topbar so the two read as a single band. */
@@ -6377,7 +6622,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 .sales-page .sales-range-controls.is-pinned,
 .sales-page .report-controls.is-pinned {
     box-shadow: inset 0 1px 0 var(--glass-rim-top),
-                0 4px 16px -8px rgba(8, 13, 12, 0.18);
+                0 4px 16px -8px color-mix(in srgb, var(--color-neutral-950) 18%, transparent);
 }
 
 .sales-page__sync-badge {
@@ -6397,10 +6642,12 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     vertical-align: middle;
 }
 
+/* Pearl & Platinum role decision (W3-06): "Updated X ago" is an as-of
+   label, so the live state uses provenance (ice); stale stays danger. */
 .sales-page__sync-badge.is-live {
-    background: var(--color-primary-soft);
-    border-color: color-mix(in srgb, var(--emerald) 32%, var(--glass-border));
-    color: var(--emerald);
+    background: var(--color-provenance-soft);
+    border-color: var(--color-provenance-border);
+    color: var(--color-provenance);
 }
 
 .sales-page__sync-badge.is-stale {
@@ -6875,7 +7122,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     max-width: 100%;
     min-height: var(--control-height-sm);
     padding-block: var(--space-1);
-    padding-inline: var(--space-2-5, var(--space-2));
+    padding-inline: var(--space-2-5);
     background: color-mix(in srgb, var(--sales-cat-color) 14%, var(--surface));
     border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color) 38%, var(--glass-border));
     border-radius: var(--r-pill);
@@ -6970,262 +7217,10 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     border-radius: var(--r-pill);
 }
 
-.sales-page .sales-trend-matrix {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--control-height-lg) * 3.9)), 1fr));
-    gap: var(--space-3);
-    margin: var(--space-3) 0;
-}
-
-.sales-page .sales-trend-chart {
-    display: grid;
-    gap: var(--space-3);
-    margin: var(--space-3) 0;
-    padding: var(--card-pad-sm);
-    background:
-        radial-gradient(70% 120% at 100% 0%, color-mix(in srgb, var(--emerald-soft) 54%, transparent), transparent 62%),
-        linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--gold-soft) 18%, var(--surface)));
-    border: var(--app-border-width) solid color-mix(in srgb, var(--emerald) 18%, var(--glass-border));
-    border-radius: var(--r-card);
-    box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
-}
-
-.sales-page .sales-trend-chart__head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-3);
-    min-width: 0;
-}
-
-.sales-page .sales-trend-chart__head strong {
-    color: var(--text);
-    font-size: var(--fs-body);
-    font-weight: var(--fw-section-title);
-    line-height: var(--lh-title);
-}
-
-.sales-page .sales-trend-chart__head span {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--text-soft);
-    font-size: var(--fs-caption);
-    font-weight: var(--fw-label);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.sales-page .sales-bar-chart {
-    display: grid;
-    grid-template-columns: minmax(calc(var(--control-height-lg) * 1.35), auto) minmax(0, 1fr);
-    gap: var(--space-3);
-    min-width: 0;
-}
-
-.sales-page .sales-bar-chart__axis {
-    display: grid;
-    grid-template-rows: repeat(5, 1fr);
-    align-items: start;
-    min-height: calc(var(--control-height-lg) * 5.35);
-    padding-top: calc(var(--control-height-sm) + var(--space-2));
-    padding-bottom: calc(var(--control-height-lg) + var(--space-2));
-    color: var(--text-muted);
-    font-size: var(--fs-label);
-    font-weight: var(--fw-label);
-    font-variant-numeric: tabular-nums;
-    line-height: var(--lh-ui);
-    text-align: right;
-    white-space: nowrap;
-}
-
-.sales-page .sales-bar-chart__stage {
-    --sales-chart-min: 40rem;
-    position: relative;
-    min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-bottom: var(--space-1);
-    -webkit-overflow-scrolling: touch;
-}
-
-.sales-page .sales-bar-chart__grid {
-    position: absolute;
-    inset: calc(var(--control-height-sm) + var(--space-2)) 0 calc(var(--control-height-lg) + var(--space-2));
-    z-index: 0;
-    display: grid;
-    grid-template-rows: repeat(5, 1fr);
-    min-width: var(--sales-chart-min);
-    pointer-events: none;
-}
-
-.sales-page .sales-bar-chart__grid span {
-    border-top: var(--app-border-width) solid color-mix(in srgb, var(--text) 9%, transparent);
-}
-
-.sales-page .sales-bar-chart__bars {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    align-items: stretch;
-    gap: var(--space-3);
-    min-width: var(--sales-chart-min);
-    min-height: calc(var(--control-height-lg) * 6.35);
-}
-
-.sales-page .sales-bar-chart__item {
-    --sales-bar-height: 0%;
-    --sales-card-accent: var(--emerald);
-    display: grid;
-    grid-template-rows: var(--control-height-sm) minmax(calc(var(--control-height-lg) * 4.2), 1fr) var(--control-height-lg);
-    align-items: end;
-    justify-items: center;
-    flex: 1 0 calc(var(--control-height-lg) * 2.1);
-    min-width: calc(var(--control-height-lg) * 2.1);
-    max-width: calc(var(--control-height-lg) * 3.7);
-    min-height: calc(var(--control-height-lg) * 6.35);
-    padding: var(--space-1) var(--space-1) var(--space-0);
-    border: var(--app-border-width) solid transparent;
-    /* radius-xl = 12px so top + bottom corners are equally curved when
-     * the active panel is visible. Original 8px (--r-control) made the
-     * top corners visually hug the value text and read as "flat". */
-    border-radius: var(--radius-xl);
-    cursor: pointer;
-    transition:
-        border-color var(--duration-base) var(--ease-ios),
-        background var(--duration-base) var(--ease-ios),
-        transform var(--duration-base) var(--ease-ios);
-}
-
-.sales-page .sales-bar-chart__item:hover,
-.sales-page .sales-bar-chart__item:focus-visible,
-.sales-page .sales-bar-chart__item.is-active {
-    background: color-mix(in srgb, var(--sales-card-accent) 8%, transparent);
-    border-color: color-mix(in srgb, var(--sales-card-accent) 28%, var(--glass-border));
-    outline: none;
-    transform: translateY(calc(var(--space-1) * -1));
-}
-
-.sales-page .sales-bar-chart__item:focus-visible {
-    box-shadow: 0 0 0 var(--app-focus-width) var(--gold-glow);
-}
-
-.sales-page .sales-bar-chart__value {
-    display: grid;
-    gap: var(--space-1);
-    align-self: start;
-    justify-items: center;
-    max-width: 100%;
-    overflow: hidden;
-    text-align: center;
-}
-
-.sales-page .sales-bar-chart__value strong,
-.sales-page .sales-bar-chart__value em {
-    max-width: 100%;
-    overflow: hidden;
-    line-height: var(--lh-ui);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.sales-page .sales-bar-chart__value strong {
-    color: var(--text);
-    font-size: var(--fs-caption);
-    font-weight: var(--fw-section-title);
-}
-
-.sales-page .sales-bar-chart__value em {
-    color: color-mix(in srgb, var(--sales-card-accent) 68%, var(--text-soft));
-    font-size: var(--fs-label);
-    font-style: normal;
-    font-weight: var(--fw-label);
-}
-
-.sales-page .sales-bar-chart__bar {
-    position: relative;
-    display: flex;
-    align-items: end;
-    justify-content: center;
-    width: 100%;
-    height: 100%;
-    min-height: calc(var(--control-height-lg) * 4.2);
-}
-
-.sales-page .sales-bar-chart__bar i {
-    position: relative;
-    display: block;
-    width: min(100%, calc(var(--control-height-lg) * 1.15));
-    height: var(--sales-bar-height);
-    min-height: var(--space-1);
-    background:
-        linear-gradient(90deg, color-mix(in srgb, var(--text-inv) 20%, transparent), transparent 22% 72%, color-mix(in srgb, var(--ink) 20%, transparent)),
-        linear-gradient(180deg, color-mix(in srgb, var(--sales-card-accent) 82%, var(--text-inv)), var(--sales-card-accent));
-    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 66%, var(--ink));
-    /* Clearly-rounded TOP corners (16px), planted bottom (4px). User
-     * wants the top obviously curved + the soft drop shadow kept so the
-     * bar feels like a 3D object. */
-    border-radius: var(--space-4) var(--space-4) var(--radius-xs) var(--radius-xs);
-    box-shadow: var(--shadow-card);
-    transition:
-        height var(--duration-slow) var(--ease-emphasized),
-        transform var(--duration-base) var(--ease-ios);
-}
-
-.sales-page .sales-bar-chart__bar i::after {
-    content: "";
-    position: absolute;
-    /* Highlight strip — pushed slightly lower so it respects the rounded
-     * top corners instead of clipping into them. */
-    inset: var(--space-2) var(--space-1-5) auto auto;
-    width: 28%;
-    height: calc(100% - var(--space-2) * 2);
-    background: color-mix(in srgb, var(--text-inv) 16%, transparent);
-    border-radius: inherit;
-}
-
-.sales-page .sales-bar-chart__label {
-    display: grid;
-    gap: var(--space-1);
-    align-self: start;
-    justify-items: center;
-    max-width: 100%;
-    min-width: 0;
-    padding-top: var(--space-2);
-    text-align: center;
-}
-
-.sales-page .sales-bar-chart__label strong,
-.sales-page .sales-bar-chart__label em,
-.sales-page .sales-bar-chart__label b {
-    max-width: 100%;
-    overflow: hidden;
-    line-height: var(--lh-ui);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.sales-page .sales-bar-chart__label strong {
-    color: var(--text);
-    font-size: var(--fs-label);
-    font-weight: var(--fw-section-title);
-}
-
-.sales-page .sales-bar-chart__label em {
-    color: var(--text-muted);
-    font-size: var(--fs-label);
-    font-style: normal;
-    font-weight: var(--fw-label);
-}
-
-.sales-page .sales-bar-chart__label b {
-    color: color-mix(in srgb, var(--sales-card-accent) 66%, var(--text-soft));
-    font-size: var(--fs-label);
-    font-weight: var(--fw-label);
-}
-
 .sales-page .sales-trend-card {
     --sales-trend-share: 0%;
-    --sales-card-accent: var(--emerald);
+    /* Data cards carry soft ink, not emerald (D-tokens-8). */
+    --sales-card-accent: var(--color-text-soft);
     position: relative;
     min-width: 0;
     padding: var(--card-pad-sm);
@@ -7330,8 +7325,8 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     gap: var(--space-1);
     min-width: 0;
     padding: var(--space-2);
-    background: color-mix(in srgb, var(--bg-deep) 68%, var(--sales-card-accent, var(--emerald)) 8%);
-    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent, var(--emerald)) 18%, var(--glass-border));
+    background: color-mix(in srgb, var(--bg-deep) 68%, var(--sales-card-accent, var(--color-text-soft)) 8%);
+    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent, var(--color-text-soft)) 18%, var(--glass-border));
     border-radius: var(--r-control);
 }
 
@@ -7352,15 +7347,6 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     font-size: var(--fs-caption);
     font-weight: var(--fw-section-title);
     font-variant-numeric: tabular-nums;
-}
-
-.sales-page .sales-trend-matrix-empty {
-    margin: var(--space-3) 0;
-    padding: var(--card-pad-sm);
-    color: var(--text-muted);
-    background: var(--surface);
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-card);
 }
 
 .sales-page .sales-daily-card {
@@ -7460,7 +7446,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     background: var(--bg-deep);
     border: var(--app-border-width) solid var(--glass-border);
     border-radius: var(--r-sm);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: var(--fs-label);
     font-weight: 700;
     letter-spacing: 0.08em;
@@ -7582,26 +7568,29 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
  * the old <table>-based layout. Each cell carries its category accent
  * via a CSS variable so the dot, heading text, and headline value all
  * adopt that colour without duplicating the palette. */
-.sales-page .sales-cat-grid {
+.sales-cat-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr));
     gap: var(--space-2);
     font-family: var(--font);
 }
 
-.sales-page .sales-cat-grid__cell {
+.sales-cat-grid__cell {
     --sales-cat-color: var(--text-muted);
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
-    background: color-mix(in srgb, var(--sales-cat-color) 6%, var(--surface));
-    border: var(--app-border-width) solid color-mix(in srgb, var(--sales-cat-color) 28%, var(--glass-border));
+    /* D-Main-Dashboard-desktop-1-1 (OQ-18): the tile is a plain surface. Only
+       the dot, the stacked-bar segment and the label carry the category
+       colour, so no tile is washed with it. */
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
     border-radius: var(--r-md);
     min-width: 0;
 }
 
-.sales-page .sales-cat-grid__cell-head {
+.sales-cat-grid__cell-head {
     display: grid;
     grid-template-columns: auto 1fr auto;
     align-items: center;
@@ -7609,44 +7598,44 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     min-width: 0;
 }
 
-.sales-page .sales-cat-grid__cell-head strong {
+.sales-cat-grid__cell-head strong {
     font-size: var(--fs-body-sm);
-    font-weight: 700;
+    font-weight: var(--font-weight-heading);
     color: var(--sales-cat-color);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.sales-page .sales-cat-grid__cell-pct {
+.sales-cat-grid__cell-pct {
     font-size: var(--fs-label);
-    font-weight: 700;
+    font-weight: var(--font-weight-heading);
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
 }
 
-.sales-page .sales-cat-grid__cell-value {
+.sales-cat-grid__cell-value {
     font-size: var(--fs-body);
-    font-weight: 700;
+    font-weight: var(--font-weight-heading);
     color: var(--text);
     font-variant-numeric: tabular-nums;
 }
 
-.sales-page .sales-cat-grid__cell-meta {
+.sales-cat-grid__cell-meta {
     font-size: var(--fs-label);
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
 }
 
-.sales-page .sales-cat-grid__dot {
+.sales-cat-grid__dot {
     display: inline-block;
-    width: 10px;
-    height: 10px;
+    width: var(--space-2);
+    height: var(--space-2);
     border-radius: var(--radius-dot);
     flex: 0 0 auto;
 }
 
-.sales-page .sales-cat-grid__total {
+.sales-cat-grid__total {
     grid-column: 1 / -1;
     display: grid;
     grid-template-columns: auto 1fr auto;
@@ -7659,24 +7648,30 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     font-variant-numeric: tabular-nums;
 }
 
-.sales-page .sales-cat-grid__total-label {
+.sales-cat-grid__total-label {
     font-size: var(--fs-label);
-    font-weight: 700;
+    font-weight: var(--font-weight-heading);
     color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: var(--ls-label);
 }
 
-.sales-page .sales-cat-grid__total-value {
+.sales-cat-grid__total-value {
     font-size: var(--fs-body);
-    font-weight: 700;
+    font-weight: var(--font-weight-heading);
     color: var(--text);
 }
 
-.sales-page .sales-cat-grid__total-meta {
+.sales-cat-grid__total-meta {
     font-size: var(--fs-label);
     color: var(--text-muted);
     text-align: right;
+}
+
+@media (max-width: 767px) {
+    .sales-cat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sales-cat-grid__cell-head { grid-template-columns: auto minmax(0, 1fr); }
+    .sales-cat-grid__cell-pct { grid-column: 2; }
 }
 
 .sales-page .sales-daily-row__actions {
@@ -7730,8 +7725,6 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         -webkit-box-orient: vertical;
         overflow: hidden;
     }
-    /* Touch-target sizing for toolbar controls handled by the toolbar's
-     * own block below — see .sales-page .showroom-range-toolbar rules. */
 }
 
 .sales-page .sales-range-row__ratio {
@@ -7739,139 +7732,6 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     font-weight: 600;
     color: var(--text-muted);
     letter-spacing: var(--ls-label);
-}
-
-/* ═══════════════════════════════════════════════════════════════════
- * Showroom Range toolbar — mirrors .branches-toolbar so Sales Overview
- * and the Branches page read as one unified design language. Sticky
- * chrome, 38px control height, search left + actions right.
- * ═══════════════════════════════════════════════════════════════════ */
-
-.sales-page .showroom-range-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-    margin: var(--space-3) 0 var(--space-4);
-    padding: 10px 14px;
-    min-height: 60px;
-    background: rgba(255, 250, 240, 0.97);
-    border: 1px solid var(--glass-border);
-    border-radius: var(--r-md);
-    box-shadow:
-        0 4px 14px -8px rgba(20, 28, 32, 0.18),
-        0 2px 6px -3px rgba(20, 28, 32, 0.10);
-    isolation: isolate;
-}
-
-.sales-page .showroom-range-toolbar-search {
-    flex: 1 1 280px;
-    min-width: 200px;
-    max-width: 520px;
-}
-
-/* Uniform 38px height across every control in the toolbar — matches
- * branches pattern so search input, sort trigger, and export button
- * share the same baseline. */
-.sales-page .showroom-range-toolbar .app-input-shell {
-    min-height: 38px;
-    height: 38px;
-}
-
-.sales-page .showroom-range-toolbar .app-input {
-    min-height: 36px;
-    padding-block: 0;
-    font-size: 13px;
-}
-
-.sales-page .showroom-range-toolbar .app-button,
-.sales-page .showroom-range-toolbar .app-button--sm {
-    min-height: 38px !important;
-    height: 38px !important;
-}
-
-/* Sort trigger from SalesSortControl — match Branches FILTERS button
- * exactly so the strip reads as one cohesive control row. Overrides
- * the page-level .sales-sort-filter rules (line ~6201) which give the
- * sort an always-active gold gradient — wrong here because "current
- * sort" is not the same as "filter engaged". */
-.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger,
-.sales-page .showroom-range-toolbar .entity-filter__trigger {
-    min-height: 38px;
-    height: 38px;
-    min-width: 0;
-    padding: 0 14px;
-    background: var(--bg-soft);
-    border: 1px solid var(--glass-border);
-    border-radius: var(--r-control);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    color: var(--text-soft);
-    text-transform: none;
-}
-
-.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger:hover,
-.sales-page .showroom-range-toolbar .entity-filter__trigger:hover {
-    background: var(--bg-soft);
-    border-color: var(--glass-border-hi);
-    color: var(--text);
-}
-
-.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger:focus-visible,
-.sales-page .showroom-range-toolbar .entity-filter__trigger:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
-}
-
-/* Only paint gold when the popover is OPEN (aria-expanded) — not when a
- * default sort value happens to be selected. Matches Branches behaviour. */
-.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger.is-active:not([aria-expanded="true"]),
-.sales-page .showroom-range-toolbar .entity-filter__trigger.is-active:not([aria-expanded="true"]) {
-    background: var(--bg-soft);
-    border-color: var(--glass-border);
-    color: var(--text-soft);
-}
-
-.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__trigger[aria-expanded="true"],
-.sales-page .showroom-range-toolbar .entity-filter__trigger[aria-expanded="true"] {
-    background: var(--gold-soft);
-    border-color: var(--glass-border-hi);
-    color: var(--gold-deep);
-}
-
-/* Hide the "1" count badge for the sort — count of selected sort
- * values is trivially always 1; the badge adds noise. Matches the
- * Branches FILTERS button which only shows a badge when ≥1 dimension
- * has a non-default value. */
-.sales-page .showroom-range-toolbar .sales-sort-filter .entity-filter__badge {
-    display: none;
-}
-
-.sales-page .showroom-range-toolbar-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    flex: 0 0 auto;
-    margin-left: auto;
-}
-
-@media (max-width: 720px) {
-    .sales-page .showroom-range-toolbar {
-        padding: 12px;
-        gap: 8px;
-    }
-    .sales-page .showroom-range-toolbar-search,
-    .sales-page .showroom-range-toolbar-actions {
-        flex: 1 1 100%;
-        min-width: 0;
-        max-width: 100%;
-        margin-left: 0;
-    }
-    .sales-page .showroom-range-toolbar-actions .app-button {
-        flex: 1 1 auto;
-    }
 }
 
 /* ── Date-wise trend line chart ─────────────────────────────────────
@@ -8234,7 +8094,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
     border: var(--app-border-width) solid var(--glass-border-hi);
     border-radius: var(--r-md);
-    box-shadow: 0 12px 28px -10px rgba(8, 13, 12, 0.32), inset 0 1px 0 var(--glass-rim-top);
+    box-shadow: 0 12px 28px -10px color-mix(in srgb, var(--color-neutral-950) 32%, transparent), inset 0 1px 0 var(--glass-rim-top);
     backdrop-filter: blur(12px) saturate(120%);
     -webkit-backdrop-filter: blur(12px) saturate(120%);
     font-family: var(--font);
@@ -8499,29 +8359,17 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     min-width: 0;
 }
 
-.sales-page .sales-showroom-chart-expansions {
-    display: grid;
-    gap: var(--space-3);
-    margin-top: var(--space-3);
-}
-
-.sales-page .sales-showroom-chart .sales-bar-chart__item {
-    flex-basis: calc(var(--control-height-lg) * 2.35);
-    min-width: calc(var(--control-height-lg) * 2.35);
-}
-
 .sales-page .sales-breakdown-card,
 .sales-page .sales-drill-card,
 .sales-page .sales-showroom-card,
 .sales-page .sales-rso-card {
-    --sales-card-accent: var(--emerald);
+    --sales-card-accent: var(--color-text-soft);
     position: relative;
     min-width: 0;
     padding: var(--card-pad-sm);
     color: var(--text);
-    background:
-        radial-gradient(76% 90% at 100% 0%, color-mix(in srgb, var(--sales-card-accent) 12%, transparent), transparent 58%),
-        linear-gradient(135deg, var(--surface), color-mix(in srgb, var(--gold-soft) 14%, var(--surface)));
+    /* Plain Pearl card (D-tokens-8): the emerald radial wash is retired. */
+    background: var(--color-surface);
     border: var(--app-border-width) solid color-mix(in srgb, var(--sales-card-accent) 18%, var(--glass-border));
     border-radius: var(--r-card);
     box-shadow: inset 0 1px 0 var(--glass-rim-top);
@@ -9209,41 +9057,6 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         gap: var(--space-3) !important;
     }
 
-    .sales-page .sales-trend-chart__head {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .sales-page .sales-trend-chart__head span {
-        white-space: normal;
-    }
-
-    .sales-page .sales-bar-chart {
-        grid-template-columns: minmax(calc(var(--control-height-lg) * 1.1), auto) minmax(0, 1fr);
-        gap: var(--space-2);
-    }
-
-    .sales-page .sales-bar-chart__axis {
-        min-height: calc(var(--control-height-lg) * 4.75);
-        padding-top: calc(var(--control-height-sm) + var(--space-2));
-        padding-bottom: calc(var(--control-height-lg) + var(--space-2));
-    }
-
-    .sales-page .sales-bar-chart__bars {
-        min-height: calc(var(--control-height-lg) * 5.75);
-    }
-
-    .sales-page .sales-bar-chart__item {
-        grid-template-rows: var(--control-height-sm) minmax(calc(var(--control-height-lg) * 3.6), 1fr) var(--control-height-lg);
-        flex-basis: calc(var(--control-height-lg) * 2);
-        min-width: calc(var(--control-height-lg) * 2);
-        min-height: calc(var(--control-height-lg) * 5.75);
-    }
-
-    .sales-page .sales-bar-chart__bar {
-        min-height: calc(var(--control-height-lg) * 3.6);
-    }
-
     .sales-page .sales-showroom-month-peek {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -9808,8 +9621,9 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     inline-size: var(--control-height-sm);
     block-size: var(--control-height-sm);
     flex: 0 0 auto;
-    color: var(--vd-tone, var(--emerald));
-    background: var(--vd-tone-soft, var(--color-primary-soft));
+    /* Untoned vendor KPI icons fall back to the neutral ink chip (W3-06). */
+    color: var(--vd-tone, var(--color-text-muted));
+    background: var(--vd-tone-soft, var(--color-surface-inset));
     border: var(--app-border-width) solid var(--vd-tone-border, var(--glass-border));
     border-radius: var(--r-control);
 }
@@ -10136,7 +9950,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     padding: 2px 8px;
     background: var(--bg-soft);
     border-radius: 999px;
-    font-family: var(--font-mono, ui-monospace, monospace);
+    font-variant-numeric: tabular-nums;
     font-size: 10px;
     color: var(--text-muted);
 }
@@ -10727,3 +10541,9 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
         width: 28px; height: 28px; right: 10px;
     }
 }
+.ss-opt[aria-disabled="true"], .ss-opt[aria-disabled="true"].is-hl {
+    color: var(--color-text-muted);
+    cursor: not-allowed;
+    background: var(--color-surface-muted);
+}
+.app-button.drawer-x, .app-button.modal-x { padding: var(--space-0); gap: var(--space-0); }

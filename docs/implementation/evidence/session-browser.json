@@ -1,0 +1,15 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    "validation after same-page login",
+    "unknown stock and invalid quantities retain cart with recoverable feedback",
+    "logout clears private cache and visible cart",
+    "old /me cannot resurrect a former actor",
+    "old 401 cannot revoke a new session",
+    "different actors do not share carts",
+    "same actor restores its own cart after re-login and reload",
+    "cross-tab sign-out rebuilds providers",
+    "orphaned user cache cannot create a session"
+  ],
+  "errors": []
+}

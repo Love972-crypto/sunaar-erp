@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { trainingApi } from '../../api/training.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canManageTraining } from '../../utils/permissions.js';
@@ -7,6 +7,7 @@ import { AppButton } from '../../components/shared/AppButton.jsx';
 import { AppDropdown } from '../../components/shared/AppDropdown.jsx';
 import { AppFilterBar } from '../../components/shared/AppFilterBar.jsx';
 import { AppInput } from '../../components/shared/AppInput.jsx';
+import { AppSearchBar } from '../../components/shared/AppSearchBar.jsx';
 import { AppPagination } from '../../components/shared/AppPagination.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
 import { ResponsiveGrid } from '../../components/shared/ResponsiveGrid.jsx';
@@ -21,9 +22,11 @@ import {
     IconFile,
     IconPlay,
     IconReports,
-    IconSearch,
+    IconRefresh,
 } from '../../components/ui/Icons.jsx';
-import { formatDuration, friendlyError, normalizeResource, typeLabel } from './trainingPageUtils.js';
+import { formatDuration, normalizeResource, typeLabel } from './trainingPageUtils.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { trainingLibraryFilters, trainingLibraryPage, trainingLibraryParams, clearTrainingSearch } from './trainingLibraryModel.js';
 import '../../styles/training-pages.css';
 
 const TYPE_OPTIONS = [
@@ -47,7 +50,7 @@ const GridSkeleton = () => (
         className="training-card-skeleton-grid training-resource-grid"
         aria-hidden="true"
     >
-        {Array.from({ length: 12 }, (_, index) => (
+        {Array.from({ length: 4 }, (_, index) => (
             <article className="training-card-skeleton" key={index}>
                 <span className="training-skeleton-line training-skeleton-line--short" />
                 <span className="training-skeleton-line training-skeleton-line--title" />
@@ -57,11 +60,14 @@ const GridSkeleton = () => (
     </ResponsiveGrid>
 );
 
-const ResourceCard = ({ resource }) => (
+const ResourceCard = ({ resource }) => {
+    const location = useLocation();
+    return (
     <article className="training-resource-card glass">
         <Link
             className="training-resource-card__link"
             to={`/training/${resource.id}`}
+            state={{ trainingReturnTo: { pathname: location.pathname, search: location.search, hash: location.hash } }}
             aria-label={`Open ${resource.title}`}
         >
             <div className="training-resource-card__top">
@@ -93,61 +99,42 @@ const ResourceCard = ({ resource }) => (
         </Link>
     </article>
 );
+};
 
 export default function TrainingLibrary() {
-    const navigate = useNavigate();
     const { user } = useAuth();
+    const actorKey = JSON.stringify([user?.account_type, user?.id, user?.role, user?.branch_ids || []]);
+    return <TrainingCatalogue key={actorKey} actorKey={actorKey} user={user} />;
+}
+
+function TrainingCatalogue({ actorKey, user }) {
+    const navigate = useNavigate();
     const isAdmin = canManageTraining(user);
-    const [filters, setFilters] = useState({ q: '', type: '', topic: '' });
-    const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [page, setPage] = useState(1);
-    const [result, setResult] = useState({ data: [], pagination: { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } });
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
-    const [reloadKey, setReloadKey] = useState(0);
+    const [params, setParams] = useSearchParams();
+    const filters = useMemo(() => trainingLibraryFilters(params), [params]);
+    const filterKey = JSON.stringify(filters);
+    const [draft, setDraft] = useState(filters);
+    const clearDraftRef = useRef(null);
+    const page = trainingLibraryPage(params.get('page'));
+    useEffect(() => {
+        setDraft(clearDraftRef.current?.key === filterKey ? clearDraftRef.current.draft : JSON.parse(filterKey));
+        clearDraftRef.current = null;
+    }, [filterKey]);
+    const commit = (next, nextPage = 1, replace = false) => setParams(trainingLibraryParams(params, next, nextPage), { replace });
+    const setPage = nextPage => commit(filters, nextPage);
+    const apply = () => commit(trainingLibraryFilters(new URLSearchParams(draft)));
+    const query = useApiQuery(['training', 'library', actorKey, filters, page], async ({ signal }) => {
+        const response = await trainingApi.listResources({ ...filters, page, perPage: PAGINATION_PAGE_SIZE }, signal);
+        return { ...response, data: response.data.map(normalizeResource) };
+    }, { retry: false, staleTime: 0 });
+    const result = query.data;
+    const error = query.error;
+    const loading = query.isFetching;
 
     useEffect(() => {
-        const timer = window.setTimeout(() => setDebouncedSearch(filters.q.trim()), 250);
-        return () => window.clearTimeout(timer);
-    }, [filters.q]);
-
-    useEffect(() => { setPage(1); }, [debouncedSearch, filters.type, filters.topic]);
-
-    const loadResources = useCallback(() => {
-        const controller = new AbortController();
-        setLoading(true);
-        setError('');
-        trainingApi.listResources({
-            q: debouncedSearch,
-            type: filters.type,
-            topic: filters.topic.trim(),
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }, controller.signal)
-            .then((response) => setResult({
-                ...response,
-                data: response.data.map(normalizeResource),
-            }))
-            .catch((requestError) => {
-                if (requestError?.name !== 'CanceledError' && requestError?.code !== 'ERR_CANCELED') {
-                    setError(friendlyError(requestError, 'Could not load training resources. Try again.'));
-                }
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setLoading(false);
-            });
-        return () => controller.abort();
-    }, [debouncedSearch, filters.topic, filters.type, page, reloadKey]);
-
-    useEffect(loadResources, [loadResources]);
-
-    useEffect(() => {
-        if (loading || error) return;
-        const responsePage = Math.max(1, Number.parseInt(result.pagination.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(result.pagination.pages, 10) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) setPage(validPage);
-    }, [error, loading, page, result.pagination.page, result.pagination.pages]);
+        if (!result || loading || error) return;
+        if (page > result.pagination.pages) commit(filters, result.pagination.pages, true);
+    }, [error, loading, page, result?.pagination.pages]);
 
     const activeFilterCount = useMemo(
         () => [filters.q.trim(), filters.type, filters.topic.trim()].filter(Boolean).length,
@@ -158,24 +145,23 @@ export default function TrainingLibrary() {
         filters.q.trim() ? {
             key: 'search',
             label: `Search: ${filters.q.trim()}`,
-            onRemove: () => setFilters((current) => ({ ...current, q: '' })),
+            onRemove: () => commit({ ...filters, q: '' }),
         } : null,
         filters.type ? {
             key: 'type',
             label: `Type: ${typeLabel(filters.type)}`,
-            onRemove: () => setFilters((current) => ({ ...current, type: '' })),
+            onRemove: () => commit({ ...filters, type: '' }),
         } : null,
         filters.topic.trim() ? {
             key: 'topic',
             label: `Topic: ${filters.topic.trim()}`,
-            onRemove: () => setFilters((current) => ({ ...current, topic: '' })),
+            onRemove: () => commit({ ...filters, topic: '' }),
         } : null,
-    ].filter(Boolean), [filters]);
+    ].filter(Boolean), [filterKey, params]);
 
     const clearFilters = () => {
-        setFilters({ q: '', type: '', topic: '' });
-        setDebouncedSearch('');
-        setPage(1);
+        setDraft({ q: '', type: '', topic: '' });
+        commit({ q: '', type: '', topic: '' });
     };
 
     const pageActions = isAdmin ? (
@@ -191,6 +177,7 @@ export default function TrainingLibrary() {
 
     return (
         <PageContainer
+            as="section"
             className="training-page training-library-page"
             title="Training & Resources"
             subtitle="Browse approved training videos and documents. Viewing activity is recorded."
@@ -202,34 +189,52 @@ export default function TrainingLibrary() {
                 activeCount={activeFilterCount}
                 activeFilters={activeFilters}
                 onReset={clearFilters}
-                onApply={() => setPage(1)}
+                onApply={apply}
+                actions={<>
+                    <AppButton onClick={apply} className="training-library-apply">Apply filters</AppButton>
+                    <AppButton variant="secondary" icon={<IconRefresh size={15} />} loading={loading} onClick={() => query.refetch()}>Refresh</AppButton>
+                </>}
                 keyboardShortcut="/"
-                shortcutFocusSelector=".training-library-search .app-input"
+                shortcutFocusSelector=".training-library-search input"
             >
-                <AppInput
+                <AppSearchBar
                     className="training-library-search"
                     label="Search"
-                    value={filters.q}
-                    onChange={(q) => setFilters((current) => ({ ...current, q }))}
+                    value={draft.q}
+                    onChange={(q) => {
+                        setDraft(current => ({ ...current, q }));
+                        if (!q && filters.q) {
+                            const cleared = clearTrainingSearch(filters, draft);
+                            clearDraftRef.current = { key: JSON.stringify(cleared.applied), draft: cleared.draft };
+                            commit(cleared.applied);
+                        }
+                    }}
+                    onSubmit={apply}
+                    maxLength={160}
                     placeholder="Search resources"
-                    prefix={<IconSearch size={15} />}
-                    type="search"
                 />
                 <AppDropdown
                     label="Type"
-                    value={filters.type}
-                    onChange={(type) => setFilters((current) => ({ ...current, type }))}
+                    value={draft.type}
+                    onChange={(type) => setDraft((current) => ({ ...current, type }))}
                     options={TYPE_OPTIONS}
                     searchable={false}
                     allowClear={false}
                 />
                 <AppInput
                     label="Topic"
-                    value={filters.topic}
-                    onChange={(topic) => setFilters((current) => ({ ...current, topic }))}
+                    value={draft.topic}
+                    onChange={(topic) => setDraft((current) => ({ ...current, topic }))}
+                    maxLength={100}
+                    helper="Matches the complete topic name."
                     placeholder="Filter by topic"
                 />
             </AppFilterBar>
+            {JSON.stringify(draft) !== filterKey && <p className="training-library-draft-note" role="status">Filters have changed. Apply them to update the resources.</p>}
+            {query.backgroundError && <div className="training-library-refresh-error" role="alert">
+                <p>Resources could not refresh. Previously loaded resources remain visible.</p>
+                <AppButton variant="secondary" onClick={() => query.refetch()}>Retry resources</AppButton>
+            </div>}
 
             <div className="training-library-catalogue">
                 <SectionCard
@@ -237,15 +242,15 @@ export default function TrainingLibrary() {
                     title="Available Resources"
                     sub={error
                         ? 'Resource count unavailable'
-                        : loading && result.data.length === 0
+                        : !result
                             ? 'Loading resources…'
                             : `${result.pagination.total.toLocaleString('en-IN')} ${result.pagination.total === 1 ? 'resource' : 'resources'}`}
                     footer={(
                         <AppPagination
                             className="training-library-pagination"
-                            page={error ? page : result.pagination.page || page}
-                            pageCount={error ? 0 : result.pagination.pages}
-                            totalRecords={error ? 0 : result.pagination.total}
+                            page={result?.pagination.page || page}
+                            pageCount={result?.pagination.pages || 0}
+                            totalRecords={result?.pagination.total || 0}
                             onChange={setPage}
                             loading={loading}
                             ariaControls="training-library-content"
@@ -253,17 +258,18 @@ export default function TrainingLibrary() {
                         />
                     )}
                 >
-                <AsyncContentRegion busy={loading} ready={!loading} skeleton={<GridSkeleton />}>
+                <AsyncContentRegion className={!result || result.data.length === 0 ? 'training-library-stage is-unpopulated' : 'training-library-stage'}
+                    minHeight="calc(var(--control-h) * 8)" busy={loading} ready={Boolean(result || error)} skeleton={<GridSkeleton />}>
                     {error ? (
                         <section className="training-state glass" role="alert">
                             <IconFile size={24} aria-hidden />
                             <h2>Could Not Load Resources</h2>
-                            <p>{error}</p>
-                            <AppButton variant="secondary" onClick={() => setReloadKey((value) => value + 1)}>
+                            <p>{error || 'Could not load training resources. Try again.'}</p>
+                            <AppButton variant="secondary" onClick={() => query.refetch()}>
                                 Try again
                             </AppButton>
                         </section>
-                    ) : result.data.length === 0 ? (
+                    ) : result && result.data.length === 0 ? (
                         <section className="training-state glass">
                             <IconBookOpen size={24} aria-hidden />
                             <h2>{activeFilterCount ? 'No Matching Resources' : 'No Resources Published Yet'}</h2>
@@ -280,7 +286,7 @@ export default function TrainingLibrary() {
                         </section>
                     ) : (
                         <ResponsiveGrid mobile={1} tablet={2} desktop={4} className="training-resource-grid">
-                            {result.data.map((resource) => (
+                            {result?.data.map((resource) => (
                                 <ResourceCard key={resource.id} resource={resource} />
                             ))}
                         </ResponsiveGrid>

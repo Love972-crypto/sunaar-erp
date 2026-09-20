@@ -1,6 +1,7 @@
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { IconChevD } from '../../../components/ui/Icons.jsx';
+import { DisclosureButton } from '../../../components/shared/DisclosureButton.jsx';
 import { fullN } from '../../../utils/numberFormat.js';
 
 /* Stagger entry — mirrors the values in SalesDashboard.jsx (line ~77).
@@ -12,56 +13,55 @@ export const STAGGER_ITEM_VARIANTS = {
     show:   { opacity: 1, y: 0, transition: { duration: 0.25, ease: STAGGER_EASE } },
 };
 
+/* A figure is known only when the ledger actually reported a finite number.
+ * Missing is never zero (UNIFIED §1/§6, AGENTS rule 28). */
+const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+const NOT_REPORTED = 'Not reported by the ledger for this date';
+
 /* Compact integer formatter for pieces (locale grouping, no decimals). */
-const fmtN = (n) => fullN(n, 0);
+const fmtN = (n) => (known(n) ? fullN(n, 0) : '—');
 
-/* Weight formatter — grams to 3 dp, carats to 3 dp.  Mirrors the
- * grndt/grnwt convention used across stock pages. Empty / nullish values
- * render as the em-dash so a missing weight reads as "no data" rather
- * than 0.000 g (which would imply we measured and got zero). */
-const fmtWt = (g, places = 3) => {
-    const num = Number(g);
-    if (!Number.isFinite(num) || num === 0) return '0';
-    return fullN(num, places);
-};
+/* Weight formatter — grams to 3 dp, carats to 3 dp. A missing or
+ * non-finite weight renders as the em-dash ("no data"); a real zero
+ * renders as 0, because it was measured. */
+const fmtWt = (g, places = 3) => (known(g) ? fullN(g, places) : '—');
 
-/* Signed integer formatter — used inside the flow rows so a positive
- * arrival reads as "+12 arr" and a negative outflow reads as "-7 sale"
- * without the JSX having to ternary the sign every time. */
+/* Signed integer formatter for flow rows: +12, −7, 0, or — when unknown. */
 const fmtSigned = (n) => {
-    const num = Number(n || 0);
+    if (!known(n)) return '—';
+    const num = Number(n);
     if (num === 0) return '0';
-    const sign = num > 0 ? '+' : '−';
-    return `${sign}${fmtN(Math.abs(num))}`;
+    return `${num > 0 ? '+' : '−'}${fullN(Math.abs(num), 0)}`;
 };
 
-/* Category meta — same slugs + accent colours as SalesDashboard's
- * CAT_META so a CEO who switches between Sales and Ledger sees the
- * same colour vocabulary (gold = plain, sapphire = diamond, ruby =
- * PJWS, neutral = others). Each entry knows which weight column matters
- * for that category (diamond cares about carat weight, the rest go by
- * net gold weight). */
-const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain', color: 'var(--gold-deep)', weightKey: 'net_weight', weightLabel: 'g' },
-    'diamond-jewellery': { label: 'Diamond',    color: 'var(--sapphire)',  weightKey: 'carat',      weightLabel: 'ct' },
-    'pjws':              { label: 'PJWS',       color: 'var(--ruby)',      weightKey: 'net_weight', weightLabel: 'g' },
-    'others':            { label: 'Others',     color: 'var(--text)',      weightKey: 'net_weight', weightLabel: 'g' },
+/* Category meta — same slugs and label vocabulary as SalesDashboard. The
+ * colour comes from the category data-series tokens through a class
+ * modifier (.ledger-cat-cell--<slug>) and always sits beside the label.
+ * Each entry knows which weight column matters for that category (diamond
+ * uses carat weight, the rest net gold weight). Antique and PJWS are one
+ * category. */
+export const CAT_META = {
+    'gold-plain':        { label: 'Gold Plain', weightKey: 'net_weight', weightLabel: 'g' },
+    'diamond-jewellery': { label: 'Diamond',    weightKey: 'carat',      weightLabel: 'ct' },
+    'pjws':              { label: 'PJWS',       weightKey: 'net_weight', weightLabel: 'g' },
+    'others':            { label: 'Others',     weightKey: 'net_weight', weightLabel: 'g' },
 };
-const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
+export const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 
 /* Reconciliation status -> pill class + label. SKIP_STALE is the
  * "we couldn't reconcile because today's snapshot hasn't arrived yet"
  * state — distinct from FAIL (which means we did reconcile and the
- * numbers don't match). */
+ * numbers don't match). A missing status is its own neutral state. */
 const RECON_META = {
     OK:         { cls: 'is-ok',   label: 'OK' },
     WARN:       { cls: 'is-warn', label: 'WARN' },
     FAIL:       { cls: 'is-fail', label: 'FAIL' },
     SKIP_STALE: { cls: 'is-skip', label: 'STALE' },
 };
+const RECON_UNKNOWN = { cls: 'is-unknown', label: 'NO STATUS' };
 
 export const ReconPill = ({ status }) => {
-    const meta = RECON_META[String(status || '').toUpperCase()] || RECON_META.SKIP_STALE;
+    const meta = RECON_META[String(status || '').toUpperCase()] || RECON_UNKNOWN;
     return (
         <span className={`ledger-recon-pill ${meta.cls}`} title={`Reconciliation: ${meta.label}`}>
             {meta.label}
@@ -69,110 +69,146 @@ export const ReconPill = ({ status }) => {
     );
 };
 
-/* Read the close-balance weight key the category cares about, falling
- * back to net_weight so a row missing dmd_weight still renders a number
- * rather than NaN. */
+/* Close-balance weight in the unit the category is measured in. A diamond
+ * row without carat weight stays unknown rather than borrowing grams. */
 const pickWeight = (cat, slug, suffix) => {
     const meta = CAT_META[slug] || CAT_META.others;
-    const key  = `${suffix}_${meta.weightKey}`;
-    const val  = cat?.[key];
-    if (val != null) return Number(val);
-    return Number(cat?.[`${suffix}_net_weight`] || 0);
+    const val  = cat?.[`${suffix}_${meta.weightKey}`];
+    return known(val) ? Number(val) : null;
 };
 
-/* Per-category breakdown grid — 4 cells (gold-plain, diamond, pjws,
- * others) + a sticky TOTAL footer that sums pieces and the category-
- * appropriate weights. Each cell shows:
- *   - label + colored dot + weight unit
- *   - open pcs -> close pcs (headline)
- *   - +arrivals / +transfers_in / +returns
- *   - -sales   / -transfers_out / -unknown
- *   - net weight at close (carat for diamond, grams for everyone else)
- * Missing categories render as empty placeholders so the 4-up grid
- * stays visually stable across branches. */
-export const LedgerCategoryGrid = ({ byCategory = [], branchCode }) => {
-    const totals = { open: 0, close: 0, in: 0, out: 0 };
+const numberOrNull = (cat, key) => (known(cat?.[key]) ? Number(cat[key]) : null);
+const sumOrNull = (...values) => (values.every((v) => v !== null) ? values.reduce((s, v) => s + v, 0) : null);
 
-    const cells = CAT_ORDER.map((slug) => {
-        const meta = CAT_META[slug];
+const FlowRow = ({ short, label, value, risk = false }) => (
+    <div className={`ledger-cat-cell__flow-row${risk ? ' is-risk' : ''}`} title={label}>
+        <span aria-hidden>{short}</span>
+        <span className="sr-only">{label}</span>
+        <b>{value}</b>
+    </div>
+);
+
+/* Per-category breakdown grid. `categories` names the cells to render: all
+ * four canonical slugs normally, or only the filtered category. Each cell
+ * shows open → close pieces, the in/out flows and the close weight. A
+ * category the response does not carry renders a "No movement data"
+ * placeholder, never zeros, and the TOTAL line then adds only the known
+ * categories and says "partial". */
+export const LedgerCategoryGrid = ({
+    byCategory = [],
+    branchCode,
+    categories = CAT_ORDER,
+    verificationAvailable = false,
+}) => {
+    const totals = { open: 0, close: 0, in: 0, out: 0, knownCells: 0, partial: false };
+
+    const cells = categories.map((slug) => {
+        const meta = CAT_META[slug] || { label: slug, weightKey: 'net_weight', weightLabel: 'g' };
         const cat  = (byCategory || []).find((x) => x.main_category === slug || x.slug === slug);
+        if (!cat) {
+            totals.partial = true;
+            return { slug, meta, missing: true };
+        }
 
-        const open   = Number(cat?.open_pcs)             || 0;
-        const close  = Number(cat?.close_pcs)            || 0;
-        const arr    = Number(cat?.new_arrival_pcs)      || 0;
-        const tIn    = Number(cat?.transfer_in_pcs)      || 0;
-        const cRet   = Number(cat?.customer_return_pcs)  || 0;
-        const sale   = Number(cat?.sale_pcs)             || 0;
-        const tOut   = Number(cat?.transfer_out_pcs)     || 0;
-        const unk    = Number(cat?.unknown_out_pcs)      || 0;
-        const inSum  = arr + tIn + cRet;
-        const outSum = sale + tOut + unk;
+        const open   = numberOrNull(cat, 'open_pcs');
+        const close  = numberOrNull(cat, 'close_pcs');
+        const arr    = numberOrNull(cat, 'new_arrival_pcs');
+        const vin    = numberOrNull(cat, 'verified_inward_pcs');
+        const unv    = numberOrNull(cat, 'unverified_arrival_pcs');
+        const tIn    = numberOrNull(cat, 'transfer_in_pcs');
+        const cRet   = numberOrNull(cat, 'customer_return_pcs');
+        const sale   = numberOrNull(cat, 'sale_pcs');
+        const tOut   = numberOrNull(cat, 'transfer_out_pcs');
+        const unk    = numberOrNull(cat, 'unknown_out_pcs');
+        const inSum  = sumOrNull(arr, tIn, cRet);
+        const outSum = sumOrNull(sale, tOut, unk);
         const closeWt = pickWeight(cat, slug, 'close');
 
-        totals.open  += open;
-        totals.close += close;
-        totals.in    += inSum;
-        totals.out   += outSum;
+        if ([open, close, inSum, outSum].some((v) => v === null)) totals.partial = true;
+        if ([open, close, inSum, outSum].some((v) => v !== null)) totals.knownCells += 1;
+        if (open   !== null) totals.open  += open;
+        if (close  !== null) totals.close += close;
+        if (inSum  !== null) totals.in    += inSum;
+        if (outSum !== null) totals.out   += outSum;
 
-        return { slug, meta, cat, open, close, arr, tIn, cRet, sale, tOut, unk, closeWt };
+        return { slug, meta, missing: false, open, close, arr, vin, unv, tIn, cRet, sale, tOut, unk, closeWt };
     });
 
+    const totalKnown = totals.knownCells > 0;
+    const totalLabel = `${categories.length === 1 ? 'Category total' : 'Total'}${totals.partial ? ' · partial' : ''}`;
+
     return (
-        <div className="ledger-cat-grid" aria-label={branchCode ? `${branchCode} category breakdown` : 'Category breakdown'}>
+        <div
+            className="ledger-cat-grid"
+            role="group"
+            aria-label={branchCode ? `${branchCode} category breakdown` : 'Category breakdown'}
+        >
             {cells.map((c) => (
                 <div
                     key={c.slug}
-                    className="ledger-cat-cell"
-                    style={{ '--ledger-cat-color': c.meta.color }}
+                    className={`ledger-cat-cell ledger-cat-cell--${c.slug}${c.missing ? ' is-missing' : ''}`}
                 >
                     <div className="ledger-cat-cell__head">
-                        <span className="ledger-cat-cell__dot" aria-hidden style={{ background: c.meta.color }} />
+                        <span className="ledger-cat-cell__dot" aria-hidden />
                         <strong>{c.meta.label}</strong>
                         <span className="ledger-cat-cell__head-unit">{c.meta.weightLabel}</span>
                     </div>
-                    <div className="ledger-cat-cell__pcs">
-                        <span>Open</span>
-                        <b>{fmtN(c.open)}</b>
-                        <span>→ Close</span>
-                        <b>{fmtN(c.close)}</b>
-                    </div>
-                    <div className="ledger-cat-cell__flow">
-                        <div className="ledger-cat-cell__flow-in">
-                            <div className="ledger-cat-cell__flow-row" title="New arrivals">
-                                <span>arr</span><b>{fmtSigned(c.arr)}</b>
+                    {c.missing ? (
+                        <p className="ledger-cat-cell__missing" title={NOT_REPORTED}>No movement data</p>
+                    ) : (
+                        <>
+                            <div className="ledger-cat-cell__pcs">
+                                <span>Open</span>
+                                <b>{fmtN(c.open)}</b>
+                                <span>→ Close</span>
+                                <b>{fmtN(c.close)}</b>
                             </div>
-                            <div className="ledger-cat-cell__flow-row" title="Transfers in">
-                                <span>tin</span><b>{fmtSigned(c.tIn)}</b>
+                            <div className="ledger-cat-cell__flow">
+                                <div className="ledger-cat-cell__flow-in">
+                                    {verificationAvailable ? (
+                                        <>
+                                            <FlowRow short="vin" label="Verified inward" value={fmtSigned(c.vin)} />
+                                            <FlowRow
+                                                short="unv"
+                                                label="Unverified arrivals"
+                                                value={fmtSigned(c.unv)}
+                                                risk={known(c.unv) && c.unv < 0}
+                                            />
+                                        </>
+                                    ) : (
+                                        <FlowRow short="arr" label="New arrivals" value={fmtSigned(c.arr)} />
+                                    )}
+                                    <FlowRow short="tin" label="Transfers in" value={fmtSigned(c.tIn)} />
+                                    <FlowRow short="ret" label="Customer returns" value={fmtSigned(c.cRet)} />
+                                </div>
+                                <div className="ledger-cat-cell__flow-out">
+                                    <FlowRow short="sale" label="Sales" value={fmtSigned(known(c.sale) ? -c.sale : null)} />
+                                    <FlowRow short="tout" label="Transfers out" value={fmtSigned(known(c.tOut) ? -c.tOut : null)} />
+                                    <FlowRow
+                                        short="unexp"
+                                        label="Unexplained out (adjustment candidate)"
+                                        value={fmtSigned(known(c.unk) ? -c.unk : null)}
+                                        risk
+                                    />
+                                </div>
                             </div>
-                            <div className="ledger-cat-cell__flow-row" title="Customer returns">
-                                <span>ret</span><b>{fmtSigned(c.cRet)}</b>
+                            <div className="ledger-cat-cell__weight">
+                                <span>Close {c.meta.weightLabel === 'ct' ? 'carat' : 'wt'}</span>
+                                <strong title={known(c.closeWt) ? undefined : NOT_REPORTED}>
+                                    {known(c.closeWt) ? `${fmtWt(c.closeWt)} ${c.meta.weightLabel}` : '—'}
+                                </strong>
                             </div>
-                        </div>
-                        <div className="ledger-cat-cell__flow-out">
-                            <div className="ledger-cat-cell__flow-row" title="Sales">
-                                <span>sale</span><b>{fmtSigned(-c.sale)}</b>
-                            </div>
-                            <div className="ledger-cat-cell__flow-row" title="Transfers out">
-                                <span>tout</span><b>{fmtSigned(-c.tOut)}</b>
-                            </div>
-                            <div className="ledger-cat-cell__flow-row" title="Unaccounted out">
-                                <span>unk</span><b>{fmtSigned(-c.unk)}</b>
-                            </div>
-                        </div>
-                    </div>
-                    <div className="ledger-cat-cell__weight">
-                        <span>Close {c.meta.weightLabel === 'ct' ? 'carat' : 'wt'}</span>
-                        <strong>{fmtWt(c.closeWt)} {c.meta.weightLabel}</strong>
-                    </div>
+                        </>
+                    )}
                 </div>
             ))}
             <div className="ledger-cat-total">
-                <span className="ledger-cat-total__label">TOTAL</span>
+                <span className="ledger-cat-total__label">{totalLabel}</span>
                 <strong className="ledger-cat-total__value">
-                    {fmtN(totals.open)} → {fmtN(totals.close)} pcs
+                    {totalKnown ? `${fmtN(totals.open)} → ${fmtN(totals.close)} pcs` : '—'}
                 </strong>
                 <span className="ledger-cat-total__meta">
-                    +{fmtN(totals.in)} in · −{fmtN(totals.out)} out
+                    {totalKnown ? `+${fmtN(totals.in)} in · −${fmtN(totals.out)} out` : 'No movement data'}
                 </span>
             </div>
         </div>
@@ -183,33 +219,27 @@ export const LedgerCategoryGrid = ({ byCategory = [], branchCode }) => {
  *
  * Props:
  *   row: {
- *     branch_code, branch_name,
- *     open_pcs, close_pcs,
- *     open_net_weight, close_net_weight,
+ *     _branch_id, branch_code, branch_name,
+ *     open_pcs, close_pcs, open_net_weight, close_net_weight,
  *     recon_status: 'OK' | 'WARN' | 'FAIL' | 'SKIP_STALE',
  *     categories: [{ main_category, open_pcs, close_pcs,
- *                    new_arrival_pcs, transfer_in_pcs, customer_return_pcs,
+ *                    new_arrival_pcs, verified_inward_pcs, unverified_arrival_pcs,
+ *                    transfer_in_pcs, customer_return_pcs,
  *                    sale_pcs, transfer_out_pcs, unknown_out_pcs,
- *                    open_net_weight, close_net_weight,
- *                    open_dmd_weight, close_dmd_weight, ... }]
+ *                    close_net_weight, close_carat, ... }]
  *   }
  *   isOpen: boolean
  *   onToggle: () => void
+ *   categories: slugs to show in the expanded grid (the category filter)
+ *   verificationAvailable: whether arrivals split into verified/unverified
  *
- * Collapsed: badge (branch_code) + name + open→close pcs + close gram
- * weight + recon pill + chevron.
- * Expanded: LedgerCategoryGrid for the 4 category buckets.
- *
- * Mirrors SalesShowroomCadenceRow in SalesDashboard.jsx so a CEO who
- * has internalised the Sales pulse pattern reads this with zero new
- * vocabulary. */
-const LedgerBranchRow = ({ row, isOpen, onToggle }) => {
+ * Collapsed: code chip + name + open→close pcs + close gram weight + recon
+ * pill + chevron. Expanded: LedgerCategoryGrid. */
+const LedgerBranchRow = ({ row, isOpen, onToggle, categories = CAT_ORDER, verificationAvailable = false }) => {
     const code     = String(row?.branch_code || '').trim() || '—';
     const name     = String(row?.branch_name || code);
-    const detailId = `ledger-row-${code}-detail`;
-    const openPcs  = Number(row?.open_pcs)  || 0;
-    const closePcs = Number(row?.close_pcs) || 0;
-    const closeWt  = Number(row?.close_net_weight) || 0;
+    const detailId = `ledger-row-${row?._branch_id ?? code}-detail`;
+    const closeWt  = row?.close_net_weight;
 
     return (
         <motion.article
@@ -217,18 +247,19 @@ const LedgerBranchRow = ({ row, isOpen, onToggle }) => {
             variants={STAGGER_ITEM_VARIANTS}
             role="listitem"
         >
-            <button
-                type="button"
+            <DisclosureButton
                 className="ledger-row__head"
                 onClick={onToggle}
-                aria-expanded={isOpen}
-                aria-controls={detailId}
+                expanded={Boolean(isOpen)}
+                controls={detailId}
             >
                 <span className="ledger-row__code">{code}</span>
                 <span className="ledger-row__main">
                     <strong title={name}>{name}</strong>
                     <span>
-                        Open {fmtN(openPcs)} → Close {fmtN(closePcs)} pcs · {fmtWt(closeWt)} g
+                        Open {fmtN(row?.open_pcs)} → Close {fmtN(row?.close_pcs)} pcs
+                        {' · '}
+                        {known(closeWt) ? `${fmtWt(closeWt)} g` : 'weight —'}
                     </span>
                 </span>
                 <span className="ledger-row__recon">
@@ -237,7 +268,7 @@ const LedgerBranchRow = ({ row, isOpen, onToggle }) => {
                 <span className="ledger-row__chev" aria-hidden>
                     <IconChevD size={16} />
                 </span>
-            </button>
+            </DisclosureButton>
 
             <AnimatePresence initial={false}>
                 {isOpen && (
@@ -254,6 +285,8 @@ const LedgerBranchRow = ({ row, isOpen, onToggle }) => {
                             <LedgerCategoryGrid
                                 byCategory={row?.categories || []}
                                 branchCode={code}
+                                categories={categories}
+                                verificationAvailable={verificationAvailable}
                             />
                         </div>
                     </motion.div>

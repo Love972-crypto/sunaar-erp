@@ -1,4 +1,4 @@
-import { forwardRef, useId } from 'react';
+import { forwardRef, useId, useLayoutEffect, useRef } from 'react';
 
 export const AppTextarea = forwardRef(({
     id,
@@ -7,6 +7,8 @@ export const AppTextarea = forwardRef(({
     onChange,
     error,
     hint,
+    helper,
+    'aria-describedby': externalDescription,
     className = '',
     textareaClassName = '',
     disabled = false,
@@ -15,10 +17,24 @@ export const AppTextarea = forwardRef(({
     ...rest
 }, forwardedRef) => {
     const generatedId = useId();
+    const textareaRef = useRef(null);
     const inputId = id || generatedId;
-    const hintId = hint ? `${inputId}-hint` : undefined;
+    const helpText = hint ?? helper;
+    const hintId = helpText && !error ? `${inputId}-hint` : undefined;
     const errorId = error ? `${inputId}-error` : undefined;
-    const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+    const describedBy = [externalDescription, hintId, errorId].filter(Boolean).join(' ') || undefined;
+    useLayoutEffect(() => {
+        const field = textareaRef.current;
+        if (!field) return;
+        const grow = () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; };
+        grow();
+        let width = field.clientWidth;
+        const observer = new ResizeObserver(() => {
+            if (field.clientWidth !== width) { width = field.clientWidth; grow(); }
+        });
+        observer.observe(field);
+        return () => observer.disconnect();
+    }, [value, rows]);
 
     const handleChange = (event) => {
         onChange?.(event.target.value, event);
@@ -40,9 +56,13 @@ export const AppTextarea = forwardRef(({
             )}
             <div className="app-input-shell app-textarea-shell">
                 <textarea
-                    ref={forwardedRef}
+                    ref={(field) => {
+                        textareaRef.current = field;
+                        if (typeof forwardedRef === 'function') forwardedRef(field);
+                        else if (forwardedRef) forwardedRef.current = field;
+                    }}
                     id={inputId}
-                    className={['app-input', 'app-textarea', textareaClassName].filter(Boolean).join(' ')}
+                    className={['app-input', 'app-textarea', 'resize-none', textareaClassName].filter(Boolean).join(' ')}
                     value={value}
                     onChange={handleChange}
                     disabled={disabled}
@@ -53,7 +73,7 @@ export const AppTextarea = forwardRef(({
                     {...rest}
                 />
             </div>
-            {hint && !error && <p id={hintId} className="app-field__hint">{hint}</p>}
+            {helpText && !error && <p id={hintId} className="app-field__hint">{helpText}</p>}
             {error && <p id={errorId} className="app-field__error" role="alert">{error}</p>}
         </div>
     );

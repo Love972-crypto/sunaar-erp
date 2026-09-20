@@ -1,15 +1,34 @@
 /* CRM Conversion Funnel — kitni jaldi convert hote hain.
  *
- * Answers, in order: cohort kitna walked-in, kitne EVER converted
- * (bill ya kitty), 30-din ki bill conversion, kitty-only commitment —
- * fir time-to-first-purchase histogram aur month-wise cohort grid.
+ * Answers, in order: cohort mein kitne customer ID REGISTER hue, kitne EVER
+ * converted (bill ya kitty), 30-din ki bill conversion, kitty-only
+ * commitment — fir time-to-first-purchase histogram aur month-wise cohort grid.
+ *
+ * Label basis (owner decision OQ-03, batch 6; W10-06): a cohort is the CRM
+ * customer IDs created in a month (crm.v_customers created_date). It is NOT a
+ * visit count, so the cohort reads "Customer IDs registered", never walk-ins.
+ * The API keeps its legacy field names (walked_in, walkin_month, the
+ * pre_walkin bucket) and names the basis in its `basis` field (U261); the
+ * page states it in the shared RegistrationBasisNote (CrmShared). Walk-ins
+ * come only from imported reception register visits (U260):
+ * the "Walk-ins (reception register)" card reads GET /crm/visits/metrics as
+ * its own query (components/CrmWalkins.jsx), so its failure reads "Could not
+ * load" on that card only. The basis note follows totals.coverage. No cohort
+ * or conversion figure is ever computed from walk-ins.
  *
  * Data: /crm/conversion (cohort months + histogram buckets),
  * branch-scoped server-side. Locked definitions live in
  * docs/CONNECTION_AND_CONVERSION.md — don't reinterpret here.
  *
- * UI contract: .sov toolbar/tables + master KpiCard/SectionCard, ONE
- * BrandLoader gated on data EXISTENCE. Styles: styles/crm-pages.css.
+ * Missing is not zero: a cohort figure the API did not send reads "No data",
+ * and a percentage over no registered ID reads "No data", never 0.0%. An
+ * empty window is a real zero (no customer ID was registered in it).
+ *
+ * UI contract: .sov toolbar/tables + master KpiCard/SectionCard. First load
+ * renders the page's own layout as skeletons (KpiCard loading, SectionCard
+ * loading) until data EXISTS, so no zero-value figure ever flashes (W7-02).
+ * A load failure shows one error banner with retry. Styles:
+ * styles/crm-pages.css.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -20,15 +39,24 @@ import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { prettyMonth } from '../../utils/numberFormat.js';
-import { BrandLoader, SectionCard as Section } from '../../components/shared/index.js';
+import { SectionCard as Section } from '../../components/shared/index.js';
 import { IconUsers, IconUserCheck, IconClock, IconCoins } from '../../components/ui/Icons.jsx';
 import {
     CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
-    CrmBars, ShareBar, SoftChip,
+    CrmBars, ShareBar, SoftChip, RegistrationBasisNote,
     TONES, firstOfMonthYMD, todayYMD,
-    fmtN, safePct, pctStr, formatDate,
+    fmtN, safePct, formatDate,
+    NO_DATA, known, countText, pctOf, pctText, knownOr,
 } from './components/CrmShared.jsx';
+import { useWalkinMetrics, walkinBasisSentence, WalkinKpiCard } from './components/CrmWalkins.jsx';
 import '../../styles/crm-pages.css';
+
+/* ─── Label basis (OQ-03) ───────────────────────────────────────────── */
+
+const REGISTERED_LABEL = 'Customer IDs registered';
+/* What a cohort rests on (the note's own sentence); the lead and the walk-in
+   sentence come from RegistrationBasisNote and walkinBasisSentence (U260). */
+const BASIS_SUBJECT = 'Each cohort is the CRM customer IDs created in a month, not showroom visits.';
 
 const BUCKET_LABEL = {
     same_day: 'Same day',
@@ -37,7 +65,7 @@ const BUCKET_LABEL = {
     '31_to_90': '31-90 days',
     '91_to_365': '91-365 days',
     '365_plus': '365+ days',
-    pre_walkin: 'Bought before walk-in',
+    pre_walkin: 'Bought before ID registered',
     kitty_only: 'Kitty-only',
     never: 'Never bought',
 };
@@ -55,11 +83,29 @@ const bucketTone = (key) => {
     return TONES.amber;
 };
 
+/* ─── Missing-data presentation ─────────────────────────────────────── */
+
+/* NO_DATA, known, countText, pctOf, pctText and knownOr come from
+   CrmShared (U261): a figure the API did not send reads "No data", never 0. */
+
+const COHORT_KEYS = ['walked_in', 'ever_converted', 'bill_converted', 'kitty_only', 'conv_7d', 'conv_30d', 'conv_90d', 'conv_365d'];
+
+/* Cells that read "No data" in a muted tone when the figure is unknown. */
+const NumCell = ({ missing, className = '', children }) => (
+    <span
+        className={['num', className, missing ? 'sov-muted' : ''].filter(Boolean).join(' ')}
+        role="cell"
+        title={missing ? NO_DATA : undefined}
+    >
+        {missing ? NO_DATA : children}
+    </span>
+);
+
 export default function CrmConversion() {
     usePageHeaderSet({
         label: 'CRM',
         title: 'Conversion Funnel',
-        tag: 'Walk-in cohorts, time-to-first-purchase and kitty conversion split.',
+        tag: 'Customer ID registration cohorts, time-to-first-purchase and kitty conversion split.',
     });
 
     const [searchParams, setSearchParams] = useSearchParams();
@@ -84,31 +130,45 @@ export default function CrmConversion() {
     const busy = q.isFetching;
     const err  = q.error;
     const load = q.refetch;
+    /* First load: the page's own layout as skeletons, never zero figures. */
+    const firstLoad = !data && !err;
 
     /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (q.error) toast.error(q.error); }, [q.error]);
 
+    /* Walk-ins (reception register): an independent query for the same
+       window. Its failure shows on the walk-in card only. This page has no
+       showroom filter, so the server's own scope applies. */
+    const walkins = useWalkinMetrics({ from, to });
+    const refreshAll = () => { load(); walkins.refetch(); };
+
     /* ── derived ── */
-    const cohort = data?.cohort || [];
-    const histogram = data?.histogram || [];
+    const cohort = useMemo(() => data?.cohort || [], [data]);
+    const histogram = useMemo(() => data?.histogram || [], [data]);
+    /* Histogram buckets are GROUP BY counts: an absent bucket is a real 0. */
     const histogramMap = useMemo(
         () => Object.fromEntries(histogram.map((h) => [h.bucket, Number(h.n) || 0])),
         [histogram],
     );
     const histogramTotal = histogram.reduce((acc, h) => acc + (Number(h.n) || 0), 0);
 
-    const totals = useMemo(() => cohort.reduce((acc, row) => ({
-        walked:  acc.walked  + (Number(row.walked_in) || 0),
-        ever:    acc.ever    + (Number(row.ever_converted) || 0),
-        bill:    acc.bill    + (Number(row.bill_converted) || 0),
-        kitty:   acc.kitty   + (Number(row.kitty_only) || 0),
-        conv7:   acc.conv7   + (Number(row.conv_7d) || 0),
-        conv30:  acc.conv30  + (Number(row.conv_30d) || 0),
-        conv90:  acc.conv90  + (Number(row.conv_90d) || 0),
-        conv365: acc.conv365 + (Number(row.conv_365d) || 0),
-    }), { walked: 0, ever: 0, bill: 0, kitty: 0, conv7: 0, conv30: 0, conv90: 0, conv365: 0 }), [cohort]);
+    /* Totals add only known figures. An empty window is a real 0 (no
+       customer ID registered); a column no month reported stays null. */
+    const totals = useMemo(() => {
+        const sums = Object.fromEntries(COHORT_KEYS.map((key) => [key, cohort.length ? null : 0]));
+        for (const row of cohort) {
+            for (const key of COHORT_KEYS) {
+                if (known(row[key])) sums[key] = (sums[key] ?? 0) + Number(row[key]);
+            }
+        }
+        return sums;
+    }, [cohort]);
+    const notConvertedOf = (registered, ever) => (known(registered) && known(ever)
+        ? Math.max(Number(registered) - Number(ever), 0)
+        : null);
 
     const rangeLabel = `${formatDate(from)} → ${formatDate(to)}`;
+    const monthsText = `${cohort.length} registration ${cohort.length === 1 ? 'month' : 'months'}`;
 
     /* ── render ── */
     return (
@@ -116,46 +176,54 @@ export default function CrmConversion() {
 
             <CrmToolbar
                 from={from} to={to} onFrom={setFrom} onTo={setTo}
-                onRefresh={load} busy={busy}
-                ariaLabel="Walk-in window"
+                onRefresh={refreshAll} busy={busy || walkins.isFetching}
+                ariaLabel="Customer ID registration window"
             />
+
+            {/* Label basis (OQ-03): shown in every state, loading included. */}
+            <RegistrationBasisNote basis={data?.basis} subject={BASIS_SUBJECT} walkinSentence={walkinBasisSentence(walkins)} />
 
             {err && <CrmErrorBanner message={err} onRetry={load} />}
 
-            {/* ONE Brand loader until data EXISTS — the KPI strip sums the
-               cohort and would flash zeros during the first load. */}
-            {!data ? (
-                !err && <BrandLoader label="Loading conversion funnel…" className="sov-pageloader" />
-            ) : (
+            {/* Skeleton layout until data EXISTS — the KPI strip sums the
+               cohort and would flash zeros during the first load. A failed
+               first load shows only the error banner above. */}
+            {!err && (
             <>
             {/* ── KPI row — the funnel verdict ── */}
             <div className="sov-kpis">
                 <CrmKpiCard
                     accent="indigo"
                     icon={<IconUsers size={16} />}
-                    label="Walked-in Cohort"
-                    value={fmtN(totals.walked)}
-                    sub={`${cohort.length} walk-in months`}
+                    label={REGISTERED_LABEL}
+                    loading={firstLoad}
+                    value={countText(totals.walked_in)}
+                    sub={`${monthsText} · not visits`}
                 />
+                {/* Beside the customer-ID cohort, never added to it (U260). */}
+                <WalkinKpiCard query={walkins} />
                 <CrmKpiCard
                     accent="emerald"
                     icon={<IconUserCheck size={16} />}
                     label="Ever Converted"
-                    value={pctStr(totals.ever, totals.walked)}
-                    sub={`${fmtN(totals.ever)} customers · bill or kitty`}
+                    loading={firstLoad}
+                    value={pctText(pctOf(totals.ever_converted, totals.walked_in))}
+                    sub={`${countText(totals.ever_converted)} customers · bill or kitty`}
                 />
                 <CrmKpiCard
                     accent="amber"
                     icon={<IconClock size={16} />}
                     label="30-Day Bill Conversion"
-                    value={pctStr(totals.conv30, totals.walked)}
-                    sub={`${fmtN(totals.conv30)} customers bought within 30 days`}
+                    loading={firstLoad}
+                    value={pctText(pctOf(totals.conv_30d, totals.walked_in))}
+                    sub={`${countText(totals.conv_30d)} bought within 30 days of ID registration`}
                 />
                 <CrmKpiCard
                     accent="cyan"
                     icon={<IconCoins size={16} />}
                     label="Kitty-only"
-                    value={fmtN(totals.kitty)}
+                    loading={firstLoad}
+                    value={countText(totals.kitty_only)}
                     sub="committed, not redeemed yet"
                 />
             </div>
@@ -164,7 +232,9 @@ export default function CrmConversion() {
             <Section
                 id="crx-histogram"
                 title="Time-to-First-Purchase"
-                sub={`${fmtN(histogramTotal)} customers · ${rangeLabel}`}
+                sub={firstLoad ? rangeLabel : `${fmtN(histogramTotal)} customer ${histogramTotal === 1 ? 'ID' : 'IDs'} · ${rangeLabel}`}
+                loading={firstLoad}
+                skeletonRows={6}
             >
                 {histogramTotal > 0 ? (
                     <CrmBars
@@ -188,12 +258,16 @@ export default function CrmConversion() {
             <Section
                 id="crx-cohort"
                 title="Cohort Cadence"
-                sub={`${cohort.length} walk-in months · conversion by window`}
+                sub={firstLoad ? 'conversion by window' : `${monthsText} · conversion by window`}
+                loading={firstLoad}
+                skeletonRows={6}
             >
-                <div className={`sov-table sov-table--cohort ${busy ? 'is-busy' : ''}`} role="table" aria-label="Walk-in cohort conversion">
+                <div className={`sov-table sov-table--cohort ${busy ? 'is-busy' : ''}`} role="table" aria-label="Registration cohort conversion">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Cohort</span>
-                        <span role="columnheader" className="num">Walked</span>
+                        {/* Customer IDs registered: the full label is the title and accessible
+                           name; the 48-52px phone track only fits "IDs reg.". */}
+                        <span role="columnheader" className="num" title={REGISTERED_LABEL} aria-label={REGISTERED_LABEL}>IDs reg.</span>
                         <span role="columnheader" className="num hide-sm">Ever</span>
                         <span role="columnheader" className="num">Ever %</span>
                         <span role="columnheader" className="num hide-md">Bill</span>
@@ -207,49 +281,53 @@ export default function CrmConversion() {
 
                     {cohort.map((row) => {
                         const month = row.walkin_month;
-                        const walked = Number(row.walked_in) || 0;
-                        const ever = Number(row.ever_converted) || 0;
-                        const notConv = Math.max(walked - ever, 0);
-                        const pctEver = Number(row.pct_ever) || safePct(ever, walked);
+                        const registered = row.walked_in;
+                        const ever = row.ever_converted;
+                        const notConv = notConvertedOf(registered, ever);
+                        const pctEver = knownOr(row.pct_ever, pctOf(ever, registered));
                         return (
                             <div key={month} className="sov-tr" role="row">
                                 <span className="sov-entity" role="cell">
                                     <SoftChip>{String(month || '').slice(5) || '—'}</SoftChip>
                                     <span className="sov-entity__name">{prettyMonth(month)}</span>
                                 </span>
-                                <span className="num" role="cell">{fmtN(walked)}</span>
-                                <span className="num hide-sm" role="cell">{fmtN(ever)}</span>
-                                <span className="num" role="cell">
+                                <NumCell missing={!known(registered)}>{fmtN(registered)}</NumCell>
+                                <NumCell missing={!known(ever)} className="hide-sm">{fmtN(ever)}</NumCell>
+                                <NumCell missing={pctEver === null}>
                                     <ShareBar pct={pctEver} />
-                                    {pctEver.toFixed(1)}%
-                                </span>
-                                <span className="num hide-md" role="cell">{fmtN(row.bill_converted)}</span>
-                                <span className="num hide-md" role="cell">{fmtN(row.kitty_only)}</span>
-                                <span className="num hide-md" role="cell">{fmtN(row.conv_7d)}</span>
-                                <span className="num hide-sm" role="cell">{fmtN(row.conv_30d)}</span>
-                                <span className="num hide-md" role="cell">{fmtN(row.conv_90d)}</span>
-                                <span className="num hide-md" role="cell">{fmtN(row.conv_365d)}</span>
-                                <span className="num crx-neg hide-sm" role="cell">{fmtN(notConv)}</span>
+                                    {pctText(pctEver)}
+                                </NumCell>
+                                <NumCell missing={!known(row.bill_converted)} className="hide-md">{fmtN(row.bill_converted)}</NumCell>
+                                <NumCell missing={!known(row.kitty_only)} className="hide-md">{fmtN(row.kitty_only)}</NumCell>
+                                <NumCell missing={!known(row.conv_7d)} className="hide-md">{fmtN(row.conv_7d)}</NumCell>
+                                <NumCell missing={!known(row.conv_30d)} className="hide-sm">{fmtN(row.conv_30d)}</NumCell>
+                                <NumCell missing={!known(row.conv_90d)} className="hide-md">{fmtN(row.conv_90d)}</NumCell>
+                                <NumCell missing={!known(row.conv_365d)} className="hide-md">{fmtN(row.conv_365d)}</NumCell>
+                                <NumCell missing={notConv === null} className="crx-neg hide-sm">{fmtN(notConv)}</NumCell>
                             </div>
                         );
                     })}
 
                     {cohort.length > 0 && (
                         <div className="sov-tr crx-total" role="row">
-                            <span className="crx-total__label" role="cell">Total · {cohort.length} months</span>
-                            <span className="num" role="cell">{fmtN(totals.walked)}</span>
-                            <span className="num hide-sm" role="cell">{fmtN(totals.ever)}</span>
-                            <span className="num" role="cell">{pctStr(totals.ever, totals.walked)}</span>
-                            <span className="num hide-md" role="cell">{fmtN(totals.bill)}</span>
-                            <span className="num hide-md" role="cell">{fmtN(totals.kitty)}</span>
-                            <span className="num hide-md" role="cell">{fmtN(totals.conv7)}</span>
-                            <span className="num hide-sm" role="cell">{fmtN(totals.conv30)}</span>
-                            <span className="num hide-md" role="cell">{fmtN(totals.conv90)}</span>
-                            <span className="num hide-md" role="cell">{fmtN(totals.conv365)}</span>
-                            <span className="num hide-sm" role="cell">{fmtN(Math.max(totals.walked - totals.ever, 0))}</span>
+                            <span className="crx-total__label" role="cell">Total · {monthsText}</span>
+                            <NumCell missing={!known(totals.walked_in)}>{fmtN(totals.walked_in)}</NumCell>
+                            <NumCell missing={!known(totals.ever_converted)} className="hide-sm">{fmtN(totals.ever_converted)}</NumCell>
+                            <NumCell missing={pctOf(totals.ever_converted, totals.walked_in) === null}>
+                                {pctText(pctOf(totals.ever_converted, totals.walked_in))}
+                            </NumCell>
+                            <NumCell missing={!known(totals.bill_converted)} className="hide-md">{fmtN(totals.bill_converted)}</NumCell>
+                            <NumCell missing={!known(totals.kitty_only)} className="hide-md">{fmtN(totals.kitty_only)}</NumCell>
+                            <NumCell missing={!known(totals.conv_7d)} className="hide-md">{fmtN(totals.conv_7d)}</NumCell>
+                            <NumCell missing={!known(totals.conv_30d)} className="hide-sm">{fmtN(totals.conv_30d)}</NumCell>
+                            <NumCell missing={!known(totals.conv_90d)} className="hide-md">{fmtN(totals.conv_90d)}</NumCell>
+                            <NumCell missing={!known(totals.conv_365d)} className="hide-md">{fmtN(totals.conv_365d)}</NumCell>
+                            <NumCell missing={notConvertedOf(totals.walked_in, totals.ever_converted) === null} className="hide-sm">
+                                {fmtN(notConvertedOf(totals.walked_in, totals.ever_converted))}
+                            </NumCell>
                         </div>
                     )}
-                    {!cohort.length && <CrmEmptyState>No cohort data for this window.</CrmEmptyState>}
+                    {!cohort.length && <CrmEmptyState>No customer IDs registered in this window.</CrmEmptyState>}
                 </div>
             </Section>
             </>

@@ -7,14 +7,11 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import * as svc from '../services/masterProductNames.service.js';
+import { sendError } from '../utils/httpError.js';
 
-const fail = (res, err) => {
-    console.error('master controller error:', err.message);
-    res.status(err.status || 500).json({
-        message: 'Master reference data request failed.',
-        detail: err.message,
-    });
-};
+/* 4xx keeps the service's message; anything internal gets fixed copy. */
+const fail = (res, err) =>
+    sendError(res, err, 'Master reference data request failed.', 'master controller error:');
 
 /* GET /api/master/main-categories */
 export const getMainCategories = (_req, res) => {

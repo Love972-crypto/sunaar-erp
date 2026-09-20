@@ -1,0 +1,521 @@
+{
+  "fixtureOnly": true,
+  "formatPctKnown": "pass",
+  "viewports": [
+    {
+      "width": 360,
+      "scrollWidth": 360,
+      "viewport": 360,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    },
+    {
+      "width": 390,
+      "scrollWidth": 390,
+      "viewport": 390,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    },
+    {
+      "width": 430,
+      "scrollWidth": 430,
+      "viewport": 430,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    },
+    {
+      "width": 768,
+      "scrollWidth": 768,
+      "viewport": 768,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    },
+    {
+      "width": 1024,
+      "scrollWidth": 1024,
+      "viewport": 1024,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    },
+    {
+      "width": 1280,
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    },
+    {
+      "width": 1440,
+      "scrollWidth": 1440,
+      "viewport": 1440,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    },
+    {
+      "width": 1920,
+      "scrollWidth": 1920,
+      "viewport": 1920,
+      "sidebarColor": "rgba(255, 255, 255, 0.96)",
+      "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif",
+      "mainLandmarks": 1,
+      "h1Count": 1,
+      "h1Text": "Training & Resources"
+    }
+  ],
+  "failures": [],
+  "pageContainerLandmarks": [
+    {
+      "width": 360,
+      "main": 1,
+      "nestedMain": 0,
+      "container": "DIV",
+      "h1": 1
+    },
+    {
+      "width": 1440,
+      "main": 1,
+      "nestedMain": 0,
+      "container": "DIV",
+      "h1": 1
+    }
+  ],
+  "compactStateHeights": [
+    {
+      "width": 360,
+      "heights": [
+        134,
+        134,
+        134
+      ]
+    },
+    {
+      "width": 390,
+      "heights": [
+        134,
+        134,
+        134
+      ]
+    },
+    {
+      "width": 430,
+      "heights": [
+        134,
+        134,
+        134
+      ]
+    },
+    {
+      "width": 768,
+      "heights": [
+        134,
+        134,
+        134
+      ]
+    },
+    {
+      "width": 1024,
+      "heights": [
+        134,
+        134,
+        134
+      ]
+    },
+    {
+      "width": 1280,
+      "heights": [
+        146,
+        146,
+        146
+      ]
+    },
+    {
+      "width": 1440,
+      "heights": [
+        146,
+        146,
+        146
+      ]
+    },
+    {
+      "width": 1920,
+      "heights": [
+        146,
+        146,
+        146
+      ]
+    }
+  ],
+  "sectionStates": [
+    {
+      "width": 360,
+      "tones": {
+        "error": {
+          "background": "rgb(255, 240, 238)",
+          "border": "rgb(166, 50, 41)",
+          "borderStyle": "solid"
+        },
+        "empty": {
+          "background": "rgb(239, 239, 236)",
+          "border": "rgb(227, 229, 232)",
+          "borderStyle": "dashed"
+        },
+        "danger": {
+          "color": "rgb(166, 50, 41)",
+          "background": "rgb(255, 240, 238)"
+        }
+      },
+      "kpiHeights": [
+        162.6875,
+        162.6875
+      ],
+      "loading": "pass",
+      "error": "pass",
+      "empty": "pass",
+      "stale": "pass",
+      "sibling": "pass"
+    },
+    {
+      "width": 1440,
+      "tones": {
+        "error": {
+          "background": "rgb(255, 240, 238)",
+          "border": "rgb(166, 50, 41)",
+          "borderStyle": "solid"
+        },
+        "empty": {
+          "background": "rgb(239, 239, 236)",
+          "border": "rgb(227, 229, 232)",
+          "borderStyle": "dashed"
+        },
+        "danger": {
+          "color": "rgb(166, 50, 41)",
+          "background": "rgb(255, 240, 238)"
+        }
+      },
+      "kpiHeights": [
+        144.015625,
+        144.015625
+      ],
+      "loading": "pass",
+      "error": "pass",
+      "empty": "pass",
+      "stale": "pass",
+      "sibling": "pass"
+    }
+  ],
+  "dirtyDrawer": [
+    {
+      "width": 1440,
+      "escapePrompt": "pass",
+      "keepEditing": "pass",
+      "discard": "pass",
+      "busy": "pass"
+    },
+    {
+      "width": 360,
+      "escapePrompt": "pass",
+      "keepEditing": "pass",
+      "discard": "pass",
+      "busy": "pass"
+    }
+  ],
+  "stickyActions": [
+    {
+      "width": 360,
+      "mobileCard": true
+    },
+    {
+      "width": 390,
+      "mobileCard": true
+    },
+    {
+      "width": 430,
+      "mobileCard": true
+    },
+    {
+      "width": 768,
+      "overflow": true,
+      "start": {
+        "left": 1,
+        "right": 767,
+        "cellLeft": 518.453125,
+        "cellRight": 767
+      },
+      "middle": {
+        "left": 1,
+        "right": 767,
+        "cellLeft": 518.453125,
+        "cellRight": 767
+      },
+      "cellPosition": "sticky",
+      "headPosition": "sticky",
+      "cellBackground": "rgb(255, 255, 255)",
+      "detailColumns": 0
+    },
+    {
+      "width": 1024,
+      "overflow": true,
+      "start": {
+        "left": 1,
+        "right": 1023,
+        "cellLeft": 774.453125,
+        "cellRight": 1023
+      },
+      "middle": {
+        "left": 1,
+        "right": 1023,
+        "cellLeft": 774.453125,
+        "cellRight": 1023
+      },
+      "cellPosition": "sticky",
+      "headPosition": "sticky",
+      "cellBackground": "rgb(255, 255, 255)",
+      "detailColumns": 0
+    },
+    {
+      "width": 1280,
+      "overflow": true,
+      "start": {
+        "left": 1,
+        "right": 1279,
+        "cellLeft": 1030.453125,
+        "cellRight": 1279
+      },
+      "middle": {
+        "left": 1,
+        "right": 1279,
+        "cellLeft": 1030.453125,
+        "cellRight": 1279
+      },
+      "cellPosition": "sticky",
+      "headPosition": "sticky",
+      "cellBackground": "rgb(255, 255, 255)",
+      "detailColumns": 0
+    },
+    {
+      "width": 1440,
+      "overflow": true,
+      "start": {
+        "left": 1,
+        "right": 1439,
+        "cellLeft": 1190.453125,
+        "cellRight": 1439
+      },
+      "middle": {
+        "left": 1,
+        "right": 1439,
+        "cellLeft": 1190.453125,
+        "cellRight": 1439
+      },
+      "cellPosition": "sticky",
+      "headPosition": "sticky",
+      "cellBackground": "rgb(255, 255, 255)",
+      "detailColumns": 0
+    },
+    {
+      "width": 1920,
+      "overflow": true,
+      "start": {
+        "left": 1,
+        "right": 1919,
+        "cellLeft": 1670.453125,
+        "cellRight": 1919
+      },
+      "middle": {
+        "left": 1,
+        "right": 1919,
+        "cellLeft": 1670.453125,
+        "cellRight": 1919
+      },
+      "cellPosition": "sticky",
+      "headPosition": "sticky",
+      "cellBackground": "rgb(255, 255, 255)",
+      "detailColumns": 0
+    }
+  ],
+  "roleColours": [
+    {
+      "width": 360,
+      "filterChip": {
+        "background": "rgb(238, 243, 248)",
+        "border": "rgb(211, 223, 235)"
+      },
+      "activeFilter": {
+        "background": "rgb(238, 243, 248)",
+        "border": "rgb(211, 223, 235)",
+        "kind": "rgb(72, 104, 143)"
+      },
+      "syncBadge": {
+        "background": "rgb(238, 243, 248)",
+        "color": "rgb(72, 104, 143)"
+      },
+      "activityIcon": {
+        "background": "rgb(239, 239, 236)",
+        "color": "rgb(101, 108, 117)"
+      },
+      "checkboxAccent": "rgb(148, 104, 30)",
+      "provenance": {
+        "color": "rgb(72, 104, 143)",
+        "background": "rgb(238, 243, 248)",
+        "border": "rgb(211, 223, 235)"
+      },
+      "action": "rgb(148, 104, 30)",
+      "ink": {
+        "color": "rgb(101, 108, 117)",
+        "background": "rgb(239, 239, 236)"
+      }
+    },
+    {
+      "width": 1440,
+      "filterChip": {
+        "background": "rgb(238, 243, 248)",
+        "border": "rgb(211, 223, 235)"
+      },
+      "activeFilter": {
+        "background": "rgb(238, 243, 248)",
+        "border": "rgb(211, 223, 235)",
+        "kind": "rgb(72, 104, 143)"
+      },
+      "syncBadge": {
+        "background": "rgb(238, 243, 248)",
+        "color": "rgb(72, 104, 143)"
+      },
+      "activityIcon": {
+        "background": "rgb(239, 239, 236)",
+        "color": "rgb(101, 108, 117)"
+      },
+      "checkboxAccent": "rgb(148, 104, 30)",
+      "provenance": {
+        "color": "rgb(72, 104, 143)",
+        "background": "rgb(238, 243, 248)",
+        "border": "rgb(211, 223, 235)"
+      },
+      "action": "rgb(148, 104, 30)",
+      "ink": {
+        "color": "rgb(101, 108, 117)",
+        "background": "rgb(239, 239, 236)"
+      }
+    }
+  ],
+  "filterChips": [
+    {
+      "width": 1440,
+      "display": "flex",
+      "flexWrap": "wrap",
+      "overflowX": "visible",
+      "insideBar": true,
+      "chipsInside": true,
+      "removeOne": "pass",
+      "clearAll": "pass"
+    },
+    {
+      "width": 360,
+      "display": "flex",
+      "flexWrap": "nowrap",
+      "overflowX": "auto",
+      "insideBar": true,
+      "chipsInside": true,
+      "removeOne": "pass",
+      "clearAll": "pass"
+    }
+  ],
+  "reducedMotion": {
+    "control": {
+      "height": 181.28125,
+      "natural": 208,
+      "opacity": "0.870231",
+      "panelAnimations": 1,
+      "documentAnimations": [
+        {
+          "state": "running",
+          "target": "sov-card__sk-line"
+        },
+        {
+          "state": "running",
+          "target": "sov-card__sk-line"
+        },
+        {
+          "state": "running",
+          "target": "sov-card__sk-line"
+        },
+        {
+          "state": "running",
+          "target": "sov-card__sk-line"
+        },
+        {
+          "state": "running",
+          "target": "kpi__sk kpi__sk--value"
+        },
+        {
+          "state": "running",
+          "target": "kpi__sk kpi__sk--sub"
+        },
+        {
+          "state": "running",
+          "target": "app-button__spinner"
+        },
+        {
+          "state": "running",
+          "target": "DIV"
+        }
+      ],
+      "later": 208
+    },
+    "reduced": {
+      "height": 208,
+      "natural": 208,
+      "opacity": "1",
+      "panelAnimations": 0,
+      "documentAnimations": [],
+      "later": 208
+    }
+  },
+  "sharedControls": {
+    "busyGeometry": "pass",
+    "inputDescriptions": "pass",
+    "searchIme": "pass",
+    "clearFocus": "pass",
+    "nestedDialogs": "pass",
+    "mobileNavFocus": "pass",
+    "boundedTextarea": "pass",
+    "unknownKpi": "pass",
+    "reasonDialog": "pass",
+    "clippedDropdown": "pass",
+    "activeTableTreeAndResizeState": "pass",
+    "dirtyDrawerGuard": "pass",
+    "sectionCardNames": "pass",
+    "sectionStates": "pass",
+    "kpiLoading": "pass",
+    "exactlyOneH1": "pass",
+    "shellMotionWrapperGuard": "pass",
+    "kpiAccents": "pass",
+    "kpiDeltaBasis": "pass",
+    "pageContainerLandmarks": "pass",
+    "bulkActionBarButtons": "pass",
+    "stickyActions": "pass",
+    "roleColours": "pass",
+    "filterChips": "pass",
+    "reducedMotion": "pass"
+  }
+}

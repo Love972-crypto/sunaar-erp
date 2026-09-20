@@ -24,10 +24,22 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import * as XLSX from 'xlsx';
+/* Written across lines on purpose: test/targetDashboardIntegrity.test.js
+   re-imports this file after rewriting single-line package specifiers to file
+   URLs, which cannot resolve a node: builtin. */
+import {
+    createHash,
+} from 'node:crypto';
 import { pool } from '../config/db.js';
 import { parseRso, rsoKeyOf, empCodeKey as keyFromEmpCode } from '../utils/rso.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { buildStoreDashboardRows, dashboardNumber, kittySummaryOf, ratioTargetKey, storeEligibleForMonth, STORE_ACTUAL_SCOPE, STORE_ACTUAL_SCOPE_LABEL } from './targetDashboard.rules.js';
 import * as crmDataFill from './crmDataFill.service.js';   // Phase-3 scoring: Data Fill Rate source
+import { branchHeadActuals } from './salesInsights.service.js';
+import { reportingSelection, normalizeReportingBranches } from './reportingScope.service.js';
+import { withReportingSnapshot } from './reportingSnapshot.service.js';
+import { writeEntityChangeTx, requireEntityActor } from './entityChange.service.js';
+import { appendReportInfoSheet, REPORT_INFO_SHEET } from '../utils/exportMeta.js';
 
 /* ─── role / scope helpers ─────────────────────────────────────────── */
 const ADMIN_ROLES = ['super_admin', 'admin'];
@@ -43,12 +55,202 @@ const allowedBranchIds = (user) => {
 };
 
 /* ─── month / rso helpers ──────────────────────────────────────────── */
-/** Accept 'YYYY-MM' or 'YYYY-MM-DD' → first-of-month 'YYYY-MM-01'. */
+/** Accept 'YYYY-MM' or 'YYYY-MM-DD' → first-of-month 'YYYY-MM-01'. Anchored:
+ *  month 01-12, day 01-31, year not 0000, and no trailing text. */
 export const normMonth = (m) => {
-    const mm = String(m || '').trim().match(/^(\d{4})-(\d{2})/);
-    if (!mm) throw Object.assign(new Error('Invalid month (expected YYYY-MM).'), { status: 400 });
+    const mm = String(m ?? '').trim().match(/^(\d{4})-(0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?$/);
+    if (!mm || mm[1] === '0000') throw Object.assign(new Error('Invalid month (expected YYYY-MM).'), { status: 400, code: 'INVALID_MONTH' });
     return `${mm[1]}-${mm[2]}-01`;
 };
+
+/* ─── saved-config input rules (UIA-06, owner decision OQ-16) ────────────
+   BLANK keeps today's math: a blank target or salary counts as 0, and a blank
+   slab or scorecard row is skipped as before. Every skipped row is now listed
+   in the response's `skipped`, so the page can say which rows were not saved.
+   Negative values, a showroom tier above 100% and weightages that do not
+   total 100 still save (the page warns first). Refused with a 400 naming the
+   row, BEFORE anything is deleted: a value that is not a number at all
+   (it used to reach SQL as NaN or turn into a silent 0) and a value too large
+   for its column (Postgres would have failed the whole save). */
+const httpError = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const NUMERIC_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const textOf = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+/** Excel imports pass the sheet row; API rows are numbered from 1. */
+const sourceRowOf = (r, index) => (Number.isSafeInteger(r?.source_row) && r.source_row > 0 ? r.source_row : index + 1);
+
+/* Column bounds. A NUMERIC(precision, scale) column rounds the value to
+   `scale` digits and then allows precision − scale integer digits; a plain
+   number is the exclusive bound of a whole-number (SMALLINT / INTEGER) input. */
+const numeric = (precision, scale) => ({ precision, scale });
+const LIMITS = {
+    storeParam: numeric(16, 4),    // targets.store_targets.param
+    resolved: numeric(16, 2),      // store/rso resolved_value
+    salary: numeric(14, 2),        // targets.rso_salary.salary
+    multiple: numeric(12, 4),      // targets.rso_targets.multiple
+    rsoParam: numeric(16, 4),      // targets.rso_targets.param
+    threshold: numeric(14, 8),     // incentive_slabs/gates.threshold_pct
+    rate: numeric(18, 8),          // incentive_slabs/special_tags.rate
+    tagThreshold: numeric(14, 2),  // incentive_tag_bonuses.tag_threshold
+    smallPct: numeric(12, 8),      // bonus_pct, kitty_negative_deduct_pct
+    smallint: 32768,               // tiers, slabs_down, kitty_from_instalment SMALLINT
+    scoreValue: numeric(20, 8),    // score_cards.target_value, score_manual.value
+    scorePct: numeric(14, 8),      // weightage, up_to_pct, payout_pct
+};
+
+/** Would this number still fit its column once Postgres stores it? node-pg
+ *  sends a JS number as String(n) and Postgres rounds that text half away
+ *  from zero to the column scale, so 999999.999999999 into NUMERIC(14,8)
+ *  becomes 1000000.00000000 and overflows although it is below 10^6. The
+ *  check follows that decimal text, not the binary double. */
+export const fitsColumn = (n, limit) => {
+    if (typeof limit === 'number') return Math.abs(n) < limit;
+    const integerDigits = limit.precision - limit.scale;
+    const text = String(Math.abs(n));
+    if (/e/i.test(text)) return Math.abs(n) < 1;          // e+ only from 1e21 up; e- is a fraction that rounds toward 0
+    const [whole, fraction = ''] = text.split('.');
+    const digits = whole === '0' ? 0 : whole.length;
+    if (digits !== integerDigits) return digits < integerDigits;   // a carry adds at most one digit
+    const roundsUp = fraction.length > limit.scale && fraction[limit.scale] >= '5';
+    return !(roundsUp && /^9+$/.test(whole) && /^9*$/.test(fraction.slice(0, limit.scale)));
+};
+
+/** blank ('' / whitespace / null / undefined) → null · finite number or
+ *  numeric text → Number · anything else (NaN, Infinity, 'abc', true, {}) → NaN. */
+export const readConfigNumber = (value) => {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+    if (typeof value !== 'string') return NaN;
+    const text = value.trim();
+    if (text === '') return null;
+    if (!NUMERIC_TEXT.test(text)) return NaN;
+    const n = Number(text);
+    return Number.isFinite(n) ? n : NaN;
+};
+
+/** One numeric input → number, `blank` when blank, or a 400 that names where
+ *  it is. where = { label: 'Row 3 (showroom 5 · diamond)', details: {...} }. */
+const numberInput = (value, { field, fieldLabel, where, blank = null, limit = null, integer = false }) => {
+    const n = readConfigNumber(value);
+    const reject = (problem) => httpError(400, `${where.label}: ${fieldLabel} ${problem}`,
+        { code: 'INVALID_TARGET_INPUT', details: { ...where.details, field } });
+    if (n === null) return blank;
+    if (Number.isNaN(n)) throw reject('must be a number.');
+    if (integer && !Number.isInteger(n)) throw reject('must be a whole number.');
+    if (limit != null && !fitsColumn(n, limit)) throw reject('is too large.');
+    return n;
+};
+
+/** ROLLBACK that never throws. It resolves to the rollback's own error, which
+ *  the caller hands to client.release(err) so pg discards a connection that
+ *  could not roll back instead of returning it to the pool. */
+const rollback = (client) => client.query('ROLLBACK')
+    .then(() => undefined, (rollbackError) => rollbackError || new Error('ROLLBACK failed'));
+
+const configNotLoaded = () => httpError(422, 'Load the saved configuration before saving.', { code: 'CONFIG_NOT_LOADED' });
+
+/* ─── change history (W9-01, SEC-08; owner decision OQ-04) ──────────────
+   Every save of targets, incentive, scoring and payout snapshots writes one
+   audit.entity_change_events row IN THE SAME TRANSACTION as the change, via
+   the shared writer (entityChange.service.js): the actor, the time, the
+   reason, the route, and the before/after state. The before-state is read
+   inside the transaction with the rows locked FOR UPDATE (plus the advisory
+   lock each config already takes), so it is exactly what the save replaced.
+   A clear stores the deleted rows as its before-state. Without the approved
+   audit migration the save fails with 409 ENTITY_AUDIT_NOT_CONFIGURED and
+   changes nothing (fail loud, never an unrecorded payout change).
+
+   Lock, unlock, copy and finalize are recorded under their own actions
+   (U167): 'lock' / 'unlock' and 'copy' on the month's target_scheme,
+   'finalize' on its incentive_config (RSO or staff payout snapshot). Each
+   is always recorded, even when it changed no audited field; source_ref
+   still names the route. Saves and clears stay 'update' / 'delete'.
+
+   Reasons: required (3-500 characters, else 422 REASON_REQUIRED) to clear
+   targets, unlock a month, copy a month and hide or restore an RSO in the
+   "no target set" alert (owner decision U165, entity 'rso_alert_status');
+   optional on every other save. */
+export const CHANGE_REASON_MIN = 3;
+export const CHANGE_REASON_MAX = 500;
+
+/** A reason the caller must give: trimmed text of 3-500 characters, else 422. */
+export const requireChangeReason = (value, action) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (text.length < CHANGE_REASON_MIN) {
+        throw httpError(422, `Give a reason to ${action} (at least ${CHANGE_REASON_MIN} characters).`, { code: 'REASON_REQUIRED' });
+    }
+    if (text.length > CHANGE_REASON_MAX) {
+        throw httpError(422, `Keep the reason within ${CHANGE_REASON_MAX} characters.`, { code: 'REASON_TOO_LONG' });
+    }
+    return text;
+};
+
+/** An optional reason: null when absent or blank, else trimmed text up to 500 characters. */
+export const optionalChangeReason = (value) => {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== 'string') throw httpError(422, 'The reason must be text.', { code: 'REASON_INVALID' });
+    const text = value.trim();
+    if (text.length > CHANGE_REASON_MAX) {
+        throw httpError(422, `Keep the reason within ${CHANGE_REASON_MAX} characters.`, { code: 'REASON_TOO_LONG' });
+    }
+    return text || null;
+};
+
+const FOR_UPDATE = ' FOR UPDATE';
+const lockClause = (lock) => (lock ? FOR_UPDATE : '');
+
+/** One audited change of a month's targets or config, in the caller's transaction. */
+const writeTargetsChange = (client, { entityType, schemeId, action = 'update', user, before = null, after = null, reason = null, sourceRef = null }) =>
+    writeEntityChangeTx(client, { entityType, entityId: schemeId, action, actor: user, before, after, reason, sourceRef });
+
+/** The scheme header as audited: identity and lock state (updated_at moves on every save and is left out). */
+const readSchemeState = async (client, schemeId, { lock = false } = {}) => {
+    const { rows } = await client.query(
+        `SELECT id, to_char(period_month, 'YYYY-MM') AS period_month, title, status, copied_from, locked_at, locked_by
+           FROM targets.schemes WHERE id = $1${lockClause(lock)}`, [schemeId]);
+    return rows[0] ?? null;
+};
+
+/** Showroom target rows of the given showrooms, whole, in a stable order. */
+const readStoreTargetsState = async (client, schemeId, periodMonth, branchIds, { lock = false } = {}) => {
+    const { rows } = await client.query(
+        `SELECT branch_id, head_slug, tier, method, param, resolved_value, note
+           FROM targets.store_targets
+          WHERE scheme_id = $1 AND branch_id = ANY($2::int[])
+          ORDER BY branch_id, head_slug, tier${lockClause(lock)}`, [schemeId, branchIds]);
+    return { period_month: periodMonth, part: 'store_targets', branch_ids: branchIds, store_targets: rows };
+};
+
+/** RSO salary and per-head target rows of the given RSO keys, whole, in a stable order. */
+const readRsoTargetsState = async (client, schemeId, periodMonth, rsoKeys, { lock = false } = {}) => {
+    const salary = await client.query(
+        `SELECT rso_key, branch_id, rso_name, emp_code, salary
+           FROM targets.rso_salary
+          WHERE scheme_id = $1 AND rso_key = ANY($2::text[])
+          ORDER BY rso_key${lockClause(lock)}`, [schemeId, rsoKeys]);
+    const targets = await client.query(
+        `SELECT rso_key, head_slug, method, multiple, param, resolved_value, note
+           FROM targets.rso_targets
+          WHERE scheme_id = $1 AND rso_key = ANY($2::text[])
+          ORDER BY rso_key, head_slug${lockClause(lock)}`, [schemeId, rsoKeys]);
+    return { period_month: periodMonth, part: 'rso_targets', rso_keys: rsoKeys, rso_salary: salary.rows, rso_targets: targets.rows };
+};
+
+/* A config "version" is a digest of the saved rows a save would replace, read
+   with the same SQL by GET and inside the save transaction. A page that sends
+   back the config_version it loaded gets a 409 carrying the latest config
+   instead of silently overwriting a newer save. It is a content digest, not a
+   timestamp: the slab and scorecard tables keep no per-row update time. */
+const digestRows = (kind, rows) => createHash('sha256').update(JSON.stringify([kind, rows])).digest('hex');
+const cell = (v) => (v === null || v === undefined ? null : String(v));
+
+/** Serialise concurrent saves of one config inside the caller's transaction. */
+const lockConfig = (client, kind, schemeId) =>
+    client.query('SELECT pg_advisory_xact_lock(hashtext($1), $2)', [kind, schemeId]);
+
+const staleConfig = (latest) => httpError(409,
+    'This configuration was changed after you loaded it. Reload to see the latest saved values, then save again.',
+    { code: 'CONFIG_CHANGED', details: { latest } });
 
 /* RSO identity helpers (parseRso / rsoKeyOf / keyFromEmpCode) are the shared
    canonical parser — see ../utils/rso.js. ONE rule across every page. */
@@ -90,19 +292,19 @@ export const listSchemes = async () => {
     return rows;
 };
 
-export const getScheme = async (month) => {
-    const { rows } = await pool.query(
+export const getScheme = async (month, client = pool) => {
+    const { rows } = await client.query(
         `SELECT * FROM targets.schemes WHERE period_month = $1`, [normMonth(month)],
     );
     return rows[0] || null;
 };
 
 /** Create the scheme for a month if absent; returns the (existing or new) row. */
-export const ensureScheme = async (month, user) => {
+export const ensureScheme = async (month, user, client = pool) => {
     const pm = normMonth(month);
-    const existing = await getScheme(pm);
+    const existing = await getScheme(pm, client);
     if (existing) return existing;
-    const { rows } = await pool.query(
+    const { rows } = await client.query(
         `INSERT INTO targets.schemes (period_month, created_by)
               VALUES ($1, $2)
          ON CONFLICT (period_month) DO UPDATE SET updated_at = NOW()
@@ -136,20 +338,43 @@ const assertEditable = (scheme, user) => {
         throw Object.assign(new Error('This month is locked. An admin can amend it, or unlock it first.'), { status: 409 });
 };
 
-export const setLock = async (month, locked, user) => {
+/** Lock or unlock a month. Unlocking needs a reason (it reopens payout
+ *  targets for editing); locking may carry one. Both are audited ('lock' or
+ *  'unlock', U167) on the month's scheme with its before/after lock state. */
+export const setLock = async (month, locked, user, { reason = null, sourceRef = null } = {}) => {
     const pm = normMonth(month);
-    const { rows } = await pool.query(
-        `UPDATE targets.schemes
-            SET status = $2,
-                locked_at = CASE WHEN $2 = 'locked' THEN NOW() ELSE NULL END,
-                locked_by = CASE WHEN $2 = 'locked' THEN $3 ELSE NULL END,
-                updated_at = NOW()
-          WHERE period_month = $1
-        RETURNING *`,
-        [pm, locked ? 'locked' : 'draft', user?.full_name || user?.email || 'admin'],
-    );
-    if (!rows[0]) throw Object.assign(new Error('Scheme not found for that month.'), { status: 404 });
-    return rows[0];
+    const why = locked ? optionalChangeReason(reason) : requireChangeReason(reason, 'unlock this month');
+    let broken;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const found = await client.query(`SELECT id FROM targets.schemes WHERE period_month = $1${FOR_UPDATE}`, [pm]);
+        if (!found.rows[0]) throw Object.assign(new Error('Scheme not found for that month.'), { status: 404 });
+        const schemeId = found.rows[0].id;
+        const before = await readSchemeState(client, schemeId);
+        const { rows } = await client.query(
+            `UPDATE targets.schemes
+                SET status = $2,
+                    locked_at = CASE WHEN $2 = 'locked' THEN NOW() ELSE NULL END,
+                    locked_by = CASE WHEN $2 = 'locked' THEN $3 ELSE NULL END,
+                    updated_at = NOW()
+              WHERE id = $1
+            RETURNING *`,
+            [schemeId, locked ? 'locked' : 'draft', user?.full_name || user?.email || 'admin'],
+        );
+        await writeTargetsChange(client, {
+            entityType: 'target_scheme', schemeId, action: locked ? 'lock' : 'unlock', user,
+            before, after: await readSchemeState(client, schemeId),
+            reason: why, sourceRef,
+        });
+        await client.query('COMMIT');
+        return rows[0];
+    } catch (e) {
+        broken = await rollback(client);
+        throw e;
+    } finally {
+        client.release(broken);
+    }
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -167,6 +392,9 @@ export const getStoreTargets = async ({ month, user, scheme: schemeArg }) => {
         params.push(allow);
         scopeSql = `AND st.branch_id = ANY($2::int[])`;
     }
+    /* HISTORICAL: resolves the labels of a month's saved targets, which incentive
+       and payout math also read, so a since-closed showroom's past targets stay.
+       The dashboard lists only roster showrooms (buildStoreDashboardRows). */
     const { rows } = await pool.query(
         `SELECT st.id, st.branch_id, b.code AS branch_code, b.name AS branch_name,
                 st.head_slug, st.tier, st.method, st.param, st.resolved_value, st.note
@@ -200,24 +428,83 @@ const recomputeStoreResolved = async (client, schemeId, branchId) => {
     );
 };
 
+/** Validate a store-target payload before any write. Returns the rows to
+ *  insert, the branches to full-replace and the rows that were skipped (no
+ *  showroom, out of the caller's scope, no head). A non-numeric param is a
+ *  400 naming the row; blank stays 0 and negative values save (OQ-16). */
+const validateStoreTargetRows = (rows, isAllowed) => {
+    const inserts = [], skipped = [], touched = new Set();
+    rows.forEach((r, index) => {
+        const row = sourceRowOf(r, index);
+        if (!isPlainObject(r))
+            throw httpError(400, `Row ${row} is not a showroom target row.`, { code: 'INVALID_TARGET_INPUT', details: { row } });
+        const branchId = Number(r.branch_id);
+        const head = textOf(r.head_slug);
+        if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+            skipped.push({ row, branch_id: r.branch_id ?? null, head_slug: head || null, reason: 'missing_showroom' });
+            return;
+        }
+        if (!isAllowed(branchId)) {
+            skipped.push({ row, branch_id: branchId, head_slug: head || null, reason: 'out_of_scope' });
+            return;
+        }
+        touched.add(branchId);
+        /* {branch_id, clear: true} replaces that showroom with no targets: it is
+           wiped like every touched branch and nothing is inserted. A deliberate
+           clear is not a row missing its head, so it is not reported as skipped. */
+        if (r.clear === true) return;
+        if (!head) {
+            skipped.push({ row, branch_id: branchId, head_slug: null, reason: 'missing_head' });
+            return;
+        }
+        const where = { label: `Row ${row} (showroom ${branchId} · ${head})`, details: { row, branch_id: branchId, head_slug: head } };
+        const param = numberInput(r.param, { field: 'param', fieldLabel: 'target value', where, blank: 0, limit: LIMITS.storeParam });
+        // sale is always ₹ (it's the base for the % heads)
+        const method = head === 'sale' ? 'absolute'
+                     : (r.method === 'ratio_of_total_sale' ? 'ratio_of_total_sale' : 'absolute');
+        inserts.push({ row, branchId, head, method, param, note: r.note || null, where });
+    });
+    /* A % tier resolves against the branch's sale target in SQL; refuse one
+       whose ₹ value could not be stored rather than failing the transaction. */
+    const saleBase = new Map();
+    for (const t of inserts) if (t.head === 'sale') saleBase.set(t.branchId, Math.max(saleBase.get(t.branchId) || 0, Math.abs(t.param)));
+    for (const t of inserts) {
+        if (t.method !== 'ratio_of_total_sale') continue;
+        if (!fitsColumn(((saleBase.get(t.branchId) || 0) * t.param) / 100, LIMITS.resolved)) {
+            throw httpError(400, `${t.where.label}: target value is too large for this showroom's sale target.`,
+                { code: 'INVALID_TARGET_INPUT', details: { ...t.where.details, field: 'param' } });
+        }
+    }
+    return { inserts, skipped, touched: [...touched] };
+};
+
 /** Replace store targets. rows: [{branch_id, head_slug, method, param, note}]
  *  A head may appear MULTIPLE times (tiers, e.g. diamond 9/10/12.5%).
  *  Strategy: full-replace every branch present in the payload, so adds,
- *  edits AND removals all take effect. Sale is forced to ₹ (absolute). */
-export const saveStoreTargets = async ({ month, rows, user }) => {
-    if (!Array.isArray(rows)) throw Object.assign(new Error('rows[] required.'), { status: 400 });
+ *  edits AND removals all take effect. Sale is forced to ₹ (absolute).
+ *  Every row is validated before the first DELETE; the response lists the
+ *  rows that were skipped. */
+export const saveStoreTargets = async ({ month, rows, user, reason = null, sourceRef = null }) => {
+    if (!Array.isArray(rows)) throw httpError(400, 'rows[] required.', { code: 'INVALID_TARGET_INPUT' });
+    const periodMonth = normMonth(month).slice(0, 7);
+    const allow = allowedBranchIds(user);
+    const isAllowed = (bid) => allow === null || allow.includes(Number(bid));
+    const { inserts, skipped, touched } = validateStoreTargetRows(rows, isAllowed);
+    const why = optionalChangeReason(reason);
+
     const scheme = await ensureScheme(month, user);
     assertEditable(scheme, user);
     await ensureHeads();
 
-    const allow = allowedBranchIds(user);
-    const isAllowed = (bid) => allow === null || allow.includes(Number(bid));
-
-    const touched = [...new Set(rows.map((r) => Number(r.branch_id)).filter((b) => b && isAllowed(b)))];
-
+    const branchIds = [...touched].sort((a, b) => a - b);
+    let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        /* One writer per month's showroom targets, then the rows this save
+           replaces, locked: the audited before-state is exactly what is wiped. */
+        await lockConfig(client, 'targets.store_targets', scheme.id);
+        const before = await readStoreTargetsState(client, scheme.id, periodMonth, branchIds, { lock: true });
         // wipe the touched branches, then re-insert their rows with tier numbers
         for (const bid of touched) {
             await client.query(
@@ -226,15 +513,7 @@ export const saveStoreTargets = async ({ month, rows, user }) => {
             );
         }
         const tierCounter = new Map();   // "branch|head" → next tier
-        for (const r of rows) {
-            const branchId = Number(r.branch_id);
-            if (!branchId || !isAllowed(branchId)) continue;
-            const head = String(r.head_slug || '').trim();
-            if (!head) continue;
-            const param = Number(r.param) || 0;
-            // sale is always ₹ (it's the base for the % heads)
-            const method = head === 'sale' ? 'absolute'
-                         : (r.method === 'ratio_of_total_sale' ? 'ratio_of_total_sale' : 'absolute');
+        for (const { branchId, head, method, param, note } of inserts) {
             const tkey = `${branchId}|${head}`;
             const tier = (tierCounter.get(tkey) || 0) + 1;
             tierCounter.set(tkey, tier);
@@ -242,18 +521,25 @@ export const saveStoreTargets = async ({ month, rows, user }) => {
                 `INSERT INTO targets.store_targets
                        (scheme_id, branch_id, head_slug, tier, method, param, resolved_value, note)
                  VALUES ($1, $2, $3, $4, $5, $6, $6, $7)`,
-                [scheme.id, branchId, head, tier, method, param, r.note || null],
+                [scheme.id, branchId, head, tier, method, param, note],
             );
         }
         for (const bid of touched) await recomputeStoreResolved(client, scheme.id, bid);
+        if (branchIds.length) {
+            await writeTargetsChange(client, {
+                entityType: 'target_scheme', schemeId: scheme.id, user, before,
+                after: await readStoreTargetsState(client, scheme.id, periodMonth, branchIds),
+                reason: why, sourceRef,
+            });
+        }
         await client.query('COMMIT');
     } catch (e) {
-        await client.query('ROLLBACK');
+        broken = await rollback(client);
         throw e;
     } finally {
-        client.release();
+        client.release(broken);
     }
-    return getStoreTargets({ month, user });
+    return { ...(await getStoreTargets({ month, user })), skipped };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -270,6 +556,7 @@ const liveBranchMaps = async () => {
     if (_branchMapsCache && Date.now() - _branchMapsAt < BRANCH_MAPS_TTL_MS) return _branchMapsCache;
     const [emps, br] = await Promise.all([
         pool.query(`SELECT emp_code, full_name, branch_id FROM hr.employees WHERE is_active AND role = 'user'`),
+        // HISTORICAL: id → label map for saved RSO rows, including since-closed showrooms.
         pool.query(`SELECT id, code, name FROM core.branches`),
     ]);
     const empByKey = new Map();
@@ -317,6 +604,8 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
     const scheme = await getScheme(month);
     const allow = allowedBranchIds(user);
     if (allow !== null && !allow.length) return { scheme, rows: [], page: 1, perPage, total: 0 };
+    const ownKey = user?.role === 'user' ? keyFromEmpCode(user.emp_code) : null;
+    if (user?.role === 'user' && !ownKey) return { scheme, rows: [], page: 1, perPage, total: 0 };
 
     const { empByKey, branchById } = await liveBranchMaps();
 
@@ -336,6 +625,9 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
     const keys = new Set([...empByKey.keys(), ...salByKey.keys()]);
     const all = [];
     for (const key of keys) {
+        // This endpoint is callable by RSOs too: salary/target visibility is
+        // own-only, including record counts and searches, before pagination.
+        if (ownKey && key !== ownKey) continue;
         const emp = empByKey.get(key);
         const sal = salByKey.get(key);
         const branchId = emp?.branch_id ?? sal?.branch_id ?? null;        // used for branch scoping
@@ -371,44 +663,138 @@ export const getRsoGrid = async ({ month, user, page = 1, perPage = PAGINATION_P
 };
 
 /** Save RSO salary + per-head multiples. IDENTITY = emp_code.
- *  rows: [{emp_code, rso_name, branch_id, salary, heads:[{head_slug,method,multiple,param}]}] */
-export const saveRsoTargets = async ({ month, rows, user }) => {
-    if (!Array.isArray(rows)) throw Object.assign(new Error('rows[] required.'), { status: 400 });
-    const scheme = await ensureScheme(month, user);
-    assertEditable(scheme, user);
-    await ensureHeads();
+ *  rows: [{emp_code, rso_name, branch_id, salary, heads:[{head_slug,method,multiple,param} | {head_slug, clear: true}]}]
+ *  A head the row does not name is left as saved (Excel imports rely on it).
+ *  {head_slug, clear: true} is the Set RSO Targets page blanking a saved
+ *  target: that (month, RSO, head) row is deleted in the same locked,
+ *  audited transaction, so it no longer reappears or pays, and the payout
+ *  reads it as a blank target counted as 0 (owner decision OQ-16). */
+export const saveRsoTargets = async ({ month, rows, user, reason = null, sourceRef = null }) => {
+    if (!Array.isArray(rows)) throw httpError(400, 'rows[] required.', { code: 'INVALID_TARGET_INPUT' });
+    const periodMonth = normMonth(month).slice(0, 7);
+    const why = optionalChangeReason(reason);
     const allow = allowedBranchIds(user);
     const { empByKey } = await liveBranchMaps();
 
-    /* Build de-duped value sets in JS, then bulk-upsert (fast over remote DB). */
-    const salByKey = new Map();              // rso_key → [scheme, branch, key, name, emp, salary]
-    const tgtByKeyHead = new Map();          // "key|head" → [scheme, key, head, method, mult, param, resolved]
-    for (const r of rows) {
-        const key = keyFromEmpCode(r.emp_code);
-        if (!key) continue;                                        // no emp code → cannot track, skip
-        const branchId = (r.branch_id != null ? Number(r.branch_id) : null) ?? empByKey.get(key)?.branch_id ?? null;
-        if (allow !== null && (branchId == null || !allow.includes(Number(branchId)))) continue;   // out-of-scope
-        const salary = Number(r.salary) || 0;
-        salByKey.set(key, [scheme.id, branchId, key, r.rso_name || key, r.emp_code ?? null, salary]);
-        for (const h of (r.heads || [])) {
-            const head = String(h.head_slug || '').trim();
-            if (!head) continue;
-            const method   = h.method === 'absolute' ? 'absolute' : 'salary_multiple';
-            const multiple = h.multiple == null ? null : Number(h.multiple);
-            const param    = h.param == null ? null : Number(h.param);
-            const resolved = method === 'absolute' ? (param || 0) : Math.round((salary * (multiple || 0)) * 100) / 100;
-            tgtByKeyHead.set(`${key}|${head}`, [scheme.id, key, head, method, multiple, param, resolved]);
+    /* Validate every row and build de-duped value sets in JS BEFORE any write,
+       then bulk-upsert (fast over remote DB). Blank salary stays ₹0 (OQ-16);
+       a salary / multiple / amount that is not a number is a 400 naming the
+       row and emp code. Rows that cannot be saved are listed in `skipped`. */
+    const salByKey = new Map();              // rso_key → [branch, key, name, emp, salary]
+    const tgtByKeyHead = new Map();          // "key|head" → [key, head, method, mult, param, resolved]
+    const clearByKeyHead = new Map();        // "key|head" → [key, head]: a saved target the page blanked
+    const skipped = [];
+    /* Several rows for one emp code merge, as they always did: a later row
+       overwrites the salary, showroom and name, and only the targets it names;
+       an earlier row's other targets still save. The earlier row is reported
+       with exactly which fields a later row overwrote. */
+    const setBy = new Map();                 // "key" (salary) or "key|head" → payload row that last set it
+    const merged = new Map();                // earlier payload index → its skipped entry
+    const claim = (slot, fields, index, row, empCode) => {
+        const earlier = setBy.get(slot);
+        setBy.set(slot, { index, row, empCode });
+        if (!earlier || earlier.index === index) return;
+        let entry = merged.get(earlier.index);
+        if (!entry) {
+            entry = { row: earlier.row, emp_code: earlier.empCode, reason: 'merged_with_later_row', overwritten: [] };
+            merged.set(earlier.index, entry);
+            skipped.push(entry);
         }
-    }
-    if (!salByKey.size) return { ok: true, saved: 0 };
+        entry.overwritten.push(...fields.map((field) => ({ field, by_row: row })));
+    };
+    rows.forEach((r, index) => {
+        const row = sourceRowOf(r, index);
+        if (!isPlainObject(r))
+            throw httpError(400, `Row ${row} is not an RSO target row.`, { code: 'INVALID_TARGET_INPUT', details: { row } });
+        const key = keyFromEmpCode(r.emp_code);
+        if (!key) { skipped.push({ row, emp_code: textOf(r.emp_code) || null, reason: 'missing_emp_code' }); return; }   // no emp code → cannot track
+        const empCode = textOf(r.emp_code);
+        const where = (head) => ({
+            label: `Row ${row} (emp code ${empCode}${head ? ` · ${head}` : ''})`,
+            details: { row, emp_code: empCode, ...(head ? { head_slug: head } : {}) },
+        });
+        let branchId = null;
+        if (r.branch_id !== undefined && r.branch_id !== null && textOf(r.branch_id) !== '') {
+            branchId = numberInput(r.branch_id, { field: 'branch_id', fieldLabel: 'showroom', where: where(), integer: true, limit: 2 ** 31 });
+            if (branchId <= 0) {
+                throw httpError(400, `${where().label}: showroom must be a valid showroom.`,
+                    { code: 'INVALID_TARGET_INPUT', details: { ...where().details, field: 'branch_id' } });
+            }
+        }
+        branchId = branchId ?? empByKey.get(key)?.branch_id ?? null;
+        if (allow !== null && (branchId == null || !allow.includes(Number(branchId)))) {   // out-of-scope
+            skipped.push({ row, emp_code: empCode, reason: 'out_of_scope' });
+            return;
+        }
+        const salary = numberInput(r.salary, { field: 'salary', fieldLabel: 'salary', where: where(), blank: 0, limit: LIMITS.salary });
+        if (r.heads !== undefined && r.heads !== null && !Array.isArray(r.heads)) {
+            throw httpError(400, `${where().label}: heads must be a list.`,
+                { code: 'INVALID_TARGET_INPUT', details: { ...where().details, field: 'heads' } });
+        }
+        const heads = [];
+        (r.heads || []).forEach((h, headIndex) => {
+            if (!isPlainObject(h)) {
+                throw httpError(400, `${where().label}: target ${headIndex + 1} is not a target.`,
+                    { code: 'INVALID_TARGET_INPUT', details: { ...where().details, field: 'heads' } });
+            }
+            const head = textOf(h.head_slug);
+            if (!head) { skipped.push({ row, emp_code: empCode, head_index: headIndex + 1, reason: 'missing_head' }); return; }
+            /* An explicit clear carries no value: it deletes that saved target. */
+            if (h.clear === true) { heads.push({ head, clear: true }); return; }
+            const method = h.method === 'absolute' ? 'absolute' : 'salary_multiple';
+            /* null/absent stays null; a blank string is 0, exactly as Number('') was. */
+            const optional = (value, field, fieldLabel, limit) => (value === null || value === undefined ? null
+                : numberInput(value, { field, fieldLabel, where: where(head), blank: 0, limit }));
+            const multiple = optional(h.multiple, 'multiple', 'multiple', LIMITS.multiple);
+            const param    = optional(h.param, 'param', 'amount', LIMITS.rsoParam);
+            const resolved = method === 'absolute' ? (param || 0) : Math.round((salary * (multiple || 0)) * 100) / 100;
+            if (!fitsColumn(resolved, LIMITS.resolved)) {
+                throw httpError(400, `${where(head).label}: target is too large.`,
+                    { code: 'INVALID_TARGET_INPUT', details: { ...where(head).details, field: method === 'absolute' ? 'param' : 'multiple' } });
+            }
+            heads.push({ head, values: [key, head, method, multiple, param, resolved] });
+        });
+        claim(key, ['salary', 'branch_id', 'rso_name'], index, row, empCode);
+        salByKey.set(key, [branchId, key, r.rso_name || key, r.emp_code ?? null, salary]);
+        /* In payload order, so the last word on a head wins: a value or a clear. */
+        for (const { head, clear, values } of heads) {
+            const slot = `${key}|${head}`;
+            claim(slot, [`heads.${head}`], index, row, empCode);
+            if (clear) { tgtByKeyHead.delete(slot); clearByKeyHead.set(slot, [key, head]); }
+            else { clearByKeyHead.delete(slot); tgtByKeyHead.set(slot, values); }
+        }
+    });
+    if (!salByKey.size) return { ok: true, saved: 0, skipped };
 
+    const scheme = await ensureScheme(month, user);
+    assertEditable(scheme, user);
+    await ensureHeads();
+
+    const rsoKeys = [...salByKey.keys()].sort();
+    let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        /* One writer per month's RSO targets; the rows this save overwrites are
+           locked and kept as the audited before-state. */
+        await lockConfig(client, 'targets.rso_targets', scheme.id);
+        const before = await readRsoTargetsState(client, scheme.id, periodMonth, rsoKeys, { lock: true });
+        /* Cleared targets: only (month, RSO, head) rows of RSOs in this save,
+           each already scope-checked above. The locked before-state holds them
+           and the after-state does not, so the audit records the removal. */
+        if (clearByKeyHead.size) {
+            const cleared = [...clearByKeyHead.values()];
+            await client.query(
+                `DELETE FROM targets.rso_targets t
+                  USING unnest($2::text[], $3::text[]) AS c(rso_key, head_slug)
+                  WHERE t.scheme_id = $1 AND t.rso_key = c.rso_key AND t.head_slug = c.head_slug`,
+                [scheme.id, cleared.map(([key]) => key), cleared.map(([, head]) => head)],
+            );
+        }
         await bulkUpsert(client, {
             table: 'targets.rso_salary',
             cols: ['scheme_id', 'branch_id', 'rso_key', 'rso_name', 'emp_code', 'salary'],
-            rows: [...salByKey.values()],
+            rows: [...salByKey.values()].map((values) => [scheme.id, ...values]),
             conflict: 'scheme_id, rso_key',
             update: 'branch_id = EXCLUDED.branch_id, rso_name = EXCLUDED.rso_name, emp_code = EXCLUDED.emp_code, salary = EXCLUDED.salary, updated_at = NOW()',
         });
@@ -416,19 +802,24 @@ export const saveRsoTargets = async ({ month, rows, user }) => {
             await bulkUpsert(client, {
                 table: 'targets.rso_targets',
                 cols: ['scheme_id', 'rso_key', 'head_slug', 'method', 'multiple', 'param', 'resolved_value'],
-                rows: [...tgtByKeyHead.values()],
+                rows: [...tgtByKeyHead.values()].map((values) => [scheme.id, ...values]),
                 conflict: 'scheme_id, rso_key, head_slug',
                 update: 'method = EXCLUDED.method, multiple = EXCLUDED.multiple, param = EXCLUDED.param, resolved_value = EXCLUDED.resolved_value, updated_at = NOW()',
             });
         }
+        await writeTargetsChange(client, {
+            entityType: 'target_scheme', schemeId: scheme.id, user, before,
+            after: await readRsoTargetsState(client, scheme.id, periodMonth, rsoKeys),
+            reason: why, sourceRef,
+        });
         await client.query('COMMIT');
     } catch (e) {
-        await client.query('ROLLBACK');
+        broken = await rollback(client);
         throw e;
     } finally {
-        client.release();
+        client.release(broken);
     }
-    return { ok: true, saved: salByKey.size };
+    return { ok: true, saved: salByKey.size, skipped };
 };
 
 /** Sales RSOs (this month, in scope) whose name carries NO emp code → these
@@ -489,21 +880,101 @@ const getRsoStatusMap = async () => {
     for (const r of rows) m.set(r.rso_key, r.is_active);
     return m;
 };
-/** Mark an RSO active/inactive (admin dismiss/restore in the alert). */
-export const setRsoStatus = async ({ rso_key, is_active, rso_name = null, user = null }) => {
-    if (!/^E:\d+$/.test(String(rso_key || ''))) {
+/* The audited state of one RSO's alert status. A missing row means active
+   (the column default): the alert shows every RSO nobody has hidden. */
+const RSO_STATUS_STATE_SQL = 'SELECT rso_key, is_active, rso_name FROM targets.rso_status WHERE rso_key = $1';
+
+/** Hide an RSO from (is_active false) or restore them to (true) the
+ *  "no target set" alert — admin and manager dismiss/restore.
+ *
+ *  Owner decision U165 (OWNER_DECISIONS_2026-09-14.md, eighth batch): each
+ *  hide or restore is recorded permanently with who, when and why. A reason
+ *  is required (3-500 characters, else 422 REASON_REQUIRED), and the change
+ *  writes one audit.entity_change_events row (entity 'rso_alert_status',
+ *  entity_id = the numeric emp code) in the same transaction, with the
+ *  before-state read FOR UPDATE. Asking for the status the RSO already has
+ *  (a missing row counts as active) writes nothing and records no event.
+ *  Returns { rso_key, is_active, changed }. */
+export const setRsoStatus = async ({ rso_key, is_active, rso_name = null, user = null, reason = null, sourceRef = null }) => {
+    if (!canSet(user)) throw Object.assign(new Error('You cannot change RSO alert status.'), { status: 403 });
+    if (typeof rso_key !== 'string' || !/^E:\d+$/.test(rso_key)
+        || !Number.isSafeInteger(Number(rso_key.slice(2)))) {
         throw Object.assign(new Error('Invalid rso_key (expected "E:<emp_code>").'), { status: 400 });
     }
+    if (typeof is_active !== 'boolean')
+        throw Object.assign(new Error('is_active must be true or false.'), { status: 400 });
+    const key = keyFromEmpCode(rso_key.slice(2));
+    /* The audit row is keyed by the numeric emp code, which must be positive. */
+    const empNumber = Number(key.slice(2));
+    if (!Number.isSafeInteger(empNumber) || empNumber <= 0) {
+        throw Object.assign(new Error('Invalid rso_key: emp code 0 is not an RSO.'), { status: 400 });
+    }
+    const why = requireChangeReason(reason, is_active ? 'restore this RSO to the alert' : 'hide this RSO from the no-target alert');
+    requireEntityActor(user);   // a real signed-in account, before any database work
+    const name = typeof rso_name === 'string' && rso_name.trim() ? rso_name.trim() : null;
+    const updatedBy = user?.email || user?.id || null;
     await ensureRsoStatus();
-    await pool.query(
-        `INSERT INTO targets.rso_status (rso_key, is_active, rso_name, updated_by)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (rso_key) DO UPDATE
-            SET is_active = EXCLUDED.is_active,
-                rso_name  = COALESCE(EXCLUDED.rso_name, targets.rso_status.rso_name),
-                updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-        [rso_key, !!is_active, rso_name, user?.email || user?.id || null]);
-    return { rso_key, is_active: !!is_active };
+    let broken;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        if (!seesAllBranches(user)) {
+            // A status is global to the employee code, so historical sales in
+            // one permitted branch do not authorize suppressing another RSO.
+            // Lock the live identity then its roster row until the write commits.
+            const employees = await client.query(`SELECT e.id, e.branch_id, e.role, e.is_active
+                FROM hr.employees e
+                WHERE substring(e.emp_code from '[0-9]+')::numeric = $1::numeric
+                ORDER BY e.id FOR SHARE OF e`, [key.slice(2)]);
+            const employee = employees.rows[0];
+            if (employees.rows.length !== 1 || !employee.is_active || employee.role !== 'user')
+                throw Object.assign(new Error('This RSO status requires an admin or an authorized showroom assignment.'), { status: 403 });
+            const branch = await client.query(`SELECT id FROM core.v_active_branches
+                WHERE is_active = TRUE AND id = $1 AND id = ANY($2::int[])
+                FOR SHARE`, [employee.branch_id, allowedBranchIds(user)]);
+            if (!branch.rows.length)
+                throw Object.assign(new Error('This RSO status requires an admin or an authorized showroom assignment.'), { status: 403 });
+        }
+        /* Before-state under FOR UPDATE. When no row exists yet, a concurrent
+           first write can still insert one: ON CONFLICT DO NOTHING waits for
+           it, and the re-read then locks that row as the before-state. */
+        let before = (await client.query(`${RSO_STATUS_STATE_SQL}${FOR_UPDATE}`, [key])).rows[0] ?? null;
+        let after = null;
+        if (!before) {
+            if (is_active) {
+                await client.query('COMMIT');   // no row is already active: nothing to restore
+                return { rso_key: key, is_active, changed: false };
+            }
+            after = (await client.query(
+                `INSERT INTO targets.rso_status (rso_key, is_active, rso_name, updated_by)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (rso_key) DO NOTHING
+                 RETURNING rso_key, is_active, rso_name`,
+                [key, is_active, name, updatedBy])).rows[0] ?? null;
+            if (!after) before = (await client.query(`${RSO_STATUS_STATE_SQL}${FOR_UPDATE}`, [key])).rows[0] ?? null;
+        }
+        if (before) {
+            if (before.is_active === is_active) {
+                await client.query('COMMIT');   // already in that state: no write, no event
+                return { rso_key: key, is_active, changed: false };
+            }
+            after = (await client.query(
+                `UPDATE targets.rso_status
+                    SET is_active = $2, rso_name = COALESCE($3, rso_name), updated_by = $4, updated_at = NOW()
+                  WHERE rso_key = $1
+              RETURNING rso_key, is_active, rso_name`,
+                [key, is_active, name, updatedBy])).rows[0];
+        }
+        await writeEntityChangeTx(client, {
+            entityType: 'rso_alert_status', entityId: empNumber, action: before ? 'update' : 'create',
+            actor: user, before, after, reason: why, sourceRef,
+        });
+        await client.query('COMMIT');
+    } catch (e) {
+        broken = await rollback(client);   // a connection that could not roll back is discarded (W1-08)
+        throw e;
+    } finally { client.release(broken); }
+    return { rso_key: key, is_active, changed: true };
 };
 
 /** RSOs (with an emp code) who have ACTIVITY this month — SALES or KITTY — but
@@ -784,56 +1255,167 @@ export const getIncentiveConfig = async ({ month }) => {
     };
 };
 
+const HEAD_NAMES = { sale: 'Sale', diamond: 'Diamond', antique: 'Antique', kitty: 'Kitty', collection: 'Collection' };
+const headName = (slug) => HEAD_NAMES[slug] || String(slug);
+const notAnEntry = (label, details) => httpError(400, `${label} is not a valid entry.`, { code: 'INVALID_TARGET_INPUT', details });
+
+/** One head's slab ladder → [head, tier, threshold, rate, rate_type] rows.
+ *  A slab with a blank threshold or rate is skipped (as it always was) and
+ *  reported; a value that is not a number is a 400 naming the slab. */
+const collectSlabRows = (list, head, inserts, skipped) => {
+    let tier = 1;
+    list.forEach((r, index) => {
+        const row = index + 1;
+        const where = { label: `${headName(head)} slab ${row}`, details: { list: 'slabs', head_slug: head, row } };
+        if (r === null || r === undefined) { skipped.push({ ...where.details, reason: 'empty_row' }); return; }
+        if (!isPlainObject(r)) throw notAnEntry(where.label, where.details);
+        const threshold = numberInput(r.threshold_pct, { field: 'threshold_pct', fieldLabel: 'threshold', where, limit: LIMITS.threshold });
+        const rate = numberInput(r.rate, { field: 'rate', fieldLabel: 'rate', where, limit: LIMITS.rate });
+        if (threshold === null || rate === null) {
+            skipped.push({ ...where.details, reason: threshold === null ? 'blank_threshold' : 'blank_rate' });
+            return;
+        }
+        inserts.push([head, tier++, threshold, rate, r.rate_type === 'flat' ? 'flat' : 'pct']);
+    });
+};
+
+/** Validate an RSO incentive payload before any write. Every list the save
+ *  replaces must be present — a missing list used to delete that list. */
+const validateRsoIncentivePayload = (payload) => {
+    if (!isPlainObject(payload) || !isPlainObject(payload.slabs) || !isPlainObject(payload.settings)
+        || !['tagBonuses', 'gates', 'specialTags'].every((key) => Array.isArray(payload[key]))
+        || !Object.values(payload.slabs).every((list) => Array.isArray(list))) throw configNotLoaded();
+    const slabs = [], tagBonuses = [], gates = [], specialTags = [], skipped = [];
+    for (const [head, list] of Object.entries(payload.slabs)) collectSlabRows(list, head, slabs, skipped);
+
+    payload.tagBonuses.forEach((b, index) => {
+        const where = { label: `Tag bonus ${index + 1}`, details: { list: 'tagBonuses', row: index + 1 } };
+        if (b === null || b === undefined) { skipped.push({ ...where.details, reason: 'empty_row' }); return; }
+        if (!isPlainObject(b)) throw notAnEntry(where.label, where.details);
+        const threshold = numberInput(b.tag_threshold, { field: 'tag_threshold', fieldLabel: 'tag value threshold', where, limit: LIMITS.tagThreshold });
+        const bonus = numberInput(b.bonus_pct, { field: 'bonus_pct', fieldLabel: 'bonus %', where, limit: LIMITS.smallPct });
+        const minTier = numberInput(b.min_tier, { field: 'min_tier', fieldLabel: 'from slab', where, blank: 1, integer: true, limit: LIMITS.smallint }) || 1;
+        const head = textOf(b.head_slug);
+        if (threshold === null || bonus === null || !head) {
+            skipped.push({ ...where.details, reason: !head ? 'missing_head' : threshold === null ? 'blank_tag_threshold' : 'blank_bonus' });
+            return;
+        }
+        tagBonuses.push([head, b.main_category || null, threshold, bonus, minTier]);
+    });
+    payload.gates.forEach((g, index) => {
+        const where = { label: `Gate ${index + 1}`, details: { list: 'gates', row: index + 1 } };
+        if (g === null || g === undefined) { skipped.push({ ...where.details, reason: 'empty_row' }); return; }
+        if (!isPlainObject(g)) throw notAnEntry(where.label, where.details);
+        const threshold = numberInput(g.threshold_pct, { field: 'threshold_pct', fieldLabel: 'threshold', where, limit: LIMITS.threshold });
+        const slabsDown = numberInput(g.slabs_down, { field: 'slabs_down', fieldLabel: 'slabs moved', where, blank: 1, integer: true, limit: LIMITS.smallint }) || 1;
+        const metric = textOf(g.gate_metric), head = textOf(g.head_slug);
+        if (!metric || threshold === null || !head) {
+            skipped.push({ ...where.details, reason: !metric ? 'missing_metric' : !head ? 'missing_head' : 'blank_threshold' });
+            return;
+        }
+        gates.push([head, metric, g.gate_category || null, threshold, slabsDown, g.direction === 'up' ? 'up' : 'down']);
+    });
+    payload.specialTags.forEach((t, index) => {
+        const where = { label: `Special tag ${index + 1}`, details: { list: 'specialTags', row: index + 1 } };
+        if (t === null || t === undefined) { skipped.push({ ...where.details, reason: 'empty_row' }); return; }
+        if (!isPlainObject(t)) throw notAnEntry(where.label, where.details);
+        const rate = numberInput(t.rate, { field: 'rate', fieldLabel: 'rate', where, limit: LIMITS.rate });
+        const tagId = textOf(t.tag_id);
+        if (!tagId || rate === null) { skipped.push({ ...where.details, reason: !tagId ? 'missing_tag_id' : 'blank_rate' }); return; }
+        specialTags.push([t.main_category || null, tagId, rate, t.rate_type === 'flat' ? 'flat' : 'pct']);
+    });
+
+    const s = payload.settings;
+    const where = { label: 'Kitty settings', details: { list: 'settings' } };
+    const settings = {
+        kitty_basis: s.kitty_basis === 'gross' ? 'gross' : 'net_after_refund',
+        kitty_from_instalment: numberInput(s.kitty_from_instalment, { field: 'kitty_from_instalment', fieldLabel: 'from instalment', where, blank: 6, integer: true, limit: LIMITS.smallint }) || 6,
+        premature_on_net: s.premature_on_net !== false,
+        kitty_negative_deduct_pct: numberInput(s.kitty_negative_deduct_pct, { field: 'kitty_negative_deduct_pct', fieldLabel: 'negative kitty cut %', where, blank: 0, limit: LIMITS.smallPct }) || 0,
+        /* K clamp 1..10: 1 = monthly (legacy); a fat-fingered 31/999 would
+           multiply SP sync calls — 10 is already far beyond the owner's 1-4. */
+        kitty_periods_count: Math.min(10, Math.max(1, Math.trunc(numberInput(s.kitty_periods_count, { field: 'kitty_periods_count', fieldLabel: 'kitty periods', where, blank: 1 }) || 1))),
+        kitty_negative_basis: s.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct',
+    };
+    return { slabs, tagBonuses, gates, specialTags, settings, skipped };
+};
+
+/** The RSO incentive config of a scheme as audited: every list a save
+ *  replaces (tag bonuses, gates and special tags are replaced for the whole
+ *  scheme, so every staff class of them is kept) and the Kitty settings.
+ *  The finalize stamps and updated_by/at are left out: they are not config.
+ *  Numerics stay as the database returns them. */
+const readRsoIncentiveState = async (client, schemeId, periodMonth, { lock = false } = {}) => {
+    const locking = lockClause(lock);
+    const slabs = await client.query(
+        `SELECT head_slug, tier, threshold_pct, rate, rate_type, note FROM targets.incentive_slabs
+          WHERE scheme_id=$1 AND staff_class='rso' ORDER BY head_slug, tier${locking}`, [schemeId]);
+    const tagBonuses = await client.query(
+        `SELECT head_slug, staff_class, main_category, tag_threshold, bonus_pct, min_tier, note FROM targets.incentive_tag_bonuses
+          WHERE scheme_id=$1 ORDER BY id${locking}`, [schemeId]);
+    const gates = await client.query(
+        `SELECT head_slug, staff_class, gate_metric, gate_category, threshold_pct, slabs_down, direction, note FROM targets.incentive_gates
+          WHERE scheme_id=$1 ORDER BY id${locking}`, [schemeId]);
+    const specialTags = await client.query(
+        `SELECT staff_class, main_category, tag_id, rate, rate_type, note FROM targets.incentive_special_tags
+          WHERE scheme_id=$1 ORDER BY id${locking}`, [schemeId]);
+    const settings = await client.query(
+        `SELECT kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis
+           FROM targets.incentive_settings WHERE scheme_id=$1${locking}`, [schemeId]);
+    return {
+        period_month: periodMonth, staff_class: 'rso',
+        settings: settings.rows[0] ?? null,
+        slabs: slabs.rows, tag_bonuses: tagBonuses.rows, gates: gates.rows, special_tags: specialTags.rows,
+    };
+};
+
 /** Replace the whole incentive config for a month (admin). Creates the
- *  scheme if absent; admins may amend a locked scheme (assertEditable). */
-export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
+ *  scheme if absent; admins may amend a locked scheme (assertEditable).
+ *  The payload is validated in full before the first DELETE. The replaced
+ *  config (locked FOR UPDATE) and the saved one are audited together. */
+export const saveIncentiveConfig = async ({ month, payload, user, reason = null, sourceRef = null }) => {
+    const periodMonth = normMonth(month).slice(0, 7);
+    const input = validateRsoIncentivePayload(payload);
+    const why = optionalChangeReason(reason);
     await ensureIncentive();
     const scheme = await ensureScheme(month, user);
     assertEditable(scheme, user);
+    let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockConfig(client, 'targets.incentive:rso', scheme.id);
+        const before = await readRsoIncentiveState(client, scheme.id, periodMonth, { lock: true });
         await client.query(`DELETE FROM targets.incentive_slabs        WHERE scheme_id=$1 AND staff_class='rso'`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_tag_bonuses  WHERE scheme_id=$1`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_gates        WHERE scheme_id=$1`, [scheme.id]);
         await client.query(`DELETE FROM targets.incentive_special_tags WHERE scheme_id=$1`, [scheme.id]);
 
-        for (const [head, rows] of Object.entries(payload.slabs || {})) {
-            let tier = 1;
-            for (const r of (rows || [])) {
-                if (r == null || r.threshold_pct === '' || r.threshold_pct == null || r.rate === '' || r.rate == null) continue;
-                await client.query(
-                    `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type)
-                     VALUES ($1,$2,'rso',$3,$4,$5,$6)`,
-                    [scheme.id, head, tier++, Number(r.threshold_pct), Number(r.rate), r.rate_type === 'flat' ? 'flat' : 'pct']);
-            }
+        for (const [head, tier, threshold, rate, rateType] of input.slabs) {
+            await client.query(
+                `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type)
+                 VALUES ($1,$2,'rso',$3,$4,$5,$6)`,
+                [scheme.id, head, tier, threshold, rate, rateType]);
         }
-        for (const b of (payload.tagBonuses || [])) {
-            if (!b || b.tag_threshold === '' || b.tag_threshold == null || b.bonus_pct === '' || b.bonus_pct == null) continue;
+        for (const bonus of input.tagBonuses) {
             await client.query(
                 `INSERT INTO targets.incentive_tag_bonuses (scheme_id, head_slug, main_category, tag_threshold, bonus_pct, min_tier)
                  VALUES ($1,$2,$3,$4,$5,$6)`,
-                [scheme.id, b.head_slug, b.main_category || null, Number(b.tag_threshold), Number(b.bonus_pct), Number(b.min_tier) || 1]);
+                [scheme.id, ...bonus]);
         }
-        for (const g of (payload.gates || [])) {
-            if (!g || !g.gate_metric || g.threshold_pct === '' || g.threshold_pct == null) continue;
+        for (const gate of input.gates) {
             await client.query(
                 `INSERT INTO targets.incentive_gates (scheme_id, head_slug, gate_metric, gate_category, threshold_pct, slabs_down, direction)
                  VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-                [scheme.id, g.head_slug, g.gate_metric, g.gate_category || null, Number(g.threshold_pct), Number(g.slabs_down) || 1, g.direction === 'up' ? 'up' : 'down']);
+                [scheme.id, ...gate]);
         }
-        for (const t of (payload.specialTags || [])) {
-            if (!t || t.tag_id == null || String(t.tag_id).trim() === '' || t.rate === '' || t.rate == null) continue;
+        for (const tag of input.specialTags) {
             await client.query(
                 `INSERT INTO targets.incentive_special_tags (scheme_id, main_category, tag_id, rate, rate_type)
                  VALUES ($1,$2,$3,$4,$5)`,
-                [scheme.id, t.main_category || null, String(t.tag_id).trim(), Number(t.rate), t.rate_type === 'flat' ? 'flat' : 'pct']);
+                [scheme.id, ...tag]);
         }
-        const s = payload.settings || {};
-        /* K clamp 1..10: 1 = monthly (legacy); a fat-fingered 31/999 would
-           multiply SP sync calls — 10 is already far beyond the owner's 1-4. */
-        const kPeriods = Math.min(10, Math.max(1, Math.trunc(Number(s.kitty_periods_count) || 1)));
-        const negBasis = s.kitty_negative_basis === 'prev_period_slab' ? 'prev_period_slab' : 'fixed_pct';
+        const s = input.settings;
         await client.query(
             `INSERT INTO targets.incentive_settings (scheme_id, kitty_basis, kitty_from_instalment, premature_on_net, kitty_negative_deduct_pct, kitty_periods_count, kitty_negative_basis, updated_by)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -842,16 +1424,21 @@ export const saveIncentiveConfig = async ({ month, payload = {}, user }) => {
                     premature_on_net=EXCLUDED.premature_on_net, kitty_negative_deduct_pct=EXCLUDED.kitty_negative_deduct_pct,
                     kitty_periods_count=EXCLUDED.kitty_periods_count, kitty_negative_basis=EXCLUDED.kitty_negative_basis,
                     updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
-            [scheme.id, s.kitty_basis === 'gross' ? 'gross' : 'net_after_refund', Number(s.kitty_from_instalment) || 6, s.premature_on_net !== false, Number(s.kitty_negative_deduct_pct) || 0, kPeriods, negBasis, user?.email || user?.id || null]);
+            [scheme.id, s.kitty_basis, s.kitty_from_instalment, s.premature_on_net, s.kitty_negative_deduct_pct, s.kitty_periods_count, s.kitty_negative_basis, user?.email || user?.id || null]);
 
+        await writeTargetsChange(client, {
+            entityType: 'incentive_config', schemeId: scheme.id, user, before,
+            after: await readRsoIncentiveState(client, scheme.id, periodMonth),
+            reason: why, sourceRef,
+        });
         await client.query('COMMIT');
     } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
+        broken = await rollback(client);
         throw e;
     } finally {
-        client.release();
+        client.release(broken);
     }
-    return getIncentiveConfig({ month });
+    return { ...(await getIncentiveConfig({ month })), skipped: input.skipped };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -892,62 +1479,106 @@ const STAFF_INCENTIVE_DEFAULTS = {
     },
 };
 
-const loadStaffSlabs = async (schemeId, staffClass) => {
-    const { rows } = await pool.query(
-        `SELECT head_slug, threshold_pct, rate, rate_type FROM targets.incentive_slabs
-          WHERE scheme_id=$1 AND staff_class=$2 ORDER BY head_slug, tier`, [schemeId, staffClass]);
+/** Saved slab rows for one scheme + class, in tier order (numerics as text). */
+const readStaffSlabRows = async (db, schemeId, staffClass, { lock = false } = {}) => (await db.query(
+    `SELECT head_slug, tier, threshold_pct, rate, rate_type FROM targets.incentive_slabs
+      WHERE scheme_id=$1 AND staff_class=$2 ORDER BY head_slug, tier${lockClause(lock)}`, [schemeId, staffClass])).rows;
+/** One staff class's incentive config as audited. */
+const staffIncentiveState = (periodMonth, staffClass, rows) => ({ period_month: periodMonth, staff_class: staffClass, slabs: rows });
+const staffSlabVersion = (staffClass, rows) => digestRows(`targets.staff_incentive:${staffClass}`,
+    rows.map((r) => [r.head_slug, cell(r.tier), cell(r.threshold_pct), cell(r.rate), r.rate_type]));
+const groupStaffSlabs = (rows) => {
     const byHead = {};
     for (const s of rows) (byHead[s.head_slug] ||= []).push({ threshold_pct: Number(s.threshold_pct), rate: Number(s.rate), rate_type: s.rate_type });
-    return { hasRows: rows.length > 0, slabs: byHead };
+    return byHead;
+};
+
+/** A save must carry the class it was loaded for (GET returns staff_class). */
+const assertLoadedClass = (payload, staffClass) => {
+    if (payload.staff_class === staffClass) return;
+    if (payload.staff_class === undefined || payload.staff_class === null || payload.staff_class === '') throw configNotLoaded();
+    throw httpError(422, 'This configuration was loaded for a different staff class. Reload it before saving.', { code: 'STAFF_CLASS_MISMATCH' });
+};
+
+/** Validate a staff-incentive payload before any write: it must be the loaded
+ *  config for this class with a slab list for every head. */
+const validateStaffIncentivePayload = (payload, staffClass) => {
+    if (!isPlainObject(payload)) throw configNotLoaded();
+    assertLoadedClass(payload, staffClass);
+    if (!isPlainObject(payload.slabs) || !STAFF_HEADS.every((head) => Array.isArray(payload.slabs[head]))) throw configNotLoaded();
+    const inserts = [], skipped = [];
+    for (const head of STAFF_HEADS) collectSlabRows(payload.slabs[head], head, inserts, skipped);
+    return { inserts, skipped };
 };
 
 /** Staff incentive config for a month + class. Fallback: saved → last month →
- *  default (owner spec). Only super_admin/admin reach this (route-guarded). */
+ *  default (owner spec). config_version covers THIS month's saved rows. */
 export const getStaffIncentiveConfig = async ({ month, staffClass }) => {
     if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
     await ensureIncentive();
     const scheme = await getScheme(month);
+    let version = staffSlabVersion(staffClass, []);
     const shape = (slabs, source) => ({
         scheme: scheme || null, locked: scheme?.status === 'locked', staff_class: staffClass, source,
         slabs: STAFF_HEADS.reduce((a, h) => { a[h] = (slabs[h] || []).map((r) => ({ ...r })); return a; }, {}),
+        config_version: version,
     });
     if (scheme) {
-        const raw = await loadStaffSlabs(scheme.id, staffClass);
-        if (raw.hasRows) return shape(raw.slabs, 'saved');
+        const rows = await readStaffSlabRows(pool, scheme.id, staffClass);
+        version = staffSlabVersion(staffClass, rows);
+        if (rows.length) return shape(groupStaffSlabs(rows), 'saved');
     }
     const prev = await getScheme(prevMonthKey(month));
     if (prev) {
-        const raw = await loadStaffSlabs(prev.id, staffClass);
-        if (raw.hasRows) return shape(raw.slabs, 'last_month');
+        const rows = await readStaffSlabRows(pool, prev.id, staffClass);
+        if (rows.length) return shape(groupStaffSlabs(rows), 'last_month');
     }
     return shape(JSON.parse(JSON.stringify(STAFF_INCENTIVE_DEFAULTS[staffClass])), 'default');
 };
 
 /** Replace one class's slab ladders for a month (admin). Creates the scheme if
- *  absent; admins may amend a locked scheme (assertEditable). */
-export const saveStaffIncentiveConfig = async ({ month, staffClass, payload = {}, user }) => {
+ *  absent; admins may amend a locked scheme (assertEditable). Validated before
+ *  the DELETE; with expectedVersion, a newer save gives 409 + latest config. */
+export const saveStaffIncentiveConfig = async ({ month, staffClass, payload, user, expectedVersion = null, reason = null, sourceRef = null }) => {
     if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    const periodMonth = normMonth(month).slice(0, 7);
+    const { inserts, skipped } = validateStaffIncentivePayload(payload, staffClass);
+    const why = optionalChangeReason(reason);
     await ensureIncentive();
     const scheme = await ensureScheme(month, user);
     assertEditable(scheme, user);
+    let stale = false, broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        await client.query(`DELETE FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
-        for (const head of STAFF_HEADS) {
-            let tier = 1;
-            for (const r of (payload.slabs?.[head] || [])) {
-                if (r == null || r.threshold_pct === '' || r.threshold_pct == null || r.rate === '' || r.rate == null) continue;
+        await lockConfig(client, `targets.staff_incentive:${staffClass}`, scheme.id);
+        /* The rows this save replaces, locked: the version check and the
+           audited before-state read the same rows. */
+        const beforeRows = await readStaffSlabRows(client, scheme.id, staffClass, { lock: true });
+        if (expectedVersion != null && staffSlabVersion(staffClass, beforeRows) !== expectedVersion) {
+            stale = true;
+            broken = await rollback(client);   // only reads ran; a failed ROLLBACK just discards the connection
+        } else {
+            await client.query(`DELETE FROM targets.incentive_slabs WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
+            for (const [head, tier, threshold, rate, rateType] of inserts) {
                 await client.query(
                     `INSERT INTO targets.incentive_slabs (scheme_id, head_slug, staff_class, tier, threshold_pct, rate, rate_type)
                      VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-                    [scheme.id, head, staffClass, tier++, Number(r.threshold_pct), Number(r.rate), r.rate_type === 'flat' ? 'flat' : 'pct']);
+                    [scheme.id, head, staffClass, tier, threshold, rate, rateType]);
             }
+            await writeTargetsChange(client, {
+                entityType: 'incentive_config', schemeId: scheme.id, user,
+                before: staffIncentiveState(periodMonth, staffClass, beforeRows),
+                after: staffIncentiveState(periodMonth, staffClass, await readStaffSlabRows(client, scheme.id, staffClass)),
+                reason: why, sourceRef,
+            });
+            await client.query('COMMIT');
         }
-        await client.query('COMMIT');
-    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
-    finally { client.release(); }
-    return getStaffIncentiveConfig({ month, staffClass });
+    } catch (e) { broken = await rollback(client); throw e; }
+    finally { client.release(broken); }
+    const latest = await getStaffIncentiveConfig({ month, staffClass });
+    if (stale) throw staleConfig(latest);
+    return { ...latest, skipped };
 };
 
 /* Pick the highest slab index whose threshold the value meets; -1 if the value
@@ -1049,11 +1680,14 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
         const heads = {};
         let total = 0;
         const add = (key, h, extra) => { if (h) { heads[key] = { ...h, ...extra }; total += h.total; } };
-        add('sale',    headPay('sale',    saleAch, sale,    false), { target: saleTarget, actual: sale });
+        /* OQ-16: no saved showroom target keeps today's math (0); the flag only
+           lets the payout label it. */
+        const blankTarget = (head) => (Object.prototype.hasOwnProperty.call(tg, head) ? {} : { target_blank: true });
+        add('sale',    headPay('sale',    saleAch, sale,    false), { target: saleTarget, ...blankTarget('sale'), actual: sale });
         add('diamond', headPay('diamond', diaPct,  diamond, gate),  { actual: diamond });
         add('antique', headPay('antique', antPct,  antique, gate),  { actual: antique });
         // slab on GROSS ach% (matches dashboard); payout base = NET value (pct heads only — flat ₹ ignores base)
-        add('kitty',   headPay('kitty',   kittyAch, kittyNetVal, false), { target: kittyTarget, actual: kittyVal, net_value: r2(kittyNetVal) });
+        add('kitty',   headPay('kitty',   kittyAch, kittyNetVal, false), { target: kittyTarget, ...blankTarget('kitty'), actual: kittyVal, net_value: r2(kittyNetVal) });
 
         return {
             rso_key: `${staffClass}:${p.emp_code || p.full_name}`,
@@ -1064,12 +1698,27 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
     });
 
     /* Phase-3 SCORING (store-level) — attach each showroom's scorecard + apply
-       payout% to the staff incentive (scored final = base incentive × payout%). */
+       payout% to the staff incentive (scored final = base incentive × payout%).
+       A THROWN read means "the scorecard could not be read", NOT "the scorecard
+       says 100%". Swallowing it paid — and finalized — the full un-scored
+       rupees with nothing on screen to say so. An EMPTY scoring config is a
+       different fact and is left exactly as it was: it yields payout 100%, so a
+       month with no scorecard keeps paying and keeps finalizing. */
     let scoreByBranch = new Map();
+    let scoringUnavailable = false;
     try { scoreByBranch = await computeStaffScoring({ month, staffClass, user }); }
-    catch (e) { console.warn('[staff-scoring] skipped:', e.message); }
+    catch (e) { scoringUnavailable = true; console.warn('[staff-scoring] unavailable:', e.message); }
     for (const r of rows) {
         r.base_incentive = r.total;
+        if (scoringUnavailable) {
+            /* The scored payable is unknown, so none is shown: the pre-scoring
+               ₹ stays on base_incentive and total is null — never ₹0, and never
+               the un-scored figure dressed up as the amount to pay. */
+            r.scoring_unavailable = true;
+            r.scoring = { unavailable: true };
+            r.total = null;
+            continue;
+        }
         const sc = scoreByBranch.get(Number(r.branch_id));
         if (sc && !sc.skipped) {
             r.scoring = { total_score_pct: sc.total_score_pct, payout_pct: sc.payout_pct, params: sc.params };
@@ -1080,8 +1729,13 @@ export const computeStaffPayout = async ({ month, staffClass, user }) => {
         }
     }
 
-    rows.sort((a, b) => b.total - a.total);
-    return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass, grandTotal: r2(rows.reduce((a, r) => a + r.total, 0)), rows, finalized: false };
+    rows.sort((a, b) => (b.total ?? 0) - (a.total ?? 0));
+    return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, staff_class: staffClass,
+        grandTotal: scoringUnavailable ? null : r2(rows.reduce((a, r) => a + r.total, 0)),
+        ...(scoringUnavailable
+            ? { scoring_unavailable: true, base_grand_total: r2(rows.reduce((a, r) => a + (Number(r.base_incentive) || 0), 0)) }
+            : {}),
+        rows, finalized: false };
 };
 
 /* Finalize snapshot envelope (v2) — the FULL row detail (heads + scoring
@@ -1103,14 +1757,43 @@ const unpackPayoutBreakdown = (breakdown) => {
     return out;
 };
 
+/** A staff class's finalized payout snapshot as audited: the run stamp and
+ *  every snapshot row with its breakdown, so a re-finalize keeps what it replaced. */
+const readStaffPayoutState = async (client, schemeId, periodMonth, staffClass, { lock = false } = {}) => {
+    const locking = lockClause(lock);
+    const run = await client.query(
+        `SELECT finalized_at, finalized_by, grand_total FROM targets.staff_payout_runs
+          WHERE scheme_id=$1 AND staff_class=$2${locking}`, [schemeId, staffClass]);
+    const payouts = await client.query(
+        `SELECT subject_key, emp_code, name, branch_id, branch_code, total, breakdown FROM targets.staff_payouts
+          WHERE scheme_id=$1 AND staff_class=$2 ORDER BY subject_key${locking}`, [schemeId, staffClass]);
+    return { period_month: periodMonth, part: 'staff_payout_snapshot', staff_class: staffClass, run: run.rows[0] ?? null, payouts: payouts.rows };
+};
+
+/* A finalize writes the official month-end snapshot. If the scorecard could
+   not be READ, the scored payout cannot be worked out at all, so there is no
+   figure to freeze — refuse rather than snapshot the un-scored rupees. An
+   empty scoring config never sets this flag (it yields 100% legitimately), so
+   a month with no scorecard still finalizes. */
+const SCORING_UNAVAILABLE_MESSAGE =
+    'The scorecard could not be read just now, so the scored payout cannot be worked out. '
+    + 'Nothing was saved. Try finalizing again in a moment.';
+const refuseIfScoringUnavailable = (computed) => {
+    if (!computed?.scoring_unavailable) return;
+    throw Object.assign(new Error(SCORING_UNAVAILABLE_MESSAGE), { status: 409, code: 'SCORING_UNAVAILABLE' });
+};
+
 /** Finalize a staff class's payout: compute (all, unscoped) → snapshot into
  *  targets.staff_payouts + stamp staff_payout_runs. Admin-only (route-guarded).
  *  Mirrors finalizeIncentive but for SM/FM/Other, in its own tables. */
-export const finalizeStaffPayout = async ({ month, staffClass, user }) => {
+export const finalizeStaffPayout = async ({ month, staffClass, user, reason = null, sourceRef = null }) => {
     if (!STAFF_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    const periodMonth = normMonth(month).slice(0, 7);
+    const why = optionalChangeReason(reason);
     await ensureIncentive();
     const scheme = await ensureScheme(month, user);
     const computed = await computeStaffPayout({ month, staffClass, user: { role: 'super_admin' } });
+    refuseIfScoringUnavailable(computed);
     const cols = 9;
     const ph = [], vals = [];
     computed.rows.forEach((r, i) => {
@@ -1118,9 +1801,12 @@ export const finalizeStaffPayout = async ({ month, staffClass, user }) => {
         ph.push(`($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6},$${b + 7},$${b + 8},$${b + 9})`);
         vals.push(scheme.id, staffClass, r.rso_key, r.emp_code ?? null, r.name ?? null, r.branch_id ?? null, r.branch_code ?? null, r.total, packPayoutBreakdown(r));
     });
+    let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockConfig(client, `targets.staff_payout:${staffClass}`, scheme.id);
+        const before = await readStaffPayoutState(client, scheme.id, periodMonth, staffClass, { lock: true });
         await client.query('DELETE FROM targets.staff_payouts WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
         if (ph.length) {
             await client.query(
@@ -1132,9 +1818,18 @@ export const finalizeStaffPayout = async ({ month, staffClass, user }) => {
              ON CONFLICT (scheme_id, staff_class) DO UPDATE
                 SET finalized_at=NOW(), finalized_by=EXCLUDED.finalized_by, grand_total=EXCLUDED.grand_total`,
             [scheme.id, staffClass, user?.email || user?.name || 'admin', computed.grandTotal]);
+        await writeTargetsChange(client, {
+            entityType: 'incentive_config', schemeId: scheme.id, action: 'finalize', user, before,
+            after: await readStaffPayoutState(client, scheme.id, periodMonth, staffClass),
+            reason: why, sourceRef,
+        });
         await client.query('COMMIT');
-    } catch (e) { await client.query('ROLLBACK'); throw e; }
-    finally { client.release(); }
+    } catch (e) {
+        broken = await rollback(client);   // a connection that could not roll back is discarded (W1-08)
+        throw e;
+    } finally {
+        client.release(broken);
+    }
     return { finalized: true, count: computed.rows.length, grandTotal: computed.grandTotal };
 };
 
@@ -1165,7 +1860,7 @@ export const loadStaffPayout = async ({ month, staffClass, user, live = false })
         return { month: normMonth(month).slice(0, 7), scheme, locked: scheme.status === 'locked', staff_class: staffClass, finalized: true, finalized_at: finalizedAt, grandTotal: r2(mapped.reduce((a, r) => a + r.total, 0)), rows: mapped };
     }
     const liveData = await computeStaffPayout({ month, staffClass, user });
-    return { ...liveData, finalized: false, finalized_at: finalizedAt };
+    return { ...liveData, finalized: false, finalized_at: finalizedAt, computed_at: new Date().toISOString() };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1273,108 +1968,297 @@ const defaultScoring = (staffClass) => {
     return { params, slabs };
 };
 
+/** Saved scorecard rows for one scheme + class (numerics as text), read in a
+ *  fixed order so GET and the save transaction digest them identically. */
+const SCORING_ROW_READS = [
+    `SELECT param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active
+       FROM targets.score_cards WHERE scheme_id=$1 AND staff_class=$2 ORDER BY section, sort_order, id`,
+    `SELECT up_to_pct, payout_pct FROM targets.score_payout_slabs WHERE scheme_id=$1 AND staff_class=$2 ORDER BY tier`,
+    /* param_key '*' = whole-scorecard applicability per showroom; we store only the OFF branches. */
+    `SELECT branch_id FROM targets.score_applicability WHERE scheme_id=$1 AND staff_class=$2 AND param_key='*' AND is_applicable=false ORDER BY branch_id`,
+    `SELECT param_key, branch_id, value FROM targets.score_manual WHERE scheme_id=$1 AND staff_class=$2 ORDER BY param_key, branch_id`,
+];
+const readScoringRows = async (db, schemeId, staffClass, { lock = false } = {}) => {
+    const values = [schemeId, staffClass];
+    /* The pool runs the four reads concurrently (remote DB round-trips); a
+       transaction client runs them one at a time — pg rejects overlapping
+       queries on one client. `lock` (transactions only) adds FOR UPDATE, so
+       the rows a save replaces are held until it commits. */
+    let results;
+    if (db === pool) results = await Promise.all(SCORING_ROW_READS.map((sql) => db.query(sql, values)));
+    else {
+        results = [];
+        for (const sql of SCORING_ROW_READS) results.push(await db.query(`${sql}${lockClause(lock)}`, values));
+    }
+    const [pr, sl, ap, mn] = results;
+    return { params: pr.rows, slabs: sl.rows, off: ap.rows, manual: mn.rows };
+};
+/** One class's scorecard config as audited: parameters, payout slabs, showrooms switched off and manual values. */
+const scoringState = (periodMonth, staffClass, raw) => ({
+    period_month: periodMonth, staff_class: staffClass,
+    params: raw.params, slabs: raw.slabs, showroom_off: raw.off.map((r) => r.branch_id), manual: raw.manual,
+});
+const scoringVersion = (staffClass, raw) => digestRows(`targets.scoring:${staffClass}`, {
+    params: raw.params.map((r) => [r.param_key, r.label, cell(r.section), r.measure, r.source, cell(r.source_key),
+        cell(r.target_value), r.target_method, cell(r.weightage), cell(r.is_active)]),
+    slabs: raw.slabs.map((s) => [cell(s.up_to_pct), cell(s.payout_pct)]),
+    showroom_off: raw.off.map((r) => cell(r.branch_id)),
+    manual: raw.manual.map((m) => [m.param_key, cell(m.branch_id), cell(m.value)]),
+});
+const NO_SCORING_ROWS = { params: [], slabs: [], off: [], manual: [] };
+
 const loadScoringFor = async (schemeId, staffClass) => {
-    const [pr, sl, ap, mn] = await Promise.all([
-        pool.query(`SELECT param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active
-                      FROM targets.score_cards WHERE scheme_id=$1 AND staff_class=$2 ORDER BY section, sort_order, id`, [schemeId, staffClass]),
-        pool.query(`SELECT up_to_pct, payout_pct FROM targets.score_payout_slabs WHERE scheme_id=$1 AND staff_class=$2 ORDER BY tier`, [schemeId, staffClass]),
-        /* param_key '*' = whole-scorecard applicability per showroom; we store only the OFF branches. */
-        pool.query(`SELECT branch_id FROM targets.score_applicability WHERE scheme_id=$1 AND staff_class=$2 AND param_key='*' AND is_applicable=false`, [schemeId, staffClass]),
-        pool.query(`SELECT param_key, branch_id, value FROM targets.score_manual WHERE scheme_id=$1 AND staff_class=$2`, [schemeId, staffClass]),
-    ]);
+    const raw = await readScoringRows(pool, schemeId, staffClass);
     const manual = {};
-    for (const m of mn.rows) { (manual[m.param_key] ||= {})[m.branch_id] = m.value == null ? null : Number(m.value); }
+    for (const m of raw.manual) { (manual[m.param_key] ||= {})[m.branch_id] = m.value == null ? null : Number(m.value); }
     return {
-        hasRows: pr.rows.length > 0,
-        params: pr.rows.map((r) => ({
+        hasRows: raw.params.length > 0,
+        version: scoringVersion(staffClass, raw),
+        params: raw.params.map((r) => ({
             param_key: r.param_key, label: r.label, section: r.section, measure: r.measure,
             source: r.source, source_key: r.source_key, target_value: Number(r.target_value),
             target_method: r.target_method, weightage: Number(r.weightage), is_active: r.is_active,
         })),
-        slabs: sl.rows.map((s) => ({ up_to_pct: s.up_to_pct == null ? null : Number(s.up_to_pct), payout_pct: Number(s.payout_pct) })),
-        showroom_off: ap.rows.map((r) => Number(r.branch_id)),
+        slabs: raw.slabs.map((s) => ({ up_to_pct: s.up_to_pct == null ? null : Number(s.up_to_pct), payout_pct: Number(s.payout_pct) })),
+        showroom_off: raw.off.map((r) => Number(r.branch_id)),
         manual,
     };
 };
 
-/** Scoring config for a month + class. Fallback: saved → last month → default
- *  (owner spec). Only super_admin/admin reach this (route-guarded). */
-export const getScoringConfig = async ({ month, staffClass }) => {
-    if (!SCORE_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+/** Scoring config for a month + class, UNSCOPED (every showroom's on/off and
+ *  manual inputs) — internal, for the payout and scoring engines. Fallback:
+ *  saved → last month → default (owner spec). config_version covers THIS
+ *  month's saved rows. */
+const scoringConfigFor = async ({ month, staffClass }) => {
     await ensureScoring();
     const scheme = await getScheme(month);
-    const branches = (await pool.query(`SELECT id, code, name FROM branches ORDER BY code`)).rows;
+    let version = scoringVersion(staffClass, NO_SCORING_ROWS);
     const shape = (d, source) => ({
         scheme: scheme || null, locked: scheme?.status === 'locked', staff_class: staffClass, source,
         params: d.params, slabs: d.slabs,
-        branches, showroom_off: d.showroom_off || [],   // branch_ids where THIS class's scorecard is OFF
-        manual: d.manual || {},                          // { param_key: { branch_id: value } } for manual params
+        showroom_off: d.showroom_off || [],   // branch_ids where THIS class's scorecard is OFF
+        manual: d.manual || {},                // { param_key: { branch_id: value } } for manual params
+        config_version: version,
     });
-    if (scheme) { const raw = await loadScoringFor(scheme.id, staffClass); if (raw.hasRows) return shape(raw, 'saved'); }
+    if (scheme) { const raw = await loadScoringFor(scheme.id, staffClass); version = raw.version; if (raw.hasRows) return shape(raw, 'saved'); }
     const prev = await getScheme(prevMonthKey(month));
     if (prev) { const raw = await loadScoringFor(prev.id, staffClass); if (raw.hasRows) return shape(raw, 'last_month'); }
     return shape(defaultScoring(staffClass), 'default');
 };
 
-/** Replace one class's scorecard params + payout slabs for a month (admin). */
-export const saveScoringConfig = async ({ month, staffClass, payload = {}, user }) => {
+/* ROSTER: the scoring page's showroom list. Production's core.v_active_branches
+   has no is_active filter, so it is explicit. null = every active showroom. */
+const scoringShowrooms = async (branchIds) => {
+    if (branchIds !== null && !branchIds.length) return [];
+    const scoped = branchIds !== null;
+    const { rows } = await pool.query(
+        `SELECT id, code, name FROM core.v_active_branches
+          WHERE is_active = TRUE ${scoped ? 'AND id = ANY($1::int[])' : ''}
+          ORDER BY code`, scoped ? [branchIds] : []);
+    return rows;
+};
+
+/** Scoring config for the API, scoped by role (SEC-21; GET is open to every
+ *  target-view role, not only admins):
+ *   · super_admin / admin → every active showroom, all manual inputs and the
+ *     config_version a save sends back;
+ *   · branch_manager / manager / floor_manager → only their showrooms, with
+ *     showroom on/off and manual inputs pruned to those showrooms;
+ *   · anyone else (RSO 'user') → the scorecard definition only:
+ *     { scheme, locked, staff_class, params, slabs }. */
+export const getScoringConfig = async ({ month, staffClass, user }) => {
     if (!SCORE_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    if (seesAllBranches(user)) {
+        const [cfg, branches] = await Promise.all([scoringConfigFor({ month, staffClass }), scoringShowrooms(null)]);
+        return { ...cfg, branches };
+    }
+    const cfg = await scoringConfigFor({ month, staffClass });
+    const definition = { scheme: cfg.scheme, locked: cfg.locked, staff_class: cfg.staff_class, params: cfg.params, slabs: cfg.slabs };
+    if (!SET_ROLES.includes(user?.role)) return definition;
+    const allow = allowedBranchIds(user);
+    const allowed = new Set(allow);
+    const manual = {};
+    for (const [paramKey, byBranch] of Object.entries(cfg.manual)) {
+        manual[paramKey] = Object.fromEntries(Object.entries(byBranch || {}).filter(([branchId]) => allowed.has(Number(branchId))));
+    }
+    return {
+        ...definition,
+        source: cfg.source,
+        branches: await scoringShowrooms(allow),
+        showroom_off: cfg.showroom_off.filter((branchId) => allowed.has(Number(branchId))),
+        manual,
+    };
+};
+
+/** Validate a scoring payload before any write: the loaded config for this
+ *  class with params, slabs, showroom_off and manual all present. A blank
+ *  label or blank payout % is skipped as before and reported; a non-numeric
+ *  weightage / target / payout / manual value or a repeated key is a 400. */
+const validateScoringPayload = (payload, staffClass) => {
+    if (!isPlainObject(payload)) throw configNotLoaded();
+    assertLoadedClass(payload, staffClass);
+    if (!Array.isArray(payload.params) || !Array.isArray(payload.slabs)
+        || !Array.isArray(payload.showroom_off) || !isPlainObject(payload.manual)) throw configNotLoaded();
+    const params = [], slabs = [], off = [], manual = [], skipped = [];
+    const entries = payload.params.map((r, index) => {
+        const row = index + 1;
+        const base = { list: 'params', row };
+        if (r === null || r === undefined) { skipped.push({ ...base, reason: 'empty_row' }); return null; }
+        if (!isPlainObject(r)) throw notAnEntry(`Parameter ${row}`, base);
+        const label = textOf(r.label);
+        const typedKey = textOf(r.param_key);
+        const section = Number(r.section) === 2 ? 2 : 1;
+        if (!label) { skipped.push({ ...base, section, param_key: typedKey || null, reason: 'blank_label' }); return null; }
+        return { r, row, base, label, typedKey, section, where: { label: `Parameter ${row} (${label})`, details: { ...base, section, param_key: typedKey || null } } };
+    }).filter(Boolean);
+    /* Keys. Only a key that was actually typed twice is a 400. The page sends a
+       new parameter with a blank key and has no way to edit it, so a blank key
+       gets the lowest custom_N that no typed key, earlier generated key or
+       manual value in this payload already uses. (Numbering by position could
+       reuse a key still on the page: remove one parameter, add one, and the new
+       one was named like an existing custom_N.) */
+    const typedRows = new Map();
+    for (const { typedKey, row, where } of entries) {
+        if (!typedKey) continue;
+        if (typedRows.has(typedKey)) {
+            throw httpError(400, `${where.label}: key ${typedKey} is already used by parameter ${typedRows.get(typedKey)}.`,
+                { code: 'INVALID_TARGET_INPUT', details: { ...where.details, field: 'param_key' } });
+        }
+        typedRows.set(typedKey, row);
+    }
+    const usedKeys = new Set([...typedRows.keys(), ...Object.keys(payload.manual)]);
+    let nextCustom = 1;
+    const generatedKey = () => {
+        while (usedKeys.has(`custom_${nextCustom}`)) nextCustom++;
+        usedKeys.add(`custom_${nextCustom}`);
+        return `custom_${nextCustom}`;
+    };
+    for (const { r, label, typedKey, section, where } of entries) {
+        const key = typedKey || generatedKey();
+        const weightage = numberInput(r.weightage, { field: 'weightage', fieldLabel: 'weightage', where, blank: 0, limit: LIMITS.scorePct });
+        const target = numberInput(r.target_value, { field: 'target_value', fieldLabel: 'target', where, blank: 0, limit: LIMITS.scoreValue });
+        const active = r.is_active === undefined ? weightage > 0 : !!r.is_active;
+        params.push([key, label, section, textOf(r.measure) || 'percent', r.source === 'auto' ? 'auto' : 'manual',
+            textOf(r.source_key) || null, target, textOf(r.target_method) || 'pct', weightage, active, params.length]);
+    }
+    payload.slabs.forEach((s, index) => {
+        const where = { label: `Payout slab ${index + 1}`, details: { list: 'slabs', row: index + 1 } };
+        if (s === null || s === undefined) { skipped.push({ ...where.details, reason: 'empty_row' }); return; }
+        if (!isPlainObject(s)) throw notAnEntry(where.label, where.details);
+        const upTo = numberInput(s.up_to_pct, { field: 'up_to_pct', fieldLabel: 'score up to %', where, limit: LIMITS.scorePct });
+        const payout = numberInput(s.payout_pct, { field: 'payout_pct', fieldLabel: 'payout %', where, limit: LIMITS.scorePct });
+        if (payout === null) { skipped.push({ ...where.details, reason: 'blank_payout' }); return; }
+        slabs.push([upTo, payout]);
+    });
+    payload.showroom_off.forEach((value, index) => {
+        const branchId = readConfigNumber(value);
+        if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+            throw httpError(400, `Showroom on/off entry ${index + 1} is not a showroom.`,
+                { code: 'INVALID_TARGET_INPUT', details: { list: 'showroom_off', row: index + 1, field: 'branch_id' } });
+        }
+        if (!off.includes(branchId)) off.push(branchId);
+    });
+    /* A manual value is saved only against a parameter this save keeps. One
+       keyed to no saved parameter (a removed parameter, a typo, or the blank key
+       a new parameter has before its first save) would be an orphan row that
+       later scoring could read; it is reported as unknown_param instead. */
+    const savedKeys = new Set(params.map(([key]) => key));
+    for (const [paramKey, byBranch] of Object.entries(payload.manual)) {
+        if (byBranch === null || byBranch === undefined) continue;
+        if (!isPlainObject(byBranch)) throw notAnEntry(`Manual values for ${paramKey}`, { list: 'manual', param_key: paramKey });
+        const knownParam = paramKey.trim() !== '' && savedKeys.has(paramKey);
+        for (const [branchKey, value] of Object.entries(byBranch)) {
+            if (readConfigNumber(value) === null) continue;       // blank = nothing entered for that showroom
+            const branchId = /^\d+$/.test(branchKey) ? Number(branchKey) : NaN;
+            if (!knownParam) {
+                skipped.push({ list: 'manual', param_key: paramKey,
+                    branch_id: Number.isSafeInteger(branchId) && branchId > 0 ? branchId : branchKey, reason: 'unknown_param' });
+                continue;
+            }
+            const where = {
+                label: `Manual ${paramKey} value for showroom ${branchKey}`,
+                details: { list: 'manual', param_key: paramKey, branch_id: Number.isSafeInteger(branchId) ? branchId : branchKey },
+            };
+            if (!Number.isSafeInteger(branchId) || branchId <= 0) {
+                throw httpError(400, `${where.label}: showroom is not valid.`,
+                    { code: 'INVALID_TARGET_INPUT', details: { ...where.details, field: 'branch_id' } });
+            }
+            manual.push([paramKey, branchId, numberInput(value, { field: 'value', fieldLabel: 'value', where, limit: LIMITS.scoreValue })]);
+        }
+    }
+    return { params, slabs, off, manual, skipped };
+};
+
+/** Replace one class's scorecard params + payout slabs for a month (admin).
+ *  Validated before the DELETEs; with expectedVersion, a newer save gives
+ *  409 + the latest config and nothing is changed. */
+export const saveScoringConfig = async ({ month, staffClass, payload, user, expectedVersion = null, reason = null, sourceRef = null }) => {
+    if (!SCORE_CLASSES.includes(staffClass)) throw Object.assign(new Error('Invalid staff class.'), { status: 400 });
+    const periodMonth = normMonth(month).slice(0, 7);
+    const input = validateScoringPayload(payload, staffClass);
+    const why = optionalChangeReason(reason);
     await ensureScoring();
     const scheme = await ensureScheme(month, user);
     assertEditable(scheme, user);
+    let stale = false, broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        await client.query('DELETE FROM targets.score_cards        WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
-        await client.query('DELETE FROM targets.score_payout_slabs WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
-        await client.query(`DELETE FROM targets.score_applicability WHERE scheme_id=$1 AND staff_class=$2 AND param_key='*'`, [scheme.id, staffClass]);
-        await client.query(`DELETE FROM targets.score_manual WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
-        let i = 0;
-        for (const r of (payload.params || [])) {
-            if (!r || !r.label || String(r.label).trim() === '') continue;
-            const key = (r.param_key && String(r.param_key).trim()) || `custom_${i + 1}`;
-            const w = Number(r.weightage) || 0;
-            const active = r.is_active === undefined ? w > 0 : !!r.is_active;
-            await client.query(
-                `INSERT INTO targets.score_cards (scheme_id, staff_class, param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active, sort_order)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-                 ON CONFLICT (scheme_id, staff_class, param_key) DO UPDATE SET
-                    label=EXCLUDED.label, section=EXCLUDED.section, measure=EXCLUDED.measure, source=EXCLUDED.source, source_key=EXCLUDED.source_key,
-                    target_value=EXCLUDED.target_value, target_method=EXCLUDED.target_method, weightage=EXCLUDED.weightage, is_active=EXCLUDED.is_active, sort_order=EXCLUDED.sort_order`,
-                [scheme.id, staffClass, key, String(r.label).trim(), Number(r.section) === 2 ? 2 : 1, r.measure || 'percent',
-                 r.source === 'auto' ? 'auto' : 'manual', r.source_key || null, Number(r.target_value) || 0, r.target_method || 'pct', w, active, i]);
-            i++;
-        }
-        let tier = 1;
-        for (const s of (payload.slabs || [])) {
-            if (!s || s.payout_pct === '' || s.payout_pct == null) continue;
-            await client.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct) VALUES ($1,$2,$3,$4,$5)`,
-                [scheme.id, staffClass, tier++, (s.up_to_pct === '' || s.up_to_pct == null) ? null : Number(s.up_to_pct), Number(s.payout_pct)]);
-        }
-        /* Showroom on/off — store only the OFF branches (param_key '*'). */
-        const off = [...new Set((payload.showroom_off || []).map(Number).filter((n) => Number.isFinite(n)))];
-        for (const branchId of off) {
-            await client.query(
-                `INSERT INTO targets.score_applicability (scheme_id, staff_class, param_key, branch_id, is_applicable)
-                 VALUES ($1,$2,'*',$3,false)
-                 ON CONFLICT (scheme_id, staff_class, param_key, branch_id) DO UPDATE SET is_applicable=false`,
-                [scheme.id, staffClass, branchId]);
-        }
-        /* Manual achievements (e.g. Mystery Audit) — { param_key: { branch_id: value } }. */
-        for (const [pk, byBranch] of Object.entries(payload.manual || {})) {
-            for (const [bid, val] of Object.entries(byBranch || {})) {
-                if (val === '' || val == null) continue;
+        await lockConfig(client, `targets.scoring:${staffClass}`, scheme.id);
+        /* The rows this save replaces, locked: the version check and the
+           audited before-state read the same rows. */
+        const beforeRows = await readScoringRows(client, scheme.id, staffClass, { lock: true });
+        if (expectedVersion != null && scoringVersion(staffClass, beforeRows) !== expectedVersion) {
+            stale = true;
+            broken = await rollback(client);   // only reads ran; a failed ROLLBACK just discards the connection
+        } else {
+            await client.query('DELETE FROM targets.score_cards        WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+            await client.query('DELETE FROM targets.score_payout_slabs WHERE scheme_id=$1 AND staff_class=$2', [scheme.id, staffClass]);
+            await client.query(`DELETE FROM targets.score_applicability WHERE scheme_id=$1 AND staff_class=$2 AND param_key='*'`, [scheme.id, staffClass]);
+            await client.query(`DELETE FROM targets.score_manual WHERE scheme_id=$1 AND staff_class=$2`, [scheme.id, staffClass]);
+            for (const values of input.params) {
+                await client.query(
+                    `INSERT INTO targets.score_cards (scheme_id, staff_class, param_key, label, section, measure, source, source_key, target_value, target_method, weightage, is_active, sort_order)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                     ON CONFLICT (scheme_id, staff_class, param_key) DO UPDATE SET
+                        label=EXCLUDED.label, section=EXCLUDED.section, measure=EXCLUDED.measure, source=EXCLUDED.source, source_key=EXCLUDED.source_key,
+                        target_value=EXCLUDED.target_value, target_method=EXCLUDED.target_method, weightage=EXCLUDED.weightage, is_active=EXCLUDED.is_active, sort_order=EXCLUDED.sort_order`,
+                    [scheme.id, staffClass, ...values]);
+            }
+            let tier = 1;
+            for (const [upTo, payout] of input.slabs) {
+                await client.query(`INSERT INTO targets.score_payout_slabs (scheme_id, staff_class, tier, up_to_pct, payout_pct) VALUES ($1,$2,$3,$4,$5)`,
+                    [scheme.id, staffClass, tier++, upTo, payout]);
+            }
+            /* Showroom on/off — store only the OFF branches (param_key '*'). */
+            for (const branchId of input.off) {
+                await client.query(
+                    `INSERT INTO targets.score_applicability (scheme_id, staff_class, param_key, branch_id, is_applicable)
+                     VALUES ($1,$2,'*',$3,false)
+                     ON CONFLICT (scheme_id, staff_class, param_key, branch_id) DO UPDATE SET is_applicable=false`,
+                    [scheme.id, staffClass, branchId]);
+            }
+            /* Manual achievements (e.g. Mystery Audit) — { param_key: { branch_id: value } }. */
+            for (const [paramKey, branchId, value] of input.manual) {
                 await client.query(
                     `INSERT INTO targets.score_manual (scheme_id, staff_class, param_key, branch_id, value)
                      VALUES ($1,$2,$3,$4,$5)
                      ON CONFLICT (scheme_id, staff_class, param_key, branch_id) DO UPDATE SET value=EXCLUDED.value`,
-                    [scheme.id, staffClass, pk, Number(bid), Number(val)]);
+                    [scheme.id, staffClass, paramKey, branchId, value]);
             }
+            await writeTargetsChange(client, {
+                entityType: 'scoring_config', schemeId: scheme.id, user,
+                before: scoringState(periodMonth, staffClass, beforeRows),
+                after: scoringState(periodMonth, staffClass, await readScoringRows(client, scheme.id, staffClass)),
+                reason: why, sourceRef,
+            });
+            await client.query('COMMIT');
         }
-        await client.query('COMMIT');
-    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
-    finally { client.release(); }
-    return getScoringConfig({ month, staffClass });
+    } catch (e) { broken = await rollback(client); throw e; }
+    finally { client.release(broken); }
+    const latest = await getScoringConfig({ month, staffClass, user });
+    if (stale) throw staleConfig(latest);
+    return { ...latest, skipped: input.skipped };
 };
 
 /* Last calendar day of the month that `pm` (YYYY-MM-01) falls in → 'YYYY-MM-DD'. */
@@ -1393,7 +2277,7 @@ const monthEndStr = (pm) => {
  *  Returns Map(rso_key → { params[], total_score_pct, payout_pct } | {skipped}). */
 export const computeRsoScoring = async ({ month, user }) => {
     await ensureScoring();
-    const cfg = await getScoringConfig({ month, staffClass: 'rso' });
+    const cfg = await scoringConfigFor({ month, staffClass: 'rso' });   // unscoped: every showroom's inputs
     const params = (cfg.params || []).filter((p) => p.is_active);
     const slabs = [...(cfg.slabs || [])].sort((a, b) => (a.up_to_pct == null ? Infinity : Number(a.up_to_pct)) - (b.up_to_pct == null ? Infinity : Number(b.up_to_pct)));
     const payoutFor = (scorePct) => {
@@ -1488,7 +2372,7 @@ export const computeRsoScoring = async ({ month, user }) => {
 export const computeStaffScoring = async ({ month, staffClass, user }) => {
     if (staffClass !== 'store_manager' && staffClass !== 'floor_manager') return new Map();
     await ensureScoring();
-    const cfg = await getScoringConfig({ month, staffClass });
+    const cfg = await scoringConfigFor({ month, staffClass });   // unscoped: every showroom's inputs
     const params = (cfg.params || []).filter((p) => p.is_active);
     const slabs = [...(cfg.slabs || [])].sort((a, b) => (a.up_to_pct == null ? Infinity : Number(a.up_to_pct)) - (b.up_to_pct == null ? Infinity : Number(b.up_to_pct)));
     const payoutFor = (s) => { for (const x of slabs) if (x.up_to_pct == null || s <= Number(x.up_to_pct)) return Number(x.payout_pct); return slabs.length ? Number(slabs[slabs.length - 1].payout_pct) : 100; };
@@ -1567,10 +2451,31 @@ export const specialTagsTemplateCsv = () =>
     + 'pjws,EXAMPLE-TAG-3,2,%\n'
     + 'others,EXAMPLE-TAG-4,1.5,%\n';
 
+const SPECIAL_TAG_ID_HEADERS = ['tag id', 'tag_id', 'tagid', 'tag'];
+
+/** The special-tag table of a sheet as header-keyed records. The table starts
+ *  at the first row that names a tag-id column: a plain template starts at
+ *  row 1, and the page's "Download current" file (SEC-19) opens with a
+ *  '# key,value' report block and a blank line first. A value the file wrote
+ *  as a text literal (="00099") is read back as the text 00099 by SheetJS. */
+const specialTagRecords = (sheet) => {
+    const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', blankrows: false });
+    const headerAt = grid.findIndex((cells) => !String(cells[0] ?? '').trim().startsWith('#')
+        && cells.some((cell) => SPECIAL_TAG_ID_HEADERS.includes(String(cell).trim().toLowerCase())));
+    if (headerAt < 0) return [];
+    const header = grid[headerAt].map((cell) => String(cell));
+    return grid.slice(headerAt + 1).map((cells) => {
+        const record = {};
+        header.forEach((name, index) => { if (!(name in record)) record[name] = cells[index] ?? ''; });   // a repeated heading keeps its first column
+        return record;
+    });
+};
+
 /* Parse an uploaded CSV/XLSX of special tags → [{main_category,tag_id,rate,rate_type}]. */
 export const parseSpecialTags = (buffer) => {
     const wb = XLSX.read(buffer, { type: 'buffer' });
-    const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+    const sheetName = wb.SheetNames.find((name) => name !== REPORT_INFO_SHEET) ?? wb.SheetNames[0];
+    const data = specialTagRecords(wb.Sheets[sheetName]);
     const pick = (row, names) => {
         for (const k of Object.keys(row)) if (names.includes(k.trim().toLowerCase())) return row[k];
         return '';
@@ -1623,18 +2528,23 @@ const salesBranchScope = (user, params) => {
     return `AND _branch_id = ANY($${params.length}::int[])`;
 };
 
-/** Per-branch actuals for the month (sale / diamond / antique). */
+/** Per-branch actuals for the month (sale / diamond / antique) for INCENTIVE
+ *  and PAYOUT math: the whole calendar month, a NULL amount counts as 0, and
+ *  no roster or opening-date filter. Payouts depend on this exact definition,
+ *  so the achievement dashboard does not use it — getDashboard reads the
+ *  shared null-strict branchHeadActuals instead. */
 const storeAchievement = async ({ month, user }) => {
     const pm = normMonth(month);
     const { diamondSlug, antiqueSlug } = await headFilters();
     const params = [pm, diamondSlug, antiqueSlug];
     const scope = salesBranchScope(user, params);
+    const sum = (filter = '') => `COALESCE(SUM(finalsalepricewithtax) ${filter}, 0)`;
     const { rows } = await pool.query(
         `SELECT _branch_id AS branch_id,
-                COALESCE(SUM(finalsalepricewithtax), 0)::float AS sale,
-                COALESCE(SUM(finalsalepricewithtax) FILTER (WHERE _main_category = $2), 0)::float AS diamond,
-                COALESCE(SUM(finalsalepricewithtax) FILTER (WHERE _main_category = $3), 0)::float AS antique
-           FROM sales.transactions
+                (${sum()})::float AS sale,
+                (${sum('FILTER (WHERE _main_category = $2)')})::float AS diamond,
+                (${sum('FILTER (WHERE _main_category = $3)')})::float AS antique
+           FROM sales.transactions st
           WHERE sale_date >= $1 AND sale_date < ($1::date + INTERVAL '1 month')
             ${scope}
           GROUP BY _branch_id`,
@@ -1650,14 +2560,22 @@ const storeAchievement = async ({ month, user }) => {
  *  showroom mid-month). NOT branch-scoped — row visibility is enforced later
  *  via the RSO's assigned branch. rsonames without an emp code are ignored
  *  here (surfaced separately via listRsosMissingEmpCode). */
-const rsoAchievement = async ({ month }) => {
+const rsoAchievement = async ({ month, dashboard = false }) => {
     const pm = normMonth(month);
     const { diamondSlug, antiqueSlug } = await headFilters();
+    /* Dashboard RSO heads are null-strict: one unknown amount in a head makes that
+       head unknown (null), and a head with no line is a real 0. Incentive and
+       payout inputs keep COALESCE(SUM) so payouts do not change. */
+    const sum = (condition = '') => dashboard
+        ? (condition
+            ? `CASE WHEN COUNT(*) FILTER (WHERE (${condition}) AND finalsalepricewithtax IS NULL) > 0 THEN NULL ELSE COALESCE(SUM(finalsalepricewithtax) FILTER (WHERE ${condition}), 0) END`
+            : 'CASE WHEN COUNT(*) FILTER (WHERE finalsalepricewithtax IS NULL) > 0 THEN NULL ELSE SUM(finalsalepricewithtax) END')
+        : `COALESCE(SUM(finalsalepricewithtax) ${condition ? `FILTER (WHERE ${condition})` : ''}, 0)`;
     const { rows } = await pool.query(
         `SELECT rsoname,
-                COALESCE(SUM(finalsalepricewithtax), 0)::float AS sale,
-                COALESCE(SUM(finalsalepricewithtax) FILTER (WHERE _main_category = $2), 0)::float AS diamond,
-                COALESCE(SUM(finalsalepricewithtax) FILTER (WHERE _main_category = $3), 0)::float AS antique
+                (${sum()})::float AS sale,
+                (${sum('_main_category = $2')})::float AS diamond,
+                (${sum('_main_category = $3')})::float AS antique
            FROM sales.transactions
           WHERE sale_date >= $1 AND sale_date < ($1::date + INTERVAL '1 month')
             AND rsoname IS NOT NULL AND TRIM(rsoname) <> ''
@@ -1669,9 +2587,10 @@ const rsoAchievement = async ({ month }) => {
         const key = rsoKeyOf(r.rsoname);
         if (!key) continue;                       // no emp code → skip (see alert)
         const cur = map.get(key) || { sale: 0, diamond: 0, antique: 0 };
-        cur.sale += Number(r.sale || 0);
-        cur.diamond += Number(r.diamond || 0);
-        cur.antique += Number(r.antique || 0);
+        for (const slug of ['sale', 'diamond', 'antique']) {
+            cur[slug] = dashboard && (cur[slug] == null || r[slug] == null)
+                ? null : cur[slug] + Number(r[slug] || 0);
+        }
         map.set(key, cur);
     }
     return map;
@@ -1680,20 +2599,21 @@ const rsoAchievement = async ({ month }) => {
 /** Collection actuals for the month by emp-code rso_key, summed across all
  *  branches (RSO may move). Source = collections.daily_performance (COLLECTION).
  *  Guarded: returns empty if the collections schema isn't migrated yet. */
-const collectionAchievement = async ({ month }) => {
+const collectionAchievement = async ({ month, dashboard = false }) => {
     const pm = normMonth(month);
     const map = new Map();
     try {
         const { rows } = await pool.query(
-            `SELECT rso_key, COALESCE(SUM(collection_value), 0)::float AS v
+            `SELECT rso_key, (${dashboard ? 'CASE WHEN COUNT(*) FILTER (WHERE collection_value IS NULL) > 0 THEN NULL ELSE SUM(collection_value) END' : 'COALESCE(SUM(collection_value), 0)'})::float AS v
                FROM collections.daily_performance
               WHERE collection_date >= $1 AND collection_date < ($1::date + INTERVAL '1 month')
                 AND rso_key IS NOT NULL
               GROUP BY rso_key`,
             [pm],
         );
-        for (const r of rows) map.set(r.rso_key, Number(r.v || 0));
+        for (const r of rows) map.set(r.rso_key, dashboard && r.v == null ? null : Number(r.v || 0));
     } catch (e) {
+        if (dashboard) throw e;
         if (e.code !== '42P01') console.warn('[targets] collectionAchievement:', e.message);  // 42P01 = table not yet created
     }
     return map;
@@ -1707,19 +2627,21 @@ const collectionAchievement = async ({ month }) => {
  *  Returns byRso (emp-code key, across branches) and byBranch (showroom kitty).
  *  Falls back to the legacy collections.new_enrollment ONLY if the kitty
  *  schema isn't migrated yet (42P01), so nothing regresses pre-migration. */
-const kittyAchievement = async ({ month }) => {
+const kittyAchievement = async ({ month, dashboard = false }) => {
     const pm = normMonth(month);
     const byRso = new Map(), byBranch = new Map();
     const accumulate = (rows) => {
         for (const r of rows) {
-            const v = Number(r.v || 0);
-            if (r.rso_key) byRso.set(r.rso_key, (byRso.get(r.rso_key) || 0) + v);
-            if (r._branch_id != null) byBranch.set(Number(r._branch_id), (byBranch.get(Number(r._branch_id)) || 0) + v);
+            const v = dashboard && r.v == null ? null : Number(r.v || 0);
+            const add = (map, key) => map.set(key, dashboard && (v == null || (map.has(key) && map.get(key) == null))
+                ? null : (map.get(key) || 0) + v);
+            if (r.rso_key) add(byRso, r.rso_key);
+            if (r._branch_id != null) add(byBranch, Number(r._branch_id));
         }
     };
     try {
         const { rows } = await pool.query(
-            `SELECT rso_key, _branch_id, COALESCE(SUM(new_value_total), 0)::float AS v
+            `SELECT rso_key, _branch_id, (${dashboard ? 'CASE WHEN COUNT(*) FILTER (WHERE new_value_total IS NULL) > 0 THEN NULL ELSE SUM(new_value_total) END' : 'COALESCE(SUM(new_value_total), 0)'})::float AS v
                FROM kitty.monthly_performance
               WHERE period_month = $1
               GROUP BY rso_key, _branch_id`,
@@ -1731,7 +2653,7 @@ const kittyAchievement = async ({ month }) => {
             // kitty schema not migrated yet → legacy source so we don't regress.
             try {
                 const { rows } = await pool.query(
-                    `SELECT rso_key, _branch_id, COALESCE(SUM(new_enrollment), 0)::float AS v
+                    `SELECT rso_key, _branch_id, (${dashboard ? 'CASE WHEN COUNT(*) FILTER (WHERE new_enrollment IS NULL) > 0 THEN NULL ELSE SUM(new_enrollment) END' : 'COALESCE(SUM(new_enrollment), 0)'})::float AS v
                        FROM collections.daily_performance
                       WHERE collection_date >= $1 AND collection_date < ($1::date + INTERVAL '1 month')
                       GROUP BY rso_key, _branch_id`,
@@ -1739,9 +2661,11 @@ const kittyAchievement = async ({ month }) => {
                 );
                 accumulate(rows);
             } catch (e2) {
+                if (dashboard) throw e2;
                 if (e2.code !== '42P01') console.warn('[targets] kittyAchievement (legacy):', e2.message);
             }
         } else {
+            if (dashboard) throw e;
             console.warn('[targets] kittyAchievement:', e.message);
         }
     }
@@ -1750,147 +2674,160 @@ const kittyAchievement = async ({ month }) => {
 
 const pct = (actual, target) => (target > 0 ? Math.round((actual / target) * 1000) / 10 : null);
 
-/** Target vs Achievement for a month, role-scoped. */
-export const getDashboard = async ({ month, user }) => {
-    const scheme = await getScheme(month);
-    const useAch = !!scheme;
+/** Kitty and instalment collection for a target month, per selected showroom and
+ *  for the whole selection (DASH-05). Dashboard path only; incentive and payout
+ *  math keep their own readers. Every figure is a strict SQL sum: one unknown
+ *  amount makes that figure unknown, and a showroom without rows has no figure.
+ *  Only showrooms open in the month count, like the store rows. It runs on the
+ *  caller's snapshot client, so table presence is read with to_regclass: a
+ *  missing-table error would abort the whole snapshot transaction.
+ *  Returns { status: {kitty, collection}, stores: Map(branch_id → summary), summary }. */
+export const kittyBranchSummary = async ({ month, selection, client = pool, available = true, includeUnattributed = false }) => {
+    const pm = normMonth(month);
+    const ids = (selection?.selected || []).filter((branch) => storeEligibleForMonth(branch, pm)).map((branch) => Number(branch.id));
+    const strict = (column) => `(CASE WHEN COUNT(*) FILTER (WHERE ${column} IS NULL) > 0 THEN NULL ELSE SUM(${column}) END)`;
+    let status = available ? { kitty: 'ok', collection: 'ok' } : { kitty: 'month_not_started', collection: 'month_not_started' };
+    let kittyRows = [], collectionRows = [];
+    if (available && ids.length) {
+        const presence = (await client.query(`SELECT to_regclass('kitty.monthly_performance') IS NOT NULL AS kitty,
+                to_regclass('collections.daily_performance') IS NOT NULL AS collection`)).rows[0] || {};
+        status = { kitty: presence.kitty === true ? 'ok' : 'storage_not_configured',
+            collection: presence.collection === true ? 'ok' : 'storage_not_configured' };
+        if (status.kitty === 'ok') kittyRows = (await client.query(
+            `SELECT _branch_id AS branch_id, GROUPING(_branch_id)::int AS all_branches, COUNT(*)::int AS source_rows,
+                    ${strict('new_value_total')}::float AS gross_new_value,
+                    ${strict('new_acc_total')}::bigint AS new_accounts,
+                    ${strict('pre_value_total')}::float AS pre_matured_value,
+                    ${strict('pre_acc_total')}::bigint AS pre_matured_accounts,
+                    ${strict('net_value_total')}::float AS net_value,
+                    ${strict('net_acc_total')}::bigint AS net_accounts,
+                    MAX(synced_at) AS synced_at${includeUnattributed ? `,
+                    (SELECT COUNT(*) FROM kitty.monthly_performance unattributed
+                      WHERE unattributed.period_month = $1 AND unattributed._branch_id IS NULL)::int AS unattributed_rows` : ''}
+               FROM kitty.monthly_performance
+              WHERE period_month = $1 AND _branch_id = ANY($2::int[])
+              GROUP BY GROUPING SETS ((), (_branch_id))`, [pm, ids])).rows;
+        if (status.collection === 'ok') collectionRows = (await client.query(
+            `SELECT _branch_id AS branch_id, GROUPING(_branch_id)::int AS all_branches, COUNT(*)::int AS source_rows,
+                    ${strict('collection_value')}::float AS collection_value,
+                    MAX(synced_at) AS synced_at
+               FROM collections.daily_performance
+              WHERE collection_date >= $1::date AND collection_date < ($1::date + INTERVAL '1 month')
+                AND _branch_id = ANY($2::int[])
+              GROUP BY GROUPING SETS ((), (_branch_id))`, [pm, ids])).rows;
+    }
+    const grand = (rows) => rows.find((row) => Number(row.all_branches) === 1) || null;
+    const perBranch = (rows) => new Map(rows.filter((row) => Number(row.all_branches) === 0 && row.branch_id != null)
+        .map((row) => [Number(row.branch_id), row]));
+    const kittyByBranch = perBranch(kittyRows), collectionByBranch = perBranch(collectionRows);
+    const summaryOf = (kitty, collection) => kittySummaryOf({ kitty, collection, kittyStatus: status.kitty, collectionStatus: status.collection });
+    const kittyGrand = grand(kittyRows);
+    return {
+        status,
+        stores: new Map(ids.map((id) => [id, summaryOf(kittyByBranch.get(id), collectionByBranch.get(id))])),
+        summary: {
+            ...summaryOf(kittyGrand, grand(collectionRows)),
+            month: pm.slice(0, 7), showrooms: ids.length,
+            observedShowrooms: kittyByBranch.size, collectionObservedShowrooms: collectionByBranch.size,
+            /* Rows whose store code resolved to no showroom belong to no selection;
+               an all-showroom admin view counts them so they are never silent. */
+            unattributedRows: includeUnattributed && kittyGrand ? Number(kittyGrand.unattributed_rows ?? 0) : null,
+            basis: 'rows_attributed_to_selected_open_showrooms',
+        },
+    };
+};
 
-    /* All dashboard reads run CONCURRENTLY. The DB is remote, so the old
-       ~10 sequential round-trips (each ~50-150ms of network latency)
-       dominated load time — the queries themselves are sub-millisecond.
-       `scheme` is passed down so the store/RSO loaders don't re-fetch it. */
-    const [storeT, storeAct, kittyAct, rsoSaved, rsoAct, collAct] = await Promise.all([
-        getStoreTargets({ month, user, scheme }),
-        useAch ? storeAchievement({ month, user })   : new Map(),
-        useAch ? kittyAchievement({ month })         : { byRso: new Map(), byBranch: new Map() },
-        getRsoSaved({ month, user, scheme }),
-        useAch ? rsoAchievement({ month })           : new Map(),
-        useAch ? collectionAchievement({ month })    : new Map(),
+/** Ratio targets in SQL NUMERIC: ROUND(param × showroom sale actual ÷ 100, 0),
+ *  from each showroom's exact sale total. Map(ratioTargetKey → ₹). A tier whose
+ *  sale actual is unknown is absent, so its target stays unknown. */
+const ratioTargetsInSql = async ({ targets, saleTotals, client = pool }) => {
+    const pending = targets.filter((saved) => saved.method === 'ratio_of_total_sale'
+        && dashboardNumber(saved.param) != null && saleTotals.get(Number(saved.branch_id)) != null);
+    if (!pending.length) return new Map();
+    const { rows } = await client.query(
+        `SELECT ratio.key, ROUND(ratio.param * ratio.sale_total / 100, 0)::float AS target
+           FROM unnest($1::text[], $2::numeric[], $3::numeric[]) AS ratio(key, param, sale_total)`,
+        [pending.map((saved) => ratioTargetKey(saved.branch_id, saved.head_slug, saved.tier)),
+            pending.map((saved) => String(saved.param)),
+            pending.map((saved) => String(saleTotals.get(Number(saved.branch_id))))],
+    );
+    return new Map(rows.map((row) => [row.key, dashboardNumber(row.target)]));
+};
+
+/** The sales window behind a target month's actuals: the 1st through the month
+ *  end, or through today (IST) while the month is running. A month that has
+ *  not started has no window and no actuals. The month end is built with
+ *  setUTCFullYear because Date.UTC maps years 0-99 to 1900-1999. */
+const dashboardActualWindow = (month, today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())) => {
+    const from = normMonth(month);
+    const [year, monthNumber] = from.split('-').map(Number);
+    const end = new Date(0);
+    end.setUTCFullYear(year, monthNumber, 0);
+    const monthEnd = end.toISOString().slice(0, 10);
+    if (from > today) return { from, to: null, available: false };
+    return { from, to: monthEnd < today ? monthEnd : today, available: true };
+};
+
+/** Target vs Achievement for a month, role-scoped.
+ *  Store sale / diamond / antique actuals come from the shared null-strict
+ *  reporting reader (branchHeadActuals) over [month-01, min(month-end, today
+ *  IST)], read in one REPEATABLE READ snapshot together with the showroom
+ *  selection. A showroom's sale actual therefore equals its Sales-dashboard
+ *  showroom row and the pulse total for the same window, and an unknown
+ *  amount makes it "No data" instead of a partial sum. branchCodes narrows
+ *  stores (and RSO rows) exactly as /sales/* does; an unknown or disallowed
+ *  code gives selection.valid=false and no stores. Incentive and payout math
+ *  keep reading storeAchievement, so payouts do not change. */
+export const getDashboard = async ({ month, user, branchCodes = null }) => {
+    const monthStart = normMonth(month);
+    const codes = normalizeReportingBranches(branchCodes);
+    /* The scheme read goes first and alone: with the database down, the request
+       fails with that read's own status before a snapshot connection is taken. */
+    const scheme = await getScheme(monthStart);
+    const actualWindow = dashboardActualWindow(monthStart);
+    const { diamondSlug, antiqueSlug } = await headFilters();
+
+    /* The snapshot (selection + store actuals) runs concurrently with the
+       target, Kitty, RSO and collection reads: the DB is remote, so sequential
+       round-trips dominate load time. `scheme` is passed down so the store/RSO
+       loaders don't re-fetch it. */
+    const [facts, storeT, kittyAct, rsoSaved, rsoAct, collAct] = await Promise.all([
+        withReportingSnapshot(async (client) => {
+            const selection = await reportingSelection(user, null, codes, { client });
+            const actuals = actualWindow.available && selection.ids.length
+                ? await branchHeadActuals({ user, from: actualWindow.from, to: actualWindow.to, selection, client,
+                    diamondSlug, antiqueSlug, scope: STORE_ACTUAL_SCOPE, withBuckets: true })
+                : new Map();
+            /* Kitty and instalment collection for the month on the same snapshot. */
+            const kitty = await kittyBranchSummary({ month: monthStart, selection, client,
+                available: actualWindow.available, includeUnattributed: seesAllBranches(user) && !codes });
+            return { selection, actuals, kitty };
+        }),
+        getStoreTargets({ month: monthStart, user, scheme }),
+        kittyAchievement({ month: monthStart, dashboard: true }),
+        getRsoSaved({ month: monthStart, user, scheme }),
+        rsoAchievement({ month: monthStart, dashboard: true }),
+        collectionAchievement({ month: monthStart, dashboard: true }),
     ]);
 
-    /* ── stores (a head may have multiple tiers) ── */
-    const storeRows = storeT.rows;
-    const storeByBranch = new Map();
-    for (const t of storeRows) {
-        const b = storeByBranch.get(t.branch_id) || {
-            branch_id: t.branch_id, branch_code: t.branch_code, branch_name: t.branch_name, heads: {},
-        };
-        const act = storeAct.get(Number(t.branch_id)) || {};
-        const pending = false;                                       // kitty now live (new_enrollment)
-        const actual = t.head_slug === 'kitty'
-            ? Number(kittyAct.byBranch.get(Number(t.branch_id)) ?? 0)
-            : Number(act[t.head_slug] ?? 0);
-        const totalSale = Number(act.sale || 0);
-        const isRatio = t.method === 'ratio_of_total_sale';
-        /* % target → measure against ACTUAL total sale (owner: "% me total
-           sales ka ratio"); ₹ target → measure against the entered ₹. */
-        const target = isRatio
-            ? Math.round((Number(t.param) / 100) * totalSale)   // effective ₹ at actual total sale
-            : Number(t.resolved_value ?? 0);
-        const actualRatio = (isRatio && !pending && totalSale > 0)
-            ? Math.round((actual / totalSale) * 1000) / 10 : null;   // diamond's % of actual sale
-        const achievement_pct = (pending || actual == null) ? null : pct(actual, target);
-        const tier = {
-            tier: t.tier, method: t.method, param: Number(t.param), is_ratio: isRatio,
-            target, actual, actual_ratio: actualRatio, achievement_pct,
-        };
-        const head = b.heads[t.head_slug];
-        if (head) {
-            head.tiers.push(tier);
-        } else {
-            // first (primary) tier carries the flat fields the dashboard/footer read
-            b.heads[t.head_slug] = {
-                method: t.method, param: Number(t.param), is_ratio: isRatio,
-                target, actual, actual_ratio: actualRatio, achievement_pct, pending, tiers: [tier],
-            };
-        }
-        storeByBranch.set(t.branch_id, b);
-    }
-
-    /* ── Showrooms that traded but have NO target row ──────────────────
-       storeByBranch is built purely from targets.store_targets, so a
-       showroom nobody has set a target for simply does not exist here —
-       and its actuals, which THIS function already computed a few lines
-       up, are silently discarded. Live example 2026-08: N18 booked
-       Rs 51,78,084 and the Aug scheme has rows for 6 branches, so that
-       revenue counted towards nothing and never appeared in the roll-up.
-
-       They are added back with target 0 and state 'not-set', so the
-       screen shows the real money alongside an explicit "no target set"
-       rather than pretending the showroom does not exist. Deliberately
-       NOT auto-seeded with a copied target — a copied number silently
-       becomes the baseline every variance report is measured against.
-       Roster-driven and floored at active_since, so a showroom that had
-       not opened during the scheme month is not listed either. */
-    try {
-        const allowIds = allowedBranchIds(user);
-        /* Month end computed in SQL so a 30-day month never yields an
-           invalid date. $1 is the 1st of the scheme month. */
-        const { rows: rosterRows } = await pool.query(
-            `SELECT v.id, v.code, v.name
-               FROM core.v_active_branches v
-              WHERE v.is_active = TRUE
-                AND v.active_since IS NOT NULL
-                AND v.active_since < (date_trunc('month', $1::date) + INTERVAL '1 month')
-                ${allowIds !== null ? 'AND v.id = ANY($2::int[])' : ''}`,
-            /* normMonth already returns the 1st of the month as YYYY-MM-DD. */
-            allowIds !== null
-                ? [normMonth(month), allowIds]
-                : [normMonth(month)],
-        );
-        if (allowIds !== null && !allowIds.length) rosterRows.length = 0;
-        for (const r of rosterRows) {
-            if (storeByBranch.has(r.id)) continue;
-            const act = storeAct.get(Number(r.id)) || {};
-            const kitty = Number(kittyAct.byBranch.get(Number(r.id)) ?? 0);
-            const anyActual = Number(act.sale || 0) > 0 || kitty > 0;
-            const heads = {};
-            for (const slug of ['sale', 'diamond', 'antique', 'kitty']) {
-                const actual = slug === 'kitty' ? kitty : Number(act[slug] ?? 0);
-                if (!actual) continue;
-                heads[slug] = {
-                    method: null, param: 0, is_ratio: false,
-                    target: 0, actual, actual_ratio: null,
-                    achievement_pct: null,       // null, never 0% — there is no target to be 0% of
-                    pending: false, state: 'not-set', tiers: [],
-                };
-            }
-            storeByBranch.set(r.id, {
-                branch_id: r.id, branch_code: r.code, branch_name: r.name,
-                state: 'not-set', has_actuals: anyActual, heads,
-            });
-        }
-    } catch (err) {
-        /* Never fail the whole dashboard over the extra rows. */
-        console.warn('[targets] could not add target-less showrooms:', err.message);
-    }
-
-    /* ── Multi-tier heads → show the ACTIVE tier ──
-       Diamond (9/10/11/12.5%), Antique (27/28.5/30/33%), and any future
-       multi-tier head (e.g. Sale): the tile should chase the LOWEST target
-       not yet achieved; once every tier is met, the HIGHEST. We point the
-       flat head fields (which the tile, KPI and footer all read) at that
-       active tier and keep the full sorted ladder for the UI. */
-    for (const b of storeByBranch.values()) {
-        for (const head of Object.values(b.heads)) {
-            const tiers = head.tiers || [];
-            const actual = Number(head.actual || 0);
-            head.tier_count = tiers.length || 1;
-            head.tiers_met  = tiers.filter((t) => t.target > 0 && actual >= t.target).length;
-            if (tiers.length < 2) { head.active_tier = tiers[0]?.tier ?? 1; continue; }
-
-            const sorted = [...tiers].sort((x, y) => x.target - y.target);
-            const active = sorted.find((t) => !(t.target > 0 && actual >= t.target)) || sorted[sorted.length - 1];
-            head.tiers          = sorted;            // ascending for the ladder
-            head.active_tier    = active.tier;
-            head.method         = active.method;
-            head.param          = active.param;
-            head.is_ratio       = active.is_ratio;
-            head.target         = active.target;
-            head.actual_ratio   = active.actual_ratio;
-            head.achievement_pct = active.achievement_pct;
-        }
-    }
+    const storeActuals = new Map([...facts.actuals].map(([branchId, head]) =>
+        [branchId, { sale: head.total, diamond: head.diamond, antique: head.antique,
+            categories: head.categories, unclassified: head.unclassified, buckets: head.buckets }]));
+    /* Ratio targets resolve in SQL NUMERIC from each showroom's exact sale actual. */
+    const ratioTargets = await ratioTargetsInSql({ targets: storeT.rows,
+        saleTotals: new Map([...facts.actuals].map(([branchId, head]) =>
+            [branchId, head.totalExact ?? (head.total == null ? null : String(head.total))])) });
+    /* The Kitty head reads the same strict monthly rows as the Kitty summary, so
+       the head actual and grossNewValue are one number. The legacy source applies
+       only while the Kitty table is not migrated (or the month has not started). */
+    const kittyActuals = facts.kitty.status.kitty === 'ok'
+        ? new Map([...facts.kitty.stores].filter(([, summary]) => summary.observed)
+            .map(([branchId, summary]) => [branchId, summary.grossNewValue]))
+        : kittyAct.byBranch;
+    const stores = buildStoreDashboardRows({
+        month: monthStart, roster: facts.selection.selected, targets: storeT.rows,
+        storeActuals, kittyActuals, kittySummaries: facts.kitty.stores, kittyStatus: facts.kitty.status, ratioTargets,
+    });
 
     /* ── RSOs (identity = emp code; achievement summed across branches) ──
        salaries/targets + rsoAct + collAct were fetched above in parallel. */
@@ -1910,14 +2847,15 @@ export const getDashboard = async ({ month, user }) => {
             if (!t) continue;
             const pending = false;                                       // kitty + collection both live now
             const actual =
-                slug === 'collection' ? Number(collAct.get(s.rso_key) ?? 0)
-                : slug === 'kitty' ? Number(kittyAct.byRso.get(s.rso_key) ?? 0)
-                : Number(act[slug] ?? 0);
-            const target = Number(t.resolved_value ?? 0);
+                slug === 'collection' ? dashboardNumber(collAct.get(s.rso_key))
+                : slug === 'kitty' ? dashboardNumber(kittyAct.byRso.get(s.rso_key))
+                : dashboardNumber(act[slug]);
+            const target = dashboardNumber(t.resolved_value);
             heads[slug] = {
                 method: t.method, multiple: t.multiple == null ? null : Number(t.multiple),
                 target, actual, achievement_pct: actual == null ? null : pct(actual, target),
-                pending,
+                pending, actual_unit: 'INR', target_unit: 'INR',
+                coverage: slug === 'collection' ? collAct.has(s.rso_key) : slug === 'kitty' ? kittyAct.byRso.has(s.rso_key) : rsoAct.has(s.rso_key),
             };
         }
         return {
@@ -1927,6 +2865,13 @@ export const getDashboard = async ({ month, user }) => {
             salary: Number(s.salary), heads,
         };
     });
+
+    /* A showroom selection narrows RSO rows to RSOs whose scoping showroom is
+       selected (an invalid selection selects none). */
+    if (codes) {
+        const selectedIds = new Set(facts.selection.ids);
+        rsoRows = rsoRows.filter((r) => selectedIds.has(Number(r.branch_id)));
+    }
 
     /* Manager / branch_manager → only salespeople ADDED as users (with a
        showroom assigned). Admin sees everyone (they do the adding). */
@@ -1939,31 +2884,92 @@ export const getDashboard = async ({ month, user }) => {
         rsoRows = myKey ? rsoRows.filter((r) => r.rso_key === myKey) : [];
     }
 
-    /* 'user' role sees their OWN showroom (full branch data, branch-scoped) +
-     * only their own RSO line (rsoRows already filtered above). */
+    /* 'user' role sees their OWN showroom's total (branch-scoped) + only their
+     * own RSO line (rsoRows already filtered above). Owner decision OQ-13
+     * (fifth batch): an RSO sees their own figures in full plus their
+     * showroom's total, labelled; never another showroom or another RSO.
+     * stores[].scope and storeScope say the target actuals are the whole
+     * showroom, not the viewer's own sales. */
     return {
         scheme,
-        stores: [...storeByBranch.values()].sort((a, b) => (a.branch_code || '').localeCompare(b.branch_code || '')),
+        stores,
+        storeScope: { scope: STORE_ACTUAL_SCOPE, label: STORE_ACTUAL_SCOPE_LABEL,
+            viewerSalesScope: user?.role === 'user' ? 'own_sales' : 'showroom_sales' },
+        kittySummary: facts.kitty.summary,
+        kittySyncedAt: facts.kitty.summary.syncedAt,
+        coverage: { basis: 'observed_records', completeness: 'unverified', showrooms: stores.length,
+            observedShowrooms: stores.filter((row) => row.coverage).length,
+            registeredShowrooms: stores.filter((row) => row.coverage_state === 'registered').length,
+            notOpenShowrooms: stores.filter((row) => row.coverage_state === 'not_open').length },
         rsos: rsoRows.sort((a, b) =>
             (a.branch_code || '').localeCompare(b.branch_code || '') || (a.rso_name || '').localeCompare(b.rso_name || '')),
+        selection: facts.selection.public,
+        actualWindow,
+        metadata: {
+            storeActualSource: 'sales.v_transactions', readConsistency: 'repeatable_read_request',
+            storeActualBasis: 'null_strict_signed_source_line_amount', storeActualScope: STORE_ACTUAL_SCOPE,
+            categoryActualWindow: 'actualWindow', overallAchievementTier: 'base_tier', baseTier: 'first_saved_tier',
+            categoryBuckets: 'category_buckets_five_disjoint_unclassified_separate',
+            rsoVisibility: 'own_rso_line_and_own_showroom_total_labelled',
+            ratioTargetBasis: 'ROUND(param * showroom sale actual / 100, 0) in SQL NUMERIC',
+            kittyHeadline: 'grossNewValue', kittyIncludedInTotalSales: false,
+            rsoActualBasis: 'null_strict',
+        },
     };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
-   COPY LAST MONTH  (targets + salaries + multiples → new month, recomputed)
+   COPY LAST MONTH  (targets + salaries + multiples → stored values retained)
    ═══════════════════════════════════════════════════════════════════════ */
-export const copyScheme = async ({ fromMonth, toMonth, user }) => {
-    const src = await getScheme(fromMonth);
-    if (!src) throw Object.assign(new Error('Source month has no scheme to copy.'), { status: 404 });
-    const dest = await ensureScheme(toMonth, user);
-    assertEditable(dest, user);
+/** A month's copied content as audited: the scheme header (copied_from) and
+ *  every showroom target, RSO salary and RSO target row in the copy's scope. */
+const readCopyState = async (client, schemeId, scopeVals) => {
+    const scheme = await readSchemeState(client, schemeId);
+    const values = scopeVals ? [schemeId, scopeVals] : [schemeId];
+    const branchClause = scopeVals ? 'AND branch_id = ANY($2::int[])' : '';
+    const store = await client.query(
+        `SELECT branch_id, head_slug, tier, method, param, resolved_value, note FROM targets.store_targets
+          WHERE scheme_id = $1 ${branchClause} ORDER BY branch_id, head_slug, tier`, values);
+    const salary = await client.query(
+        `SELECT rso_key, branch_id, rso_name, emp_code, salary FROM targets.rso_salary
+          WHERE scheme_id = $1 ${branchClause} ORDER BY rso_key`, values);
+    const targets = await client.query(
+        `SELECT rt.rso_key, rt.head_slug, rt.method, rt.multiple, rt.param, rt.resolved_value, rt.note
+           FROM targets.rso_targets rt
+          WHERE rt.scheme_id = $1
+            ${scopeVals ? `AND EXISTS (SELECT 1 FROM targets.rso_salary rs
+                WHERE rs.scheme_id = rt.scheme_id AND rs.rso_key = rt.rso_key AND rs.branch_id = ANY($2::int[]))` : ''}
+          ORDER BY rt.rso_key, rt.head_slug`, values);
+    return {
+        period_month: scheme?.period_month ?? null, part: 'copy',
+        scope_branch_ids: scopeVals, scheme,
+        store_targets: store.rows, rso_salary: salary.rows, rso_targets: targets.rows,
+    };
+};
+
+/** Copy a month's targets into another month (admin). Needs a reason; the
+ *  destination's content before and after the copy is audited ('copy', U167). */
+export const copyScheme = async ({ fromMonth, toMonth, user, reason = null, sourceRef = null }) => {
+    const sourceMonth = normMonth(fromMonth), destinationMonth = normMonth(toMonth);
+    if (sourceMonth === destinationMonth)
+        throw Object.assign(new Error('Source and destination months must be different.'), { status: 400 });
+    const why = requireChangeReason(reason, 'copy targets into another month');
     const allow = allowedBranchIds(user);
     const scopeVals = allow === null ? null : (allow.length ? allow : [-1]);
 
+    let broken;
     const client = await pool.connect();
     try {
-        await client.query('BEGIN');
-        await client.query(`UPDATE targets.schemes SET copied_from = $2, updated_at = NOW() WHERE id = $1`,
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        const src = await getScheme(sourceMonth, client);
+        if (!src) throw Object.assign(new Error('Source month has no scheme to copy.'), { status: 404 });
+        const dest = await ensureScheme(destinationMonth, user, client);
+        assertEditable(dest, user);
+        /* The destination month is held until the copy commits; its content
+           before the copy is the audited before-state. */
+        await client.query(`SELECT id FROM targets.schemes WHERE id = $1${FOR_UPDATE}`, [dest.id]);
+        const before = await readCopyState(client, dest.id, scopeVals);
+        const copied = await client.query(`UPDATE targets.schemes SET copied_from = $2, updated_at = NOW() WHERE id = $1 RETURNING *`,
             [dest.id, src.id]);
 
         const branchClause = scopeVals ? `AND branch_id = ANY($3::int[])` : '';
@@ -1978,39 +2984,84 @@ export const copyScheme = async ({ fromMonth, toMonth, user }) => {
             `INSERT INTO targets.rso_salary (scheme_id, branch_id, rso_key, rso_name, emp_code, salary)
              SELECT $1, branch_id, rso_key, rso_name, emp_code, salary
                FROM targets.rso_salary WHERE scheme_id = $2 ${branchClause}
-             ON CONFLICT (scheme_id, branch_id, rso_key) DO NOTHING`, p);
+             ON CONFLICT (scheme_id, rso_key) DO NOTHING`, p);
         await client.query(
-            `INSERT INTO targets.rso_targets (scheme_id, branch_id, rso_key, head_slug, method, multiple, param, resolved_value, note)
-             SELECT $1, branch_id, rso_key, head_slug, method, multiple, param, resolved_value, note
-               FROM targets.rso_targets WHERE scheme_id = $2 ${branchClause}
-             ON CONFLICT (scheme_id, branch_id, rso_key, head_slug) DO NOTHING`, p);
+            `INSERT INTO targets.rso_targets (scheme_id, rso_key, head_slug, method, multiple, param, resolved_value, note)
+             SELECT $1, rt.rso_key, rt.head_slug, rt.method, rt.multiple, rt.param, rt.resolved_value, rt.note
+               FROM targets.rso_targets rt WHERE rt.scheme_id = $2
+               ${scopeVals ? `AND EXISTS (SELECT 1 FROM targets.rso_salary rs
+                   WHERE rs.scheme_id = rt.scheme_id AND rs.rso_key = rt.rso_key AND rs.branch_id = ANY($3::int[]))` : ''}
+             ON CONFLICT (scheme_id, rso_key, head_slug) DO NOTHING`, p);
 
+        await writeTargetsChange(client, {
+            entityType: 'target_scheme', schemeId: dest.id, action: 'copy', user, before,
+            after: await readCopyState(client, dest.id, scopeVals),
+            reason: why, sourceRef,
+        });
         await client.query('COMMIT');
+        return copied.rows[0];
     } catch (e) {
-        await client.query('ROLLBACK');
+        broken = await rollback(client);   // a connection that could not roll back is discarded (W1-08)
         throw e;
     } finally {
-        client.release();
+        client.release(broken);
     }
-    return getScheme(toMonth);
 };
 
-/** Admin: wipe a month's targets to start fresh. scope = 'rso' | 'store'. */
-export const clearTargets = async ({ month, scope, user }) => {
+/** Admin: wipe a month's targets to start fresh. scope = 'rso' | 'store'.
+ *  Needs a reason. The deleted rows are kept as the audited before-state
+ *  (action 'delete'), in the same transaction as the delete. */
+export const clearTargets = async ({ month, scope, user, reason = null, sourceRef = null }) => {
     if (!ADMIN_ROLES.includes(user?.role))
         throw Object.assign(new Error('Only an admin can clear targets.'), { status: 403 });
+    if (scope !== 'rso' && scope !== 'store')
+        throw Object.assign(new Error('Invalid scope (rso | store).'), { status: 400 });
+    const periodMonth = normMonth(month).slice(0, 7);
+    const why = requireChangeReason(reason, scope === 'rso' ? "clear this month's RSO targets" : "clear this month's showroom targets");
     const scheme = await getScheme(month);
     if (!scheme) return { cleared: 0 };
-    if (scope === 'rso') {
-        await pool.query(`DELETE FROM targets.rso_targets WHERE scheme_id = $1`, [scheme.id]);
-        const r = await pool.query(`DELETE FROM targets.rso_salary WHERE scheme_id = $1`, [scheme.id]);
-        return { cleared: r.rowCount };
+    let broken;
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await lockConfig(client, scope === 'rso' ? 'targets.rso_targets' : 'targets.store_targets', scheme.id);
+        let cleared, before;
+        if (scope === 'rso') {
+            const targets = await client.query(
+                `DELETE FROM targets.rso_targets WHERE scheme_id = $1
+                 RETURNING rso_key, head_slug, method, multiple, param, resolved_value, note`, [scheme.id]);
+            const salary = await client.query(
+                `DELETE FROM targets.rso_salary WHERE scheme_id = $1
+                 RETURNING rso_key, branch_id, rso_name, emp_code, salary`, [scheme.id]);
+            cleared = salary.rowCount;
+            const byKey = (a, b) => String(a.rso_key).localeCompare(String(b.rso_key)) || String(a.head_slug ?? '').localeCompare(String(b.head_slug ?? ''));
+            before = { period_month: periodMonth, part: 'rso_targets',
+                rso_salary: [...salary.rows].sort(byKey), rso_targets: [...targets.rows].sort(byKey) };
+            if (!salary.rowCount && !targets.rowCount) before = null;
+        } else {
+            const store = await client.query(
+                `DELETE FROM targets.store_targets WHERE scheme_id = $1
+                 RETURNING branch_id, head_slug, tier, method, param, resolved_value, note`, [scheme.id]);
+            cleared = store.rowCount;
+            const byRow = (a, b) => (Number(a.branch_id) - Number(b.branch_id))
+                || String(a.head_slug).localeCompare(String(b.head_slug)) || (Number(a.tier) - Number(b.tier));
+            before = store.rowCount ? { period_month: periodMonth, part: 'store_targets', store_targets: [...store.rows].sort(byRow) } : null;
+        }
+        // Nothing was deleted: nothing changed, so there is no event.
+        if (before) {
+            await writeTargetsChange(client, {
+                entityType: 'target_scheme', schemeId: scheme.id, action: 'delete', user, before, after: null,
+                reason: why, sourceRef,
+            });
+        }
+        await client.query('COMMIT');
+        return { cleared };
+    } catch (e) {
+        broken = await rollback(client);
+        throw e;
+    } finally {
+        client.release(broken);
     }
-    if (scope === 'store') {
-        const r = await pool.query(`DELETE FROM targets.store_targets WHERE scheme_id = $1`, [scheme.id]);
-        return { cleared: r.rowCount };
-    }
-    throw Object.assign(new Error('Invalid scope (rso | store).'), { status: 400 });
 };
 
 export const listHeads = async () => {
@@ -2020,18 +3071,20 @@ export const listHeads = async () => {
     return rows;
 };
 
-/** Branches the user may set/view targets for. */
+/** Branches the user may set/view targets for. ROSTER: the canonical active
+ *  roster view, with is_active = TRUE explicit because production's
+ *  core.v_active_branches applies no filter of its own. */
 export const listBranches = async (user) => {
     const allow = allowedBranchIds(user);
     const params = [];
-    let where = 'WHERE is_active';
+    let where = 'WHERE is_active = TRUE';
     if (allow !== null) {
         if (!allow.length) return [];
         params.push(allow);
         where += ` AND id = ANY($1::int[])`;
     }
     const { rows } = await pool.query(
-        `SELECT id, code, name FROM core.branches ${where} ORDER BY code`, params);
+        `SELECT id, code, name FROM core.v_active_branches ${where} ORDER BY code`, params);
     return rows;
 };
 
@@ -2047,38 +3100,65 @@ const HEAD_LABEL_TO_SLUG = {
 };
 const slugFromLabel  = (s) => HEAD_LABEL_TO_SLUG[String(s || '').trim().toLowerCase()] || null;
 const methodFromUnit = (u) => (String(u || '').includes('%') ? 'ratio_of_total_sale' : 'absolute');
-const xlsxBuffer = (aoa, sheetName) => {
+/* The target templates are exports too (SEC-19): each workbook opens with the
+   shared 'Report info' sheet (what it is, scope, IST generation time), and the
+   data sheet the import reads comes after it. */
+const STORE_TEMPLATE_SHEET = 'Showroom Targets';
+const RSO_TEMPLATE_SHEET = 'RSO Targets';
+const xlsxBuffer = (aoa, sheetName, info = null) => {
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    if (info) appendReportInfoSheet(wb, info);
     return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 };
+/** The sheet an import reads: the template's named data sheet, else the first
+ *  sheet that is not 'Report info' (a file saved from an older template, or a
+ *  CSV, has only the one sheet). */
+const templateSheet = (wb, name) => wb.Sheets[name]
+    || wb.Sheets[wb.SheetNames.find((sheet) => sheet !== REPORT_INFO_SHEET) ?? wb.SheetNames[0]];
+const targetScopeLabel = (user) => (seesAllBranches(user) ? 'All active showrooms' : 'Your assigned active showrooms');
 
 export const buildStoreTemplate = async (user) => {
     const branches = await listBranches(user);
     const heads = [['Sale', '₹'], ['Diamond', '%'], ['Antique/PJWS', '%'], ['Kitty', '₹']];
     const aoa = [['Showroom Code', 'Showroom', 'Head', 'Unit (₹ or %)', 'Value']];
     for (const b of branches) for (const [label, unit] of heads) aoa.push([b.code, b.name || b.code, label, unit, '']);
-    return xlsxBuffer(aoa, 'Showroom Targets');
+    return xlsxBuffer(aoa, STORE_TEMPLATE_SHEET, {
+        title: 'Showroom targets import template',
+        scopeLabel: targetScopeLabel(user),
+        dateBasis: 'Not month-specific: the month is the one chosen on Set Showroom Targets when the file is imported',
+        asOf: 'Showroom list read when this file was generated',
+        coverage: `${branches.length} active showroom${branches.length === 1 ? '' : 's'} × 4 heads (${aoa.length - 1} rows)`,
+        details: [
+            ['Data sheet', STORE_TEMPLATE_SHEET],
+            ['How to use', `Fill the Value column on the '${STORE_TEMPLATE_SHEET}' sheet and import the file. A blank Value is skipped; this sheet is ignored on import.`],
+        ],
+    });
 };
 
-export const importStoreTemplate = async ({ month, buffer, user }) => {
+export const importStoreTemplate = async ({ month, buffer, user, reason = null, sourceRef = null }) => {
     const wb = XLSX.read(buffer, { type: 'buffer' });
-    const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+    const data = XLSX.utils.sheet_to_json(templateSheet(wb, STORE_TEMPLATE_SHEET), { defval: '' });
     const branches = await listBranches(user);
     const byCode = new Map(branches.map((b) => [String(b.code).toUpperCase(), b.id]));
-    const rows = [];
-    for (const r of data) {
+    const rows = [], skipped = [];
+    data.forEach((r, index) => {
+        const sheetRow = sheetRowOf(r, index);
         const branchId = byCode.get(String(r['Showroom Code'] || r['Showroom'] || '').trim().toUpperCase());
         const slug = slugFromLabel(r['Head']);
         const val = r['Value'];
-        if (!branchId || !slug || val === '' || val == null) continue;
-        rows.push({ branch_id: branchId, head_slug: slug,
-            method: methodFromUnit(r['Unit (₹ or %)'] ?? r['Unit']), param: Number(val) });
-    }
-    if (!rows.length) throw Object.assign(new Error('No valid rows found in the file.'), { status: 400 });
-    await saveStoreTargets({ month, rows, user });
-    return { imported: rows.length };
+        if (!branchId || !slug || val === '' || val == null) {
+            skipped.push({ row: sheetRow, reason: !branchId ? 'unknown_showroom' : !slug ? 'unknown_head' : 'blank_value' });
+            return;
+        }
+        // The raw cell goes to saveStoreTargets, so text that is not a number is a 400 naming this sheet row.
+        rows.push({ source_row: sheetRow, branch_id: branchId, head_slug: slug,
+            method: methodFromUnit(r['Unit (₹ or %)'] ?? r['Unit']), param: val });
+    });
+    if (!rows.length) throw Object.assign(new Error('No valid rows found in the file.'), { status: 400, details: { skipped } });
+    const saved = await saveStoreTargets({ month, rows, user, reason, sourceRef });
+    return { imported: rows.length - saved.skipped.length, skipped: [...skipped, ...saved.skipped] };
 };
 
 export const buildRsoTemplate = async ({ month, user }) => {
@@ -2095,49 +3175,91 @@ export const buildRsoTemplate = async ({ month, user }) => {
         r.heads.antique?.multiple ?? '', r.heads.kitty?.multiple ?? '', r.heads.collection?.param ?? '',
         kPeriods,
     ]);
-    return xlsxBuffer(aoa, 'RSO Targets');
+    return xlsxBuffer(aoa, RSO_TEMPLATE_SHEET, {
+        title: 'RSO targets import template',
+        scopeLabel: targetScopeLabel(user),
+        dateBasis: `Target month ${normMonth(month).slice(0, 7)}`,
+        filters: [['Month', normMonth(month).slice(0, 7)]],
+        asOf: 'Saved RSO salaries and targets read when this file was generated',
+        coverage: `${grid.rows.length} RSO${grid.rows.length === 1 ? '' : 's'} on the RSO target list`,
+        details: [
+            ['Data sheet', RSO_TEMPLATE_SHEET],
+            ['Kitty periods', `${kPeriods} (the import reads the first filled Kitty Periods cell)`],
+            ['How to use', `Edit the '${RSO_TEMPLATE_SHEET}' sheet and import the file on Set RSO Targets. A blank salary counts as ₹0; a blank target cell leaves that RSO's saved target as it is (clear a target on Set RSO Targets); this sheet is ignored on import.`],
+        ],
+    });
 };
 
-export const importRsoTemplate = async ({ month, buffer, user }) => {
+export const importRsoTemplate = async ({ month, buffer, user, reason = null, sourceRef = null }) => {
     const wb = XLSX.read(buffer, { type: 'buffer' });
-    const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+    const data = XLSX.utils.sheet_to_json(templateSheet(wb, RSO_TEMPLATE_SHEET), { defval: '' });
     const branches = await listBranches(user);
     const byCode = new Map(branches.map((b) => [String(b.code).toUpperCase(), b.id]));
     const m = (v) => (v === '' || v == null ? null : Number(v));
-    const rows = [];
+    /* Target cells go to saveRsoTargets as typed, so a cell that is not a
+       number is a 400 naming the sheet row (it used to become NaN or ₹0). */
+    const cellValue = (v) => (v === '' || v == null ? null : v);
+    const rows = [], skipped = [];
     let kPeriods = null;   // month-level: first filled "Kitty Periods" cell wins
-    for (const r of data) {
+    data.forEach((r, index) => {
+        const sheetRow = sheetRowOf(r, index);
         const kp = m(r['Kitty Periods (1=month)'] ?? r['Kitty Periods']);
         if (kPeriods == null && kp != null && Number.isFinite(kp) && kp >= 1) kPeriods = Math.min(10, Math.trunc(kp));
         const emp = r['Emp Code'];
-        if (emp === '' || emp == null) continue;
+        if (emp === '' || emp == null) { skipped.push({ row: sheetRow, reason: 'missing_emp_code' }); return; }
         const heads = [];
-        if (m(r['Sale x']) != null)         heads.push({ head_slug: 'sale',    method: 'salary_multiple', multiple: m(r['Sale x']) });
-        if (m(r['Diamond x']) != null)      heads.push({ head_slug: 'diamond', method: 'salary_multiple', multiple: m(r['Diamond x']) });
-        if (m(r['Antique/PJWS x']) != null) heads.push({ head_slug: 'antique',    method: 'salary_multiple', multiple: m(r['Antique/PJWS x']) });
-        if (m(r['Kitty x']) != null)        heads.push({ head_slug: 'kitty',      method: 'salary_multiple', multiple: m(r['Kitty x']) });
-        if (m(r['Collection (Rs)']) != null) heads.push({ head_slug: 'collection', method: 'absolute',        param: m(r['Collection (Rs)']) });
-        rows.push({ emp_code: emp, rso_name: r['RSO Name'],
+        if (cellValue(r['Sale x']) != null)         heads.push({ head_slug: 'sale',       method: 'salary_multiple', multiple: cellValue(r['Sale x']) });
+        if (cellValue(r['Diamond x']) != null)      heads.push({ head_slug: 'diamond',    method: 'salary_multiple', multiple: cellValue(r['Diamond x']) });
+        if (cellValue(r['Antique/PJWS x']) != null) heads.push({ head_slug: 'antique',    method: 'salary_multiple', multiple: cellValue(r['Antique/PJWS x']) });
+        if (cellValue(r['Kitty x']) != null)        heads.push({ head_slug: 'kitty',      method: 'salary_multiple', multiple: cellValue(r['Kitty x']) });
+        if (cellValue(r['Collection (Rs)']) != null) heads.push({ head_slug: 'collection', method: 'absolute',        param: cellValue(r['Collection (Rs)']) });
+        rows.push({ source_row: sheetRow, emp_code: emp, rso_name: r['RSO Name'],
             branch_id: byCode.get(String(r['Branch Code'] || '').trim().toUpperCase()) ?? null,
-            salary: m(r['Salary']) || 0, heads });
-    }
-    if (!rows.length) throw Object.assign(new Error('No valid rows found in the file.'), { status: 400 });
-    await saveRsoTargets({ month, rows, user });
+            salary: cellValue(r['Salary']), heads });                    // blank salary → ₹0 in saveRsoTargets (OQ-16)
+    });
+    if (!rows.length) throw Object.assign(new Error('No valid rows found in the file.'), { status: 400, details: { skipped } });
+    const why = optionalChangeReason(reason);
+    const saved = await saveRsoTargets({ month, rows, user, reason: why, sourceRef });
+    skipped.push(...saved.skipped);
     /* Month-level kitty periods rides the same upload (owner 2026-07-05:
-       "CSV me bhi setup") — only the ONE settings column is touched. */
+       "CSV me bhi setup") — only the ONE settings column is touched. It is an
+       incentive config change, so it is audited like a config save. */
     if (kPeriods != null) {
         await ensureIncentive();
         const scheme = await ensureScheme(month, user);
-        await pool.query(
-            `INSERT INTO targets.incentive_settings (scheme_id, kitty_periods_count, updated_by)
-             VALUES ($1, $2, $3)
-             ON CONFLICT (scheme_id) DO UPDATE
-                SET kitty_periods_count = EXCLUDED.kitty_periods_count,
-                    updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-            [scheme.id, kPeriods, user?.email || user?.id || null]);
+        const periodMonth = normMonth(month).slice(0, 7);
+        let broken;
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            await lockConfig(client, 'targets.incentive:rso', scheme.id);
+            const before = await readRsoIncentiveState(client, scheme.id, periodMonth, { lock: true });
+            await client.query(
+                `INSERT INTO targets.incentive_settings (scheme_id, kitty_periods_count, updated_by)
+                 VALUES ($1, $2, $3)
+                 ON CONFLICT (scheme_id) DO UPDATE
+                    SET kitty_periods_count = EXCLUDED.kitty_periods_count,
+                        updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+                [scheme.id, kPeriods, user?.email || user?.id || null]);
+            await writeTargetsChange(client, {
+                entityType: 'incentive_config', schemeId: scheme.id, user, before,
+                after: await readRsoIncentiveState(client, scheme.id, periodMonth),
+                reason: why, sourceRef,
+            });
+            await client.query('COMMIT');
+        } catch (e) {
+            broken = await rollback(client);
+            throw e;
+        } finally {
+            client.release(broken);
+        }
     }
-    return { imported: rows.length, kitty_periods: kPeriods };
+    return { imported: saved.saved, skipped, kitty_periods: kPeriods };
 };
+
+/** 1-based spreadsheet row of a sheet_to_json record (SheetJS keeps the
+ *  0-based source row on __rowNum__; blank rows are not returned). */
+const sheetRowOf = (record, index) => (Number.isInteger(record?.__rowNum__) ? record.__rowNum__ + 1 : index + 2);
 
 /* ═══════════════════════════════════════════════════════════════════════
    INCENTIVE PAYOUT — compute each RSO's ₹ incentive from config + actuals.
@@ -2291,7 +3413,8 @@ const rsoPrimaryBranch = async ({ month }) => {
               WHERE sale_date >= $1 AND sale_date < ($1::date + INTERVAL '1 month') AND rsoname IS NOT NULL AND TRIM(rsoname) <> ''
               GROUP BY emp, _branch_id, code
            ) q
-           LEFT JOIN branches b ON b.id = q._branch_id
+           -- HISTORICAL: resolves the code of the showroom an RSO sold in that month.
+           LEFT JOIN core.branches b ON b.id = q._branch_id
           WHERE q.emp IS NOT NULL
           ORDER BY q.emp, q.v DESC NULLS LAST`, [pm]);
     for (const r of rows) map.set(r.rso_key, { branch_id: r.branch_id, code: r.code });
@@ -2410,6 +3533,10 @@ export const computeIncentive = async ({ month, user }) => {
         const branchCode = emp?.branch_id != null ? (maps.branchById.get(Number(emp.branch_id))?.code ?? null) : null;
         const heads = {};
         let total = 0;
+        /* Owner decision OQ-16: a head with no saved target keeps today's math
+           (its target counts as 0). target_blank only lets the payout say so —
+           it changes nothing below. */
+        const blankTarget = (head) => (Object.prototype.hasOwnProperty.call(tgt, head) ? {} : { target_blank: true });
 
         for (const head of ['diamond', 'antique']) {
             const slabs = slabsSorted[head]; if (!slabs?.length) continue;
@@ -2431,7 +3558,7 @@ export const computeIncentive = async ({ month, user }) => {
             const specialPay = cs.specialPct + cs.specialFlat;
             const headTotal = slabPay + bonusPay + specialPay;
             total += headTotal;
-            heads[head] = { target, actual: cs.total, achievement_pct: round1(ach), slab_rate: rate, slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, slab_pay: r2(slabPay), tag_bonus_pay: r2(bonusPay), special_sale: r2(cs.special), special_pay: r2(specialPay), total: r2(headTotal) };
+            heads[head] = { target, ...blankTarget(head), actual: cs.total, achievement_pct: round1(ach), slab_rate: rate, slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, slab_pay: r2(slabPay), tag_bonus_pay: r2(bonusPay), special_sale: r2(cs.special), special_pay: r2(specialPay), total: r2(headTotal) };
         }
 
         let otherSpecial = 0;
@@ -2492,7 +3619,7 @@ export const computeIncentive = async ({ month, user }) => {
                         total: r2(pPay - pCut) };
                 });
                 total += sumPay - sumCut;
-                heads.kitty = { target, actual: r2(sumGross), net_value: r2(sumNet), achievement_pct: round1(pctOf(sumGross, target)),
+                heads.kitty = { target, ...blankTarget('kitty'), actual: r2(sumGross), net_value: r2(sumNet), achievement_pct: round1(pctOf(sumGross, target)),
                     slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(sumPay), negative_cut: r2(sumCut), total: r2(sumPay - sumCut),
                     periods_count: kPeriods, periods };
                 /* Self-check: Σ window NET should equal the month table's NET (the
@@ -2519,7 +3646,7 @@ export const computeIncentive = async ({ month, user }) => {
                 kittyPay = net * Math.max(0, Number(slab?.rate || 0)) / 100;   // floor = identity for valid (≥0) rates — negative-leak rule
             }
             total += kittyPay - negCut;
-            heads.kitty = { target, actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut) };
+            heads.kitty = { target, ...blankTarget('kitty'), actual: r2(gross), net_value: r2(net), achievement_pct: round1(ach), slab_down: down, ...(up ? { slab_up: up } : {}), gates: gateNotes, pay: r2(kittyPay), negative_cut: r2(negCut), total: r2(kittyPay - negCut) };
             if (kPeriods > 1 && periodsStale) heads.kitty.periods_stale = true;   // period data resyncing → monthly fallback shown
             }
         }
@@ -2540,12 +3667,27 @@ export const computeIncentive = async ({ month, user }) => {
 
     /* Phase-3 SCORING: attach each RSO's scorecard + apply payout% to the
        incentive (owner: scored final = base incentive × payout%). base_incentive
-       keeps the pre-scoring ₹; total becomes the scored payable. */
+       keeps the pre-scoring ₹; total becomes the scored payable.
+       A THROWN read means "the scorecard could not be read", NOT "the scorecard
+       says 100%". Swallowing it paid — and finalized — the full un-scored
+       rupees with nothing on screen to say so. An EMPTY scoring config is a
+       different fact and is left exactly as it was: it yields payout 100%, so a
+       month with no scorecard keeps paying and keeps finalizing. */
     let scoringMap = new Map();
+    let scoringUnavailable = false;
     try { scoringMap = await computeRsoScoring({ month, user: su }); }
-    catch (e) { console.warn('[scoring] skipped:', e.message); }
+    catch (e) { scoringUnavailable = true; console.warn('[scoring] unavailable:', e.message); }
     for (const r of rows) {
         r.base_incentive = r.total;
+        if (scoringUnavailable) {
+            /* The scored payable is unknown, so none is shown: the pre-scoring
+               ₹ stays on base_incentive and total is null — never ₹0, and never
+               the un-scored figure dressed up as the amount to pay. */
+            r.scoring_unavailable = true;
+            r.scoring = { unavailable: true };
+            r.total = null;
+            continue;
+        }
         const sc = scoringMap.get(r.rso_key);
         if (sc && !sc.skipped) {
             r.scoring = { total_score_pct: sc.total_score_pct, payout_pct: sc.payout_pct, params: sc.params };
@@ -2563,17 +3705,42 @@ export const computeIncentive = async ({ month, user }) => {
         const own = keyFromEmpCode(user?.emp_code);
         scoped = own ? rows.filter((r) => r.rso_key === own) : [];
     }
-    scoped.sort((a, b) => b.total - a.total);
-    return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, tagThreshold, grandTotal: r2(scoped.reduce((a, r) => a + r.total, 0)), rows: scoped };
+    scoped.sort((a, b) => (b.total ?? 0) - (a.total ?? 0));
+    return { month: normMonth(month).slice(0, 7), scheme: cfg.scheme || null, locked: cfg.locked, tagThreshold,
+        grandTotal: scoringUnavailable ? null : r2(scoped.reduce((a, r) => a + r.total, 0)),
+        ...(scoringUnavailable
+            ? { scoring_unavailable: true, base_grand_total: r2(scoped.reduce((a, r) => a + (Number(r.base_incentive) || 0), 0)) }
+            : {}),
+        rows: scoped };
+};
+
+/** The RSO finalized payout snapshot as audited: the run stamp on the
+ *  settings row and every snapshot row with its breakdown. */
+const readRsoPayoutState = async (client, schemeId, periodMonth, { lock = false } = {}) => {
+    const locking = lockClause(lock);
+    const run = await client.query(
+        `SELECT finalized_at, finalized_by, grand_total FROM targets.incentive_settings WHERE scheme_id=$1${locking}`, [schemeId]);
+    const payouts = await client.query(
+        `SELECT rso_key, emp_code, rso_name, branch_id, branch_code, total, breakdown FROM targets.incentive_payouts
+          WHERE scheme_id=$1 ORDER BY rso_key${locking}`, [schemeId]);
+    const stamp = run.rows[0];
+    return {
+        period_month: periodMonth, part: 'rso_payout_snapshot',
+        run: stamp && stamp.finalized_at != null ? stamp : null,
+        payouts: payouts.rows,
+    };
 };
 
 /** Finalize the month's incentive: compute (all RSOs) + snapshot to
  *  targets.incentive_payouts + stamp finalized_at. Admin-only (route-guarded).
  *  Works even when locked — finalizing a closed month is the whole point. */
-export const finalizeIncentive = async ({ month, user }) => {
+export const finalizeIncentive = async ({ month, user, reason = null, sourceRef = null }) => {
+    const periodMonth = normMonth(month).slice(0, 7);
+    const why = optionalChangeReason(reason);
     await ensureIncentive();
     const scheme = await ensureScheme(month, user);
     const computed = await computeIncentive({ month, user: { role: 'super_admin' } });   // all RSOs, unscoped
+    refuseIfScoringUnavailable(computed);
     const cols = 8;
     const ph = [], vals = [];
     computed.rows.forEach((r, i) => {
@@ -2585,9 +3752,12 @@ export const finalizeIncentive = async ({ month, user }) => {
        than the stored run (e.g. data/config moved since) — admin sees it. */
     const prevRun = await pool.query('SELECT grand_total FROM targets.incentive_settings WHERE scheme_id=$1', [scheme.id]);
     const previousGrandTotal = prevRun.rows[0]?.grand_total == null ? null : Number(prevRun.rows[0].grand_total);
+    let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await lockConfig(client, 'targets.rso_payout', scheme.id);
+        const before = await readRsoPayoutState(client, scheme.id, periodMonth, { lock: true });
         await client.query('DELETE FROM targets.incentive_payouts WHERE scheme_id=$1', [scheme.id]);
         if (ph.length) {
             await client.query(
@@ -2596,9 +3766,18 @@ export const finalizeIncentive = async ({ month, user }) => {
         await client.query('INSERT INTO targets.incentive_settings (scheme_id) VALUES ($1) ON CONFLICT (scheme_id) DO NOTHING', [scheme.id]);
         await client.query('UPDATE targets.incentive_settings SET finalized_at = NOW(), finalized_by = $2, grand_total = $3 WHERE scheme_id = $1',
             [scheme.id, user?.email || user?.name || 'admin', computed.grandTotal]);
+        await writeTargetsChange(client, {
+            entityType: 'incentive_config', schemeId: scheme.id, action: 'finalize', user, before,
+            after: await readRsoPayoutState(client, scheme.id, periodMonth),
+            reason: why, sourceRef,
+        });
         await client.query('COMMIT');
-    } catch (e) { await client.query('ROLLBACK'); throw e; }
-    finally { client.release(); }
+    } catch (e) {
+        broken = await rollback(client);   // a connection that could not roll back is discarded (W1-08)
+        throw e;
+    } finally {
+        client.release(broken);
+    }
     const changed = previousGrandTotal != null && Math.abs(previousGrandTotal - computed.grandTotal) > 0.5;
     return { finalized: true, count: computed.rows.length, grandTotal: computed.grandTotal, previousGrandTotal, grandTotalChanged: changed };
 };
@@ -2631,6 +3810,8 @@ export const loadIncentivePayout = async ({ month, user, live = false }) => {
         mapped.sort((a, b) => b.total - a.total);
         return { month: normMonth(month).slice(0, 7), scheme, locked: scheme.status === 'locked', finalized: true, finalized_at: finalizedAt, grandTotal: r2(mapped.reduce((a, r) => a + r.total, 0)), rows: mapped };
     }
+    /* computed_at: when this live estimate was computed, so the page states the
+       engine's own time rather than when the browser last fetched it. */
     const liveData = await computeIncentive({ month, user });
-    return { ...liveData, finalized: false, finalized_at: finalizedAt };
+    return { ...liveData, finalized: false, finalized_at: finalizedAt, computed_at: new Date().toISOString() };
 };

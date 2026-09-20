@@ -1,0 +1,38 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    {
+      "screen": "order-exceptions",
+      "width": 360,
+      "fits": true
+    },
+    {
+      "screen": "order-exceptions",
+      "width": 1440,
+      "fits": true
+    },
+    {
+      "screen": "orders-dashboard",
+      "width": 360,
+      "fits": true
+    },
+    {
+      "screen": "orders-dashboard",
+      "width": 1440,
+      "fits": true
+    }
+  ],
+  "flows": [
+    "Exception queue renders the loading skeletons, rows, the empty frame and the error frame with a working Try again at 360 and 1440, with no horizontal overflow.",
+    "The type filter reaches the URL and the queue; the summary shares the showroom, vendor and age filters but never the type, so all nine type cards and options survive a type selection.",
+    "The exception export is single-flight, marks its button busy and carries the screen filters.",
+    "The queue shows an empty frame with no rows and an error frame whose Try again reloads the rows.",
+    "A branch manager sees the queue read-only: their own action stays, head-office actions are stated as text, not dead controls.",
+    "An analytics 500 on first load shows an alert with a working Try again at 360 and 1440; the retry renders the tiles.",
+    "The Rejected tile drills to the orders list with its status and the same 30-day window.",
+    "An ageing stage total drills with the server’s own parameters; age buckets, the undated column, the overdue count and showroom rows stay figures because the orders list cannot reproduce them; grouping by showroom refetches.",
+    "A From date after the To date shows the picker error and sends no request.",
+    "The dashboard orders export is one server XLSX request for the window on screen, and is single-flight."
+  ],
+  "failures": []
+}

@@ -173,7 +173,8 @@ test('vendor XLSX export is ownership-scoped, filtered, unpaged, safe, and parse
         );
 
         const workbook = XLSX.read(state.body, { type: 'buffer' });
-        assert.deepEqual(workbook.SheetNames, ['Advance Orders']);
+        /* Report info (scope, filters, IST generation time) comes first (SEC-19). */
+        assert.deepEqual(workbook.SheetNames, ['Report info', 'Advance Orders']);
         const sheetRows = XLSX.utils.sheet_to_json(workbook.Sheets['Advance Orders'], {
             header: 1,
             raw: true,
@@ -196,7 +197,10 @@ test('vendor XLSX export is ownership-scoped, filtered, unpaged, safe, and parse
         assert.match(exported['Sent (IST)'], /23 Jul 2026/);
         assert.equal(exported.Stage, 'Rejected by vendor');
 
-        const flattened = sheetRows.flat().join('|');
+        /* Every sheet, Report info included, must stay free of staff-only fields. */
+        const flattened = workbook.SheetNames
+            .flatMap((name) => XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, raw: true }).flat())
+            .join('|');
         for (const forbidden of [
             'customer-secret',
             'rso-secret',
@@ -258,6 +262,6 @@ test('vendor XLSX route is guarded by the vendor-only middleware', async () => {
     const routes = await readFile(new URL('../src/routes/advanceOrders.routes.js', import.meta.url), 'utf8');
     assert.match(
         routes,
-        /router\.get\s*\(\s*'\/fulfilment\/vendor\/export\.xlsx'\s*,\s*allowVendor\s*,\s*ful\.vendorExport\s*\)/,
+        /router\.get\s*\(\s*'\/fulfilment\/vendor\/export\.xlsx'\s*,\s*(?:requireExport\('vendorFulfilment'\)\s*,\s*)?allowVendor\s*,\s*ful\.vendorExport\s*\)/,
     );
 });

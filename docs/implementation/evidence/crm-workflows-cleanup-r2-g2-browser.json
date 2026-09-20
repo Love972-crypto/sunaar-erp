@@ -1,0 +1,706 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 390,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 430,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 768,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1024,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1280,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1440,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1920,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "draftNavigation": "pass",
+      "staleVersionRecovery": "pass",
+      "clearDraftAfterSave": "pass",
+      "separateOutcomeAndTaskState": "pass",
+      "completeLeavesActiveQueue": "pass"
+    },
+    {
+      "queueColumns": "pass",
+      "filtersApply": "pass",
+      "filtersReset": "pass"
+    },
+    {
+      "contextCard": "pass",
+      "dialWritesNothing": "pass",
+      "inboundDirectionPersists": "pass",
+      "claimConflictTakeOver": "pass",
+      "changeHistoryArrows": "pass",
+      "designSteps": "pass",
+      "radioKeyboard": "pass",
+      "partialRemarksNamed": "pass"
+    },
+    {
+      "eligibleBillContext": "pass",
+      "failedBillPartUnavailable": "pass"
+    },
+    {
+      "overlapConfirmation": "pass",
+      "sourceReference": "pass",
+      "formDrawerDirtyGuard": "pass"
+    },
+    {
+      "todaysWorkTab": "pass",
+      "deepLinks": "pass",
+      "taskIntentCleared": "pass",
+      "workCountsByType": "pass",
+      "tabKeyboardAndPanels": "pass",
+      "schemeMonthRuleLabelled": "pass"
+    },
+    {
+      "routePath": "/crm/follow-ups",
+      "width": 360,
+      "loadingHeight": 407.640625,
+      "emptyHeight": 407.640625,
+      "errorHeight": 407.640625
+    },
+    {
+      "routePath": "/crm/customer-mis",
+      "width": 360,
+      "loadingHeight": 407.640625,
+      "emptyHeight": 407.640625,
+      "errorHeight": 407.640625
+    },
+    {
+      "routePath": "/crm/follow-ups",
+      "width": 1440,
+      "loadingHeight": 399,
+      "emptyHeight": 399,
+      "errorHeight": 399
+    },
+    {
+      "routePath": "/crm/customer-mis",
+      "width": 1440,
+      "loadingHeight": 399,
+      "emptyHeight": 399,
+      "errorHeight": 399
+    },
+    {
+      "width": 360,
+      "callAnswersTab": "pass",
+      "standardReadOnly": "pass",
+      "retireNotRemove": "pass",
+      "reasonRequired": "pass",
+      "dirtyGuard": "pass",
+      "retryKeepsRequestKey": "pass",
+      "staleVersionReload": "pass",
+      "onlyAllowedWrites": "pass"
+    },
+    {
+      "width": 1440,
+      "callAnswersTab": "pass",
+      "standardReadOnly": "pass",
+      "retireNotRemove": "pass",
+      "reasonRequired": "pass",
+      "dirtyGuard": "pass",
+      "retryKeepsRequestKey": "pass",
+      "staleVersionReload": "pass",
+      "onlyAllowedWrites": "pass"
+    },
+    {
+      "staffControlsScoped": "pass",
+      "fullProfileLinkRestricted": "pass",
+      "staffNoTakeOver": "pass",
+      "staffNoBillSource": "pass",
+      "staffNoCallAnswerTab": "pass",
+      "serverScopeEvidence": "See separate service and guarded PostgreSQL tests"
+    }
+  ],
+  "pageErrors": [],
+  "blockedExternal": [],
+  "writes": [
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 360",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "8c5a5d64-334f-4eab-965d-5bee78bc2e1a"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 360",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "8c5a5d64-334f-4eab-965d-5bee78bc2e1a"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 390",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "6d112f33-377a-42eb-90d5-e0b625fac636"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 390",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "6d112f33-377a-42eb-90d5-e0b625fac636"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 430",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "99a7b99f-b4a1-4b81-8fad-a98007aad16c"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 430",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "99a7b99f-b4a1-4b81-8fad-a98007aad16c"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 768",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "a7db93ea-908d-42d4-b49c-6386c38d8530"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 768",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "a7db93ea-908d-42d4-b49c-6386c38d8530"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1024",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "e75cdb99-0f38-437f-ba61-d6af8bb06960"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1024",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "e75cdb99-0f38-437f-ba61-d6af8bb06960"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1280",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "12d8bdb2-a004-4d51-9600-5a2ee62786bf"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1280",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "12d8bdb2-a004-4d51-9600-5a2ee62786bf"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1440",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "83a388fa-2bb0-4c90-93ba-a5744083d5f1"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1440",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "83a388fa-2bb0-4c90-93ba-a5744083d5f1"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1920",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "4a798dee-51b8-4cec-8819-cc5115dc1fc6"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic create draft at 1920",
+        "dueAt": "2099-01-01T10:30:00+05:30",
+        "assigneeId": null,
+        "sourceType": "manual",
+        "sourceRef": null,
+        "requestKey": "4a798dee-51b8-4cec-8819-cc5115dc1fc6"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/1",
+      "method": "PATCH",
+      "body": {
+        "version": 1,
+        "action": "note",
+        "reason": "Synthetic draft must survive app navigation",
+        "requestKey": "b1880e92-009f-4d86-a12a-f03f808dd655"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/1",
+      "method": "PATCH",
+      "body": {
+        "version": 2,
+        "action": "note",
+        "reason": "Synthetic draft must survive app navigation",
+        "requestKey": "cea097eb-4d27-4467-8035-1cdab9faef4d"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/1/calls",
+      "method": "POST",
+      "body": {
+        "version": 3,
+        "outcome": "no_answer",
+        "direction": "outbound",
+        "remark": "",
+        "nextState": "completed",
+        "requestKey": "e6cc5ad8-af1c-4736-83b4-966c6ea80ec3"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/1/calls",
+      "method": "POST",
+      "body": {
+        "version": 1,
+        "outcome": "interested",
+        "direction": "inbound",
+        "remark": "Synthetic inbound call",
+        "nextState": "in_progress",
+        "disposition": "interested_in_more",
+        "nextAction": "share_catalogue",
+        "linkedKittyAccountKey": "999/00001/G1/A1",
+        "requestKey": "e839010a-23e9-4e46-a02b-09ff879a19fc"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/1/calls",
+      "method": "POST",
+      "body": {
+        "version": 2,
+        "outcome": "no_answer",
+        "direction": "inbound",
+        "remark": "",
+        "nextState": "in_progress",
+        "requestKey": "af235d06-064f-48f9-b977-135836e9e7fb"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/1/calls",
+      "method": "POST",
+      "body": {
+        "version": 2,
+        "outcome": "no_answer",
+        "direction": "inbound",
+        "remark": "",
+        "nextState": "in_progress",
+        "takeOver": true,
+        "requestKey": "549797f8-ed78-48fb-b661-8f1515cb7195"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic dirty draft",
+        "dueAt": "2099-01-01T10:00:00+05:30",
+        "assigneeId": null,
+        "sourceType": "kitty_account",
+        "sourceRef": "999/00001/G1/A1",
+        "requestKey": "70626265-158d-4f91-8f7f-50c3dabe795c"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups",
+      "method": "POST",
+      "body": {
+        "customerId": "999/00001",
+        "reason": "Synthetic dirty draft",
+        "dueAt": "2099-01-01T10:00:00+05:30",
+        "assigneeId": null,
+        "sourceType": "kitty_account",
+        "sourceRef": "999/00001/G1/A1",
+        "confirmOverlap": true,
+        "requestKey": "f557332d-b4cd-47da-9bb2-ddecd6b5b2fe"
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/1/calls",
+      "method": "POST",
+      "body": {
+        "version": 1,
+        "outcome": "no_answer",
+        "direction": "outbound",
+        "remark": "",
+        "nextState": "in_progress",
+        "requestKey": "f9f0551a-9d2a-4619-9986-3fe1c62967f2"
+      }
+    }
+  ],
+  "unexpectedWrites": [],
+  "listQueries": [
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "due_today",
+      "customerId": "999/00001",
+      "assigneeId": "8",
+      "workflow": "thank_you_purchase",
+      "lastOutcome": "no_answer",
+      "dueFrom": "2099-01-01",
+      "dueTo": "2099-01-31",
+      "page": "1",
+      "branchIds": "999"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "all",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "customerId": "999/00001",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    },
+    {
+      "state": "active",
+      "page": "1"
+    }
+  ],
+  "workQueries": [
+    "today",
+    "overdue",
+    "today",
+    "today"
+  ]
+}

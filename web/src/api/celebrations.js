@@ -30,7 +30,13 @@ export const celebrationsApi = {
     report: ({ from, to, branchId } = {}) =>
         api.get(`/crm/celebrations/report${buildQS({ from, to, branchId })}`, { timeout: 60_000 }).then((r) => r.data),
 
-    /* { branchId, custId, celebrationDate, call_status, celebrated, notes } */
+    /* { branchId, custId, celebrationDate, call_status, celebrated, notes,
+         attemptedAt?, disposition?, requestKey? }
+       attemptedAt is when the call happened (up to 24 hours back, with a
+       timezone), disposition is the customer's answer on a call that reached
+       them, and requestKey is a client retry key (16-100 of [A-Za-z0-9_-]) that
+       replays the stored result instead of saving twice. The controller
+       forwards all three. */
     update: (payload) =>
         api.patch('/crm/celebrations', payload, { timeout: 30_000 }).then((r) => r.data),
 

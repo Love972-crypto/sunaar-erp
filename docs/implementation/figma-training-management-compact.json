@@ -1,0 +1,34 @@
+{
+  "fileKey": "bSw3PYUgn9EGVOecAeUVT1",
+  "componentSetId": "9:50",
+  "phase": "P3.a-P3.d AppButton compact verified",
+  "style": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"createdStyleIds\":[\"S:d9ddb88bc718a6358f470b5e2f715bf1eb086e89,\"],\"style\":{\"id\":\"S:d9ddb88bc718a6358f470b5e2f715bf1eb086e89,\",\"name\":\"Sunaar/Control compact\",\"font\":{\"family\":\"Oswald\",\"style\":\"SemiBold\"},\"size\":12,\"lineHeight\":{\"unit\":\"PIXELS\",\"value\":12}},\"reusedGeometry\":{\"id\":\"VariableID:8:16\",\"height\":36},\"collections\":3,\"variables\":111,\"textStyles\":19}"
+      }
+    ],
+    "isError": false
+  },
+  "variants": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"createdNodeIds\":[\"99:420\",\"99:421\",\"99:422\",\"99:423\",\"99:424\",\"99:425\",\"99:426\",\"99:427\",\"99:428\",\"99:429\",\"99:430\",\"99:431\",\"99:432\",\"99:433\",\"99:434\",\"99:435\",\"99:436\",\"99:437\",\"99:438\",\"99:439\",\"99:440\",\"99:441\",\"99:442\",\"99:443\",\"99:444\",\"99:445\",\"99:446\",\"99:447\",\"99:448\",\"99:449\",\"99:450\",\"99:451\",\"99:452\",\"99:453\",\"99:454\",\"99:455\",\"99:456\",\"99:457\",\"99:458\",\"99:459\",\"99:460\",\"99:461\",\"99:462\",\"99:463\"],\"mutatedNodeIds\":[\"9:50\",\"9:6\",\"9:8\",\"9:10\",\"9:12\",\"9:14\",\"9:17\",\"9:19\",\"9:21\",\"9:23\",\"9:25\",\"9:28\",\"9:30\",\"9:32\",\"9:34\",\"9:36\",\"9:39\",\"9:41\",\"9:43\",\"9:45\",\"9:47\"],\"variants\":[{\"id\":\"99:420\",\"name\":\"Variant=Primary, State=Default, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:422\",\"name\":\"Variant=Primary, State=Hover, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:424\",\"name\":\"Variant=Primary, State=Focus, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:426\",\"name\":\"Variant=Primary, State=Disabled, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:428\",\"name\":\"Variant=Primary, State=Loading, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:431\",\"name\":\"Variant=Secondary, State=Default, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:433\",\"name\":\"Variant=Secondary, State=Hover, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:435\",\"name\":\"Variant=Secondary, State=Focus, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:437\",\"name\":\"Variant=Secondary, State=Disabled, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:439\",\"name\":\"Variant=Secondary, State=Loading, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:442\",\"name\":\"Variant=Ghost, State=Default, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:444\",\"name\":\"Variant=Ghost, State=Hover, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:446\",\"name\":\"Variant=Ghost, State=Focus, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:448\",\"name\":\"Variant=Ghost, State=Disabled, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:450\",\"name\":\"Variant=Ghost, State=Loading, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:453\",\"name\":\"Variant=Danger, State=Default, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:455\",\"name\":\"Variant=Danger, State=Hover, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:457\",\"name\":\"Variant=Danger, State=Focus, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:459\",\"name\":\"Variant=Danger, State=Disabled, Size=Compact\",\"width\":144,\"height\":36},{\"id\":\"99:461\",\"name\":\"Variant=Danger, State=Loading, Size=Compact\",\"width\":144,\"height\":36}],\"count\":40,\"props\":{\"Label#9:20\":{\"type\":\"TEXT\",\"defaultValue\":\"Save changes\"},\"Variant\":{\"type\":\"VARIANT\",\"defaultValue\":\"Primary\",\"variantOptions\":[\"Primary\",\"Secondary\",\"Ghost\",\"Danger\"]},\"State\":{\"type\":\"VARIANT\",\"defaultValue\":\"Default\",\"variantOptions\":[\"Default\",\"Hover\",\"Focus\",\"Disabled\",\"Loading\"]},\"Size\":{\"type\":\"VARIANT\",\"defaultValue\":\"Regular\",\"variantOptions\":[\"Regular\",\"Compact\"]}}}"
+      }
+    ],
+    "isError": false
+  },
+  "docs": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"createdNodeIds\":[\"100:2\",\"100:3\",\"100:4\"],\"count\":40,\"compactCount\":20,\"heightErrors\":[],\"labelRefs\":[{\"id\":\"99:420\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:422\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:424\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:426\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:428\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:431\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:433\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:435\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:437\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:439\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:442\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:444\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:446\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:448\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:450\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:453\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:455\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:457\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:459\",\"refs\":{\"characters\":\"Label#9:20\"}},{\"id\":\"99:461\",\"refs\":{\"characters\":\"Label#9:20\"}}],\"docId\":\"100:2\"}"
+      }
+    ],
+    "isError": false
+  },
+  "screenshot": "evidence/figma-appbutton-compact.png",
+  "visualReview": "PASS: 40 variants visible, regular44/compact36, labels/spinners/focus not clipped"
+}

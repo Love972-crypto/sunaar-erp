@@ -33,9 +33,18 @@ const fixedPageCases = [
 
 test('training resource register fixes omitted, small, and large page-size requests at 15', async () => {
     const originalQuery = pool.query;
+    const originalConnect = pool.connect;
     const calls = [];
+    const transactionCalls = [];
 
     try {
+        pool.connect = async () => ({
+            query: (sql, params) => {
+                if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) { transactionCalls.push(sql); return Promise.resolve({ rows: [] }); }
+                return pool.query(sql, params);
+            },
+            release: () => transactionCalls.push('release'),
+        });
         pool.query = async (sql, params = []) => {
             calls.push({ sql, params });
             if (/SELECT COUNT\(\*\)::int AS total FROM training\.content_items/i.test(sql)) {
@@ -81,18 +90,29 @@ test('training resource register fixes omitted, small, and large page-size reque
             assert.deepEqual(countCall.params, ['%Demo%', 'video']);
             assert.deepEqual(dataCall.params, ['%Demo%', 'video', 15, expected.offset]);
         }
+        assert.deepEqual(transactionCalls, fixedPageCases.flatMap(() => ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']));
     } finally {
         pool.query = originalQuery;
+        pool.connect = originalConnect;
     }
 });
 
 test('training session details fix omitted, small, and large page-size requests at 15', async () => {
     const originalQuery = pool.query;
+    const originalConnect = pool.connect;
     const calls = [];
+    const transactionCalls = [];
     const from = '2026-07-01';
     const to = '2026-07-22';
 
     try {
+        pool.connect = async () => ({
+            query: (sql, params) => {
+                if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) { transactionCalls.push(sql); return Promise.resolve({ rows: [] }); }
+                return pool.query(sql, params);
+            },
+            release: () => transactionCalls.push('release'),
+        });
         pool.query = async (sql, params = []) => {
             calls.push({ sql, params });
             if (/SELECT COUNT\(\*\)::int AS total[\s\S]+FROM training\.engagement_sessions/i.test(sql)) {
@@ -130,18 +150,29 @@ test('training session details fix omitted, small, and large page-size requests 
             assert.deepEqual(countCall.params, [from, to]);
             assert.deepEqual(dataCall.params, [from, to, 15, expected.offset]);
         }
+        assert.deepEqual(transactionCalls, fixedPageCases.flatMap(() => ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']));
     } finally {
         pool.query = originalQuery;
+        pool.connect = originalConnect;
     }
 });
 
 test('training XLSX export keeps summary and session-detail queries unpaged', async () => {
     const originalQuery = pool.query;
+    const originalConnect = pool.connect;
     const calls = [];
+    const transactionCalls = [];
     const from = '2026-07-01';
     const to = '2026-07-22';
 
     try {
+        pool.connect = async () => ({
+            query: (sql, params) => {
+                if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) { transactionCalls.push(sql); return Promise.resolve({ rows: [] }); }
+                return pool.query(sql, params);
+            },
+            release: () => transactionCalls.push('release'),
+        });
         pool.query = async (sql, params = []) => {
             calls.push({ sql, params });
             if (/COUNT\(DISTINCT es\.content_item_id\)::int AS resources_viewed/i.test(sql)
@@ -174,7 +205,9 @@ test('training XLSX export keeps summary and session-detail queries unpaged', as
         const detailCall = calls.find(({ sql }) => /SELECT\s+es\.id,/i.test(sql));
         assert.ok(detailCall);
         assert.deepEqual(detailCall.params, [from, to]);
+        assert.deepEqual(transactionCalls, ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']);
     } finally {
         pool.query = originalQuery;
+        pool.connect = originalConnect;
     }
 });

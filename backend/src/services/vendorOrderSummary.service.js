@@ -13,6 +13,14 @@
 
    Pure function over the item rows — no DB, no I/O — so the API response,
    the Excel export and the PDF builder can all share one answer.
+
+   What is still owed after per-line cancellation (W6-03 / W8-02, cleanup
+   U192): each line's cancelled pieces are line_cancelled_pcs (the staff
+   line picture) when present, else cancelled_qty, else 0, and the pieces
+   to supply are max(0, ordered − cancelled). `pieces` and every weight
+   count the pieces to supply; `orderedPieces` and `cancelledPieces` carry
+   the other two figures, so "N ordered · C cancelled · S to supply" reads
+   the same on the detail screen, the Excel export and the PDF.
    ─────────────────────────────────────────────────────────────────── */
 
 export const CATEGORY_DISPLAY = {
@@ -49,6 +57,20 @@ const numberOrZero = (value) => {
     return Number.isFinite(number) ? number : 0;
 };
 
+/**
+ * The pieces of one order line: ordered, cancelled and still to supply.
+ * cancelled = line_cancelled_pcs ?? cancelled_qty ?? 0, kept within 0 and
+ * the ordered quantity; toSupply = ordered − cancelled. The vendor detail
+ * screen words the same figures "N cancelled · M to supply".
+ */
+export const linePieces = (item) => {
+    const ordered = quantityOf(item?.quantity);
+    const raw = item?.line_cancelled_pcs ?? item?.cancelled_qty ?? 0;
+    const number = Number(raw);
+    const cancelled = Number.isFinite(number) ? Math.min(ordered, Math.max(0, Math.trunc(number))) : 0;
+    return { ordered, cancelled, toSupply: Math.max(0, ordered - cancelled) };
+};
+
 /* Weights are summed as floats, so 0.1 + 0.2 style drift is real once you
    add 250 lines. Round only at the very end, and only for display. */
 const round3 = (value) => Math.round((value + Number.EPSILON) * 1000) / 1000;
@@ -59,11 +81,14 @@ const canonicalCategory = (raw) => {
     return CANONICAL_CATEGORY[key] || key;
 };
 
-const blankTotals = () => ({ lines: 0, pieces: 0, netWeight: 0, grossWeight: 0, diamondCarat: 0 });
+/* pieces = to supply; orderedPieces and cancelledPieces beside it. */
+const blankTotals = () => ({ lines: 0, pieces: 0, orderedPieces: 0, cancelledPieces: 0, netWeight: 0, grossWeight: 0, diamondCarat: 0 });
 
-const addItem = (bucket, { quantity, netWeight, grossWeight, diamondCarat }) => {
+const addItem = (bucket, { quantity, ordered, cancelled, netWeight, grossWeight, diamondCarat }) => {
     bucket.lines += 1;
     bucket.pieces += quantity;
+    bucket.orderedPieces += ordered;
+    bucket.cancelledPieces += cancelled;
     bucket.netWeight += netWeight * quantity;
     bucket.grossWeight += grossWeight * quantity;
     bucket.diamondCarat += diamondCarat * quantity;
@@ -91,8 +116,12 @@ export const buildOrderSummary = (items = []) => {
         const categoryKey = canonicalCategory(item?.snapshot_master_category);
         const name = String(item?.snapshot_name ?? '').trim() || 'Unnamed';
 
+        const pieces = linePieces(item);
         const measured = {
-            quantity:     quantityOf(item?.quantity),
+            /* Pieces and weights count what is still to supply. */
+            quantity:     pieces.toSupply,
+            ordered:      pieces.ordered,
+            cancelled:    pieces.cancelled,
             netWeight:    numberOrZero(item?.snapshot_net_weight),
             grossWeight:  numberOrZero(item?.snapshot_gross_weight),
             diamondCarat: numberOrZero(item?.snapshot_diamond_carat),

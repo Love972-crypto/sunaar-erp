@@ -3,6 +3,7 @@ import {
     exportWhatIsSoldXlsx,
     getWhatIsSoldHistory,
     listWhatIsSold,
+    previewWhatIsSoldCapacity,
     sendWhatIsSoldToVendors,
     setWhatIsSoldVendorMapping,
 } from '../services/whatIsSold.service.js';
@@ -61,9 +62,19 @@ export const setVendorMapping = async (req, res) => {
     }
 };
 
+/* Dry run of a send: per-piece capacity decisions, always rolled back. */
+export const capacityPreview = async (req, res) => {
+    try {
+        return res.json(await previewWhatIsSoldCapacity(req.body, req.user));
+    } catch (err) {
+        return sendError(res, err, 'capacity preview');
+    }
+};
+
 export const sendToVendor = async (req, res) => {
     try {
-        return res.json(await sendWhatIsSoldToVendors(req.body, req.user));
+        return res.json(await sendWhatIsSoldToVendors({ ...req.body,
+            requestKey: req.get('Idempotency-Key') || req.body.requestKey }, req.user));
     } catch (err) {
         return sendError(res, err, 'send to vendor');
     }

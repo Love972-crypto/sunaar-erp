@@ -32,7 +32,9 @@ export const detectAndQueueMissing = async () => {
                          WHERE k._branch_id = v.id)
                    ) AS floor_date
               FROM core.v_active_branches v
-             WHERE v.is_active
+             /* ROSTER (W2-10): the view exposes the flag without filtering
+                on it, so a closed showroom is dropped here explicitly. */
+             WHERE v.is_active = TRUE
                AND v.active_since IS NOT NULL
                AND EXISTS (SELECT 1 FROM kitty.monthly_performance k
                             WHERE k._branch_id = v.id
@@ -83,9 +85,15 @@ const reapHealedRows = async () => {
 
 export const processHealQueue = async () => {
     const reaped = await reapHealedRows();
+    /* ROSTER (W2-10): only a showroom still on the active roster, and only
+       from the month it opened, is worked. Same eligibility as
+       stockHealing.service.js, at month grain. */
     const dueRes = await pool.query(`
-        SELECT sale_date, branch_code, attempt_count FROM kitty.branch_heal_queue
-         WHERE status='pending' AND next_attempt_at <= NOW() ORDER BY next_attempt_at ASC LIMIT $1
+        SELECT q.sale_date, q.branch_code, q.attempt_count FROM kitty.branch_heal_queue q
+          JOIN core.v_active_branches v ON v.code = q.branch_code AND v.is_active = TRUE
+         WHERE q.status='pending' AND q.next_attempt_at <= NOW()
+           AND v.active_since IS NOT NULL AND DATE_TRUNC('month', v.active_since) <= q.sale_date
+         ORDER BY q.next_attempt_at ASC LIMIT $1
     `, [MAX_HEALS_PER_CYCLE]);
     if (dueRes.rowCount === 0) return { reaped, attempts: 0, healed: 0, stillPending: 0, stuck: 0 };
 
@@ -134,15 +142,19 @@ export const processHealQueue = async () => {
 export const listHealQueue = async ({ status = 'active', limit = 200 } = {}) => {
     const cap = Math.min(Math.max(1, Number(limit) || 200), 1000);
     let where = '';
-    if (status === 'pending') where = `WHERE status='pending'`;
-    else if (status === 'stuck') where = `WHERE status='stuck'`;
-    else if (status === 'healed') where = `WHERE status='healed'`;
-    else if (status === 'active') where = `WHERE status IN ('pending','stuck')`;
+    if (status === 'pending') where = `AND q.status='pending'`;
+    else if (status === 'stuck') where = `AND q.status='stuck'`;
+    else if (status === 'healed') where = `AND q.status='healed'`;
+    else if (status === 'active') where = `AND q.status IN ('pending','stuck')`;
+    /* ROSTER (W2-10): list and count exactly the cells processHealQueue may
+       work — a showroom on the active roster, from the month it opened. */
+    const eligible = `JOIN core.v_active_branches v ON v.code = q.branch_code AND v.is_active = TRUE
+         WHERE v.active_since IS NOT NULL AND DATE_TRUNC('month', v.active_since) <= q.sale_date`;
     const { rows } = await pool.query(`
-        SELECT sale_date, branch_code, status, attempt_count, first_detected_at, last_attempt_at, next_attempt_at, healed_at, healed_value, last_error
-          FROM kitty.branch_heal_queue ${where}
-         ORDER BY status ASC, first_detected_at DESC LIMIT $1`, [cap]);
-    const summary = await pool.query(`SELECT status, COUNT(*)::int AS n FROM kitty.branch_heal_queue GROUP BY status`);
+        SELECT q.sale_date, q.branch_code, q.status, q.attempt_count, q.first_detected_at, q.last_attempt_at, q.next_attempt_at, q.healed_at, q.healed_value, q.last_error
+          FROM kitty.branch_heal_queue q ${eligible} ${where}
+         ORDER BY q.status ASC, q.first_detected_at DESC LIMIT $1`, [cap]);
+    const summary = await pool.query(`SELECT q.status, COUNT(*)::int AS n FROM kitty.branch_heal_queue q ${eligible} GROUP BY q.status`);
     const counts = { pending: 0, healed: 0, stuck: 0 };
     for (const r of summary.rows) counts[r.status] = Number(r.n) || 0;
     return { rows, counts };

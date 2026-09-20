@@ -1,0 +1,27 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    "87.5% overall from Σ actual ÷ Σ base-tier target at 8 widths",
+    "fixed 15-row pagination",
+    "keyboard Enter expansion: category grid, 4 head blocks, Kitty detail",
+    "registered showroom non-expandable",
+    "Target not set vs Not available vs real zero",
+    "no horizontal page overflow 360-1920",
+    "base/current/met tier labels; zero target Not available; absent Kitty detail is No data",
+    "Open showroom keeps actual window and selection; Open achievement carries ?month",
+    "sort by total sales; page 2 holds the remaining 3 records",
+    "loading, error with retry, empty and not-started month states"
+  ],
+  "errors": [],
+  "blockedRequests": []
+}

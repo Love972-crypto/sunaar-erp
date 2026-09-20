@@ -1,11 +1,14 @@
 /**
  * Placeholder table — keeps paginated sections at stable height while data loads.
+ * The default class is the Pearl table skin (app-data-table__table), so a
+ * skeleton with no caller class (the AppShell route fallback) matches
+ * AppDataTable instead of the legacy cream .data-table.
  */
 export const TableSkeleton = ({
     columns = 5,
     rows = 8,
     headers = null,
-    className = 'data-table',
+    className = 'app-data-table__table',
 }) => {
     const colCount = Array.isArray(columns) ? columns.length : Math.max(1, Number(columns) || 5);
     const headerCells = Array.isArray(columns)

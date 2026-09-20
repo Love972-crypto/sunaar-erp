@@ -1,22 +1,232 @@
-/* Daily Stock Movement Ledger — branch row + category grid.
- * Mirrors the .sales-daily-row pattern (see shared.css §sales-daily-row)
- * but lives in its own scope so the ledger page can be re-themed (or
- * embedded inside Stock pages) without touching the Sales dashboard
- * styles. All tokens come from theme.css — no inline px/hex. */
+/* Daily Stock Movement Ledger — the single stylesheet for the ledger page
+ * (UIA-23). Every .ledger-* rule and every .daily-ledger-page override lives
+ * here; stock-pages.css no longer repaints these classes. Tokens only, from
+ * theme.css, responsive-system.css and shared.css: no hex, no px literals,
+ * no colour ramps, no monospace family, no accent hover wash. Colour roles follow
+ * Pearl & Platinum: semantic tokens for state, category tokens (always with
+ * a label) for category series, ink neutrals for data.
+ *
+ * Category colour reaches the page only through the .ledger-cat-cell--<slug>
+ * classes, which read the final --color-category-* tokens (W10-05). theme.css
+ * redefines those four tokens for the dark theme, so the cell rule and dot
+ * stay >= 3:1 on charcoal with no rule here. No colour is passed from JSX. */
+
+/* ───── Toolbar ───────────────────────────────────────────── */
+.daily-ledger-page .ledger-toolbar__freshness {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    color: var(--color-provenance);
+    font-family: var(--font);
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    line-height: var(--line-height-ui);
+    white-space: nowrap;
+}
+
+.daily-ledger-page .ledger-toolbar__icon {
+    width: var(--control-height-md);
+    min-width: var(--control-height-md);
+    min-height: var(--control-height-md);
+    padding: var(--space-0);
+}
+
+.daily-ledger-page .ledger-stale {
+    margin-block-end: var(--space-0);
+}
+
+.daily-ledger-page .ledger-load-error {
+    background: var(--color-danger-soft);
+}
+
+/* ───── KPI strip ─────────────────────────────────────────── */
+@media (min-width: 80rem) {
+    .daily-ledger-page .ledger-kpis {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+}
+
+/* ───── Skeleton primitive ────────────────────────────────── */
+.ledger-sk {
+    display: block;
+    width: 100%;
+    height: var(--space-3);
+    border-radius: var(--r-control);
+    background: var(--color-surface-inset);
+    animation: ledger-sk var(--duration-slow) var(--ease-standard) infinite alternate;
+}
+
+.ledger-sk--short {
+    width: 60%;
+}
+
+@keyframes ledger-sk {
+    to { background: var(--color-canvas-subtle); }
+}
+
+/* Section bodies keep one height between skeleton and data. */
+.daily-ledger-page :is(#stx-flows, #stx-ledger-branches) > .sov-card__state--loading {
+    padding-block: var(--space-0);
+}
+
+/* ───── Day movement table ────────────────────────────────── */
+/* Data rows share one height whether they hold a skeleton bar or a
+ * single line of figures, so the section never jumps when data lands. */
+.daily-ledger-page .ledger-flows .sov-tr {
+    min-height: var(--control-height-sm);
+}
+
+.daily-ledger-page .ledger-flows .sov-tr:not(.sov-tr--head) {
+    min-height: calc(var(--control-height-sm) + var(--space-1));
+}
+
+.daily-ledger-page .ledger-flows .sov-tr:nth-child(even):not(.sov-tr--head) {
+    background: var(--color-row-alt);
+}
+
+.daily-ledger-page .ledger-flows .sov-tr--head {
+    color: var(--color-text-muted);
+}
+
+.daily-ledger-page .ledger-flows .sov-entity__name {
+    color: var(--color-text);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.daily-ledger-page .ledger-flows .sov-tr .num {
+    color: var(--color-text-soft);
+}
+
+.ledger-flow {
+    --ledger-flow-color: var(--color-text-muted);
+}
+
+.ledger-flow--in   { --ledger-flow-color: var(--color-success); }
+.ledger-flow--out  { --ledger-flow-color: var(--color-warning); }
+.ledger-flow--risk { --ledger-flow-color: var(--color-danger); }
+
+.ledger-flow__dot {
+    display: inline-block;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-dot);
+    background: var(--ledger-flow-color);
+}
+
+.ledger-flow.is-skeleton .ledger-flow__dot {
+    background: var(--color-surface-inset);
+}
+
+.ledger-flow__label {
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+}
+
+.daily-ledger-page .ledger-flow__bar {
+    background: var(--color-surface-inset);
+}
+
+.daily-ledger-page .ledger-flow__fill {
+    background: var(--ledger-flow-color);
+}
+
+.daily-ledger-page .ledger-flows .sov-tr .ledger-flow__value {
+    color: var(--ledger-flow-color);
+    font-weight: var(--font-weight-heading);
+}
+
+.daily-ledger-page .ledger-flows .sov-tr .ledger-flow__value.is-zero {
+    color: var(--color-text-soft);
+}
+
+.ledger-flow__flag {
+    display: inline-flex;
+    align-items: center;
+    padding: var(--space-0) var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    white-space: nowrap;
+}
+
+.ledger-unreported {
+    color: var(--color-text-muted);
+}
+
+/* Verified inward drill */
+.ledger-drill {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    min-height: var(--touch-target-min);
+    margin-block-start: var(--space-2);
+}
+
+.ledger-drill > .ledger-sk {
+    width: 40%;
+}
+
+.ledger-drill__caption {
+    margin: var(--space-0);
+    color: var(--color-text-muted);
+    font-family: var(--font);
+    font-size: var(--fs-caption);
+    line-height: var(--line-height-body);
+}
+
+.ledger-drill__panel {
+    display: grid;
+    gap: var(--space-2);
+    margin-block-start: var(--space-3);
+    min-width: 0;
+}
+
+.ledger-drill__tag {
+    font-family: var(--font);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    overflow-wrap: anywhere;
+}
+
+/* ───── Showroom rows ─────────────────────────────────────── */
+.ledger-rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.ledger-rows.is-busy {
+    opacity: 0.55;
+    pointer-events: none;
+}
+
+/* Figures still showing the previous filter's answer while the selected
+ * filter loads. Their labels come from that same answer, so the dimming
+ * says "about to change", never "these are the new numbers". */
+.daily-ledger-page .is-updating {
+    opacity: 0.55;
+    pointer-events: none;
+    transition: opacity var(--duration-base) var(--ease-standard);
+}
 
 .ledger-row {
-    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-card, var(--r-lg));
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
     overflow: hidden;
-    box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
+    box-shadow: var(--shadow-card);
     transition:
-        border-color 0.2s var(--ease-ios),
-        box-shadow 0.25s var(--ease-ios);
+        border-color var(--duration-base) var(--ease-standard),
+        box-shadow var(--duration-base) var(--ease-standard);
 }
 
 .ledger-row.is-open {
-    border-color: var(--glass-border-hi);
+    border-color: var(--color-border-strong);
 }
 
 .ledger-row__head {
@@ -25,61 +235,61 @@
     align-items: center;
     gap: var(--space-3);
     width: 100%;
-    min-height: var(--touch-target-min, 44px);
+    min-height: var(--touch-target-min);
     padding: var(--space-2) var(--space-3);
-    background: linear-gradient(180deg, var(--glass-fill-soft), transparent);
+    background: transparent;
     border: 0;
     text-align: left;
     font-family: var(--font);
     color: inherit;
     cursor: pointer;
-    transition: background 0.2s var(--ease-ios);
+    transition: background var(--duration-fast) var(--ease-standard);
 }
 
 .ledger-row__head:hover:not(:disabled) {
-    background: var(--gold-soft);
+    background: var(--color-surface-inset);
 }
 
 .ledger-row__head:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: -2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
 }
 
 .ledger-row__code {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 56px;
+    min-width: calc(var(--space-12) + var(--space-2));
     padding: var(--space-1) var(--space-2);
-    background: var(--bg-deep, var(--surface-inset));
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-sm);
-    font-family: var(--font-mono);
+    background: var(--color-surface-inset);
+    background-image: none;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    font-family: var(--font);
     font-size: var(--fs-label);
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    color: var(--gold-deep);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-label);
+    color: var(--color-text);
     white-space: nowrap;
 }
 
 .ledger-row.is-open .ledger-row__code {
-    background: var(--gold-soft);
-    border-color: var(--glass-border-hi);
+    border-color: var(--color-border-strong);
 }
 
 .ledger-row__main {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
     min-width: 0;
 }
 
 .ledger-row__main strong {
     font-family: var(--font);
     font-size: var(--fs-body-sm);
-    font-weight: 600;
-    color: var(--text);
-    line-height: 1.25;
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
+    line-height: var(--line-height-ui);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -88,9 +298,9 @@
 .ledger-row__main span {
     font-family: var(--font);
     font-size: var(--fs-label);
-    font-weight: 500;
-    color: var(--text-muted);
-    line-height: 1.3;
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
+    line-height: var(--line-height-ui);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -109,21 +319,21 @@
     justify-content: center;
     width: var(--space-6);
     height: var(--space-6);
-    color: var(--text-muted);
+    color: var(--color-text-muted);
     transition:
-        transform 0.25s var(--ease-ios),
-        color 0.25s var(--ease-ios);
+        transform var(--duration-base) var(--ease-emphasized),
+        color var(--duration-base) var(--ease-standard);
 }
 
 .ledger-row.is-open .ledger-row__chev {
     transform: rotate(180deg);
-    color: var(--gold-deep);
+    color: var(--color-text);
 }
 
 .ledger-row__body {
     overflow: hidden;
-    border-top: var(--app-border-width) solid var(--glass-border);
-    background: var(--glass-fill-soft);
+    border-top: var(--app-border-width) solid var(--color-border);
+    background: var(--color-surface-muted);
 }
 
 .ledger-row__body-inner {
@@ -133,21 +343,57 @@
     padding: var(--space-3);
 }
 
-/* Reconciliation pill — OK / WARN / FAIL / SKIP_STALE.
- * Status drives both the background tint and the dot colour. */
+/* TOTAL footer row — distinct from showroom rows, no chevron, no hover. */
+.ledger-row.is-total {
+    background: var(--color-surface-muted);
+    border-top: calc(var(--app-border-width) * 2) solid var(--color-border-strong);
+    margin-top: var(--space-2);
+}
+
+.ledger-row__head--total {
+    cursor: default;
+}
+
+.ledger-row__head--total:hover:not(:disabled) {
+    background: transparent;
+}
+
+.ledger-row.is-total .ledger-row__main strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.ledger-row.is-total .ledger-row__main span {
+    white-space: normal;
+}
+
+/* Skeleton rows keep the loaded head height. */
+.ledger-row.is-skeleton .ledger-row__code {
+    min-height: calc(var(--space-6) + var(--space-1));
+}
+
+.ledger-row.is-skeleton .ledger-row__recon .ledger-sk {
+    width: var(--space-12);
+}
+
+.ledger-rows__empty {
+    color: var(--color-text-muted);
+}
+
+/* Reconciliation pill — OK / WARN / FAIL / STALE / NO STATUS, always with its text label. */
 .ledger-recon-pill {
-    --pill-color: var(--text-muted);
-    --pill-bg: color-mix(in srgb, var(--text-muted) 12%, var(--surface));
+    --pill-color: var(--color-text-muted);
+    --pill-bg: var(--color-surface-inset);
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
     padding: var(--space-1) var(--space-2);
     background: var(--pill-bg);
-    border: var(--app-border-width) solid color-mix(in srgb, var(--pill-color) 32%, var(--glass-border));
-    border-radius: var(--r-sm);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--radius-pill);
     font-family: var(--font);
     font-size: var(--fs-label);
-    font-weight: 700;
+    font-weight: var(--font-weight-heading);
     letter-spacing: var(--ls-label);
     text-transform: uppercase;
     color: var(--pill-color);
@@ -156,55 +402,49 @@
 
 .ledger-recon-pill::before {
     content: "";
-    /* dot primitive — no token */
-    width: 8px;
-    height: 8px;
-    border-radius: var(--radius-dot, 999px);
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-pill);
     background: var(--pill-color);
     flex: 0 0 auto;
 }
 
-.ledger-recon-pill.is-ok {
-    --pill-color: var(--success);
-    --pill-bg: var(--color-success-soft);
-}
+.ledger-recon-pill.is-ok      { --pill-color: var(--color-success);    --pill-bg: var(--color-success-soft); }
+.ledger-recon-pill.is-warn    { --pill-color: var(--color-warning);    --pill-bg: var(--color-warning-soft); }
+.ledger-recon-pill.is-fail    { --pill-color: var(--color-danger);     --pill-bg: var(--color-danger-soft); }
+.ledger-recon-pill.is-skip    { --pill-color: var(--color-text-muted); --pill-bg: var(--color-surface-inset); }
+.ledger-recon-pill.is-unknown { --pill-color: var(--color-text-faint); --pill-bg: var(--color-surface-muted); }
 
-.ledger-recon-pill.is-warn {
-    --pill-color: var(--color-warning);
-    --pill-bg: var(--color-warning-soft);
-}
-
-.ledger-recon-pill.is-fail {
-    --pill-color: var(--danger);
-    --pill-bg: var(--color-danger-soft);
-}
-
-.ledger-recon-pill.is-skip {
-    --pill-color: var(--text-muted);
-    --pill-bg: color-mix(in srgb, var(--text-muted) 14%, var(--surface));
-}
-
-/* Category breakdown grid — 4 mini-cards + a TOTAL footer.
- * Each cell carries its category accent via a CSS variable so the dot,
- * heading text, and headline values adopt that colour without the JSX
- * having to duplicate the palette. Mirrors .sales-cat-grid. */
+/* ───── Category breakdown grid ───────────────────────────── */
 .ledger-cat-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr));
     gap: var(--space-2);
     font-family: var(--font);
 }
 
 .ledger-cat-cell {
-    --ledger-cat-color: var(--text-muted);
+    --ledger-cat-color: var(--color-text-muted);
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
-    background: color-mix(in srgb, var(--ledger-cat-color) 6%, var(--surface));
-    border: var(--app-border-width) solid color-mix(in srgb, var(--ledger-cat-color) 28%, var(--glass-border));
-    border-radius: var(--r-md);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-top: calc(var(--app-border-width) * 2) solid var(--ledger-cat-color);
+    border-radius: var(--r-control);
     min-width: 0;
+}
+
+.ledger-cat-cell--gold-plain        { --ledger-cat-color: var(--color-category-gold); }
+.ledger-cat-cell--diamond-jewellery { --ledger-cat-color: var(--color-category-diamond); }
+.ledger-cat-cell--pjws              { --ledger-cat-color: var(--color-category-pjws); }
+.ledger-cat-cell--others            { --ledger-cat-color: var(--color-category-others); }
+
+.ledger-cat-cell.is-missing {
+    background: var(--color-surface-inset);
+    border-style: dashed;
+    border-top-style: solid;
 }
 
 .ledger-cat-cell__head {
@@ -217,8 +457,8 @@
 
 .ledger-cat-cell__head strong {
     font-size: var(--fs-body-sm);
-    font-weight: 700;
-    color: var(--ledger-cat-color);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -226,8 +466,8 @@
 
 .ledger-cat-cell__head-unit {
     font-size: var(--fs-label);
-    font-weight: 600;
-    color: var(--text-muted);
+    font-weight: var(--font-weight-label);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
     text-transform: uppercase;
     letter-spacing: var(--ls-label);
@@ -235,11 +475,18 @@
 
 .ledger-cat-cell__dot {
     display: inline-block;
-    /* dot primitive — no token */
-    width: 10px;
-    height: 10px;
-    border-radius: var(--radius-dot, 999px);
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-dot);
+    background: var(--ledger-cat-color);
     flex: 0 0 auto;
+}
+
+.ledger-cat-cell__missing {
+    margin: var(--space-0);
+    padding-block: var(--space-2);
+    font-size: var(--fs-label);
+    color: var(--color-text-muted);
 }
 
 .ledger-cat-cell__pcs {
@@ -248,15 +495,15 @@
     align-items: baseline;
     gap: var(--space-2);
     font-size: var(--fs-body-sm);
-    font-weight: 700;
-    color: var(--text);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
     font-variant-numeric: tabular-nums;
 }
 
 .ledger-cat-cell__pcs span {
     font-size: var(--fs-label);
-    font-weight: 500;
-    color: var(--text-muted);
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
     text-transform: uppercase;
     letter-spacing: var(--ls-label);
 }
@@ -264,17 +511,17 @@
 .ledger-cat-cell__flow {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 2px var(--space-2);
+    gap: var(--space-1) var(--space-2);
     font-size: var(--fs-label);
     font-variant-numeric: tabular-nums;
 }
 
 .ledger-cat-cell__flow-in {
-    color: var(--success);
+    color: var(--color-success);
 }
 
 .ledger-cat-cell__flow-out {
-    color: var(--danger);
+    color: var(--color-warning);
 }
 
 .ledger-cat-cell__flow-row {
@@ -284,8 +531,12 @@
     white-space: nowrap;
 }
 
+.ledger-cat-cell__flow-row.is-risk {
+    color: var(--color-danger);
+}
+
 .ledger-cat-cell__flow-row b {
-    font-weight: 600;
+    font-weight: var(--font-weight-label);
 }
 
 .ledger-cat-cell__weight {
@@ -295,16 +546,16 @@
     gap: var(--space-2);
     margin-top: var(--space-1);
     padding-top: var(--space-1);
-    border-top: var(--app-border-width) dashed color-mix(in srgb, var(--ledger-cat-color) 26%, var(--glass-border));
+    border-top: var(--app-border-width) dashed var(--color-border);
     font-size: var(--fs-label);
-    color: var(--text-muted);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
 }
 
 .ledger-cat-cell__weight strong {
     font-size: var(--fs-body-sm);
-    font-weight: 700;
-    color: var(--text);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
 }
 
 .ledger-cat-total {
@@ -314,62 +565,60 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
-    background: var(--surface-2, var(--surface-raised));
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-md);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
     font-variant-numeric: tabular-nums;
 }
 
 .ledger-cat-total__label {
     font-size: var(--fs-label);
-    font-weight: 700;
-    color: var(--text-muted);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text-muted);
     text-transform: uppercase;
     letter-spacing: var(--ls-label);
 }
 
 .ledger-cat-total__value {
     font-size: var(--fs-body);
-    font-weight: 700;
-    color: var(--text);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
 }
 
 .ledger-cat-total__meta {
     font-size: var(--fs-label);
-    color: var(--text-muted);
+    color: var(--color-text-muted);
     text-align: right;
 }
 
-/* ─────────────────────────────────────────────────────────────────
- * Anomalies card — expandable single-row card that sits above the
- * branch list, surfacing today's reconciliation problems in one
- * line when collapsed and grouping detail rows by kind when open.
- *
+/* ───── Anomalies card ────────────────────────────────────────
  * States:
- *   .has-issues — at least one anomaly exists → red border accent,
- *                 chev visible, head is clickable.
- *   (no .has-issues) → success tone, head is disabled, no body.
- *   .is-open     → expanded; chev rotates.
- * ───────────────────────────────────────────────────────────────── */
+ *   .has-issues     — a reported anomaly exists → danger tone, expandable.
+ *   .is-clean       — every count explicitly reported as zero → success tone.
+ *   .is-unavailable — a count is missing → neutral tone, never "clean".
+ *   .is-open        — expanded; chevron rotates.
+ * ───────────────────────────────────────────────────────────── */
 .ledger-anomalies-card {
-    --anomalies-tone: var(--success);
-    background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
-    border: var(--app-border-width) solid var(--glass-border);
-    border-left: 3px solid var(--anomalies-tone);
-    border-radius: var(--r-card, var(--r-lg));
+    --anomalies-tone: var(--color-text-muted);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-left: calc(var(--app-border-width) * 3) solid var(--anomalies-tone);
+    border-radius: var(--r-card);
     overflow: hidden;
-    box-shadow: inset 0 1px 0 var(--glass-rim-top), var(--shadow-card);
+    box-shadow: var(--shadow-card);
     transition:
-        border-color 0.2s var(--ease-ios),
-        box-shadow 0.25s var(--ease-ios);
+        border-color var(--duration-base) var(--ease-standard),
+        box-shadow var(--duration-base) var(--ease-standard);
 }
 
-.ledger-anomalies-card.has-issues {
-    --anomalies-tone: var(--danger);
-}
+.ledger-anomalies-card.is-clean       { --anomalies-tone: var(--color-success); }
+.ledger-anomalies-card.has-issues     { --anomalies-tone: var(--color-danger); }
+.ledger-anomalies-card.is-unavailable { --anomalies-tone: var(--color-text-muted); }
+.ledger-anomalies-card.is-skeleton    { --anomalies-tone: var(--color-surface-inset); }
 
 .ledger-anomalies-card.is-open {
-    border-color: color-mix(in srgb, var(--anomalies-tone) 32%, var(--glass-border));
+    border-color: var(--color-border-strong);
+    border-left-color: var(--anomalies-tone);
 }
 
 .ledger-anomalies-card__head {
@@ -378,7 +627,7 @@
     align-items: center;
     gap: var(--space-2);
     width: 100%;
-    min-height: var(--touch-target-min, 44px);
+    min-height: var(--touch-target-min);
     padding: var(--space-2) var(--space-3);
     background: transparent;
     border: 0;
@@ -386,7 +635,7 @@
     font-family: var(--font);
     color: inherit;
     cursor: pointer;
-    transition: background 0.2s var(--ease-ios);
+    transition: background var(--duration-fast) var(--ease-standard);
 }
 
 .ledger-anomalies-card__head:disabled {
@@ -394,12 +643,12 @@
 }
 
 .ledger-anomalies-card.has-issues .ledger-anomalies-card__head:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--anomalies-tone) 6%, transparent);
+    background: var(--color-danger-soft);
 }
 
 .ledger-anomalies-card__head:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: -2px;
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
 }
 
 .ledger-anomalies-card__icon {
@@ -415,16 +664,11 @@
 .ledger-anomalies-card__summary {
     font-family: var(--font);
     font-size: var(--fs-body-sm);
-    font-weight: 600;
-    color: var(--text);
-    line-height: 1.3;
+    font-weight: var(--font-weight-label);
+    color: var(--color-text);
+    line-height: var(--line-height-ui);
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.ledger-anomalies-card.has-issues .ledger-anomalies-card__summary {
-    color: var(--text);
+    overflow-wrap: anywhere;
 }
 
 .ledger-anomalies-card__chev {
@@ -434,10 +678,10 @@
     justify-content: center;
     width: var(--space-6);
     height: var(--space-6);
-    color: var(--text-muted);
+    color: var(--color-text-muted);
     transition:
-        transform 0.25s var(--ease-ios),
-        color 0.25s var(--ease-ios);
+        transform var(--duration-base) var(--ease-emphasized),
+        color var(--duration-base) var(--ease-standard);
 }
 
 .ledger-anomalies-card.is-open .ledger-anomalies-card__chev {
@@ -447,8 +691,8 @@
 
 .ledger-anomalies-card__body {
     overflow: hidden;
-    border-top: var(--app-border-width) solid var(--glass-border);
-    background: var(--glass-fill-soft);
+    border-top: var(--app-border-width) solid var(--color-border);
+    background: var(--color-surface-muted);
 }
 
 .ledger-anomalies-card__body-inner {
@@ -459,11 +703,11 @@
 }
 
 .ledger-anomalies-card__hint {
-    margin: 0;
+    margin: var(--space-0);
     font-family: var(--font);
     font-size: var(--fs-body-sm);
-    color: var(--text-muted);
-    line-height: 1.4;
+    color: var(--color-text-muted);
+    line-height: var(--line-height-body);
 }
 
 .ledger-anomalies-section {
@@ -473,35 +717,34 @@
 }
 
 .ledger-anomalies-section__head h4 {
-    margin: 0;
+    margin: var(--space-0);
     font-family: var(--font);
     font-size: var(--fs-body-sm);
-    font-weight: 700;
-    color: var(--text);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
     letter-spacing: var(--ls-label);
     text-transform: uppercase;
 }
 
 .ledger-anomalies-section__head p {
-    margin: 2px 0 0;
+    margin: var(--space-1) var(--space-0) var(--space-0);
     font-family: var(--font);
     font-size: var(--fs-label);
-    color: var(--text-muted);
-    line-height: 1.35;
+    color: var(--color-text-muted);
+    line-height: var(--line-height-body);
 }
 
 .ledger-anomalies-section__more {
-    margin: 0;
+    margin: var(--space-0);
     font-family: var(--font);
     font-size: var(--fs-label);
-    color: var(--text-muted);
-    font-style: italic;
+    color: var(--color-text-muted);
 }
 
 .ledger-anomalies-list {
     list-style: none;
-    margin: 0;
-    padding: 0;
+    margin: var(--space-0);
+    padding: var(--space-0);
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -513,31 +756,32 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
-    background: var(--surface);
-    border: var(--app-border-width) solid var(--glass-border);
-    border-radius: var(--r-md);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
     transition:
-        background 0.2s var(--ease-ios),
-        opacity 0.2s var(--ease-ios);
+        background var(--duration-base) var(--ease-standard),
+        opacity var(--duration-base) var(--ease-standard);
 }
 
 .ledger-anomalies-row.is-reviewed {
     opacity: 0.55;
-    background: color-mix(in srgb, var(--success) 8%, var(--surface));
+    background: var(--color-success-soft);
 }
 
 .ledger-anomalies-row__id {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
     min-width: 0;
 }
 
 .ledger-anomalies-row__tag {
-    font-family: var(--font-mono);
+    font-family: var(--font);
     font-size: var(--fs-body-sm);
-    font-weight: 700;
-    color: var(--text);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-label);
+    color: var(--color-text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -546,7 +790,7 @@
 .ledger-anomalies-row__branch {
     font-family: var(--font);
     font-size: var(--fs-label);
-    color: var(--text-muted);
+    color: var(--color-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -555,42 +799,42 @@
 .ledger-anomalies-row__value {
     font-family: var(--font);
     font-size: var(--fs-body-sm);
-    font-weight: 700;
-    color: var(--text);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
 .ledger-anomalies-row__action {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-1) var(--space-2);
 }
 
 .ledger-anomalies-row__done {
     font-family: var(--font);
     font-size: var(--fs-label);
-    font-weight: 700;
-    color: var(--success);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-success);
     letter-spacing: var(--ls-label);
     text-transform: uppercase;
 }
 
-/* TOTAL footer row — visually distinct from per-branch rows, no chevron,
- * no hover, no click affordance. Mirrors the same TOTAL pattern used in
- * the Sales dashboard's cadence rows. */
-.ledger-row.is-total {
-    background: var(--surface-2, var(--glass-surface));
-    border-top: calc(var(--app-border-width) * 2) solid var(--text-strong, var(--text));
-    margin-top: var(--space-3);
-    font-weight: 600;
+.ledger-anomalies-row__error {
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    color: var(--color-danger);
 }
 
-.ledger-row__head--total {
-    cursor: default;
-}
+/* ───── Mobile (below 48rem) ─────────────────────────────── */
+@media (max-width: 47.9375rem) {
+    .daily-ledger-page .ledger-toolbar__freshness {
+        white-space: normal;
+    }
 
-/* ───── Mobile (< 768px) ─────────────────────────────────── */
-@media (max-width: 767px) {
     /* Branch row head: stack from 4-col to 2-row layout */
     .ledger-row__head {
         grid-template-columns: auto 1fr auto;
@@ -599,45 +843,46 @@
             "recon recon recon";
         gap: var(--space-2);
         padding: var(--space-3);
-        min-height: var(--touch-target-min, 44px);
     }
     .ledger-row__code  { grid-area: code; }
     .ledger-row__main  { grid-area: main; }
     .ledger-row__chev  { grid-area: chev; }
     .ledger-row__recon { grid-area: recon; justify-self: start; }
 
-    /* Category grid: stack to 1-up */
-    .ledger-cat-grid {
-        grid-template-columns: 1fr;
-    }
-
-    /* Anomalies card head: ensure touch target */
     .ledger-anomalies-card__head {
-        min-height: var(--touch-target-min, 44px);
         padding: var(--space-3);
     }
 
-    /* Anomaly row: stack action button below */
+    /* Anomaly row: action below the tag and value */
     .ledger-anomalies-row {
-        grid-template-columns: 1fr auto;
+        grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas:
             "main value"
             "action action";
         row-gap: var(--space-2);
     }
-}
+    .ledger-anomalies-row__id     { grid-area: main; }
+    .ledger-anomalies-row__value  { grid-area: value; }
+    .ledger-anomalies-row__action { grid-area: action; justify-content: flex-start; }
 
-/* ───── Small mobile (< 430px) ───────────────────────────── */
-@media (max-width: 430px) {
-    .ledger-cat-cell {
-        grid-template-columns: 1fr;
+    .ledger-drill {
+        align-items: stretch;
     }
 }
 
 /* ───── Reduced motion ───────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
+    .ledger-row,
+    .ledger-row__head,
     .ledger-row__chev,
-    .ledger-anomalies-card__chev {
-        transition: none !important;
+    .ledger-anomalies-card,
+    .ledger-anomalies-card__head,
+    .ledger-anomalies-card__chev,
+    .ledger-anomalies-row {
+        transition: none;
+    }
+
+    .ledger-sk {
+        animation: none;
     }
 }

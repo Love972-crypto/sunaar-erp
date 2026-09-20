@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { trainingApi } from '../../api/training.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { AppButton } from '../../components/shared/AppButton.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
@@ -11,8 +13,12 @@ import {
     IconFile,
     IconInfo,
     IconPlay,
+    IconRefresh,
 } from '../../components/ui/Icons.jsx';
-import { formatDuration, friendlyError, normalizeResource, typeLabel } from './trainingPageUtils.js';
+import { formatDuration, friendlyError, typeLabel } from './trainingPageUtils.js';
+import { trainingManagementActorKey } from './trainingManageModel.js';
+import { decodeTrainingViewerCaptions, decodeTrainingViewerResource, decodeTrainingViewerTicket,
+    trainingViewerResourceId, trainingViewerReturnTo } from './trainingViewerModel.js';
 import TrainingPdfViewer from './TrainingPdfViewer.jsx';
 import { useTrainingEngagement } from './useTrainingEngagement.js';
 import '../../styles/training-pages.css';
@@ -37,9 +43,20 @@ const sessionLabel = (status) => ({
 
 export default function TrainingViewer() {
     const { resourceId } = useParams();
+    const { user } = useAuth();
+    const actorKey = trainingManagementActorKey(user);
+    return <TrainingResourceViewer key={`${actorKey}:${resourceId}`} resourceId={resourceId} />;
+}
+
+function TrainingResourceViewer({ resourceId }) {
     const navigate = useNavigate();
+    const location = useLocation();
+    const requestPending = useRef(true);
     const [resource, setResource] = useState(null);
     const [mediaUrl, setMediaUrl] = useState('');
+    /* Optional caption track from the same media ticket (owner OQ-18:
+       captions are optional). null = no caption file for this video. */
+    const [captions, setCaptions] = useState(null);
     const [documentSource, setDocumentSource] = useState(null);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState('');
@@ -49,28 +66,38 @@ export default function TrainingViewer() {
     const [documentIsVisible, setDocumentIsVisible] = useState(false);
     const [playbackPosition, setPlaybackPosition] = useState(0);
     const [engagementRevision, setEngagementRevision] = useState(0);
+    const [videoState, setVideoState] = useState('loading');
+
+    /* The topbar carries the section and the resource title as the page's
+       only h1; PageContainer's title below then renders as an h2. */
+    usePageHeaderSet({
+        label: 'Training & Resources',
+        title: resource?.title || 'Training Resource',
+        tag: resource?.description || '',
+    });
 
     useEffect(() => {
         const controller = new AbortController();
+        requestPending.current = true;
         setLoading(true);
         setLoadError('');
         setResource(null);
         setMediaUrl('');
+        setCaptions(null);
         setDocumentSource(null);
         setViewerReady(false);
         setVideoIsActive(false);
         setDocumentIsVisible(false);
         setPlaybackPosition(0);
         setEngagementRevision(0);
+        setVideoState('loading');
 
         const load = async () => {
             try {
+                if (!trainingViewerResourceId(resourceId)) throw new Error('Invalid training resource.');
                 const resourceResponse = await trainingApi.getResource(resourceId, controller.signal);
-                const nextResource = normalizeResource(resourceResponse.data);
-
-                if (!['video', 'pdf', 'document'].includes(nextResource.type)) {
-                    throw new Error('This resource type is not supported.');
-                }
+                if (controller.signal.aborted) return;
+                const nextResource = decodeTrainingViewerResource(resourceResponse.data, resourceId);
                 if (!controller.signal.aborted) setResource(nextResource);
 
                 if (nextResource.type === 'video') {
@@ -78,9 +105,18 @@ export default function TrainingViewer() {
                         resourceId,
                         controller.signal,
                     );
-                    const nextMediaUrl = ticketResponse?.data?.url;
-                    if (!nextMediaUrl) throw new Error('A playable video link was not returned.');
-                    if (!controller.signal.aborted) setMediaUrl(nextMediaUrl);
+                    if (controller.signal.aborted) return;
+                    const documentUrl = trainingApi.getDocumentSource(resourceId).url;
+                    const nextMediaUrl = decodeTrainingViewerTicket(ticketResponse?.data,
+                        documentUrl, window.location.href);
+                    /* Never throws: a missing or unusable caption URL just
+                       leaves the video without a track. */
+                    const nextCaptions = decodeTrainingViewerCaptions(ticketResponse?.data,
+                        documentUrl, window.location.href);
+                    if (!controller.signal.aborted) {
+                        setCaptions(nextCaptions);
+                        setMediaUrl(nextMediaUrl);
+                    }
                 } else {
                     const nextDocumentSource = trainingApi.getDocumentSource(resourceId);
                     if (!nextDocumentSource?.url) {
@@ -99,7 +135,10 @@ export default function TrainingViewer() {
                     ));
                 }
             } finally {
-                if (!controller.signal.aborted) setLoading(false);
+                if (!controller.signal.aborted) {
+                    requestPending.current = false;
+                    setLoading(false);
+                }
             }
         };
 
@@ -144,6 +183,7 @@ export default function TrainingViewer() {
     }, [engagement, updatePlaybackPosition]);
 
     const handleVideoError = useCallback(() => {
+        setVideoState('error');
         setViewerReady(false);
         setVideoIsActive(false);
         setLoadError('Could not play this video. Try again; if it still fails, ask an administrator to check its Drive sharing.');
@@ -153,6 +193,7 @@ export default function TrainingViewer() {
     const handleVideoSeeked = useCallback((event) => {
         updatePlaybackPosition(event);
         const video = event.currentTarget;
+        if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) setVideoState('ready');
         if (
             !video.paused
             && !video.ended
@@ -169,9 +210,12 @@ export default function TrainingViewer() {
     }, []);
 
     const retry = () => {
+        if (requestPending.current) return;
+        requestPending.current = true;
         setLoading(true);
         setResource(null);
         setMediaUrl('');
+        setCaptions(null);
         setDocumentSource(null);
         setLoadError('');
         setViewerReady(false);
@@ -179,13 +223,14 @@ export default function TrainingViewer() {
         setDocumentIsVisible(false);
         setPlaybackPosition(0);
         setEngagementRevision(0);
+        setVideoState('loading');
         setReloadKey((value) => value + 1);
     };
     const backAction = (
         <AppButton
             variant="text"
             icon={<IconArrowL />}
-            onClick={() => navigate('/training')}
+            onClick={() => navigate(trainingViewerReturnTo(location.state?.trainingReturnTo))}
         >
             Back to resources
         </AppButton>
@@ -201,38 +246,27 @@ export default function TrainingViewer() {
             title={resource?.title || 'Training Resource'}
             subtitle={resource?.description || 'Open the approved training material in this tracked viewer.'}
             breadcrumbs={backAction}
+            actions={<AppButton variant="secondary" icon={<IconRefresh />} loading={loading} onClick={retry}>Reload resource</AppButton>}
         >
-            <AsyncContentRegion busy={loading} ready={!loading} skeleton={<ViewerSkeleton />}>
-                {loadError || !resource ? (
-                    <section className="training-state glass" role="alert">
-                        <IconFile aria-hidden />
-                        <h2>Could Not Load Resource</h2>
-                        <p>{loadError || 'We could not find this training resource.'}</p>
-                        <AppButton variant="secondary" onClick={retry}>
-                            Try again
-                        </AppButton>
-                    </section>
-                ) : (
-                    <>
+            <div className="training-viewer-content">
                         <section className="training-viewer-meta" aria-label="Resource details">
                             <div className="training-resource-details__item">
                                 <span>TYPE</span>
-                                <strong>{typeLabel(resource.type)}</strong>
+                                <strong>{resource ? typeLabel(resource.type) : loading ? 'Loading' : 'Unavailable'}</strong>
                             </div>
                             <div className="training-resource-details__item">
                                 <span>TOPIC</span>
-                                <strong title={resource.topic}>{resource.topic || 'General'}</strong>
+                                <strong title={resource?.topic}>{resource ? resource.topic || 'Not set' : loading ? 'Loading' : 'Unavailable'}</strong>
                             </div>
                             <div className="training-resource-details__item">
                                 <span>TRACKING METRIC</span>
-                                <strong>{metricLabel(resource.type)}</strong>
+                                <strong>{resource ? metricLabel(resource.type) : 'Awaiting resource'}</strong>
                             </div>
-                            {resource.type === 'video' && resource.durationSeconds > 0 && (
                                 <div className="training-resource-details__item">
                                     <span>DURATION</span>
-                                    <strong>{formatDuration(resource.durationSeconds)}</strong>
+                                    <strong>{!resource ? 'Unavailable' : resource.type !== 'video' ? 'Not applicable'
+                                        : resource.durationSeconds === null ? 'Not set' : formatDuration(resource.durationSeconds)}</strong>
                                 </div>
-                            )}
                         </section>
 
                         <aside className="training-tracking-notice" aria-label="Viewing activity notice">
@@ -240,17 +274,27 @@ export default function TrainingViewer() {
                                 <IconInfo />
                             </span>
                             <div className="training-tracking-notice__copy">
-                                <strong>Viewing Activity Is Recorded</strong>
-                                <p>{trackingCopy}</p>
+                                <strong>Viewing activity</strong>
+                                <p>{resource ? trackingCopy : 'Activity can be recorded after the resource is available. Keep this window active while viewing.'}</p>
                                 {engagement.error && <p role="alert">{engagement.error}</p>}
                             </div>
                         </aside>
 
                         <section
-                            className={`training-viewer-stage training-viewer-stage--${resource.type === 'video' ? 'video' : 'document'}`}
-                            aria-label={`${resource.title} viewer`}
+                            className={`training-viewer-stage training-viewer-stage--${resource?.type === 'video' && !loadError ? 'video' : 'document'}`}
+                            aria-label={`${resource?.title || 'Training resource'} viewer`}
                         >
-                            {resource.type === 'video' ? (
+                            <AsyncContentRegion className="training-viewer-media-region" minHeight={0}
+                                busy={loading} ready={!loading} skeleton={<ViewerSkeleton />}>
+                            {loadError || !resource ? (
+                                <section className="training-viewer-source-error" role="alert">
+                                    <IconFile aria-hidden />
+                                    <h2>Could not load resource</h2>
+                                    <p>{loadError || 'We could not find this training resource.'}</p>
+                                    <AppButton variant="secondary" onClick={retry}>Try again</AppButton>
+                                </section>
+                            ) : resource.type === 'video' ? (
+                                <>
                                 <video
                                     className="training-video-player"
                                     src={mediaUrl}
@@ -258,19 +302,35 @@ export default function TrainingViewer() {
                                     controlsList="nodownload"
                                     preload="metadata"
                                     playsInline
-                                    onCanPlay={() => setViewerReady(true)}
-                                    onPlaying={() => setVideoIsActive(true)}
+                                    crossOrigin={captions?.crossOrigin ? 'anonymous' : undefined}
+                                    onCanPlay={() => { setViewerReady(true); setVideoState('ready'); }}
+                                    onPlaying={() => { setVideoIsActive(true); setVideoState('ready'); }}
                                     onPause={suspendVideoTracking}
-                                    onWaiting={suspendVideoTracking}
-                                    onSeeking={suspendVideoTracking}
+                                    onWaiting={(event) => { setVideoState('buffering'); suspendVideoTracking(event); }}
+                                    onSeeking={(event) => { setVideoState('buffering'); suspendVideoTracking(event); }}
                                     onSeeked={handleVideoSeeked}
-                                    onStalled={suspendVideoTracking}
+                                    onStalled={(event) => { setVideoState('buffering'); suspendVideoTracking(event); }}
                                     onTimeUpdate={updatePlaybackPosition}
                                     onEnded={handleVideoEnded}
                                     onError={handleVideoError}
                                 >
+                                    {captions && (
+                                        <track
+                                            kind="captions"
+                                            src={captions.url}
+                                            srcLang={captions.srclang}
+                                            label={captions.label}
+                                            default
+                                        />
+                                    )}
                                     Your browser does not support the video player.
                                 </video>
+                                {(videoState === 'loading' || videoState === 'buffering') && (
+                                    <div className="training-viewer-video-status" role="status">
+                                        {videoState === 'loading' ? 'Loading video' : 'Buffering video'}
+                                    </div>
+                                )}
+                                </>
                             ) : (
                                 <TrainingPdfViewer
                                     source={documentSource}
@@ -285,13 +345,34 @@ export default function TrainingViewer() {
                                     onVisibilityChange={setDocumentIsVisible}
                                 />
                             )}
+                            </AsyncContentRegion>
                         </section>
+
+                        {/* Captions are optional (owner OQ-18). With a caption
+                            file the player carries a default track and the note
+                            points at the CC control; without one the note says
+                            so instead of leaving the CC control silently absent. */}
+                        {resource?.type === 'video' && !loadError && (
+                            <div className="training-tracking-notice training-captions-note" role="note" aria-label="Captions">
+                                <span className="training-tracking-notice__icon" aria-hidden>
+                                    <IconInfo />
+                                </span>
+                                <div className="training-tracking-notice__copy">
+                                    <strong>Captions</strong>
+                                    <p>
+                                        {captions
+                                            ? `${captions.label} captions are available and shown by default. Use the CC control in the player to turn them off.`
+                                            : 'Captions are not available for this video.'}
+                                    </p>
+                                </div>
+                            </div>
+                        )}
 
                         <section className="training-resource-details glass" aria-label="Tracking summary">
                             <div className="training-resource-details__item">
                                 <span>CONTENT</span>
                                 <strong>
-                                    {resource.type === 'video' ? (
+                                    {!resource ? 'Unavailable' : resource.type === 'video' ? (
                                         <><IconPlay /> Video</>
                                     ) : resource.type === 'pdf' ? (
                                         <><IconFile /> PDF</>
@@ -307,9 +388,7 @@ export default function TrainingViewer() {
                                 </strong>
                             </div>
                         </section>
-                    </>
-                )}
-            </AsyncContentRegion>
+            </div>
         </PageContainer>
     );
 }

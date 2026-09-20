@@ -1,0 +1,179 @@
+.sales-reporting-filters { min-width: 0; }
+.sales-reporting-filters .app-filter-bar__fields { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 1.6fr) auto; align-items: start; }
+.sales-reporting-filters .app-filter-bar__actions { flex: 0 0 auto; }
+.sales-reporting-filters__preset { flex: 0 1 var(--cols-card-min); }
+.sales-reporting-filters__showrooms { flex: 1 1 var(--cols-card-min); min-width: 0; }
+.sales-reporting-filters__dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); flex: 1 1 var(--cols-card-min); min-width: 0; }
+.sales-reporting-filters__dates > div { min-width: 0; }
+.sales-reporting-filters__dates .date-field { min-width: 0; width: 100%; }
+.sales-reporting-filters__apply { align-self: center; }
+.sales-reporting-filters__summary { margin: var(--space-2) 0 0; color: var(--color-text-muted); font-size: var(--fs-helper); overflow-wrap: anywhere; }
+.sales-reporting-filters__summary strong { color: var(--color-text); font-weight: var(--font-weight-label); }
+.sales-reporting-filters__codes[title] { cursor: help; }
+.sales-reporting-filters__error { margin: var(--space-2) 0 0; color: var(--color-danger); font-size: var(--fs-helper); }
+
+/* The filter CARD (design canvas, D-Main-Dashboard-desktop-1-10): period,
+   dates, showrooms, Apply, Refresh and Export sit in one white card with the
+   applied line and the status chips, on the shared card surface tokens so the
+   card follows the theme. Pages opt in with `card`. */
+.sales-reporting-filters--card {
+    padding: var(--card-pad-sm);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
+}
+
+/* An icon-only action in the card's action group (Refresh): the empty label
+   span must not add padding beside the icon, and the control keeps the 44px
+   touch target the aligned filter bar gives every control. */
+.sales-reporting-filters__icon-action.app-button {
+    justify-content: center;
+    min-width: var(--touch-target);
+    padding-inline: var(--space-2);
+}
+.sales-reporting-filters__icon-action .app-button__label:empty { display: none; }
+
+@media (min-width: 1025px) {
+    /* One row: the fields (Apply last) beside the action group (Refresh,
+       Export), never a second row under them. */
+    .sales-reporting-filters--card .app-filter-bar.app-filter-bar--aligned > .app-filter-bar__desktop {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max-content;
+        align-items: start;
+    }
+    .sales-reporting-filters--card .app-filter-bar.app-filter-bar--aligned .app-filter-bar__actions { flex-wrap: nowrap; }
+}
+
+/* Status chips: provenance (ice) for as-of and scope labels, warning for a
+   gap the reader must know about, neutral for the page's own fetch time. */
+.sales-reporting-filters__chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    list-style: none;
+}
+.sales-reporting-filters__chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-width: 0;
+    padding: var(--space-1) var(--space-2);
+    border: var(--app-border-width) solid var(--color-provenance-border);
+    border-radius: var(--r-pill);
+    background: var(--color-provenance-soft);
+    color: var(--color-provenance);
+    font-size: var(--fs-helper);
+    font-weight: var(--font-weight-label);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
+.sales-reporting-filters__chip[title] { cursor: help; }
+.sales-reporting-filters__chip--warning { border-color: var(--color-warning); background: var(--color-warning-soft); color: var(--color-warning); }
+.sales-reporting-filters__chip--neutral { border-color: var(--color-border); background: var(--color-surface-inset); color: var(--color-text-muted); }
+/* A chip inside a table cell (the showroom table's Coverage column): one line,
+   never broken mid-word ("Registere / d"), with a small leading line icon, as
+   on the design canvas. The column is as wide as its widest chip ("Missing
+   records"). The status chips above the report keep wrapping. */
+.sales-reporting-filters__chip--cell {
+    flex: none;
+    gap: var(--space-1);
+    max-width: none;
+    min-width: max-content;
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+.sales-reporting-filters__chip--cell > svg { flex: none; }
+
+@media (min-width: 768px) and (max-width: 1024px) {
+    .sales-reporting-filters .app-filter-bar__desktop { flex-wrap: wrap; }
+    .sales-reporting-filters .app-filter-bar__fields { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); flex-basis: 100%; }
+    .sales-reporting-filters .app-filter-bar__actions { margin-left: auto; }
+}
+@media (max-width: 767px) {
+    .sales-reporting-filters .sales-reporting-filters__apply { display: none; }
+    .sales-reporting-filters__dates { flex: initial; }
+
+    /* Phones (D-Main-Dashboard-mobile-39-16): in the CARD variant the filter
+       trigger and the page's icon-only actions (Refresh, Export) share ONE row,
+       as the canvas topbar does — the shared bar stacks them into two
+       full-width rows, which cost about 100px before the first figure. Every
+       control keeps the 44px target the shared bar gives it. Only the card
+       variant opts in, because the reporting pages without it still carry
+       actions with visible labels that need their own full-width row. */
+    .sales-reporting-filters--card .app-filter-bar__mobile {
+        flex-direction: row;
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    .sales-reporting-filters--card .app-filter-bar__mobile > .app-button { flex: 1 1 auto; min-width: 0; }
+
+    .sales-reporting-filters--card .app-filter-bar__mobile-actions {
+        width: auto;
+        flex: 0 0 auto;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    .sales-reporting-filters--card .app-filter-bar__mobile-actions > * { flex: 0 0 auto; }
+}
+
+/* Extended reports keep fields and actions in intentional full-width rows.
+   Ordinary Sales filters retain their existing composition. */
+@media (min-width: 1025px) {
+    .sales-reporting-filters.has-extra-fields .app-filter-bar.app-filter-bar--aligned > .app-filter-bar__desktop {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .sales-reporting-filters.has-extra-fields .app-filter-bar__fields {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .sales-reporting-filters.has-extra-fields .app-filter-bar.app-filter-bar--aligned .app-filter-bar__actions {
+        margin-top: 0;
+        justify-content: flex-end;
+    }
+}
+@media (min-width: 1440px) {
+    .sales-reporting-filters.has-extra-fields .app-filter-bar__fields {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr) minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 1.5fr) auto;
+    }
+}
+@media (min-width: 768px) and (max-width: 1024px) {
+    .sales-reporting-filters.has-extra-fields .app-filter-bar__desktop { display: none; }
+    .sales-reporting-filters.has-extra-fields .app-filter-bar__mobile {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--app-space-3);
+    }
+}
+@media (max-width: 1024px) {
+    .sales-reporting-filters.has-extra-fields .sales-reporting-filters__apply { display: none; }
+}
+
+/* ShowroomTargetTable (components/sales/ShowroomTargetTable.jsx). The Main and
+   Sales dashboards both mount it beside these filters, and this is the one
+   reporting stylesheet both pages load, so its layout rules live here rather
+   than only in dashboard.css. Class names are the component's own. */
+.showroom-target-table { min-width: 0; gap: var(--space-3); }
+.showroom-target-table__context { display: grid; gap: var(--space-1); min-width: 0; }
+.showroom-target-table__summary {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-3);
+    border: var(--app-border-width) solid var(--color-provenance-border);
+    border-radius: var(--r-card);
+    background: var(--color-provenance-soft);
+}
+.showroom-target-table__detail { min-width: 0; gap: var(--space-3); }
+.showroom-target-table__detail .mobile-data-card { min-width: 0; height: 100%; }
+.showroom-target-table__head--kitty,
+.showroom-target-table__kitty { border-color: var(--color-provenance-border); }
+.showroom-target-table__kitty { background: var(--color-provenance-soft); }

@@ -197,7 +197,8 @@ test('vendor XLSX export reuses filters, returns every matching row, and exclude
         assert.doesNotMatch(calls[0].sql, /password_hash|created_by|updated_by/i);
 
         const workbook = XLSX.read(state.ended, { type: 'buffer' });
-        assert.deepEqual(workbook.SheetNames, ['Vendor List']);
+        /* Report info (filters, IST generation time) comes first (SEC-19). */
+        assert.deepEqual(workbook.SheetNames, ['Report info', 'Vendor List']);
         const sheetRows = XLSX.utils.sheet_to_json(workbook.Sheets['Vendor List'], {
             header: 1,
             defval: '',
@@ -225,7 +226,21 @@ test('vendor XLSX export reuses filters, returns every matching row, and exclude
         assert.equal(sheetRows[1][8], '23-Jul-2026 05:30:00 IST');
         assert.equal(sheetRows[1][9], '23-Jul-2026 18:04:56 IST');
 
-        const workbookText = sheetRows.flat().join(' | ');
+        /* Owner decision U139: the internal Vendor ID is a number cell, so the
+           column sorts 1, 2, 10; Mobile is a code-like value and stays text. */
+        const vendorSheet = workbook.Sheets['Vendor List'];
+        for (let rowNumber = 2; rowNumber <= 18; rowNumber += 1) {
+            const idCell = vendorSheet[`A${rowNumber}`];
+            assert.equal(idCell?.t, 'n', `Vendor ID in row ${rowNumber} must be a number cell`);
+            assert.equal(idCell.v, 99 + rowNumber, `Vendor ID in row ${rowNumber} must keep its value`);
+            assert.equal(vendorSheet[`E${rowNumber}`]?.t, 's', `Mobile in row ${rowNumber} must stay a text cell`);
+        }
+        assert.equal(vendorSheet.E3.v, '9000000001', 'a mobile keeps every digit as text');
+
+        /* Every sheet, Report info included, must stay free of secrets and audit IDs. */
+        const workbookText = workbook.SheetNames
+            .flatMap((name) => XLSX.utils.sheet_to_json(workbook.Sheets[name], { header: 1, defval: '' }).flat())
+            .join(' | ');
         assert.doesNotMatch(workbookText, /hash-secret-must-not-export|999|1000/);
     } finally {
         pool.query = originalQuery;

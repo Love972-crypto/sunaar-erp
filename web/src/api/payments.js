@@ -18,13 +18,13 @@ export const paymentsApi = {
        Long timeout (180s) because the FIRST request after a fresh deploy
        may trigger materialized-view creation on the backend — that's a
        one-time multi-minute cost, subsequent calls are instant. */
-    insights: ({ view, from, to, net, branchCode } = {}) =>
-        api.get(`/payments/insights${buildQS({ view, from, to, net, branchCode })}`,
+    insights: ({ view, from, to, net, branchCode, branchCodes } = {}) =>
+        api.get(`/payments/insights${buildQS({ view, from, to, net, branchCode, branchCodes })}`,
                 { timeout: 180_000 }).then((r) => r.data),
 
     /* Paginated raw transactions */
-    transactions: ({ view, from, to, page, perPage, q, branchCode } = {}) =>
-        api.get(`/payments/transactions${buildQS({ view, from, to, page, perPage, q, branchCode })}`,
+    transactions: ({ view, from, to, page, perPage, q, branchCode, branchCodes } = {}) =>
+        api.get(`/payments/transactions${buildQS({ view, from, to, page, perPage, q, branchCode, branchCodes })}`,
                 { timeout: 180_000 }).then((r) => r.data),
 
     /* Showroom catalog — for filter dropdown */
@@ -33,16 +33,16 @@ export const paymentsApi = {
 
     /* Sales ↔ Payments cross-check — match/diff/missing per bill.
        Pass branchCode to drilldown into one showroom's offending bills. */
-    billHealth: ({ from, to, status, page, perPage, q, branchCode } = {}) =>
-        api.get(`/payments/bill-health${buildQS({ from, to, status, page, perPage, q, branchCode })}`,
+    billHealth: ({ from, to, status, page, perPage, q, branchCode, branchCodes } = {}) =>
+        api.get(`/payments/bill-health${buildQS({ from, to, status, page, perPage, q, branchCode, branchCodes })}`,
                 { timeout: 90_000 }).then((r) => r.data),
 
     /* GEP Issued — live from legacy ERP temp_sp (Revenue Report source).
        Each call is a sequence of 1-5 stored-proc calls on SQL Server →
        can take 5-15s on a cold pool. Pass rows=1 to also get the
        per-receipt ledger (heavier; default summary-only). */
-    gepIssued: ({ from, to, branchCode, rows } = {}) =>
-        api.get(`/payments/gep-issued${buildQS({ from, to, branchCode, rows: rows ? 1 : undefined })}`,
+    gepIssued: ({ from, to, branchCode, branchCodes, rows } = {}) =>
+        api.get(`/payments/gep-issued${buildQS({ from, to, branchCode, branchCodes, rows: rows ? 1 : undefined })}`,
                 { timeout: 120_000 }).then((r) => r.data),
 
     /* Admin */

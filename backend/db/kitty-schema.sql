@@ -228,6 +228,10 @@ CREATE INDEX IF NOT EXISTS idx_kitty_sca_calling
     WHERE seen_now = TRUE AND is_actionable = TRUE;
 CREATE INDEX IF NOT EXISTS idx_kitty_sca_mobile
     ON kitty.scheme_customer_accounts (mobile_number);
+/* Customer directory exact Kitty account search (W4-05, C360-19):
+   scheme_account_no = $q, leading zeros kept (TEXT). Index only. */
+CREATE INDEX IF NOT EXISTS idx_kitty_sca_account
+    ON kitty.scheme_customer_accounts (scheme_account_no);
 
 /* Full-snapshot audit.  Missing roster branches are persisted as JSON and
    never reduced to a console warning; a successful source call with an empty

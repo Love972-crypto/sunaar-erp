@@ -1,0 +1,1124 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "viewMatrix": [
+    {
+      "view": "gep",
+      "width": 360
+    },
+    {
+      "view": "sls",
+      "width": 360
+    },
+    {
+      "view": "advance",
+      "width": 360
+    },
+    {
+      "view": "booking",
+      "width": 360
+    },
+    {
+      "view": "customer-order",
+      "width": 360
+    },
+    {
+      "view": "others",
+      "width": 360
+    },
+    {
+      "view": "gep",
+      "width": 390
+    },
+    {
+      "view": "sls",
+      "width": 390
+    },
+    {
+      "view": "advance",
+      "width": 390
+    },
+    {
+      "view": "booking",
+      "width": 390
+    },
+    {
+      "view": "customer-order",
+      "width": 390
+    },
+    {
+      "view": "others",
+      "width": 390
+    },
+    {
+      "view": "gep",
+      "width": 430
+    },
+    {
+      "view": "sls",
+      "width": 430
+    },
+    {
+      "view": "advance",
+      "width": 430
+    },
+    {
+      "view": "booking",
+      "width": 430
+    },
+    {
+      "view": "customer-order",
+      "width": 430
+    },
+    {
+      "view": "others",
+      "width": 430
+    },
+    {
+      "view": "gep",
+      "width": 768
+    },
+    {
+      "view": "sls",
+      "width": 768
+    },
+    {
+      "view": "advance",
+      "width": 768
+    },
+    {
+      "view": "booking",
+      "width": 768
+    },
+    {
+      "view": "customer-order",
+      "width": 768
+    },
+    {
+      "view": "others",
+      "width": 768
+    },
+    {
+      "view": "gep",
+      "width": 1024
+    },
+    {
+      "view": "sls",
+      "width": 1024
+    },
+    {
+      "view": "advance",
+      "width": 1024
+    },
+    {
+      "view": "booking",
+      "width": 1024
+    },
+    {
+      "view": "customer-order",
+      "width": 1024
+    },
+    {
+      "view": "others",
+      "width": 1024
+    },
+    {
+      "view": "gep",
+      "width": 1280
+    },
+    {
+      "view": "sls",
+      "width": 1280
+    },
+    {
+      "view": "advance",
+      "width": 1280
+    },
+    {
+      "view": "booking",
+      "width": 1280
+    },
+    {
+      "view": "customer-order",
+      "width": 1280
+    },
+    {
+      "view": "others",
+      "width": 1280
+    },
+    {
+      "view": "gep",
+      "width": 1440
+    },
+    {
+      "view": "sls",
+      "width": 1440
+    },
+    {
+      "view": "advance",
+      "width": 1440
+    },
+    {
+      "view": "booking",
+      "width": 1440
+    },
+    {
+      "view": "customer-order",
+      "width": 1440
+    },
+    {
+      "view": "others",
+      "width": 1440
+    },
+    {
+      "view": "gep",
+      "width": 1920
+    },
+    {
+      "view": "sls",
+      "width": 1920
+    },
+    {
+      "view": "advance",
+      "width": 1920
+    },
+    {
+      "view": "booking",
+      "width": 1920
+    },
+    {
+      "view": "customer-order",
+      "width": 1920
+    },
+    {
+      "view": "others",
+      "width": 1920
+    }
+  ],
+  "requests": [
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 2,
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": "QA1,QA3"
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    }
+  ],
+  "checks": [
+    "seven views across eight widths",
+    "canonical financial-year invoice expansion",
+    "roster registered/missing/observed zero",
+    "shared responsive tables and attached fixed15 pagination",
+    "page2 voucher identity",
+    "complete17-row decimal CSV",
+    "showroom CSV blank unknowns",
+    "multi-showroom API/export scope",
+    "GEP source availability and paired movement",
+    "retained-data refresh warning and retry",
+    "source error retry",
+    "empty amount stays unknown"
+  ],
+  "errors": []
+}

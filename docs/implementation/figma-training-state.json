@@ -1,0 +1,102 @@
+{
+  "fileKey": "bSw3PYUgn9EGVOecAeUVT1",
+  "phase": "library-native-verified",
+  "updatedAt": "2026-09-14",
+  "syntheticOnly": true,
+  "productionChanged": false,
+  "source": [
+    "web/src/pages/training/TrainingLibrary.jsx",
+    "web/src/styles/training-pages.css",
+    "web/src/components/shared/AppSearchBar.jsx",
+    "web/src/components/shared/AppDropdown.jsx",
+    "web/src/components/shared/AppInput.jsx",
+    "web/src/components/shared/AppButton.jsx",
+    "web/src/components/shared/AppPagination.jsx",
+    "web/src/styles/theme.css",
+    "web/test/fixtures/figma-capture.jsx"
+  ],
+  "pages": {
+    "training": "58:4",
+    "resourceCard": "58:2",
+    "dropdown": "58:3",
+    "searchBar": "71:2"
+  },
+  "screens": {
+    "desktop": {
+      "nodeId": "67:2",
+      "width": 1440,
+      "height": 900,
+      "instances": 20
+    },
+    "mobileContent": {
+      "nodeId": "76:116",
+      "width": 390,
+      "height": 1265,
+      "instances": 17
+    },
+    "mobileViewport": {
+      "nodeId": "81:210",
+      "width": 390,
+      "height": 900,
+      "instances": 17
+    }
+  },
+  "components": {
+    "resourceType": "59:19",
+    "resourceCard": "60:65",
+    "dropdown": "64:46",
+    "searchBar": "71:48",
+    "input": "10:26",
+    "inputFilterVariants": [
+      "70:2",
+      "70:7",
+      "70:12",
+      "70:17"
+    ],
+    "resourceCardMobileTypeProperty": "Mobile resource type#80:0"
+  },
+  "foundations": {
+    "collections": 3,
+    "variablesBefore": 87,
+    "variablesAfter": 111,
+    "textStylesBefore": 11,
+    "textStylesAfter": 18,
+    "fontFamily": "Oswald",
+    "details": "figma-training-foundations.json"
+  },
+  "verification": {
+    "controlsHeight": 44,
+    "desktopFieldsEqualWidth": 285.70001220703125,
+    "desktopControlAbsoluteY": 319.4000244140625,
+    "detail": "figma-training-final-verification.json",
+    "visuals": [
+      "evidence/training-figma-desktop.png",
+      "evidence/training-figma-mobile.png",
+      "evidence/training-figma-mobile-viewport.png"
+    ],
+    "cardEffects": "figma-training-shadow-geometry.json"
+  },
+  "captures": [
+    {
+      "id": "51b3506a-b82b-4f1d-b487-b91f08ad178c",
+      "nodeId": "54:2",
+      "status": "completed; temporary frame removed after comparison"
+    },
+    {
+      "id": "b6c545a6-7c54-4fd6-b474-5db5335f480d",
+      "nodeId": "72:2",
+      "status": "completed; temporary frame removed after comparison"
+    }
+  ],
+  "pending": [
+    "Training Management native Figma screen and editor/recovery states",
+    "Training Library loading/empty/error and filter-drawer native references",
+    "Viewer and Reports source/UI audit and native Figma references"
+  ],
+  "limitations": [
+    "Figma reference represents synthetic local fixtures; no live account/customer/media data.",
+    "Native source geometry and authored semantic surfaces were reconciled; not a claim of pixel identity across all component/content/theme combinations.",
+    "Negative-spread card shadow uses native masked inset geometry; wide arbitrary component resizing needs its own inspection."
+  ],
+  "report": "training-figma-audit.md"
+}

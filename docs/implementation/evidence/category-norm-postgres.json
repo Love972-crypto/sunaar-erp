@@ -1,0 +1,26 @@
+{
+  "fixtureOnly": true,
+  "database": "sunaar_category_norm_test_20260914",
+  "host": "127.0.0.1:55432",
+  "suite": "backend/test/categoryNormRead.postgres.test.js",
+  "tests": 12,
+  "passed": 12,
+  "failed": 0,
+  "skipped": 0,
+  "checks": [
+    "read-only repeatable-read transaction and active roster/opening states",
+    "certified empty zero versus missing source null",
+    "authoritative snapshot bucket ignores conflicting category metadata; Others includes null",
+    "no Carat-to-NW fallback and malformed measurement remains null",
+    "exact auto norms, explicit zero, missing averages and sparse MFG targets",
+    "signed exact previous-FY observations with unverified completeness",
+    "ambiguous configured names remain unavailable",
+    "actor and selected branch scope applies to every returned map",
+    "required source SQL failure propagates",
+    "concurrent stock and norm updates cannot mix a read snapshot",
+    "legacy missing fields/tables cause explicit read-only fallback without schema or product writes"
+  ],
+  "productionWrites": false,
+  "sourceCalls": false,
+  "fixtureSchemasRemovedAfterRun": true
+}

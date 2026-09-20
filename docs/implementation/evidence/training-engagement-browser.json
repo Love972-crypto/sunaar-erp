@@ -1,0 +1,12 @@
+{
+  "syntheticOnly": true,
+  "checks": [
+    "stale-heartbeat-error",
+    "stale-end-chain",
+    "stale-end-response",
+    "delayed-start-navigation",
+    "same-resource-retry-end"
+  ],
+  "failures": [],
+  "pageErrors": []
+}

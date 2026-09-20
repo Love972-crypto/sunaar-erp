@@ -1,0 +1,25 @@
+{
+  "checkedAt": "2026-09-13T15:22:19.256Z",
+  "fixtureOnly": true,
+  "engine": "PostgreSQL18.6",
+  "host": "127.0.0.1",
+  "port": 55432,
+  "database": "sunaar_org_test_20260913",
+  "passed": 4,
+  "failed": 0,
+  "skipped": 0,
+  "command": "node --test test/orgReporting.postgres.test.js test/orgPagination.test.js",
+  "checks": [
+    "India-midnight inclusive start and inclusive end day, next/previous day excluded",
+    "same timestamp/name ordering by account type and ID",
+    "employee plus admin activity scope unchanged",
+    "null last_login_at remains no recorded login",
+    "pre-search status counts distinct from filtered total",
+    "active roster counts registered-not-trading and excludes inactive",
+    "employee-only dashboard totals and snapshots unchanged",
+    "invalid calendar ranges rejected before query",
+    "fixed15 page override behavior preserved"
+  ],
+  "safety": "Empty owned local database; explicit isolated DB_* fallbacks; DOTENV_CONFIG_PATH=NUL; no existing project database environment used",
+  "remainingBusinessTables": 0
+}

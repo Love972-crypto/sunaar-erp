@@ -1,0 +1,114 @@
+{
+  "date": "2026-09-14",
+  "database": "sunaar_org_test_20260913",
+  "syntheticOnly": true,
+  "productSourceUnchanged": true,
+  "actualPostgres": true,
+  "results": [
+    {
+      "scenario": "deactivate/deactivate",
+      "desiredInvariant": "FAIL",
+      "responses": [
+        200,
+        200
+      ],
+      "observations": [
+        {
+          "target": 2,
+          "otherActive": 1
+        },
+        {
+          "target": 1,
+          "otherActive": 1
+        }
+      ],
+      "remainingActiveSuperAdmins": 0,
+      "nextProtectedRequest": "401 for both accounts"
+    },
+    {
+      "scenario": "demote/demote",
+      "desiredInvariant": "FAIL",
+      "responses": [
+        200,
+        200
+      ],
+      "observations": [
+        {
+          "target": 2,
+          "otherActive": 1
+        },
+        {
+          "target": 1,
+          "otherActive": 1
+        }
+      ],
+      "remainingActiveSuperAdmins": 0,
+      "nextProtectedRequest": "401 for both accounts"
+    },
+    {
+      "scenario": "delete/delete",
+      "desiredInvariant": "FAIL",
+      "responses": [
+        200,
+        200
+      ],
+      "observations": [
+        {
+          "target": 1,
+          "otherActive": 1
+        },
+        {
+          "target": 2,
+          "otherActive": 1
+        }
+      ],
+      "remainingActiveSuperAdmins": 0,
+      "nextProtectedRequest": "401 for both accounts"
+    },
+    {
+      "scenario": "deactivate/delete",
+      "desiredInvariant": "FAIL",
+      "responses": [
+        200,
+        200
+      ],
+      "observations": [
+        {
+          "target": 2,
+          "otherActive": 1
+        },
+        {
+          "target": 1,
+          "otherActive": 1
+        }
+      ],
+      "remainingActiveSuperAdmins": 0,
+      "nextProtectedRequest": "401 for both accounts"
+    },
+    {
+      "scenario": "own last active status type",
+      "input": false,
+      "inputType": "boolean",
+      "desiredInvariant": "PASS",
+      "response": 409,
+      "remainingActiveSuperAdmins": 1
+    },
+    {
+      "scenario": "own last active status type",
+      "input": "false",
+      "inputType": "string",
+      "desiredInvariant": "FAIL",
+      "response": 200,
+      "remainingActiveSuperAdmins": 0
+    },
+    {
+      "scenario": "own last active status type",
+      "input": 0,
+      "inputType": "number",
+      "desiredInvariant": "FAIL",
+      "response": 200,
+      "remainingActiveSuperAdmins": 0
+    }
+  ],
+  "remainingBusinessTables": 0
+}

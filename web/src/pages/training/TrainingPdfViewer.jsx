@@ -4,6 +4,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url';
 import { AppButton } from '../../components/shared/AppButton.jsx';
 import { IconArrowL, IconArrowR, IconFile } from '../../components/ui/Icons.jsx';
 import { calculateFitPageScale } from './trainingPdfLayout.js';
+import { trainingPdfRenderMatches } from './trainingViewerModel.js';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -32,12 +33,14 @@ export default function TrainingPdfViewer({
     const viewportRef = useRef(null);
     const canvasRef = useRef(null);
     const readyAnnouncedRef = useRef(false);
+    const retryPendingRef = useRef(false);
     const onReadyRef = useRef(onReady);
     const onErrorRef = useRef(onError);
     const onRetryRef = useRef(onRetry);
     const onVisibilityChangeRef = useRef(onVisibilityChange);
 
     const [pdfDocument, setPdfDocument] = useState(null);
+    const [loadedSource, setLoadedSource] = useState(null);
     const [pageNumber, setPageNumber] = useState(1);
     const [pageCount, setPageCount] = useState(0);
     const [zoom, setZoom] = useState(1);
@@ -45,9 +48,15 @@ export default function TrainingPdfViewer({
     const [loading, setLoading] = useState(true);
     const [loadingProgress, setLoadingProgress] = useState(null);
     const [rendering, setRendering] = useState(false);
-    const [hasRendered, setHasRendered] = useState(false);
+    const [completedRender, setCompletedRender] = useState(null);
     const [error, setError] = useState('');
     const [retryKey, setRetryKey] = useState(0);
+    const hasCurrentPage = loadedSource === source && trainingPdfRenderMatches(completedRender, {
+        document: pdfDocument, page: pageNumber, zoom,
+        width: viewportSize.width, height: viewportSize.height,
+    });
+    const pageBusy = loading || rendering || Boolean(!error && (loadedSource !== source || (pdfDocument && !hasCurrentPage)));
+    const controlsDisabled = !pdfDocument || Boolean(error) || pageBusy;
 
     onReadyRef.current = onReady;
     onErrorRef.current = onError;
@@ -126,13 +135,29 @@ export default function TrainingPdfViewer({
         let loadingTask = null;
         let loadTimeout = null;
         let timedOut = false;
+        /* Destroying a loading task whose PDF bytes are still downloading makes
+           pdf.js terminate its worker mid-fetch, and the worker then throws an
+           uncatchable 'Worker was terminated'. So a task is destroyed at once
+           only after its promise has settled; otherwise the destroy waits for
+           the settle. The .then below already destroys a document that
+           arrives after the load went inactive. */
+        let settled = false;
+        const destroyWhenSettled = (task) => {
+            if (!task) return;
+            if (settled) {
+                void task.destroy().catch(() => {});
+                return;
+            }
+            void task.promise.catch(() => {}).finally(() => task.destroy().catch(() => {}));
+        };
 
         setLoading(true);
         setLoadingProgress(null);
         setRendering(false);
-        setHasRendered(false);
+        setCompletedRender(null);
         setError('');
         setPdfDocument(null);
+        setLoadedSource(null);
         setPageNumber(1);
         setPageCount(0);
         setZoom(1);
@@ -141,27 +166,34 @@ export default function TrainingPdfViewer({
         try {
             if (!source?.url) throw new TypeError('PDF source URL is required.');
             loadingTask = getDocument(source);
+            loadingTask.promise.then(() => { settled = true; }, () => { settled = true; });
             loadTimeout = window.setTimeout(() => {
                 if (!active) return;
                 timedOut = true;
+                retryPendingRef.current = false;
                 setLoading(false);
                 setLoadingProgress(null);
                 setError('This document took too long to load. Try again.');
                 const timeoutError = new Error('Training document load timed out.');
                 onErrorRef.current?.(timeoutError);
-                void loadingTask.destroy().catch(() => {});
+                destroyWhenSettled(loadingTask);
             }, DOCUMENT_LOAD_TIMEOUT_MS);
             loadingTask.onProgress = ({ loaded, total }) => {
-                if (!active || !Number.isFinite(total) || total <= 0) return;
+                if (!active || timedOut || !Number.isFinite(total) || total <= 0) return;
                 setLoadingProgress(Math.min(100, Math.max(0, Math.round((loaded / total) * 100))));
             };
             loadingTask.promise
                 .then((documentProxy) => {
                     if (!active || timedOut) {
-                        void documentProxy.destroy();
+                        void documentProxy.destroy().catch(() => {});
                         return;
                     }
+                    if (!Number.isSafeInteger(documentProxy.numPages) || documentProxy.numPages < 1) {
+                        throw new Error('This document has no displayable pages.');
+                    }
+                    retryPendingRef.current = false;
                     setPdfDocument(documentProxy);
+                    setLoadedSource(source);
                     setPageCount(documentProxy.numPages);
                     setLoading(false);
                     setLoadingProgress(null);
@@ -169,6 +201,7 @@ export default function TrainingPdfViewer({
                 })
                 .catch((loadError) => {
                     if (!active || timedOut || loadError?.name === 'AbortException') return;
+                    retryPendingRef.current = false;
                     window.clearTimeout(loadTimeout);
                     setLoading(false);
                     setLoadingProgress(null);
@@ -176,6 +209,7 @@ export default function TrainingPdfViewer({
                     onErrorRef.current?.(loadError);
                 });
         } catch (loadError) {
+            retryPendingRef.current = false;
             window.clearTimeout(loadTimeout);
             setLoading(false);
             setLoadingProgress(null);
@@ -186,12 +220,12 @@ export default function TrainingPdfViewer({
         return () => {
             active = false;
             window.clearTimeout(loadTimeout);
-            if (loadingTask) void loadingTask.destroy().catch(() => {});
+            destroyWhenSettled(loadingTask);
         };
     }, [retryKey, source]);
 
     useEffect(() => {
-        if (!pdfDocument || !viewportSize.width || !viewportSize.height || !canvasRef.current) {
+        if (!pdfDocument || loadedSource !== source || !viewportSize.width || !viewportSize.height || !canvasRef.current) {
             return undefined;
         }
 
@@ -224,7 +258,8 @@ export default function TrainingPdfViewer({
             .then(() => {
                 if (!active) return;
                 setRendering(false);
-                setHasRendered(true);
+                setCompletedRender({ document: pdfDocument, page: pageNumber, zoom,
+                    width: viewportSize.width, height: viewportSize.height });
                 if (!readyAnnouncedRef.current) {
                     readyAnnouncedRef.current = true;
                     onReadyRef.current?.();
@@ -241,13 +276,18 @@ export default function TrainingPdfViewer({
             active = false;
             if (renderTask) renderTask.cancel();
         };
-    }, [pageNumber, pdfDocument, viewportSize, zoom]);
+    }, [pageNumber, pdfDocument, viewportSize, zoom, source, loadedSource]);
 
     useEffect(() => {
         viewportRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     }, [pageNumber]);
 
     const retry = () => {
+        if (retryPendingRef.current) return;
+        retryPendingRef.current = true;
+        setLoading(true);
+        setError('');
+        setCompletedRender(null);
         onRetryRef.current?.();
         setRetryKey((value) => value + 1);
     };
@@ -260,7 +300,6 @@ export default function TrainingPdfViewer({
             className="training-pdf-viewer"
             aria-label={`${title} document viewer`}
         >
-            {pdfDocument && !error && (
                 <div
                     className="training-pdf-viewer__toolbar"
                     role="toolbar"
@@ -271,7 +310,7 @@ export default function TrainingPdfViewer({
                             variant="secondary"
                             icon={<IconArrowL />}
                             aria-label="Previous page"
-                            disabled={pageNumber <= 1 || rendering}
+                            disabled={pageNumber <= 1 || controlsDisabled}
                             onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
                         >
                             Previous
@@ -281,13 +320,15 @@ export default function TrainingPdfViewer({
                             role="status"
                             aria-live="polite"
                         >
-                            Page {pageNumber} of {pageCount}
+                            {error ? 'Pages unavailable' : pageCount
+                                ? `${hasCurrentPage ? 'Page' : 'Loading page'} ${pageNumber} of ${pageCount}`
+                                : 'Loading pages'}
                         </span>
                         <AppButton
                             variant="secondary"
                             iconRight={<IconArrowR />}
                             aria-label="Next page"
-                            disabled={pageNumber >= pageCount || rendering}
+                            disabled={pageNumber >= pageCount || controlsDisabled}
                             onClick={() => setPageNumber((value) => Math.min(pageCount, value + 1))}
                         >
                             Next
@@ -296,7 +337,7 @@ export default function TrainingPdfViewer({
                     <div className="training-pdf-viewer__toolbar-group">
                         <AppButton
                             variant="secondary"
-                            disabled={zoom <= MIN_ZOOM || rendering}
+                            disabled={zoom <= MIN_ZOOM || controlsDisabled}
                             onClick={zoomOut}
                         >
                             Zoom out
@@ -310,20 +351,20 @@ export default function TrainingPdfViewer({
                         </output>
                         <AppButton
                             variant="secondary"
-                            disabled={zoom >= MAX_ZOOM || rendering}
+                            disabled={zoom >= MAX_ZOOM || controlsDisabled}
                             onClick={zoomIn}
                         >
                             Zoom in
                         </AppButton>
                     </div>
                 </div>
-            )}
 
             <div
                 ref={viewportRef}
                 className="training-pdf-viewer__viewport"
-                aria-busy={loading || rendering || undefined}
-                aria-label={`${title}, page ${pageNumber} document area`}
+                aria-busy={pageBusy || undefined}
+                aria-label={hasCurrentPage && !error
+                    ? `${title}, page ${pageNumber} document area` : `${title} document area`}
                 role="region"
                 tabIndex={0}
             >
@@ -331,15 +372,15 @@ export default function TrainingPdfViewer({
                     ref={canvasRef}
                     className="training-pdf-viewer__canvas"
                     role="img"
-                    aria-label={`Page ${pageNumber} of ${pageCount || 1}: ${title}`}
-                    hidden={Boolean(error) || (!hasRendered && (loading || rendering))}
+                    aria-label={hasCurrentPage ? `Page ${pageNumber} of ${pageCount}: ${title}` : undefined}
+                    hidden={Boolean(error) || loading || !hasCurrentPage}
                 />
 
-                {(loading || (rendering && !hasRendered)) && !error && (
+                {pageBusy && !error && (
                     <div className="training-pdf-viewer__loading" role="status" aria-live="polite">
                         <IconFile aria-hidden />
                         <span>
-                            {loadingProgress === null
+                            {!loading && pageCount ? `Loading page ${pageNumber}` : loadingProgress === null
                                 ? 'Loading document'
                                 : `Loading document ${loadingProgress}%`}
                         </span>
@@ -350,7 +391,7 @@ export default function TrainingPdfViewer({
                     <div className="training-pdf-viewer__error" role="alert">
                         <IconFile aria-hidden />
                         <span>{error}</span>
-                        <AppButton variant="secondary" onClick={retry}>
+                        <AppButton variant="secondary" onClick={retry} disabled={loading}>
                             Try again
                         </AppButton>
                     </div>

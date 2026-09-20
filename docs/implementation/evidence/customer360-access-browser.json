@@ -1,0 +1,195 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 390,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 430,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 768,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1024,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1280,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1440,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1920,
+      "rsoFollowUpLinks": "pass",
+      "rsoMaskedDial": "pass",
+      "rsoProfileWithinAccess": "pass",
+      "rsoMaskedContacts": "pass",
+      "rsoDirectory": "pass",
+      "outOfScope": "pass",
+      "overflow": "pass"
+    },
+    {
+      "rsoNavigation": "pass"
+    },
+    {
+      "width": 360,
+      "managerFullContacts": "pass",
+      "managerCorrectDate": "pass"
+    },
+    {
+      "width": 1440,
+      "managerFullContacts": "pass",
+      "managerCorrectDate": "pass"
+    },
+    {
+      "adminFullBusiness": "pass",
+      "adminNoCoverage": "pass"
+    },
+    {
+      "inventoryRefused": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "blockedExternal": [],
+  "writes": [],
+  "requests": [
+    {
+      "role": "inventory",
+      "endpoint": "/auth/me",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/auth/me",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/advance-orders/summary",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/products",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/orders/stats",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/advance-orders/summary",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/products",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/orders/stats",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/auth/me",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/auth/me",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/advance-orders/summary",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/products",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/orders/stats",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/advance-orders/summary",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/products",
+      "section": null
+    },
+    {
+      "role": "inventory",
+      "endpoint": "/vendors/orders/stats",
+      "section": null
+    }
+  ],
+  "confirmCalls": 0,
+  "liveEvents": {
+    "tickets": 33,
+    "streams": 57
+  }
+}

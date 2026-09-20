@@ -1,8 +1,8 @@
+/* PageContainer owns the page padding; this page adds none of its own. */
 .wab-page {
     display: flex;
     flex-direction: column;
     gap: var(--section-gap);
-    padding-bottom: var(--space-10);
     font-family: var(--font);
 }
 
@@ -33,14 +33,14 @@
     font-size: var(--fs-body-sm);
 }
 
+/* Flat data panels: border and a restrained shadow only, no frosted
+   backdrop-filter (that belongs to overlays, not to content panels). */
 .wab-scope,
 .wab-summary {
     background: linear-gradient(180deg, var(--glass-fill-strong), var(--glass-fill));
     border: var(--app-border-width) solid var(--glass-border);
     border-radius: var(--r-card);
     box-shadow: var(--shadow-card);
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
 }
 
 .wab-scope {
@@ -185,6 +185,86 @@
 .wab-refreshing {
     color: var(--text-muted);
     font-size: var(--fs-caption);
+}
+
+/* Failed background status refresh — the loaded facts stay, with the time
+   they were last confirmed. */
+.wab-stale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    color: var(--color-warning);
+    background: var(--color-warning-soft);
+    border: var(--app-border-width) solid var(--color-amber-500);
+    border-radius: var(--r-control);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+/* Persistent save / validate / subscribe / refresh failure, focused when it
+   appears so the reason is never missed. */
+.wab-failure {
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    color: var(--color-danger);
+    background: var(--color-danger-soft);
+    border: var(--app-border-width) solid var(--color-red-500);
+    border-radius: var(--r-control);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+.wab-failure:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: var(--space-1);
+}
+
+/* First-load placeholder in the shape of the loaded page: scope notice,
+   four summary facts, eight credential fields. */
+.wab-skeleton {
+    display: grid;
+    gap: var(--section-gap);
+}
+
+.wab-skeleton__summary,
+.wab-skeleton__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-card-min)), 1fr));
+    gap: var(--space-4);
+}
+
+.wab-skeleton__scope,
+.wab-skeleton__fact,
+.wab-skeleton__field {
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    background: linear-gradient(90deg, var(--bg-deep), var(--glass-fill), var(--bg-deep));
+    background-size: 200% 100%;
+    animation: entity-skeleton-shimmer 1500ms infinite linear;
+}
+
+.wab-skeleton__scope {
+    min-height: calc(var(--touch-target-min) * 2);
+}
+
+.wab-skeleton__fact {
+    min-height: calc(var(--touch-target-min) * 1.5);
+}
+
+.wab-skeleton__field {
+    min-height: var(--touch-target-min);
+    border-radius: var(--r-control);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wab-skeleton__scope,
+    .wab-skeleton__fact,
+    .wab-skeleton__field {
+        animation: none;
+    }
 }
 
 .wab-form,

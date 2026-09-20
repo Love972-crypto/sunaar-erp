@@ -17,8 +17,8 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePendingApprovalCount } from '../../context/PendingApprovalProvider.jsx';
 import { VendorCartDrawer } from '../../components/vendor/VendorCartDrawer.jsx';
 import {
-    AppButton, AppDropdown, AppInput, AppPagination, AppSearchBar, BrandLoader, SectionCard,
-    EntityActiveFilters, EntityFilterPopover, EntityToolbar,
+    AppButton, AppDropdown, AppInput, AppPagination, AppSearchBar, SectionCard,
+    EntityActiveFilters, EntityFilterPopover, EntitySkeletonList, EntityToolbar,
 } from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
@@ -27,18 +27,39 @@ import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { IconRefresh, IconPlus, IconX, IconShield, IconCart } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { orderablePcs } from '../../utils/cartQuantity.js';
 import { CATEGORY_DISPLAY, catLabel } from '../../constants/categories.js';
 
 import '../../styles/vendors-pages.css';
+
+/* OQ-11 catalog identity (U177): a vendor's pieces are free to order only when
+   no other open order (pending, sent or confirmed, any showroom) holds them.
+   The catalog sends stock_pcs, open_order_pcs and available_pcs; an unknown
+   figure reads 'not known', never a number. Quantities cap on the free pieces. */
+const knownPcs = (value) => (value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
+const fmtPcs = (value) => value.toLocaleString('en-IN');
+const freePiecesText = (row) => {
+    const free = knownPcs(row?.available_pcs);
+    if (free != null) return `${fmtPcs(free)} pcs free to order`;
+    const stock = knownPcs(row?.stock_pcs);
+    return stock == null ? 'Pieces not known' : `${fmtPcs(stock)} pcs in stock`;
+};
+const heldPiecesText = (row) => {
+    const stock = knownPcs(row?.stock_pcs);
+    const open = knownPcs(row?.open_order_pcs);
+    if (stock == null || open == null || open <= 0 || knownPcs(row?.available_pcs) == null) return null;
+    return `${fmtPcs(stock)} in stock · ${fmtPcs(open)} on open orders`;
+};
 
 /* Catalog only ever shows AVAILABLE products — that's the whole point of
    the browse-and-order flow. "Ordered" items can't be reordered from
    here, and there is no approval gate (vendors publish directly), so the
    status filter is locked to ['approved'] and not exposed in the UI. */
 
+/* D-tokens-9: 'ordered' is the neutral chip (canvas neu), never gold. */
 const STATUS_TONE = {
-    approved: 'emerald',
-    ordered:  'violet',
+    approved: 'success',
+    ordered:  'neutral',
 };
 
 const APPROVAL_ROLES = ['super_admin', 'admin', 'inventory'];
@@ -51,13 +72,15 @@ const isCaratCategory = (slug) => CARAT_CATEGORIES.has(slug);
 /* Range inputs fire on every keystroke, and a catalog query spans 22k rows —
    wait for the typing to settle before asking the server. The search box is
    left alone (it has always queried live). */
-const useDebounced = (value, delay = 400) => {
-    const [settled, setSettled] = useState(value);
+const useDebounced = (value, revision, delay = 400) => {
+    const [settled, setSettled] = useState({ value, revision });
     useEffect(() => {
-        const timer = window.setTimeout(() => setSettled(value), delay);
+        const timer = window.setTimeout(() => setSettled({ value, revision }), delay);
         return () => window.clearTimeout(timer);
-    }, [value, delay]);
-    return settled;
+    }, [value, revision, delay]);
+    // Unit changes invalidate settled bounds in the same render. A unique
+    // revision also prevents a quick g → ct → g from reviving an old bound.
+    return settled.revision === revision ? settled.value : '';
 };
 
 /* Keep a bound usable while it is being typed ("1.", "0.7") but never send
@@ -94,11 +117,12 @@ export const VendorProductReview = () => {
     const [catSlug, setCatSlug] = useState('');
     const [vendorF, setVendorF] = useState([]);
     const [range, setRange]     = useState({ min: '', max: '' });
+    const [rangeRevision, setRangeRevision] = useState(0);
     const [page, setPage]       = useState(1);
 
     const byCarat   = isCaratCategory(catSlug);
-    const rangeMin  = useDebounced(cleanBound(range.min));
-    const rangeMax  = useDebounced(cleanBound(range.max));
+    const rangeMin  = useDebounced(cleanBound(range.min), rangeRevision);
+    const rangeMax  = useDebounced(cleanBound(range.max), rangeRevision);
 
     const [lightbox, setLightbox] = useState(null);
     const [detailRow, setDetailRow] = useState(null);
@@ -108,9 +132,15 @@ export const VendorProductReview = () => {
        readability. */
     const inCart  = (id) => cart.has(id);
     const cartQty = (id) => cart.qtyOf(id);
-    const addToCart = (row) => cart.addItem(row, 1);
+    const addToCart = (row) => {
+        const result = cart.addItem(row, 1);
+        if (!result.ok) toast.error(result.message);
+    };
     const removeFromCart = (id) => cart.removeItem(id);
-    const setQty = (row, qty) => cart.updateQty(row.id, qty);
+    const setQty = (row, qty) => {
+        const result = cart.updateQty(row.id, qty);
+        if (!result.ok) toast.error(result.message);
+    };
 
     /* Vendor list (cached read) — used both for the (admin-only) vendor
        filter AND to derive the union of main_categories any vendor covers.
@@ -212,7 +242,10 @@ export const VendorProductReview = () => {
     const onCategoryChange = (next) => {
         const slug = next || '';
         setPage(1);
-        if (isCaratCategory(slug) !== byCarat) setRange({ min: '', max: '' });
+        if (isCaratCategory(slug) !== byCarat) {
+            setRange({ min: '', max: '' });
+            setRangeRevision(current => current + 1);
+        }
         setCatSlug(slug);
     };
 
@@ -295,17 +328,15 @@ export const VendorProductReview = () => {
                                 placeholder="Max"
                                 aria-label={`Maximum ${rangeLabel.toLowerCase()} in ${rangeUnit}`}
                             />
-                            {(range.min || range.max) && (
-                                <button
-                                    type="button"
+                                <AppButton
+                                    variant="ghost"
                                     className="vnx-rangefilter__clear"
+                                    disabled={!range.min && !range.max}
                                     onClick={() => { setPage(1); setRange({ min: '', max: '' }); }}
                                     aria-label={`Clear the ${rangeLabel.toLowerCase()} range`}
                                     title="Clear range"
-                                >
-                                    <IconX size={11} />
-                                </button>
-                            )}
+                                    icon={<IconX size={16} />}
+                                />
                         </div>
                         {filterGroups.length > 0 && (
                             <EntityFilterPopover
@@ -336,7 +367,8 @@ export const VendorProductReview = () => {
                 )}
             >
                 <div className="vnx-paged-region" aria-busy={busy || undefined}>
-                {showLoader && <BrandLoader label="Loading vendor catalog…" className="vnx-pageloader" />}
+                {/* First load: catalog-card skeletons in the grid's own region (aria-busy above), never a page loader. */}
+                {showLoader && <EntitySkeletonList count={6} className="vp-grid" />}
                 {showError && (
                     <div className="vnx-empty" role="alert">
                         <strong>Could not load vendor products</strong>
@@ -376,7 +408,7 @@ export const VendorProductReview = () => {
                                         ) : (
                                             <div className="vp-card__photo-empty">No photo</div>
                                         )}
-                                        <span className={`vp-card__status vnx-pill vnx-pill--${STATUS_TONE[row.status] || 'slate'}`}>
+                                        <span className={`vp-card__status vnx-pill vnx-pill--${STATUS_TONE[row.status] || 'neutral'}`}>
                                             {row.status_display}
                                         </span>
                                     </div>
@@ -398,9 +430,10 @@ export const VendorProductReview = () => {
                                             )}
                                         </div>
                                         <div className="vp-card__meta">
-                                            <span className="vnx-pill vnx-pill--indigo">
-                                                {row.stock_pcs ?? 1} pcs available
+                                            <span className="vnx-pill vnx-pill--info">
+                                                {freePiecesText(row)}
                                             </span>
+                                            {heldPiecesText(row) && <span className="vnx-muted">{heldPiecesText(row)}</span>}
                                         </div>
                                         <div className="vp-card__actions">
                                             <AppButton
@@ -433,7 +466,7 @@ export const VendorProductReview = () => {
                                                         <input
                                                             type="number"
                                                             min="1"
-                                                            max={row.stock_pcs}
+                                                            max={orderablePcs(row) ?? undefined}
                                                             value={cartQty(row.id)}
                                                             onChange={(e) => setQty(row, Number(e.target.value))}
                                                             aria-label="Quantity"
@@ -443,7 +476,7 @@ export const VendorProductReview = () => {
                                                             type="button"
                                                             className="qty-stepper__btn"
                                                             onClick={() => setQty(row, cartQty(row.id) + 1)}
-                                                            disabled={cartQty(row.id) >= (row.stock_pcs || 1)}
+                                                            disabled={orderablePcs(row) == null || cartQty(row.id) >= orderablePcs(row)}
                                                             aria-label="Increase quantity"
                                                         >+</button>
                                                     </div>
@@ -553,8 +586,8 @@ const ProductDetailDrawer = ({
             footer={isOrderable ? (
                 <div className="entity-form-foot">
                     <div className="entity-form-foot__actions" style={{ width: '100%', justifyContent: 'space-between' }}>
-                        <span style={{ fontSize: 12, color: '#7a8398' }}>
-                            {detail?.stock_pcs ?? 1} pcs available
+                        <span className="vpd-muted">
+                            {detail ? [freePiecesText(detail), heldPiecesText(detail)].filter(Boolean).join(' · ') : 'Pieces not known yet'}
                         </span>
                         {!inCart ? (
                             <AppButton variant="primary" size="md" icon={<IconPlus size={13} />}
@@ -567,13 +600,13 @@ const ProductDetailDrawer = ({
                                     <button type="button" className="qty-stepper__btn"
                                             onClick={() => onChangeQty(row, cartQty - 1)}
                                             disabled={cartQty <= 1}>−</button>
-                                    <input type="number" min="1" max={detail?.stock_pcs}
+                                    <input type="number" min="1" max={orderablePcs(detail ?? row) ?? undefined}
                                            value={cartQty}
                                            onChange={(e) => onChangeQty(row, Number(e.target.value))}
                                            className="qty-stepper__input" />
                                     <button type="button" className="qty-stepper__btn"
                                             onClick={() => onChangeQty(row, cartQty + 1)}
-                                            disabled={cartQty >= (detail?.stock_pcs || 1)}>+</button>
+                                            disabled={orderablePcs(detail ?? row) == null || cartQty >= orderablePcs(detail ?? row)}>+</button>
                                 </div>
                                 <button type="button" className="qty-stepper__remove"
                                         onClick={() => onRemoveFromCart(row.id)} aria-label="Remove from cart">
@@ -586,11 +619,10 @@ const ProductDetailDrawer = ({
             ) : null}
         >
             {loading && !detail && (
-                <div style={{ display: 'grid', gap: 12 }}>
-                    <div style={{ aspectRatio: '4/3', borderRadius: 10,
-                                  background: 'linear-gradient(120deg, #eef0f7, #f7f8fc, #eef0f7)' }} />
-                    <div style={{ height: 16, width: '60%', background: '#eef0f7', borderRadius: 6 }} />
-                    <div style={{ height: 12, width: '40%', background: '#eef0f7', borderRadius: 6 }} />
+                <div className="vpd-skeleton" aria-hidden="true">
+                    <div className="sk-cell vpd-skeleton__photo" />
+                    <div className="sk-cell vpd-skeleton__line" />
+                    <div className="sk-cell vpd-skeleton__line vpd-skeleton__line--short" />
                 </div>
             )}
 
@@ -599,11 +631,9 @@ const ProductDetailDrawer = ({
                     {/* Photo gallery */}
                     {detail.photos?.length > 0 ? (
                         <div>
-                            <div style={{
-                                aspectRatio: '4/3', overflow: 'hidden', borderRadius: 12,
-                                background: '#f1f3fa', cursor: 'zoom-in',
-                            }} onClick={() => onOpenPhoto(detail.photos[0].url, detail.name, detail.name)}>
-                                <img src={detail.photos[0].url} alt={detail.name}
+                            <div className="vpd-photo-main vpd-photo-main--lg" onClick={() => onOpenPhoto(detail.photos[0].url, detail.name, detail.name)}>
+                                {/* Signed links (OQ-17): SafeProductImg recovers an expired one. */}
+                                <SafeProductImg src={detail.photos[0].url} alt={detail.name}
                                      style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                             </div>
                             {detail.photos.length > 1 && (
@@ -614,13 +644,8 @@ const ProductDetailDrawer = ({
                                     {detail.photos.map((p) => (
                                         <button key={p.id} type="button"
                                                 onClick={() => onOpenPhoto(p.url, detail.name, detail.name)}
-                                                style={{
-                                                    width: 64, height: 64, borderRadius: 10,
-                                                    border: '1px solid rgba(18, 28, 60, 0.10)',
-                                                    background: '#f1f3fa', padding: 0,
-                                                    overflow: 'hidden', cursor: 'zoom-in', flexShrink: 0,
-                                                }}>
-                                            <img src={p.url} alt=""
+                                                className="vpd-thumb">
+                                            <SafeProductImg src={p.url} alt=""
                                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                         </button>
                                     ))}
@@ -628,23 +653,19 @@ const ProductDetailDrawer = ({
                             )}
                         </div>
                     ) : (
-                        <div style={{
-                            aspectRatio: '4/3', borderRadius: 12, background: '#f1f3fa',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            color: '#9aa3b5', fontSize: 13,
-                        }}>No photos uploaded</div>
+                        <div className="vpd-photo-empty vpd-photo-empty--plain">No photos uploaded</div>
                     )}
 
                     {/* Status banner */}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'slate'}`}>
+                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'neutral'}`}>
                             {detail.status_display}
                         </span>
-                        <span className="vnx-pill vnx-pill--indigo">
-                            {detail.stock_pcs ?? 1} pcs in stock
+                        <span className="vnx-pill vnx-pill--info">
+                            {freePiecesText(detail)}
                         </span>
                         {detail.status_reason && (
-                            <span className="vnx-pill vnx-pill--rose" title={detail.status_reason}>
+                            <span className="vnx-pill vnx-pill--danger" title={detail.status_reason}>
                                 {detail.status_reason}
                             </span>
                         )}
@@ -669,7 +690,9 @@ const ProductDetailDrawer = ({
                             ? [['Color stones (ct)', `${Number(detail.color_stones_carat).toFixed(3)} ct`]] : []),
                         ...(detail.master_category === 'pjws' && detail.stone_weight != null
                             ? [['Stone weight', `${Number(detail.stone_weight).toFixed(3)} g`]] : []),
-                        ['Stock pieces',  `${detail.stock_pcs ?? 1}`],
+                        ['Stock pieces',  knownPcs(detail.stock_pcs) == null ? 'Not known' : fmtPcs(knownPcs(detail.stock_pcs))],
+                        ['On open orders', knownPcs(detail.open_order_pcs) == null ? 'Not known' : fmtPcs(knownPcs(detail.open_order_pcs))],
+                        ['Free to order', knownPcs(detail.available_pcs) == null ? 'Not known' : fmtPcs(knownPcs(detail.available_pcs))],
                     ]} title="Specifications" />
 
                     {/* Vendor info */}
@@ -709,8 +732,8 @@ const DetailGrid = ({ title, items }) => (
         }}>
             {items.map(([label, value]) => (
                 <Fragment key={label}>
-                    <dt style={{ fontSize: 11, color: '#8a93a8', alignSelf: 'center' }}>{label}</dt>
-                    <dd style={{ margin: 0, fontSize: 13, color: '#1b2030' }}>{value ?? '—'}</dd>
+                    <dt className="vpd-detail-grid__label">{label}</dt>
+                    <dd className="vpd-detail-grid__value">{value ?? '—'}</dd>
                 </Fragment>
             ))}
         </dl>

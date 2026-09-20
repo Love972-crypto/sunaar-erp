@@ -1,0 +1,292 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "step": "first load, collapsed sections stay unfetched, closed showroom labelled",
+      "status": "pass"
+    },
+    {
+      "step": "returning from Customer 360 keeps coverage page 2",
+      "status": "pass"
+    },
+    {
+      "step": "segment applies minPeriodBills=2, states the threshold in a chip and removes it",
+      "status": "pass"
+    },
+    {
+      "step": "unlinked / ambiguous reconciliation row drills into its records",
+      "status": "pass",
+      "manualLinkCounts": "pass"
+    },
+    {
+      "step": "breakdown dimensions and Kitty MIS load lazily, ledger stays unavailable",
+      "status": "pass"
+    },
+    {
+      "step": "3-page export writes all rows with metadata",
+      "status": "pass",
+      "rows": 40
+    },
+    {
+      "step": "history-age dropdown lists Never purchased (disabled with a hint) and History unknown (applied as a filter)",
+      "status": "pass"
+    },
+    {
+      "step": "with a configured history start, Never purchased is enabled and applies as a filter",
+      "status": "pass"
+    },
+    {
+      "step": "a restored never-purchased state without a history start explains the refusal and resets cleanly",
+      "status": "pass"
+    },
+    {
+      "width": 360,
+      "overflow": "pass"
+    },
+    {
+      "width": 390,
+      "overflow": "pass"
+    },
+    {
+      "width": 430,
+      "overflow": "pass"
+    },
+    {
+      "width": 768,
+      "overflow": "pass"
+    },
+    {
+      "width": 1024,
+      "overflow": "pass"
+    },
+    {
+      "width": 1280,
+      "overflow": "pass"
+    },
+    {
+      "width": 1920,
+      "overflow": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "requests": [
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "minPeriodBills": "2",
+      "page": "1"
+    },
+    {
+      "endpoint": "unlinked",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "breakdown",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "dimension": "all"
+    },
+    {
+      "endpoint": "kitty",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": ""
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "3",
+      "perPage": "15"
+    },
+    {
+      "endpoint": "unlinked",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "history_unknown",
+      "page": "1"
+    },
+    {
+      "endpoint": "breakdown",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "history_unknown",
+      "dimension": "all"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "history_unknown",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "history_unknown",
+      "page": "1"
+    },
+    {
+      "endpoint": "breakdown",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "never_purchased",
+      "dimension": "all"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "never_purchased",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "never_purchased",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "never_purchased",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    },
+    {
+      "endpoint": "mis",
+      "from": "2026-09-01",
+      "to": "2026-09-19",
+      "branchIds": "",
+      "cohort": "all",
+      "recency": "all",
+      "page": "1"
+    }
+  ],
+  "refusedNeverPurchased": 2
+}

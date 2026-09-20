@@ -1,0 +1,66 @@
+{
+  "fixture": {
+    "branches": 6,
+    "customers": 12000,
+    "bills": 60000,
+    "sale_lines": 120000,
+    "payment_documents": 60000,
+    "period": "2025-04-01..2025-09-30",
+    "note": "synthetic loopback data without indexes; relative cost only, not production timing"
+  },
+  "before_four_statements": {
+    "data_statements": 4,
+    "wall_ms_median_of_5": 9635,
+    "explain_execution_ms_sum": 1871,
+    "explain_planning_ms_sum": 6,
+    "shared_buffers_sum": 7076,
+    "per_statement": [
+      {
+        "execution_ms": 478,
+        "planning_ms": 2.187,
+        "shared_buffers": 1769
+      },
+      {
+        "execution_ms": 460,
+        "planning_ms": 0.712,
+        "shared_buffers": 1769
+      },
+      {
+        "execution_ms": 421,
+        "planning_ms": 0.938,
+        "shared_buffers": 1769
+      },
+      {
+        "execution_ms": 512,
+        "planning_ms": 2.534,
+        "shared_buffers": 1769
+      }
+    ]
+  },
+  "after_one_statement": {
+    "data_statements": 1,
+    "wall_ms_median_of_5": 2522,
+    "explain_execution_ms": 659,
+    "explain_planning_ms": 1,
+    "shared_buffers": 1769
+  },
+  "same_results": {
+    "total": [
+      12000,
+      12000
+    ],
+    "eligible_bills": [
+      6855,
+      6855
+    ],
+    "net_amount": [
+      "65799012",
+      "65799012"
+    ],
+    "first_page_keys_equal": true,
+    "showroom_count": [
+      6,
+      6
+    ]
+  }
+}

@@ -1,0 +1,955 @@
+{
+  "kind": "frontend-baseline",
+  "date": "2026-09-14",
+  "generatedAt": "2026-09-14T02:22:28.183Z",
+  "nodeVersion": "v24.15.0",
+  "sourceFilesEdited": false,
+  "notes": [
+    "No source files were edited. Build output written to web/dist.",
+    "Browser fixtures intercept /api and abort external origins; they rewrite their own evidence JSON/screenshots in this folder.",
+    "Evidence files (other than this one) written or rewritten during the run: 195."
+  ],
+  "build": {
+    "command": "npx vite build",
+    "cwd": "web",
+    "exitCode": 0,
+    "success": true,
+    "viteVersion": "5.4.21",
+    "modulesTransformed": 728,
+    "reportedDuration": "7.57s",
+    "wallClockMs": 9404,
+    "warnings": [],
+    "chunkSizeWarning": false,
+    "largestOutputs": [
+      {
+        "file": "dist/assets/pdf.worker.min-ShvjIPrf.js",
+        "kB": 1318.67
+      },
+      {
+        "file": "dist/assets/index-OheNPnQu.css",
+        "kB": 600.33
+      },
+      {
+        "file": "dist/assets/TrainingViewer-DUykJOyw.js",
+        "kB": 375.96
+      },
+      {
+        "file": "dist/assets/index-BfuMOLse.js",
+        "kB": 347.35
+      },
+      {
+        "file": "dist/assets/proxy-B2ElTvDe.js",
+        "kB": 114.73
+      }
+    ],
+    "outputFileCount": 147
+  },
+  "nodeTests": {
+    "command": "node --test <file> (one process per file, cwd web/)",
+    "files": 33,
+    "totals": {
+      "tests": 141,
+      "pass": 141,
+      "fail": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cancelled": 0
+    },
+    "failingFiles": [],
+    "results": [
+      {
+        "file": "web/test/admin-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 219,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/branch-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 187,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/cartQuantity.test.mjs",
+        "exitCode": 0,
+        "durationMs": 173,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/category-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 146,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/category-norm.test.mjs",
+        "exitCode": 0,
+        "durationMs": 169,
+        "tests": 7,
+        "pass": 7,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/csv-pagination.test.js",
+        "exitCode": 0,
+        "durationMs": 176,
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/csv.test.js",
+        "exitCode": 0,
+        "durationMs": 150,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/norm-mfg.test.mjs",
+        "exitCode": 0,
+        "durationMs": 163,
+        "tests": 7,
+        "pass": 7,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/org-directory-draft.test.mjs",
+        "exitCode": 0,
+        "durationMs": 254,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/org-report-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 182,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/paymentPresentation.test.js",
+        "exitCode": 0,
+        "durationMs": 183,
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/payments-api.test.mjs",
+        "exitCode": 0,
+        "durationMs": 158,
+        "tests": 1,
+        "pass": 1,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/report-console.test.mjs",
+        "exitCode": 0,
+        "durationMs": 180,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/rso-detail-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 223,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/rso-incentive-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 186,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/sales-audit-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 229,
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/sales-category-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 177,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/sales-detail-navigation.test.mjs",
+        "exitCode": 0,
+        "durationMs": 182,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/sales-trend-geometry.test.mjs",
+        "exitCode": 0,
+        "durationMs": 165,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/salesReporting.test.mjs",
+        "exitCode": 0,
+        "durationMs": 190,
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/staff-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 145,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/stock-drill.test.mjs",
+        "exitCode": 0,
+        "durationMs": 172,
+        "tests": 5,
+        "pass": 5,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/stockReporting.test.js",
+        "exitCode": 0,
+        "durationMs": 175,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/target-reporting.test.mjs",
+        "exitCode": 0,
+        "durationMs": 149,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/training-filter-drafts.test.mjs",
+        "exitCode": 0,
+        "durationMs": 245,
+        "tests": 1,
+        "pass": 1,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/training-library.test.mjs",
+        "exitCode": 0,
+        "durationMs": 177,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/training-manage.test.mjs",
+        "exitCode": 0,
+        "durationMs": 165,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/training-reports.test.mjs",
+        "exitCode": 0,
+        "durationMs": 186,
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/training-session-api.test.mjs",
+        "exitCode": 0,
+        "durationMs": 165,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/training-session-protocol.test.mjs",
+        "exitCode": 0,
+        "durationMs": 152,
+        "tests": 9,
+        "pass": 9,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/training-viewer.test.mjs",
+        "exitCode": 0,
+        "durationMs": 162,
+        "tests": 5,
+        "pass": 5,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/trainingPdfLayout.test.js",
+        "exitCode": 0,
+        "durationMs": 183,
+        "tests": 15,
+        "pass": 15,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      },
+      {
+        "file": "web/test/user-model.test.mjs",
+        "exitCode": 0,
+        "durationMs": 152,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0,
+        "failures": []
+      }
+    ]
+  },
+  "browserFixtures": {
+    "command": "node web/test/<fixture>.browser.mjs (cwd repository root, one at a time, 600s timeout)",
+    "env": {
+      "SUNAAR_QA_BASE": "http://127.0.0.1:5174",
+      "SUNAAR_QA_NODE_MODULES": "<codex runtime node_modules (playwright)>"
+    },
+    "devServer": {
+      "command": "npx vite --host 127.0.0.1 --port 5174 --strictPort (cwd web/)",
+      "viteNodePid": 37064,
+      "proxyTargetPinned": "VITE_PROXY_TARGET=http://127.0.0.1:9 (dead loopback, so no /api request could reach a live backend)"
+    },
+    "skipped": [
+      "web/test/training-session-protocol-baseline.browser.mjs"
+    ],
+    "totals": {
+      "run": 48,
+      "pass": 45,
+      "fail": 3,
+      "timeout": 0
+    },
+    "failing": [
+      "web/test/control-migration.browser.mjs",
+      "web/test/replacement-retry.browser.mjs",
+      "web/test/training-viewer.browser.mjs"
+    ],
+    "results": [
+      {
+        "file": "web/test/admins.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 42057,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/auth.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 10418,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/branches.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 45359,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/categories.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 33357,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/category-norm.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 49746,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/compact-table-states.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 19487,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/control-migration.browser.mjs",
+        "exitCode": 1,
+        "timedOut": false,
+        "durationMs": 15468,
+        "result": "fail",
+        "failureSummary": "locator.waitFor: Timeout 10000ms exceeded.\nCall log:\n  - waiting for getByRole('combobox', { name: 'Sort', exact: true }).first() to be visible\n  log: [\n    \"  - waiting for getByRole('combobox', { name: 'Sort', exact: true }).first() to be visible\"\n  ],\n  name: 'TimeoutError'\n}\nNode.js v24.15.0",
+        "diagnosis": {
+          "failedAt": {
+            "route": "/stock/dashboard",
+            "width": 360,
+            "step": "web/test/control-migration.browser.mjs:61 select.waitFor()"
+          },
+          "passedBeforeFailure": [
+            "/targets/scoring @360",
+            "/targets/incentive @360",
+            "/targets/staff-incentive @360",
+            "/targets/set/showroom @360"
+          ],
+          "observation": "No combobox named 'Sort' became visible within 10s. The page did render Stock Overview (empty synthetic snapshot: 'Source coverage is not available', 0 showrooms, 'Showroom filters' present), so the Sort control is absent/renamed/unrendered in this state rather than the page failing to load. Widths 390-1920 and /stock/gold-plain, /org/branches, /org/integrations/whatsapp were never reached.",
+          "fixtureEvidence": "docs/implementation/evidence/control-migration-browser.json (failure, failureBody)"
+        }
+      },
+      {
+        "file": "web/test/crm-legacy.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 66094,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/crm-workflows.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 26876,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/crm.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 14114,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/dashboard.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 9973,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/drawer-header.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 14728,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/filter-alignment.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 4911,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/norm-mfg.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 58445,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/norm-orders.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 29725,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/org-dashboard-layout.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 15237,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/org-dialog.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 37345,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/org-report.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 25653,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/org-search-integration.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 15561,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/org-search.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 5499,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/payments.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 111161,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/receipts.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 43764,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/replacement-retry.browser.mjs",
+        "exitCode": 1,
+        "timedOut": false,
+        "durationMs": 21303,
+        "result": "fail",
+        "failureSummary": "AssertionError [ERR_ASSERTION]: Retry button at 360\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: false,\n  expected: true,\n  operator: '==',\n  diff: 'simple'\n}\nNode.js v24.15.0",
+        "diagnosis": {
+          "failedAt": {
+            "route": "/sales/what-is-sold",
+            "width": 360,
+            "step": "web/test/replacement-retry.browser.mjs:49"
+          },
+          "passedBeforeFailure": [
+            "initial send includes a stable key",
+            "unknown result preserves exact payload and freezes editing",
+            "reload restores the unresolved send without submitting"
+          ],
+          "observation": "The 'Check send result' button bounding box at 360px violates the contract (height >= 44 and fully inside the viewport). Body overflow check at 360 passed first; no viewport was recorded as passing. Later steps (retry resend, payload equality) were never reached.",
+          "fixtureEvidence": "docs/implementation/evidence/replacement-retry-browser.json (errors)"
+        }
+      },
+      {
+        "file": "web/test/reports.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 42562,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/rso-detail.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 35079,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/rso-incentive.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 17956,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/sales-audit.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 33311,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/sales-branch-detail.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 15583,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/sales-category.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 26292,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/sales-reporting.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 9810,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/sales-showrooms.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 24300,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/session.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 3116,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/shared-followup.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 9940,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/shared-ui.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 11515,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/staff.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 40351,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/stock-reporting.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 84322,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/target-dashboard.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 12949,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/training-engagement.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 3093,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/training-filter-drafts.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 15344,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/training-library.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 7200,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/training-manage.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 13152,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/training-reports.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 29396,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/training-session-protocol.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 8306,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/training-viewer.browser.mjs",
+        "exitCode": 1,
+        "timedOut": false,
+        "durationMs": 18012,
+        "result": "fail",
+        "failureSummary": "AssertionError [ERR_ASSERTION]: Generated video decode: {\"code\":4,\"message\":\"PipelineStatus::DEMUXER_ERROR_COULD_NOT_OPEN: FFmpegDemuxer: open context failed\"}\n+ actual - expected\n+ undefined\n- true\n  generatedMessage: false,\n  code: 'ERR_ASSERTION',\n  actual: undefined,\n  expected: true,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\nNode.js v24.15.0",
+        "diagnosis": {
+          "failedAt": {
+            "step": "web/test/training-viewer.browser.mjs:198 generated video decode"
+          },
+          "passedBeforeFailure": [
+            "Viewer/PDF at 360, 390, 430, 768, 1024, 1280, 1440, 1920",
+            "Viewer source/render ownership"
+          ],
+          "observation": "The in-page MediaRecorder (canvas captureStream -> video/webm) produced only 110 bytes, and Chrome could not demux it (MEDIA_ERR_SRC_NOT_SUPPORTED code 4, FFmpegDemuxer open context failed). This looks like a headless-Chrome recording/environment problem in the fixture set-up step rather than a viewer UI assertion; video-mode checks after it were never reached. No prior committed evidence exists to compare (file is untracked).",
+          "fixtureEvidence": "docs/implementation/evidence/training-viewer-browser.json (videoBytes=110, videoBlobDecode), training-viewer-synthetic.webm (110 bytes)"
+        }
+      },
+      {
+        "file": "web/test/users-pending.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 17813,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/users.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 45696,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/vendor-filters.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 61760,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      },
+      {
+        "file": "web/test/vendor-products.browser.mjs",
+        "exitCode": 0,
+        "timedOut": false,
+        "durationMs": 15921,
+        "result": "pass",
+        "failureSummary": null,
+        "diagnosis": null
+      }
+    ]
+  }
+}

@@ -16,7 +16,7 @@ Every authenticated page is composed of these regions, in order:
 │                                                          │
 │   PageHeader   ← title + breadcrumbs + page actions     │
 │   ─────────                                              │
-│   AppFilterBar (sticky)    ← list pages only             │
+│   AppFilterBar (sticky)    ← list pages, + target Month  │
 │   ─────────                                              │
 │   Section 1    ← KPIs / hero metrics (dashboards)        │
 │   Section 2    ← table / cards / form                    │
@@ -28,6 +28,12 @@ Every authenticated page is composed of these regions, in order:
 The shell sits **outside** PageContainer — sidebar at left, optional
 top bar above. Pages don't render the shell; they're nested inside it
 via React Router.
+
+`AppFilterBar` is not only a list-page component any more. Since U225 the
+target pages' toolbar Month filter (`web/src/pages/targets/TargetMonthFilter.jsx`)
+uses it too: the field is inline from 768px up and becomes a phone filter
+drawer below that, so the achievement and editor pages get the same 44px
+control and the same "apply / clear" behaviour as a list page's filters.
 
 ---
 

@@ -5,6 +5,12 @@
    Read access: super_admin / admin / branch_manager / manager. Plain
    'user' (counter RSO) logs references via n8n, doesn't need the console.
    Owner can widen/narrow this list — it's the single gate.
+
+   Export rights equal view rights (OQ-17): EXPORT_ROLES.references in
+   middleware/exportPolicy.js must match allowRead, and
+   backend/test/exportPolicy.test.js fails when they drift. The page builds
+   its CSV from GET / today; a server export here must use
+   requireExport('references').
    ─────────────────────────────────────────────────────────────────── */
 
 import { Router } from 'express';

@@ -770,7 +770,7 @@ test('session updates enforce ownership and close server-stale sessions at the l
         query: async (sql) => {
             if (sql === 'BEGIN' || sql === 'COMMIT') return { rows: [] };
             if (sql === 'ROLLBACK') { rolledBack = true; return { rows: [] }; }
-            if (sql.includes('SELECT id, account_type')) {
+            if (sql.includes('AS seconds_since_last_heartbeat')) {
                 return { rows: [{
                     id: 7,
                     account_type: 'employee',
@@ -827,7 +827,7 @@ test('same-sequence retries acknowledge prior time and pagehide end reconciles i
     const fakeClient = {
         query: async (sql, params) => {
             if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-            if (sql.includes('SELECT id, account_type')) {
+            if (sql.includes('AS seconds_since_last_heartbeat')) {
                 return { rows: [{
                     id: 8, account_type: 'employee', account_id: 17,
                     session_status: 'open', active_seconds: 15,
@@ -899,6 +899,7 @@ test('training routes apply global staff and admin-only mutation/report guards',
         ['/resources', 'post'],
         ['/resources/:id', 'patch'],
         ['/reports/summary', 'get'],
+        ['/reports/snapshot', 'get'],
         ['/reports/sessions', 'get'],
         ['/reports/export.xlsx', 'get'],
     ]) {
@@ -933,7 +934,13 @@ test('report filters preserve explicit IST range and reject reversed ranges', ()
 
 test('session report SQL applies inclusive calendar boundaries in Asia/Kolkata', async () => {
     const originalQuery = pool.query;
+    const originalConnect = pool.connect;
     const calls = [];
+    pool.connect = async () => ({
+        query: (sql, params) => /^(BEGIN|COMMIT|ROLLBACK)/.test(sql)
+            ? Promise.resolve({ rows: [] }) : pool.query(sql, params),
+        release() {},
+    });
     pool.query = async (sql, params) => {
         calls.push({ sql, params });
         return sql.includes('COUNT(*)') ? { rows: [{ total: 0 }] } : { rows: [] };
@@ -942,6 +949,7 @@ test('session report SQL applies inclusive calendar boundaries in Asia/Kolkata',
         await listTrainingReportSessions({ from: '2026-07-01', to: '2026-07-20' });
     } finally {
         pool.query = originalQuery;
+        pool.connect = originalConnect;
     }
     assert.equal(calls.length, 2);
     assert.ok(calls.every(({ sql }) => sql.includes("AT TIME ZONE 'Asia/Kolkata'")));
@@ -979,7 +987,8 @@ test('XLSX export includes all supplied rows, IST columns, and formula-safe text
         }],
     });
     const workbook = XLSX.read(buffer, { type: 'buffer' });
-    assert.deepEqual(workbook.SheetNames, ['Summary', 'Session Details']);
+    /* Report info (period, filters, IST generation time) comes first (SEC-19). */
+    assert.deepEqual(workbook.SheetNames, ['Report info', 'Summary', 'Session Details']);
     const details = XLSX.utils.sheet_to_json(workbook.Sheets['Session Details'], { header: 1 });
     assert.ok(details[0].includes('Started (IST)'));
     assert.equal(details.length, 3, 'all matching session rows must be present');
@@ -988,4 +997,35 @@ test('XLSX export includes all supplied rows, IST columns, and formula-safe text
     const summaryRows = XLSX.utils.sheet_to_json(workbook.Sheets.Summary, { header: 1 });
     assert.ok(summaryRows.flat().some((cell) => String(cell).startsWith("'=HYPERLINK")));
     assert.ok(details[1].includes('BR1 — Andheri'));
+});
+
+test('XLSX Session ID is a number cell that sorts 1, 2, 10; codes stay text (owner decision U139)', () => {
+    const session = (sessionId, employeeCode) => ({
+        sessionId, userName: 'Test User', employeeCode, role: 'user',
+        branchIds: [], branches: [], resourceTitle: 'Demo', topic: 'CRM', resourceType: 'video',
+        startedAt: '2026-07-20T10:00:00+05:30', endedAt: '2026-07-20T10:00:45+05:30',
+        elapsedSeconds: 45, activeSeconds: 30, lastPositionSeconds: 30, status: 'ended', endReason: 'ended',
+    });
+    const buffer = buildTrainingReportWorkbook({
+        filters: { from: '2026-07-01', to: '2026-07-20' },
+        summary: {
+            kpis: { uniqueViewers: 1, sessions: 4, resourcesViewed: 1, totalActiveSeconds: 120 },
+            byResource: [],
+            byUser: [],
+        },
+        /* A bigint id can arrive from PostgreSQL as a numeric string ('2'). */
+        sessions: [session(10, '0012'), session('2', 'EMP2'), session(1, 'EMP1'), session(null, 'EMP3')],
+    });
+    const sheet = XLSX.read(buffer, { type: 'buffer' }).Sheets['Session Details'];
+    assert.equal(sheet.A1.v, 'Session ID');
+    assert.deepEqual(
+        ['A2', 'A3', 'A4'].map((ref) => [sheet[ref]?.t, sheet[ref]?.v]),
+        [['n', 10], ['n', 2], ['n', 1]],
+        'every present Session ID is a number cell with its own value',
+    );
+    assert.ok(!sheet.A5 || sheet.A5.v === '', 'a missing Session ID stays blank, never 0');
+    const sorted = ['A2', 'A3', 'A4'].map((ref) => sheet[ref].v).sort((left, right) => left - right);
+    assert.deepEqual(sorted, [1, 2, 10], 'numeric cells sort 1, 2, 10, not 1, 10, 2');
+    assert.equal(sheet.C2.t, 's', 'the employee code stays a text cell');
+    assert.equal(sheet.C2.v, '0012', 'the employee code keeps its leading zeros');
 });

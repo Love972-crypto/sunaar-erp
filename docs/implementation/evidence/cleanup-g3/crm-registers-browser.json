@@ -1,0 +1,140 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "reviewsSourceHasNoRawSelectOrButton": "pass"
+    },
+    {
+      "referencesOverview500NoZeroKpis": "pass",
+      "referencesKpiRetry": "pass"
+    },
+    {
+      "referencesKpiSkeletonWhilePending": "pass",
+      "leaderboardSkeletonInsideTable": "pass"
+    },
+    {
+      "referencesRealZeroRendersZero": "pass"
+    },
+    {
+      "referencesList500SingleInlineError": "pass"
+    },
+    {
+      "referencesDoubleClickExportOneSequence": "pass",
+      "exportDownloads": 1
+    },
+    {
+      "addReferenceOptionsRetry": "pass",
+      "invalidSubmitFocusesShowroom": "pass",
+      "duplicateCheckFailureHint": "pass",
+      "dirtyEscapeOpensDiscard": "pass"
+    },
+    {
+      "referencesPhoneCardsShowDate": "pass"
+    },
+    {
+      "referencesFilterListsRosterShowroomWithoutReferences": "pass"
+    },
+    {
+      "referencesFilterFallbackSaysIncomplete": "pass"
+    },
+    {
+      "referencesMaskedRowsLabelled": "pass",
+      "referencesMaskedSearchRule": "pass",
+      "referencesMaskedCsvLabelled": "pass"
+    },
+    {
+      "referencesMaskedPhoneCardLabelled": "pass"
+    },
+    {
+      "reviewsOverview500NoZeroKpis": "pass"
+    },
+    {
+      "reviewsZeroDenominatorsRenderDash": "pass"
+    },
+    {
+      "reviewsList500SingleInlineError": "pass"
+    },
+    {
+      "unassignedTogglePressedAndInUrl": "pass",
+      "reviewsExportPassesUnassigned": "pass",
+      "reviewsDoubleClickExportOneSequence": "pass"
+    },
+    {
+      "assignScopeRadiogroup": "pass",
+      "adminUnassignWithoutConfirm": "pass"
+    },
+    {
+      "reviewsPhoneFilterDrawer": "pass",
+      "editTarget44px": {
+        "x": 276,
+        "y": 2098.984375,
+        "width": 55,
+        "height": 44
+      }
+    },
+    {
+      "reviewsPhoneCardsShowDate": "pass",
+      "detailsShowFullCommentAndReply": "pass"
+    },
+    {
+      "managerSaveDisabledUntilPicked": "pass",
+      "rsoOptionsRetry": "pass",
+      "managerOneTimeConfirm": "pass"
+    },
+    {
+      "width": 360,
+      "responsiveSweep": "pass"
+    },
+    {
+      "width": 390,
+      "responsiveSweep": "pass"
+    },
+    {
+      "width": 430,
+      "responsiveSweep": "pass"
+    },
+    {
+      "width": 768,
+      "responsiveSweep": "pass"
+    },
+    {
+      "width": 1024,
+      "responsiveSweep": "pass"
+    },
+    {
+      "width": 1280,
+      "responsiveSweep": "pass"
+    },
+    {
+      "width": 1440,
+      "responsiveSweep": "pass"
+    },
+    {
+      "width": 1920,
+      "responsiveSweep": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "blockedExternal": [],
+  "writes": [
+    {
+      "endpoint": "/google-reviews/7001/rso",
+      "body": {
+        "empCode": "",
+        "reason": "Synthetic reassignment"
+      }
+    },
+    {
+      "endpoint": "/google-reviews/7000/rso",
+      "body": {
+        "empCode": "90001"
+      }
+    }
+  ],
+  "unexpectedWrites": [],
+  "downloads": 3,
+  "liveEvents": {
+    "tickets": 36,
+    "streams": 66
+  }
+}

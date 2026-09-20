@@ -10,6 +10,11 @@
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { empCodeKey } from '../utils/rso.js';
+import {
+    changeAction, deactivateInsteadError, findEntityReferencesTx, isEntityAuditUnavailable,
+    requireEntityActor, toEntityId, withEntityChangeTx, writeEntityChangeTx,
+} from './entityChange.service.js';
 
 const ADMIN_ROLES = new Set(['super_admin', 'admin']);
 /* floor_manager joined this set in 2026-09, when floor managers moved out of
@@ -31,11 +36,26 @@ const validRole = (r) => ADMIN_ROLES.has(r) || EMP_ROLES.has(r);
 
 // Normalise: accept legacy `branch_id` (single) or `branch_ids` (array).
 const normaliseBranchIds = (input) => {
-    if (Array.isArray(input.branch_ids)) {
-        return input.branch_ids.map(Number).filter(Boolean);
+    const values = input.branch_ids != null ? input.branch_ids
+        : input.branch_id != null && input.branch_id !== '' ? [input.branch_id] : [];
+    if (!Array.isArray(values) || values.some((value) => !['string', 'number'].includes(typeof value)
+        || !Number.isSafeInteger(Number(value)) || Number(value) <= 0)) {
+        throw Object.assign(new Error('Showroom assignments must contain valid showroom IDs.'), { status: 422 });
     }
-    if (input.branch_id) return [Number(input.branch_id)].filter(Boolean);
-    return [];
+    return [...new Set(values.map(Number))];
+};
+
+/* ROSTER read: new assignments come from the active roster only. Unchanged
+   (possibly historical) assignments are never re-validated. */
+const validateNewAssignments = async (branchIds, currentIds = [], client = pool) => {
+    const existing = new Set(currentIds.map(Number));
+    const added = branchIds.filter((id) => !existing.has(id));
+    if (!added.length) return;
+    const { rows } = await client.query('SELECT id FROM core.v_active_branches WHERE id = ANY($1::int[]) AND is_active = TRUE', [added]);
+    const active = new Set(rows.map((row) => Number(row.id)));
+    if (added.some((id) => !active.has(id))) {
+        throw Object.assign(new Error('Choose new showroom assignments from the active roster.'), { status: 422 });
+    }
 };
 
 const toArr = (v) => Array.isArray(v) ? v : (v ? [v] : []);
@@ -107,9 +127,10 @@ export const listUsers = async ({
 
     const adminPart = includeAdmins ? `
         SELECT a.id, a.full_name, a.email, a.role, a.is_active,
-               a.last_login_at, a.created_at,
+               a.last_login_at, a.created_at, a.updated_at,
                NULL::text     AS emp_code,
                NULL::int      AS branch_id,
+               NULL::int[]    AS branch_ids,
                NULL::text     AS branch_code,
                NULL::text     AS branch_name,
                '[]'::json     AS branches,
@@ -120,20 +141,22 @@ export const listUsers = async ({
 
     const empPart = includeEmps ? `
         SELECT e.id, e.full_name, e.email, e.role, e.is_active,
-               e.last_login_at, e.created_at,
+               e.last_login_at, e.created_at, e.updated_at,
                e.emp_code,
-               e.branch_id,
+               e.branch_id, e.branch_ids,
                b.code AS branch_code,
                b.name AS branch_name,
                COALESCE((
-                   SELECT json_agg(json_build_object('id', b2.id, 'code', b2.code, 'name', b2.name)
-                                   ORDER BY b2.code)
-                     FROM unnest(e.branch_ids) AS bid
-                     JOIN branches b2 ON b2.id = bid
+                   -- HISTORICAL: labels each recorded assignment, closed showrooms included.
+                   SELECT json_agg(json_build_object('id', assignment.branch_id, 'code', b2.code, 'name', b2.name)
+                                   ORDER BY assignment.position)
+                     FROM unnest(e.branch_ids) WITH ORDINALITY AS assignment(branch_id, position)
+                     LEFT JOIN core.branches b2 ON b2.id = assignment.branch_id
                ), '[]'::json) AS branches,
                'employee'     AS account_type
           FROM employees e
-     LEFT JOIN branches b ON b.id = e.branch_id
+     -- HISTORICAL: labels the recorded primary assignment, even a closed showroom.
+     LEFT JOIN core.branches b ON b.id = e.branch_id
           ${ew}
     ` : null;
 
@@ -142,7 +165,7 @@ export const listUsers = async ({
 
     const countSql = `SELECT COUNT(*) AS total FROM (${union}) u`;
     const dataSql  = `SELECT * FROM (${union}) u
-                      ORDER BY created_at DESC, id DESC
+                      ORDER BY created_at DESC, id DESC, account_type ASC
                       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
 
     const [c, r] = await Promise.all([
@@ -181,45 +204,97 @@ const validateUserInput = (data, { isUpdate = false } = {}) => {
  *  rosters and be paid twice by computeStaffPayout. staff.service.js has
  *  guarded the Staff -> Users direction since day one; this is the
  *  return leg, which started mattering when floor managers moved across. */
-const empCodeInStaff = async (empCode) => {
+const empCodeInStaff = async (empCode, client = pool) => {
     if (!empCode) return false;
-    const { rows } = await pool.query(
-        `SELECT 1 FROM staff WHERE UPPER(TRIM(emp_code)) = UPPER(TRIM($1)) LIMIT 1`, [empCode]);
+    const { rows } = await client.query(
+        `SELECT 1 FROM hr.staff WHERE UPPER(TRIM(emp_code)) = UPPER(TRIM($1)) LIMIT 1`, [empCode]);
     return rows.length > 0;
 };
 
-export const createUser = async (data) => {
+/* W8-05: every account change is written to audit.entity_change_events in
+   the same transaction, with the signed-in actor (SEC-07). Role and emp-code
+   changes move incentive payout attribution, so each one keeps its before
+   and after state. Password hashes never enter a state; a set password is
+   recorded as password_changed:true (SEC-M2). */
+const EMPLOYEE_STATE_SQL = 'id, emp_code, full_name, email, role, branch_id, branch_ids, is_active';
+
+export const createUser = async (data, actor, audit = {}) => {
+    requireEntityActor(actor);
     const errs = validateUserInput(data);
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
 
     if (EMP_ROLES.has(data.role) && await empCodeInStaff(data.emp_code))
         throw Object.assign(new Error('This Employee Code already belongs to a Staff record. Remove it from Staff first.'), { status: 409 });
 
+    if (EMP_ROLES.has(data.role)) await validateNewAssignments(normaliseBranchIds(data));
+
     const hash = await bcrypt.hash(data.password, 12);
 
     if (ADMIN_ROLES.has(data.role)) {
-        const { rows } = await pool.query(
-            `INSERT INTO admins (full_name, email, password_hash, role)
-             VALUES ($1, LOWER($2), $3, $4)
-             RETURNING id, full_name, email, role, is_active, last_login_at, created_at`,
-            [data.full_name, data.email, hash, data.role],
-        );
-        return { ...rows[0], account_type: 'admin', role_display: ROLE_DISPLAY[rows[0].role] };
+        return withEntityChangeTx(async (client) => {
+            const { rows } = await client.query(
+                `INSERT INTO admins (full_name, email, password_hash, role)
+                 VALUES ($1, LOWER($2), $3, $4)
+                 RETURNING id, full_name, email, role, is_active, last_login_at, created_at`,
+                [data.full_name, data.email, hash, data.role],
+            );
+            await writeEntityChangeTx(client, { entityType: 'admin', entityId: rows[0].id, action: 'create',
+                actor, after: rows[0], passwordChanged: true, reason: audit.reason, sourceRef: audit.sourceRef });
+            return { ...rows[0], account_type: 'admin', role_display: ROLE_DISPLAY[rows[0].role] };
+        });
     }
 
     const branchIds = normaliseBranchIds(data);
     const primary   = branchIds[0] || null;
-    const { rows } = await pool.query(
-        `INSERT INTO employees (emp_code, full_name, email, password_hash, role, branch_id, branch_ids)
-         VALUES (UPPER($1), $2, LOWER($3), $4, $5, $6, $7::int[])
-         RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids,
-                   is_active, last_login_at, created_at`,
-        [data.emp_code, data.full_name, data.email, hash, data.role, primary, branchIds],
-    );
-    return { ...rows[0], account_type: 'employee', role_display: ROLE_DISPLAY[rows[0].role] };
+    return withEntityChangeTx(async (client) => {
+        const { rows } = await client.query(
+            `INSERT INTO employees (emp_code, full_name, email, password_hash, role, branch_id, branch_ids)
+             VALUES (UPPER($1), $2, LOWER($3), $4, $5, $6, $7::int[])
+             RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids,
+                       is_active, last_login_at, created_at`,
+            [data.emp_code, data.full_name, data.email, hash, data.role, primary, branchIds],
+        );
+        await writeEntityChangeTx(client, { entityType: 'employee', entityId: rows[0].id, action: 'create',
+            actor, after: rows[0], passwordChanged: true, reason: audit.reason, sourceRef: audit.sourceRef });
+        return { ...rows[0], account_type: 'employee', role_display: ROLE_DISPLAY[rows[0].role] };
+    });
 };
 
-export const updateUser = async (accountType, id, data) => {
+/* An administrator setting a password ends every session that account holds,
+   exactly as a self-service reset does: the session_version bump rides in the
+   same UPDATE as the new hash, so no earlier token outlives the change.
+   Deactivation bumps it too. resolveSession already refuses an inactive
+   account, but without the bump, reactivating it within the token lifetime
+   would make every token issued before the deactivation valid again.
+   Other edits leave session_version untouched: role, showroom and emp-code
+   changes already force a new sign-in through resolveSession's stale-claims
+   check. */
+const REVOKE_SESSIONS = 'session_version = session_version + 1,';
+const revokesSessions = (data, passwordHash) => Boolean(passwordHash) || data.is_active === false;
+
+const writeAdminUpdate = async (client, id, data, passwordHash) => {
+    const { rows } = await client.query(
+        `UPDATE admins SET
+             full_name     = $1,
+             email         = LOWER($2),
+             role          = $3,
+             is_active     = COALESCE($4, is_active),
+             password_hash = COALESCE($5, password_hash),
+             ${revokesSessions(data, passwordHash) ? REVOKE_SESSIONS : ''}
+             updated_at    = NOW()
+         WHERE id = $6
+     RETURNING id, full_name, email, role, is_active, last_login_at, created_at`,
+        [data.full_name, data.email, data.role, data.is_active, passwordHash, id],
+    );
+    if (!rows.length) return null;
+    return { ...rows[0], account_type: 'admin', role_display: ROLE_DISPLAY[rows[0].role] };
+};
+
+export const updateUser = async (accountType, id, data, actor, audit = {}) => {
+    /* Admin accounts always go through the Super Admin console's guards
+       (current authority, own-account and last-Super-Admin checks). */
+    if (accountType === 'admin') return updateAdmin(actor, id, data, audit);
+    requireEntityActor(actor);
     const errs = validateUserInput(data, { isUpdate: true });
     if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
 
@@ -231,55 +306,90 @@ export const updateUser = async (accountType, id, data) => {
 
     const passwordHash = data.password ? await bcrypt.hash(data.password, 12) : null;
 
-    if (accountType === 'admin' && !ADMIN_ROLES.has(data.role))
-        throw Object.assign(new Error('Cannot change an admin into an employee role from edit.'), { status: 400 });
     if (accountType === 'employee' && !EMP_ROLES.has(data.role))
         throw Object.assign(new Error('Cannot change an employee into admin/super_admin from edit.'), { status: 400 });
 
-    if (accountType === 'admin') {
-        const { rows } = await pool.query(
-            `UPDATE admins SET
-                 full_name     = $1,
-                 email         = LOWER($2),
-                 role          = $3,
-                 is_active     = COALESCE($4, is_active),
-                 password_hash = COALESCE($5, password_hash),
+    const employeeId = toEntityId(id);
+    if (employeeId === null) return null;
+    const branchIds = normaliseBranchIds(data);
+    return withEntityChangeTx(async (client) => {
+        // Lock first: the before-state is exactly the row this change replaces.
+        const current = await client.query(`SELECT ${EMPLOYEE_STATE_SQL} FROM hr.employees WHERE id = $1 FOR UPDATE`, [employeeId]);
+        const before = current.rows[0];
+        if (!before) return null;
+        const currentIds = before.branch_ids?.length ? before.branch_ids
+            : before.branch_id ? [before.branch_id] : [];
+        await validateNewAssignments(branchIds, currentIds, client);
+        const primary   = branchIds[0] || null;
+        const { rows } = await client.query(
+            `UPDATE employees SET
+                 emp_code      = UPPER($1),
+                 full_name     = $2,
+                 email         = LOWER($3),
+                 role          = $4,
+                 branch_id     = $5,
+                 branch_ids    = $6::int[],
+                 is_active     = COALESCE($7, is_active),
+                 password_hash = COALESCE($8, password_hash),
+                 ${revokesSessions(data, passwordHash) ? REVOKE_SESSIONS : ''}
                  updated_at    = NOW()
-             WHERE id = $6
-         RETURNING id, full_name, email, role, is_active, last_login_at, created_at`,
-            [data.full_name, data.email, data.role, data.is_active, passwordHash, id],
+              WHERE id = $9
+           RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids,
+                     is_active, last_login_at, created_at`,
+            [data.emp_code, data.full_name, data.email, data.role, primary, branchIds,
+             data.is_active, passwordHash, employeeId],
         );
         if (!rows.length) return null;
-        return { ...rows[0], account_type: 'admin', role_display: ROLE_DISPLAY[rows[0].role] };
-    }
-
-    const branchIds = normaliseBranchIds(data);
-    const primary   = branchIds[0] || null;
-    const { rows } = await pool.query(
-        `UPDATE employees SET
-             emp_code      = UPPER($1),
-             full_name     = $2,
-             email         = LOWER($3),
-             role          = $4,
-             branch_id     = $5,
-             branch_ids    = $6::int[],
-             is_active     = COALESCE($7, is_active),
-             password_hash = COALESCE($8, password_hash),
-             updated_at    = NOW()
-          WHERE id = $9
-       RETURNING id, emp_code, full_name, email, role, branch_id, branch_ids,
-                 is_active, last_login_at, created_at`,
-        [data.emp_code, data.full_name, data.email, data.role, primary, branchIds,
-         data.is_active, passwordHash, id],
-    );
-    if (!rows.length) return null;
-    return { ...rows[0], account_type: 'employee', role_display: ROLE_DISPLAY[rows[0].role] };
+        await writeEntityChangeTx(client, { entityType: 'employee', entityId: employeeId,
+            action: changeAction(before, rows[0]), actor, before, after: rows[0],
+            passwordChanged: Boolean(passwordHash), reason: audit.reason, sourceRef: audit.sourceRef });
+        return { ...rows[0], account_type: 'employee', role_display: ROLE_DISPLAY[rows[0].role] };
+    });
 };
 
-export const deleteUser = async (accountType, id) => {
-    const table = accountType === 'admin' ? 'admins' : 'employees';
-    const { rowCount } = await pool.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
-    return rowCount > 0;
+/* OQ-04: an account that holds history is deactivated, never deleted. A
+   delete is refused (409 ORG_DEACTIVATE_INSTEAD) when the employee has
+   signed in, or is referenced by customer tasks, calls or activity, stock
+   orders or norm changes, RSO targets or salary, or finalised payouts. An
+   unused account (for example one created by mistake) may still be deleted;
+   its full before-state stays in the change history. A check for a table
+   this database does not have yet is skipped. */
+const EMPLOYEE_REFERENCES = Object.freeze([
+    { relation: 'crm.customer_tasks', columns: ['assigned_employee_id'], match: 't.assigned_employee_id = p.id', label: 'customer follow-up tasks' },
+    { relation: 'crm.customer_calls', columns: ['actor_type', 'actor_id'], match: "t.actor_type = 'employee' AND t.actor_id = p.id", label: 'customer call history' },
+    { relation: 'crm.customer_activity_events', columns: ['actor_type', 'actor_id'], match: "t.actor_type = 'employee' AND t.actor_id = p.id", label: 'customer activity history' },
+    { relation: 'vendors.orders', columns: ['created_by_type', 'created_by_id'], match: "t.created_by_type = 'employee' AND t.created_by_id = p.id", label: 'stock orders' },
+    { relation: 'audit.stock_order_events', columns: ['actor_type', 'actor_id'], match: "t.actor_type = 'employee' AND t.actor_id = p.id", label: 'stock order and norm history' },
+    { relation: 'targets.rso_targets', columns: ['rso_key'], match: 't.rso_key = p.rso_key', label: 'RSO targets' },
+    { relation: 'targets.rso_salary', columns: ['rso_key'], match: 't.rso_key = p.rso_key', label: 'RSO salary entries' },
+    { relation: 'targets.incentive_payouts', columns: ['rso_key'], match: 't.rso_key = p.rso_key', label: 'finalised RSO incentive payouts' },
+    { relation: 'targets.staff_payouts', columns: ['emp_code'], match: 'UPPER(TRIM(t.emp_code)) = UPPER(TRIM(p.emp_code))', label: 'finalised staff payouts' },
+]);
+
+export const deleteUser = async (accountType, id, actor, audit = {}) => {
+    if (accountType === 'admin') return deleteAdmin(actor, id, audit);
+    requireEntityActor(actor);
+    const employeeId = toEntityId(id);
+    if (employeeId === null) return false;
+    return withEntityChangeTx(async (client) => {
+        const current = await client.query(
+            `SELECT ${EMPLOYEE_STATE_SQL}, last_login_at FROM hr.employees WHERE id = $1 FOR UPDATE`, [employeeId]);
+        const before = current.rows[0] ?? null;
+        if (before) {
+            const references = await findEntityReferencesTx(client, {
+                checks: EMPLOYEE_REFERENCES,
+                bind: '$1::int AS id, $2::text AS rso_key, $3::text AS emp_code',
+                values: [employeeId, empCodeKey(before.emp_code), before.emp_code ?? null],
+            });
+            if (before.last_login_at) references.unshift('sign-in history');
+            if (references.length) throw deactivateInsteadError('user account', references, before.is_active === false);
+        }
+        const deleted = await client.query(`DELETE FROM employees WHERE id = $1 RETURNING ${EMPLOYEE_STATE_SQL}`, [employeeId]);
+        if (!deleted.rowCount) return false;
+        await writeEntityChangeTx(client, { entityType: 'employee', entityId: employeeId, action: 'delete', actor,
+            before: deleted.rows[0] ?? before ?? { id: employeeId }, reason: audit.reason, sourceRef: audit.sourceRef });
+        return true;
+    });
 };
 
 /* ───────────────────────────────────────────────────────────────────────
@@ -297,8 +407,8 @@ const ADMIN_ROLE_VALUES = [...ADMIN_ROLES];
 
 const conflict = (message) => Object.assign(new Error(message), { status: 409 });
 
-const findAdmin = async (id) => {
-    const { rows } = await pool.query(
+const findAdmin = async (id, client) => {
+    const { rows } = await client.query(
         `SELECT id, full_name, email, role, is_active FROM admins WHERE id = $1`,
         [id],
     );
@@ -306,8 +416,8 @@ const findAdmin = async (id) => {
 };
 
 /** Active Super Admins other than `excludeId`. */
-const countOtherActiveSuperAdmins = async (excludeId) => {
-    const { rows } = await pool.query(
+const countOtherActiveSuperAdmins = async (excludeId, client) => {
+    const { rows } = await client.query(
         `SELECT COUNT(*)::int AS n
            FROM admins
           WHERE role = 'super_admin' AND is_active = TRUE AND id <> $1`,
@@ -319,13 +429,40 @@ const countOtherActiveSuperAdmins = async (excludeId) => {
 /* Refuse any change that would leave zero active Super Admins. `next`
    describes the state the row is heading for; pass is_active:false /
    role:null to model a delete. */
-const assertSuperAdminSurvives = async (target, next) => {
+const assertSuperAdminSurvives = async (target, next, client) => {
     if (target.role !== 'super_admin' || !target.is_active) return;
     const staysSuper = next.role === 'super_admin' && next.is_active !== false;
     if (staysSuper) return;
-    if (await countOtherActiveSuperAdmins(target.id) === 0) {
+    if (await countOtherActiveSuperAdmins(target.id, client) === 0) {
         throw conflict('This is the last active Super Admin. Promote another admin to Super Admin first.');
     }
+};
+
+const withAdminMutation = async (actor, operation) => {
+    const client = await pool.connect();
+    let discardError;
+    try {
+        await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+        // Lock before any actor/target/count read. Opposite targets must not
+        // each retain a stale view of the other remaining owner.
+        await client.query('LOCK TABLE identity.admins IN SHARE ROW EXCLUSIVE MODE');
+        if (actor?.account_type !== 'admin' || !Number.isSafeInteger(Number(actor.sub)) || Number(actor.sub) <= 0) {
+            throw Object.assign(new Error('Unauthenticated.'), { status: 401 });
+        }
+        const currentActor = await findAdmin(actor.sub, client);
+        if (!currentActor || currentActor.is_active !== true) {
+            throw Object.assign(new Error('Session is no longer active. Please sign in again.'), { status: 401 });
+        }
+        if (currentActor.role !== 'super_admin') {
+            throw Object.assign(new Error('You do not have permission to access this resource.'), { status: 403 });
+        }
+        const result = await operation(client);
+        await client.query('COMMIT');
+        return result;
+    } catch (error) {
+        try { await client.query('ROLLBACK'); } catch (rollbackError) { discardError = rollbackError; }
+        throw error;
+    } finally { client.release(discardError); }
 };
 
 /** Paged list of admin accounts only (super_admin + admin). */
@@ -348,46 +485,72 @@ export const listAdmins = async ({ q = '', role = '', is_active = '', limit = 20
     });
 };
 
-export const createAdmin = async (data) => {
+export const createAdmin = async (data, actor, audit = {}) => {
     if (!ADMIN_ROLES.has(data.role)) {
         throw Object.assign(new Error('Role must be Admin or Super Admin.'), { status: 422 });
     }
     /* Admins are not branch-scoped and carry no employee code — strip both so
        a stray value from the client can't reach the employees branch of
        createUser(). */
-    return createUser({ ...data, emp_code: null, branch_id: null, branch_ids: [] });
+    return createUser({ ...data, emp_code: null, branch_id: null, branch_ids: [] }, actor, audit);
 };
 
-export const updateAdmin = async (actor, id, data) => {
+export const updateAdmin = async (actor, id, data, audit = {}) => {
+    requireEntityActor(actor);
     if (!ADMIN_ROLES.has(data.role)) {
         throw Object.assign(new Error('Role must be Admin or Super Admin.'), { status: 422 });
     }
 
-    const target = await findAdmin(id);
-    if (!target) return null;
+    if (data.is_active != null && typeof data.is_active !== 'boolean') {
+        throw Object.assign(new Error('Active status must be true or false.'), { status: 422 });
+    }
+    const errs = validateUserInput(data, { isUpdate: true });
+    if (errs.length) throw Object.assign(new Error(errs.join(' ')), { status: 422, errors: errs });
+    // Hash before the table lock; account writes should not queue behind CPU work.
+    const passwordHash = data.password ? await bcrypt.hash(data.password, 12) : null;
 
-    /* Editing your own name / email / password is fine; changing your own
-       role or switching yourself off is not — that is the one mistake a
-       Super Admin cannot undo from inside the app. */
-    const isSelf = actor?.account_type === 'admin' && Number(actor.sub) === Number(target.id);
-    if (isSelf && data.is_active === false) throw conflict('You cannot deactivate your own account.');
-    if (isSelf && data.role !== target.role) throw conflict('You cannot change your own role.');
+    return withAdminMutation(actor, async client => {
+        const target = await findAdmin(id, client);
+        if (!target) return null;
 
-    await assertSuperAdminSurvives(target, data);
+        /* Own profile edits remain available; role/status changes do not. */
+        const isSelf = Number(actor.sub) === Number(target.id);
+        if (isSelf && data.is_active === false) throw conflict('You cannot deactivate your own account.');
+        if (isSelf && data.role !== target.role) throw conflict('You cannot change your own role.');
 
-    return updateUser('admin', id, { ...data, emp_code: null, branch_id: null, branch_ids: [] });
+        await assertSuperAdminSurvives(target, data, client);
+
+        const row = await writeAdminUpdate(client, id, data, passwordHash);
+        if (row) {
+            await writeEntityChangeTx(client, { entityType: 'admin', entityId: row.id,
+                action: changeAction(target, row), actor, before: target, after: row,
+                passwordChanged: Boolean(passwordHash), reason: audit.reason, sourceRef: audit.sourceRef });
+        }
+        return row;
+    });
 };
 
-export const deleteAdmin = async (actor, id) => {
-    const target = await findAdmin(id);
-    if (!target) return false;
+/* Admin accounts keep a hard delete (OQ-04 moved employees, branches and
+   staff to deactivation), guarded as before and now recorded with the full
+   before-state. A foreign key that still points at the account refuses the
+   delete, and the controller answers 409. */
+export const deleteAdmin = async (actor, id, audit = {}) => {
+    requireEntityActor(actor);
+    return withAdminMutation(actor, async client => {
+        const target = await findAdmin(id, client);
+        if (!target) return false;
 
-    if (actor?.account_type === 'admin' && Number(actor.sub) === Number(target.id)) {
-        throw conflict('You cannot delete your own account.');
-    }
-    await assertSuperAdminSurvives(target, { role: null, is_active: false });
+        if (Number(actor.sub) === Number(target.id)) {
+            throw conflict('You cannot delete your own account.');
+        }
+        await assertSuperAdminSurvives(target, { role: null, is_active: false }, client);
 
-    return deleteUser('admin', id);
+        const { rowCount } = await client.query('DELETE FROM admins WHERE id = $1', [id]);
+        if (!rowCount) return false;
+        await writeEntityChangeTx(client, { entityType: 'admin', entityId: target.id, action: 'delete', actor,
+            before: target, reason: audit.reason, sourceRef: audit.sourceRef });
+        return true;
+    });
 };
 
 /** Bulk validation — relaxed.  Role + branch assigned later by admin. */
@@ -406,15 +569,21 @@ const validateBulkUserInput = (data) => {
  * Imported users land as `role='user'`, ACTIVE, in the given branch (so they
  * show up immediately in RSO Targets, matched by emp code). Per-row savepoints
  * isolate failures; duplicate emp_code / unknown branch are reported per row.
+ * Every inserted account writes its own 'create' change event inside the same
+ * savepoint, with the import row as its source reference. A missing audit
+ * table stops the whole import instead of creating unrecorded accounts.
  */
-export const bulkInsertUsers = async (rows) => {
+export const bulkInsertUsers = async (rows, actor, audit = {}) => {
+    requireEntityActor(actor);
     const result = { inserted: 0, skipped: 0, errors: [] };
     const client = await pool.connect();
+    let discardError;
     try {
         await client.query('BEGIN');
 
-        /* Branch Code → branches.id (employees.branch_id is NOT NULL + FK). */
-        const br = await client.query(`SELECT id, code FROM branches`);
+        /* ROSTER read: Branch Code → branches.id (employees.branch_id is NOT
+           NULL + FK). Only active showrooms take new accounts. */
+        const br = await client.query(`SELECT id, code FROM core.v_active_branches WHERE is_active = TRUE`);
         const branchByCode = new Map();
         for (const b of br.rows) if (b.code) branchByCode.set(String(b.code).toUpperCase().trim(), b.id);
 
@@ -432,20 +601,32 @@ export const bulkInsertUsers = async (rows) => {
             if (errs.length) { result.errors.push({ row: i + 2, message: errs.join(' ') }); continue; }
             if (!data.branch_code) { result.errors.push({ row: i + 2, message: 'Branch Code is required.' }); continue; }
             const branchId = branchByCode.get(data.branch_code.toUpperCase());
-            if (!branchId) { result.errors.push({ row: i + 2, message: `Branch code "${data.branch_code}" not found.` }); continue; }
+            if (!branchId) { result.errors.push({ row: i + 2, message: `Branch code "${data.branch_code}" is not in the active showroom roster.` }); continue; }
 
             /* Per-row SAVEPOINT so one bad row (e.g. duplicate emp_code) does
              * NOT abort the whole transaction and cascade into every later row. */
             await client.query('SAVEPOINT sp');
             try {
+                if (await empCodeInStaff(data.emp_code, client)) {
+                    result.skipped += 1;
+                    result.errors.push({ row: i + 2, message: 'This Employee Code already belongs to a Staff record and was skipped.' });
+                    await client.query('RELEASE SAVEPOINT sp');
+                    continue;
+                }
                 const hash = await bcrypt.hash(data.password, 12);
                 const res = await client.query(
                     `INSERT INTO employees
                          (emp_code, full_name, email, password_hash, role, branch_id, branch_ids, is_active)
                      VALUES (UPPER($1), $2, LOWER($3), $4, 'user', $5, ARRAY[$5]::int[], TRUE)
-                     ON CONFLICT (email) DO NOTHING`,
+                     ON CONFLICT (email) DO NOTHING
+                     RETURNING ${EMPLOYEE_STATE_SQL}`,
                     [data.emp_code, data.full_name, data.email, hash, branchId],
                 );
+                if (res.rowCount > 0) {
+                    await writeEntityChangeTx(client, { entityType: 'employee', entityId: res.rows[0].id, action: 'create',
+                        actor, after: res.rows[0], passwordChanged: true, reason: audit.reason,
+                        sourceRef: audit.sourceRef ? `${audit.sourceRef} row ${i + 2}` : `bulk import row ${i + 2}` });
+                }
                 await client.query('RELEASE SAVEPOINT sp');
                 if (res.rowCount === 0) {
                     result.skipped += 1;
@@ -455,6 +636,7 @@ export const bulkInsertUsers = async (rows) => {
                 }
             } catch (err) {
                 await client.query('ROLLBACK TO SAVEPOINT sp');
+                if (isEntityAuditUnavailable(err)) throw err;
                 const dup = err.code === '23505' || /emp_code/i.test(err.message || '');
                 result.errors.push({
                     row: i + 2,
@@ -464,10 +646,10 @@ export const bulkInsertUsers = async (rows) => {
         }
         await client.query('COMMIT');
     } catch (err) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (rollbackError) { discardError = rollbackError; }
         throw err;
     } finally {
-        client.release();
+        client.release(discardError);
     }
     return result;
 };
@@ -490,13 +672,13 @@ export const accountActivity = async ({ status = 'logged_in', from, to, q = '', 
 
     const counts = await pool.query(
         `WITH a AS (${ACCTS})
-         SELECT COUNT(*) FILTER (WHERE a.last_login_at IS NOT NULL AND a.last_login_at::date BETWEEN $1 AND $2)::int AS logged_in,
-                COUNT(*) FILTER (WHERE a.last_login_at IS NULL     AND a.created_at::date    BETWEEN $1 AND $2)::int AS never
+         SELECT COUNT(*) FILTER (WHERE a.last_login_at IS NOT NULL AND (a.last_login_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2)::int AS logged_in,
+                COUNT(*) FILTER (WHERE a.last_login_at IS NULL     AND (a.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2)::int AS never
            FROM a`, [from, to]);
 
     const statusClause = status === 'never'
-        ? 'a.last_login_at IS NULL AND a.created_at::date BETWEEN $1 AND $2'
-        : 'a.last_login_at IS NOT NULL AND a.last_login_at::date BETWEEN $1 AND $2';
+        ? "a.last_login_at IS NULL AND (a.created_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2"
+        : "a.last_login_at IS NOT NULL AND (a.last_login_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $1 AND $2";
     const orderCol = status === 'never' ? 'a.created_at' : 'a.last_login_at';
 
     const params = [from, to];
@@ -512,9 +694,10 @@ export const accountActivity = async ({ status = 'logged_in', from, to, q = '', 
         SELECT a.account_type, a.id, a.full_name, a.email, a.role, a.emp_code,
                a.branch_id, a.is_active, a.last_login_at, a.created_at,
                b.code AS branch_code, b.name AS branch_name
-          FROM a LEFT JOIN branches b ON b.id = a.branch_id
+          -- HISTORICAL: labels each account's recorded showroom, even a closed one.
+          FROM a LEFT JOIN core.branches b ON b.id = a.branch_id
          WHERE ${statusClause} ${qClause}
-         ORDER BY ${orderCol} DESC NULLS LAST, a.full_name
+         ORDER BY ${orderCol} DESC NULLS LAST, a.full_name, a.account_type, a.id
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
 
     const [tot, rows] = await Promise.all([

@@ -1,0 +1,513 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "route": "/targets/scoring",
+      "width": 360,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 360,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 360,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 360,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 360,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 360,
+      "dropdown": "pass",
+      "sortInFilterDrawer": true
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 360,
+      "dropdown": "pass",
+      "sortInFilterDrawer": true
+    },
+    {
+      "route": "/org/branches",
+      "width": 360,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 360,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/targets/scoring",
+      "width": 390,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 390,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 390,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 390,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 390,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 390,
+      "dropdown": "pass",
+      "sortInFilterDrawer": true
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 390,
+      "dropdown": "pass",
+      "sortInFilterDrawer": true
+    },
+    {
+      "route": "/org/branches",
+      "width": 390,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 390,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/targets/scoring",
+      "width": 430,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 430,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 430,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 430,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 430,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 430,
+      "dropdown": "pass",
+      "sortInFilterDrawer": true
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 430,
+      "dropdown": "pass",
+      "sortInFilterDrawer": true
+    },
+    {
+      "route": "/org/branches",
+      "width": 430,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 430,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/targets/scoring",
+      "width": 768,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 768,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 768,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 768,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 768,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 768,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 768,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/org/branches",
+      "width": 768,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 768,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/targets/scoring",
+      "width": 1024,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 1024,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 1024,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 1024,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1024,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1024,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 1024,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/org/branches",
+      "width": 1024,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 1024,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/targets/scoring",
+      "width": 1280,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 1280,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 1280,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 1280,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1280,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1280,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 1280,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/org/branches",
+      "width": 1280,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 1280,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/targets/scoring",
+      "width": 1440,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 1440,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 1440,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 1440,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1440,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1440,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 1440,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/org/branches",
+      "width": 1440,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 1440,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/targets/scoring",
+      "width": 1920,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/incentive",
+      "width": 1920,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/staff-incentive",
+      "width": 1920,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/targets/set/showroom",
+      "width": 1920,
+      "dropdown": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1920,
+      "deadStockKpi": "mixed",
+      "text": "₹1.01 L stuck · worst: Gold 12.5%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1920,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/stock/gold-plain",
+      "width": 1920,
+      "dropdown": "pass",
+      "sortInFilterDrawer": false
+    },
+    {
+      "route": "/org/branches",
+      "width": 1920,
+      "address": "pass"
+    },
+    {
+      "route": "/org/integrations/whatsapp",
+      "width": 1920,
+      "inlineValidationFailureRetry": "pass"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 360,
+      "deadStockKpi": "zero",
+      "text": "₹45k stuck · worst: Gold 0%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1440,
+      "deadStockKpi": "zero",
+      "text": "₹45k stuck · worst: Gold 0%"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 360,
+      "deadStockKpi": "unknown",
+      "text": "₹90k stuck over 365 d"
+    },
+    {
+      "route": "/stock/dashboard",
+      "width": 1440,
+      "deadStockKpi": "unknown",
+      "text": "₹90k stuck over 365 d"
+    }
+  ],
+  "errors": [],
+  "writes": [
+    {
+      "endpoint": "/targets/scoring",
+      "data": {
+        "month": "2026-09",
+        "staff_class": "rso",
+        "config": {
+          "staff_class": null,
+          "params": [
+            {
+              "param_key": "fixture",
+              "label": "Fixture score",
+              "section": 1,
+              "measure": "percent",
+              "source": "manual",
+              "source_key": "fixture",
+              "target_value": "100",
+              "target_method": "pct",
+              "weightage": "100",
+              "is_active": true
+            }
+          ],
+          "slabs": [],
+          "showroom_off": [],
+          "manual": {}
+        }
+      }
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "data": {
+        "month": "2026-09",
+        "config": {
+          "settings": {
+            "kitty_negative_basis": "prev_period_slab",
+            "kitty_negative_deduct_pct": 50,
+            "kitty_periods_count": 1
+          },
+          "slabs": {
+            "kitty": [
+              {
+                "threshold_pct": 80,
+                "rate": 8,
+                "rate_type": "flat"
+              }
+            ],
+            "diamond": [],
+            "antique": [],
+            "collection": []
+          },
+          "tagBonuses": [],
+          "gates": [],
+          "specialTags": []
+        }
+      }
+    },
+    {
+      "endpoint": "/targets/staff-incentive",
+      "data": {
+        "month": "2026-09",
+        "staff_class": "store_manager",
+        "config": {
+          "staff_class": null,
+          "slabs": {
+            "sale": [
+              {
+                "threshold_pct": "80",
+                "rate": "100",
+                "rate_type": "pct"
+              }
+            ],
+            "diamond": [],
+            "antique": [],
+            "kitty": []
+          }
+        }
+      }
+    },
+    {
+      "endpoint": "/targets/store",
+      "data": {
+        "month": "2026-09",
+        "rows": [
+          {
+            "branch_id": 999,
+            "head_slug": "sale",
+            "method": "absolute",
+            "param": 100
+          },
+          {
+            "branch_id": 999,
+            "head_slug": "diamond",
+            "method": "absolute",
+            "param": 10
+          }
+        ]
+      }
+    }
+  ]
+}

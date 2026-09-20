@@ -15,8 +15,16 @@ cookies / localStorage don't bleed):
 
 All 3 windows should have the sidebar visible. Keep the browser DevTools
 **Network** tab open in at least one window so you can confirm the SSE
-stream stays connected (look for `GET /api/events/stream` in pending state
-with `text/event-stream` content-type).
+stream stays connected. Each window connects in two steps:
+
+1. It first sends `POST /api/events/ticket` with the `Authorization: Bearer …`
+   header and gets back a short-lived ticket (`{ ticket, expires_in: 60 }`).
+2. It then opens `GET /api/events/stream?ticket=…`, which stays in pending
+   state with `text/event-stream` content-type while the stream is connected.
+
+If the stream never connects, look first for a missing or failed ticket
+`POST` (for example a 401 or a network error): without a ticket the window
+never opens the stream at all.
 
 ---
 

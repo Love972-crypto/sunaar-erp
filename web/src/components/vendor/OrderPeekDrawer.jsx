@@ -9,8 +9,15 @@
      - Items summary (total count + scrollable list)
      - Remarks (manager + vendor)
      - Mini timeline of the last 5 status changes
-     - Actions (Confirm / Reject) — vendor only, when sent_to_vendor
+     - Actions — only those the server lists in order.allowed_actions
+       (backend vendorOrder.rules.js); no role/status gating here
      - "Open full detail →" link to the dedicated page
+
+   Every action note goes through the shared ConfirmWithReasonDialog: a
+   vendor rejection requires a labelled reason, the rest take optional
+   remarks. Mark dispatched (owner decision, seventh batch) opens the shared
+   DispatchOrderDrawer over this one — the same form as the detail page.
+   No raw textarea, no inline px or hex.
 
    Lives in sync with the SSE stream — when a status change event for
    this order arrives we silently re-fetch so the drawer doesn't show
@@ -21,29 +28,63 @@ import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
+import { invalidateOrderCapacityViews } from '../../api/queryClient.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { FormDrawer } from '../ui/FormDrawer.jsx';
-import { ConfirmDialog } from '../ui/ConfirmDialog.jsx';
 import { AppButton, AppPagination, EntityEmptyState, EntitySkeletonList } from '../shared/index.js';
 import { useClientPager } from '../shared/useClientPager.js';
 import { SafeProductImg } from './SafeProductImg.jsx';
 import {
-    IconArrowR, IconCheck, IconRefresh, IconX,
+    IconArrowR, IconCheck, IconRefresh, IconTruck, IconX,
 } from '../ui/Icons.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
+import { isShowroomOrderRole } from '../../utils/permissions.js';
 import { ConfirmWithReasonDialog } from '../ui/ConfirmWithReasonDialog.jsx';
+import { DispatchOrderDrawer } from './DispatchOrderDrawer.jsx';
+/* The catalog-drift warning box (.opd-warn) lives in vendors-pages.css on
+   Pearl warning tokens; importing it here keeps the drawer portable. */
+import '../../styles/vendors-pages.css';
 
+/* Order-state tones: the same semantic vnx-pill tones VendorOrderDetail.jsx
+   uses, so a status reads the same in the drawer and on the full page.
+   .vnx-pill is unscoped (vendors-pages.css, loaded by VendorOrdersList.jsx,
+   this drawer's only consumer). */
 const STATUS_TONE = {
-    draft_cart:           'pill-muted',
-    pending_approval:     'pill-info',
-    rejected_by_approver: 'pill-danger',
-    sent_to_vendor:       'pill-mid',
-    confirmed_by_vendor:  'pill-success',
-    rejected_by_vendor:   'pill-danger',
-    cancelled_by_manager: 'pill-muted',
-    completed:            'pill-deep',
+    draft_cart:           'neutral',
+    pending_approval:     'waiting',
+    rejected_by_approver: 'danger',
+    sent_to_vendor:       'warning',
+    confirmed_by_vendor:  'info',
+    /* In transit: despatched by the vendor, not yet received. */
+    dispatched:           'transit',
+    rejected_by_vendor:   'danger',
+    cancelled_by_manager: 'neutral',
+    completed:            'success',
+};
+
+/* OQ-10b (U199): approving an already-counted order whose norm scope is now
+   over norm needs an audited approver note. The server says so with 409
+   APPROVAL_OVER_NORM and details.reason_required; without that flag the
+   refusal is only a message. */
+const needsOverNormNote = (err) => err?.response?.status === 409
+    && err?.response?.data?.code === 'APPROVAL_OVER_NORM'
+    && err?.response?.data?.details?.reason_required === true;
+const OVER_NORM_NOTE_COPY = 'Your note is audited and visible to the vendor.';
+
+/* Catalog drift since the order was raised, in words. A missing stock count
+   is "stock not recorded", never "only null left"; pieces other open orders
+   hold are named (OQ-11 vendor availability). */
+const pcs = (value) => `${Number(value).toLocaleString('en-IN')} pcs`;
+const itemWarningText = (w) => {
+    if (w.issue === 'not_approved') return 'no longer available in the catalog';
+    if (w.stock_pcs == null) return `stock not recorded, ${pcs(w.requested)} requested`;
+    if (w.issue === 'allocated_elsewhere') {
+        const available = w.available_pcs == null ? 0 : w.available_pcs;
+        const held = w.open_pcs == null ? 0 : w.open_pcs;
+        return `${pcs(available)} free of ${pcs(w.stock_pcs)} — ${pcs(held)} held by other open orders, ${pcs(w.requested)} requested`;
+    }
+    return `only ${pcs(w.stock_pcs)} left, ${pcs(w.requested)} requested`;
 };
 
 const ORDER_EVENT_TYPES = [
@@ -52,6 +93,7 @@ const ORDER_EVENT_TYPES = [
     'order.rejected_by_approver',
     'order.sent_to_vendor',
     'order.confirmed_by_vendor',
+    'order.dispatched',
     'order.rejected_by_vendor',
     'order.cancelled_by_manager',
     'order.completed',
@@ -61,14 +103,29 @@ const ORDER_REJECT_PRESETS = [
     'Stock already available at the showroom — order not required.',
     'Quantity is too high for current sales at this branch.',
     'Wrong vendor for these items — raise with the assigned vendor.',
-    'This month\u2019s buying budget is already committed.',
+    'This month’s buying budget is already committed.',
 ];
+
+/* The vendor refusing an order is a different act with different reasons. */
+const VENDOR_REJECT_PRESETS = [
+    'We cannot supply these items in the requested weight range.',
+    'Our production is full for this delivery window.',
+    'This design is no longer in production with us.',
+    'The quantity is more than we can make in this window.',
+];
+
+/* Business time, always: IST regardless of where the vendor is reading. */
+const DATE_TIME = new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Kolkata',
+});
 
 const fmtDateTime = (iso) => {
     if (!iso) return '';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+    return DATE_TIME.format(d);
 };
 
 const itemQuantity = (value) => {
@@ -94,36 +151,27 @@ const formatMetric = (value, unit) => {
    .order-timeline CSS already shipped with VendorOrderDetail. */
 const MiniTimeline = ({ events }) => {
     if (!events?.length) {
-        return (
-            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 6 }}>
-                No events yet.
-            </div>
-        );
+        return <div className="opd-note">No events yet.</div>;
     }
     /* Show the most recent 5, newest at the top so the eye lands on
        the latest transition first. The backend orders ASC so we
        reverse here. */
     const recent = events.slice(-5).reverse();
     return (
-        <ol className="order-timeline" style={{ marginTop: 8 }}>
+        <ol className="order-timeline opd-mini">
             {recent.map((step) => (
                 <li key={step.id}>
                     <span className="order-timeline__dot" aria-hidden />
                     <div>
-                        <div style={{ fontSize: 13 }}>
+                        <div className="opd-mini__title">
                             <strong>{step.to_status_display}</strong>
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                        <div className="opd-mini__when">
                             {fmtDateTime(step.created_at)}
                             {step.actor_name && <> · {step.actor_name}</>}
                         </div>
                         {step.remarks && (
-                            <div style={{
-                                fontSize: 12, marginTop: 4,
-                                padding: '6px 10px',
-                                background: '#f6f8fc',
-                                borderRadius: 6,
-                            }}>
+                            <div className="opd-mini__remarks">
                                 {step.remarks}
                             </div>
                         )}
@@ -144,12 +192,16 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
     const [loadError, setLoadError] = useState('');
 
     const [actionModal, setActionModal] = useState({ open: false, kind: null });
-    const [actionRemarks, setActionRemarks] = useState('');
     const [actionBusy, setActionBusy] = useState(false);
+    /* Set when approve came back asking for the approver's note (OQ-10b):
+       the server's own message, shown in the reopened approve dialog. */
+    const [overNormNote, setOverNormNote] = useState('');
+    const [dispatchOpen, setDispatchOpen] = useState(false);
     const itemPager = useClientPager(order?.items || []);
 
     useEffect(() => {
         if (open) itemPager.setPage(1);
+        if (!open) setDispatchOpen(false);
     // State dispatch is stable; opening/order identity resets the item register.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, orderId]);
@@ -192,13 +244,11 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
         }
     }, [open, orderId, load]));
 
-    const openAction = (kind) => {
-        setActionModal({ open: true, kind });
-        setActionRemarks('');
-    };
+    const openAction = (kind) => { setOverNormNote(''); setActionModal({ open: true, kind }); };
+    const closeAction = () => { setOverNormNote(''); setActionModal({ open: false, kind: null }); };
 
     /* Approval rejection is terminal and needs a typed reason, so it goes
-       through the shared reason dialog rather than the plain confirm. */
+       through its own instance of the shared reason dialog. */
     const [rejectApprovalOpen, setRejectApprovalOpen] = useState(false);
     const doRejectApproval = async (reason) => {
         if (!order) return;
@@ -206,62 +256,79 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
         try {
             await vendorOrderApi.rejectApproval(order.id, reason);
             toast.success('Order rejected.');
+            /* Rejection releases the order's commitments. */
+            invalidateOrderCapacityViews();
             await load(true);
             onAfterMutation?.();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not reject the order.'));
+            if ([403, 409].includes(err?.response?.status)) { invalidateOrderCapacityViews(); await load(true); }
         } finally {
             setActionBusy(false);
         }
     };
 
-    const onConfirmAction = async () => {
+    const onConfirmAction = async (reason) => {
         const kind = actionModal.kind;
         if (!kind || !order) return;
-        if (kind === 'reject' && !actionRemarks.trim()) {
-            toast.error('Reject reason is required.');
-            return;
-        }
+        const typed = (reason || '').trim();
         setActionBusy(true);
         try {
-            const remarks = actionRemarks.trim() || null;
+            const remarks = typed || null;
             const map = {
                 send:     () => vendorOrderApi.send(order.id, remarks),
                 approve:  () => vendorOrderApi.approve(order.id, remarks),
                 cancel:   () => vendorOrderApi.cancel(order.id, remarks),
                 complete: () => vendorOrderApi.complete(order.id, remarks),
                 confirm:  () => vendorOrderApi.confirmMine(order.id, remarks),
-                reject:   () => vendorOrderApi.rejectMine(order.id, actionRemarks.trim()),
+                reject:   () => vendorOrderApi.rejectMine(order.id, typed),
             };
             await map[kind]();
             toast.success('Order updated.');
-            setActionModal({ open: false, kind: null });
+            closeAction();
+            /* Send, approve, cancel and complete change commitments, which the
+               norm allowance and stock norm views are computed from. */
+            invalidateOrderCapacityViews();
             await load(true);
             onAfterMutation?.();
         } catch (err) {
+            if (kind === 'approve' && needsOverNormNote(err)) {
+                /* Over norm, already counted: reopen approve asking for the
+                   audited note, and retry with what the approver types. */
+                setOverNormNote(getApiErrorMessage(err, 'This order is over norm. Give an approval note to approve it.'));
+                setActionModal({ open: true, kind: 'approve' });
+                return;
+            }
+            /* Any other refusal (including 403 APPROVAL_OVER_NORM_PERMISSION_REQUIRED
+               and an over-norm refusal that cannot take a note) as it comes. */
             toast.error(getApiErrorMessage(err, 'Action failed.'));
+            /* 409/403: the order moved on (or the matrix refused this role).
+               Re-read so the footer re-derives from fresh allowed_actions.
+               Whoever moved it also moved its commitments. */
+            if ([403, 409].includes(err?.response?.status)) { invalidateOrderCapacityViews(); load(true); }
         } finally {
             setActionBusy(false);
         }
     };
 
-    /* Action availability — mirrors VendorOrderDetail.jsx exactly. */
-    const isApprover = canApproveVendorOrders(user);
-    const isShowroom = isShowroomOrderRole(user);
-    /* !isShowroom on send/complete is load-bearing: a showroom user must never
-       be handed a button that puts an order in front of the vendor directly. */
-    const canSend     = order && !isVendor && !isShowroom && order.status === 'draft_cart';
-    /* draft_cart included for the showroom too: if create succeeded but the
-       send call did not, they own a stuck draft and must be able to clear it
-       themselves rather than wait on an admin. */
-    const canCancel   = order && !isVendor && (isShowroom
-        ? ['draft_cart', 'pending_approval'].includes(order.status)
-        : ['draft_cart', 'pending_approval', 'sent_to_vendor'].includes(order.status));
-    const canComplete = order && !isVendor && !isShowroom && order.status === 'confirmed_by_vendor';
-    const canApprove  = order && !isVendor && isApprover && order.status === 'pending_approval';
-    const canConfirm  = order && isVendor  && order.status === 'sent_to_vendor';
-    const canReject   = order && isVendor  && order.status === 'sent_to_vendor';
-    const hasActions  = canSend || canCancel || canComplete || canApprove || canConfirm || canReject;
+    /* Action availability comes ONLY from the server's allowed_actions — the
+       same transition matrix VendorOrderDetail.jsx reads and the mutation
+       re-checks under FOR UPDATE. A showroom send lands in the approval queue
+       (never in front of the vendor), and a showroom can still clear its own
+       stuck draft, because the matrix says so, not because this file does. */
+    const allowed = new Set(Array.isArray(order?.allowed_actions) ? order.allowed_actions : []);
+    const canSend           = allowed.has('send');
+    const canApprove        = allowed.has('approve');
+    const canRejectApproval = allowed.has('reject_approval');
+    const canCancel         = allowed.has('cancel');
+    const canComplete       = allowed.has('complete');
+    const canConfirm        = allowed.has('vendor_confirm');
+    const canReject         = allowed.has('vendor_reject');
+    const canDispatch       = allowed.has('vendor_dispatch');
+    const hasActions  = canSend || canApprove || canRejectApproval || canCancel
+        || canComplete || canConfirm || canReject || canDispatch;
+    /* Wording only, never visibility. */
+    const sendsForApproval = isShowroomOrderRole(user);
 
     const totalPcs = (order?.items || []).reduce((sum, item) => sum + itemQuantity(item.quantity), 0);
     const vendorInstructions = order?.order_type === 'replacement'
@@ -269,22 +336,66 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
         : order?.manager_remarks;
     const vendorReplyLabel = order?.status === 'rejected_by_vendor' ? 'Vendor rejection' : 'Vendor reply';
 
+    /* Completion is commercial, not physical: outstanding pieces stay
+       committed until a receipt is verified and reflected in stock.
+       outstanding_pcs is staff-only and absent on drafts and legacy orders. */
+    const outstandingPcs = order?.outstanding_pcs == null || !Number.isFinite(Number(order?.outstanding_pcs))
+        ? null
+        : Number(order.outstanding_pcs);
+    const completeMessage = outstandingPcs == null
+        ? 'Marking completed does not receive stock. Committed pieces stay committed until receipts are verified and reflected in stock.'
+        : `Marking completed does not receive stock. ${outstandingPcs.toLocaleString('en-IN')} pcs stay committed until receipts are verified and reflected in stock.`;
+
+    const kind = actionModal.kind;
+    const approveNeedsNote = kind === 'approve' && Boolean(overNormNote);
+    const actionTitle = {
+        send:     sendsForApproval ? 'Submit order for approval?' : 'Send order to vendor?',
+        approve:  `Approve order ${order?.order_no || ''}?`,
+        cancel:   'Cancel this order?',
+        complete: 'Mark order as completed?',
+        confirm:  'Confirm this order?',
+        reject:   'Reject this order?',
+    }[kind] || '';
+    const actionMessage = {
+        send:     sendsForApproval
+            ? 'Head office reviews it before the vendor sees it. Remarks are optional and reach the vendor once it is approved.'
+            : 'Remarks are optional and reach the vendor with the order.',
+        approve:  approveNeedsNote
+            ? `${overNormNote} ${OVER_NORM_NOTE_COPY}`
+            : `This sends it to ${order?.vendor_name || 'the vendor'} right away${order?.branch_code ? ` on behalf of ${order.branch_code}` : ''}. Remarks are optional and visible to the vendor.`,
+        cancel:   'Remarks are optional and visible to the other side.',
+        complete: completeMessage,
+        confirm:  'Remarks are optional and visible to the showroom.',
+        reject:   'Tell the manager why you are rejecting. They will see this reason.',
+    }[kind] || '';
+    const actionConfirmLabel = {
+        send:     sendsForApproval ? 'Submit' : 'Send',
+        approve:  'Approve & send',
+        cancel:   'Cancel order',
+        complete: 'Mark completed',
+        confirm:  'Confirm',
+        reject:   'Reject',
+    }[kind] || 'OK';
+
+    const openFullButton = (
+        <AppButton
+            variant="ghost"
+            size="sm"
+            iconRight={<IconArrowR size={12} />}
+            onClick={() => { onNavigateFull?.(order?.id); }}
+        >
+            Open full detail
+        </AppButton>
+    );
+
     const footer = (
         <div className="opd-foot">
-            <AppButton
-                variant="ghost"
-                size="sm"
-                onClick={() => { onNavigateFull?.(order?.id); }}
-            >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    Open full detail <IconArrowR size={12} />
-                </span>
-            </AppButton>
-            <div style={{ display: 'flex', gap: 8 }}>
+            {openFullButton}
+            <div className="opd-foot__actions">
                 {canSend && (
                     <AppButton variant="primary" size="sm" icon={<IconCheck size={13} />}
                                onClick={() => openAction('send')}>
-                        Send to vendor
+                        {sendsForApproval ? 'Submit for approval' : 'Send to vendor'}
                     </AppButton>
                 )}
                 {canApprove && (
@@ -293,7 +404,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                         Approve &amp; send to vendor
                     </AppButton>
                 )}
-                {canApprove && (
+                {canRejectApproval && (
                     <AppButton variant="secondary" size="sm" icon={<IconX size={13} />}
                                className="is-danger-subtle"
                                onClick={() => setRejectApprovalOpen(true)}>
@@ -312,6 +423,12 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                         Confirm
                     </AppButton>
                 )}
+                {canDispatch && (
+                    <AppButton variant="primary" size="sm" icon={<IconTruck size={13} />}
+                               onClick={() => setDispatchOpen(true)}>
+                        Mark dispatched
+                    </AppButton>
+                )}
                 {canReject && (
                     <AppButton variant="secondary" size="sm" icon={<IconX size={13} />}
                                className="is-danger-subtle"
@@ -319,7 +436,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                         Reject
                     </AppButton>
                 )}
-                {canCancel && !canConfirm && !canReject && (
+                {canCancel && (
                     <AppButton variant="secondary" size="sm" icon={<IconX size={13} />}
                                className="is-danger-subtle"
                                onClick={() => openAction('cancel')}>
@@ -336,24 +453,16 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                 open={open}
                 onClose={onClose}
                 title={order ? `Order ${order.order_no}` : 'Order'}
-                sub={order ? `Created ${fmtDateTime(order.created_at)}` : undefined}
+                sub={order ? `Created ${fmtDateTime(order.created_at)} IST` : undefined}
                 width={540}
                 footer={hasActions ? footer : (
                     <div className="opd-foot opd-foot--ghost">
-                        <AppButton
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => { onNavigateFull?.(order?.id); }}
-                        >
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                Open full detail <IconArrowR size={12} />
-                            </span>
-                        </AppButton>
+                        {openFullButton}
                     </div>
                 )}
             >
                 {loading && !order && (
-                    <div style={{ padding: '8px 0' }}>
+                    <div className="opd-loading">
                         <EntitySkeletonList count={3} />
                     </div>
                 )}
@@ -381,7 +490,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                                 {order.order_type === 'replacement' && (
                                     <span className="pill pill-mid opd-banner__pill">Replacement Order</span>
                                 )}
-                                <span className={`pill ${STATUS_TONE[order.status] || 'pill-muted'} opd-banner__pill`}>
+                                <span className={`vnx-pill vnx-pill--${STATUS_TONE[order.status] || 'neutral'} opd-banner__pill`}>
                                     {order.status_display}
                                 </span>
                             </span>
@@ -400,9 +509,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                                 <ul>
                                     {order.item_warnings.map((w) => (
                                         <li key={w.product_id}>
-                                            {w.name || 'Item'} — {w.issue === 'not_approved'
-                                                ? 'no longer available in the catalog'
-                                                : `only ${w.stock_pcs} left, ${w.requested} requested`}
+                                            {w.name || 'Item'} — {itemWarningText(w)}
                                         </li>
                                     ))}
                                 </ul>
@@ -485,6 +592,25 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                             </section>
                         )}
 
+                        {/* ── Dispatch (in transit) ──────────────────────── */}
+                        {order.dispatched_at && (
+                            <section className="opd-section">
+                                <h4 className="opd-section__title">Dispatch</h4>
+                                <div className="opd-section__body">
+                                    <div className="opd-row">
+                                        <span>Dispatched</span>
+                                        <span>{fmtDateTime(order.dispatched_at) || '—'} IST</span>
+                                    </div>
+                                    {order.dispatch_reference && (
+                                        <div className="opd-row">
+                                            <span>Reference</span>
+                                            <strong>{order.dispatch_reference}</strong>
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+                        )}
+
                         {/* ── Items ──────────────────────────────────────── */}
                         <section className="opd-section">
                             <div className="opd-section__head">
@@ -560,52 +686,34 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                 )}
             </FormDrawer>
 
-            <ConfirmDialog
+            {/* One labelled, counted note field for every row action. */}
+            <ConfirmWithReasonDialog
                 open={actionModal.open}
                 busy={actionBusy}
-                tone={actionModal.kind === 'reject' || actionModal.kind === 'cancel' ? 'danger' : 'primary'}
-                title={
-                    actionModal.kind === 'send'     ? 'Send order to vendor?' :
-                    actionModal.kind === 'approve'  ? `Approve order ${order?.order_no || ''}?` :
-                    actionModal.kind === 'cancel'   ? 'Cancel this order?'    :
-                    actionModal.kind === 'complete' ? 'Mark order as completed?' :
-                    actionModal.kind === 'confirm'  ? 'Confirm this order?'   :
-                    actionModal.kind === 'reject'   ? 'Reject this order?'    : ''
-                }
-                message={(
-                    <span style={{ display: 'block' }}>
-                        <span style={{ display: 'block', marginBottom: 8 }}>
-                            {actionModal.kind === 'reject'
-                                ? 'Tell the manager why you are rejecting. They will see this reason.'
-                                : actionModal.kind === 'approve'
-                                    ? `This sends it to ${order?.vendor_name || 'the vendor'} right away${order?.branch_code ? ` on behalf of ${order.branch_code}` : ''}. Remarks are optional and visible to the vendor.`
-                                    : 'Add optional remarks (visible to the other side).'}
-                        </span>
-                        <textarea
-                            value={actionRemarks}
-                            onChange={(e) => setActionRemarks(e.target.value)}
-                            rows={3}
-                            placeholder={actionModal.kind === 'reject' ? 'Reason (required)' : 'Optional remarks'}
-                            style={{
-                                width: '100%', padding: 'var(--space-2, 12px)',
-                                fontFamily: 'inherit', fontSize: 13,
-                                border: '1px solid var(--glass-border)', borderRadius: 8,
-                                background: 'var(--surface)', resize: 'vertical', minHeight: 70,
-                            }}
-                        />
-                    </span>
-                )}
-                confirmLabel={
-                    actionModal.kind === 'reject'   ? 'Reject' :
-                    actionModal.kind === 'cancel'   ? 'Cancel order' :
-                    actionModal.kind === 'complete' ? 'Mark completed' :
-                    actionModal.kind === 'confirm'  ? 'Confirm' :
-                    actionModal.kind === 'send'     ? 'Send' :
-                    actionModal.kind === 'approve'  ? 'Approve & send' : 'OK'
-                }
-                onCancel={() => !actionBusy && setActionModal({ open: false, kind: null })}
+                tone={kind === 'reject' || kind === 'cancel' ? 'danger' : 'primary'}
+                title={actionTitle}
+                message={actionMessage}
+                reasonRequired={kind === 'reject' || approveNeedsNote}
+                reasonLabel={kind === 'reject' ? 'Reason for rejecting'
+                    : (approveNeedsNote ? 'Approval note (audited, visible to the vendor)' : 'Remarks (optional)')}
+                placeholder={approveNeedsNote ? 'Why approve this order over norm? 3 to 1000 characters.' : undefined}
+                maxLength={1000}
+                presets={kind === 'reject' ? VENDOR_REJECT_PRESETS : []}
+                confirmLabel={actionConfirmLabel}
+                onCancel={() => !actionBusy && closeAction()}
                 onConfirm={onConfirmAction}
             />
+
+            {(canDispatch || dispatchOpen) && (
+                <DispatchOrderDrawer
+                    open={Boolean(open && dispatchOpen)}
+                    order={order}
+                    isVendor={isVendor}
+                    onClose={() => setDispatchOpen(false)}
+                    onDispatched={async () => { setDispatchOpen(false); await load(true); onAfterMutation?.(); }}
+                    onStale={() => { setDispatchOpen(false); load(true); }}
+                />
+            )}
 
             <ConfirmWithReasonDialog
                 open={rejectApprovalOpen}
@@ -624,13 +732,14 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                 Tokens only. */}
             <style>{`
                 .opd-body { display: flex; flex-direction: column; gap: var(--space-3); }
+                .opd-loading { padding-block: var(--space-2); }
 
                 .opd-banner {
                     display: flex; align-items: center; justify-content: space-between;
                     gap: var(--space-2);
-                    padding: var(--space-2-5, 10px) var(--space-3);
+                    padding: var(--space-2-5) var(--space-3);
                     background: var(--bg-soft);
-                    border: 1px solid var(--border);
+                    border: 1px solid var(--color-border);
                     border-radius: var(--radius-md);
                 }
                 .opd-banner__eyebrow {
@@ -644,7 +753,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                 .opd-banner__pill { font-size: 12px; padding: 4px 10px; }
 
                 .opd-section {
-                    border: 1px solid var(--border);
+                    border: 1px solid var(--color-border);
                     border-radius: var(--radius-md);
                     background: var(--surface);
                     padding: var(--space-3);
@@ -654,18 +763,6 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     gap: var(--space-2);
                     margin-bottom: var(--space-2);
                 }
-                .opd-warn {
-                    display: flex; flex-direction: column; gap: 4px;
-                    padding: 10px 12px;
-                    border: 1px solid rgba(217, 119, 6, 0.28);
-                    border-radius: 10px;
-                    background: rgba(245, 158, 11, 0.08);
-                    font-size: 12.5px; color: #7c4a03;
-                }
-                .opd-warn strong { font-size: 13px; font-weight: 600; }
-                .opd-warn ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
-                .opd-warn > span { color: #8a6534; }
-
                 .opd-section__title {
                     margin: 0 0 var(--space-2);
                     font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
@@ -702,14 +799,14 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     gap: var(--space-2);
                     align-items: center;
                     padding: 8px;
-                    border: 1px solid var(--border);
+                    border: 1px solid var(--color-border);
                     border-radius: var(--radius-sm, 8px);
                     background: var(--bg-soft);
                 }
                 .opd-item__thumb {
                     width: 44px; height: 44px; border-radius: var(--radius-xs);
                     overflow: hidden; background: var(--surface);
-                    border: 1px solid var(--border);
+                    border: 1px solid var(--color-border);
                 }
                 .opd-item__thumb img { width: 100%; height: 100%; object-fit: cover; }
                 .opd-item__thumb .safe-img--empty {
@@ -733,7 +830,7 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                     padding: 8px 10px;
                     background: var(--bg-soft);
                     border-radius: var(--radius-xs);
-                    border-left: 3px solid var(--border);
+                    border-left: 3px solid var(--color-border);
                 }
                 .opd-remark__from {
                     font-size: 10px; text-transform: uppercase;
@@ -741,15 +838,43 @@ export const OrderPeekDrawer = ({ orderId, open, onClose, onNavigateFull, onAfte
                 }
                 .opd-remark p { margin: 4px 0 0; font-size: 13px; color: var(--text); }
 
+                /* Mini timeline — tokens, no inline px or hex. */
+                .opd-note {
+                    margin-top: var(--space-2);
+                    font-size: var(--fs-xs);
+                    color: var(--text-muted);
+                }
+                .opd-mini { margin-top: var(--space-2); }
+                .opd-mini__title { font-size: var(--fs-sm); color: var(--text); }
+                .opd-mini__when {
+                    margin-top: var(--space-1);
+                    font-size: var(--fs-2xs);
+                    color: var(--text-muted);
+                }
+                .opd-mini__remarks {
+                    margin-top: var(--space-1);
+                    padding: var(--space-1) var(--space-2);
+                    background: var(--bg-soft);
+                    border-radius: var(--radius-xs);
+                    font-size: var(--fs-xs);
+                    color: var(--text);
+                }
+
                 .opd-foot {
                     display: flex; align-items: center; justify-content: space-between;
                     gap: var(--space-2);
                     flex-wrap: wrap;
                 }
                 .opd-foot--ghost { justify-content: flex-end; }
+                .opd-foot__actions {
+                    display: flex; align-items: center; gap: var(--space-2);
+                    flex-wrap: wrap;
+                }
 
                 @media (max-width: 640px) {
                     .opd-row { grid-template-columns: 70px 1fr; }
+                    .opd-foot__actions { width: 100%; }
+                    .opd-foot__actions .app-button { flex: 1 1 auto; }
                 }
             `}</style>
         </>

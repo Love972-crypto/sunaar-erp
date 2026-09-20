@@ -1,0 +1,1985 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 390,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 430,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 768,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 1024,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 1280,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 1440,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 1920,
+      "rosterStates": "pass",
+      "noFakeZero": "pass",
+      "expansion": "pass",
+      "paging": "pass",
+      "sorting": "pass"
+    },
+    {
+      "width": 1920,
+      "multiShowroomDependencies": "all core, target, roster, RSO/vendor and export scopes match"
+    },
+    {
+      "width": 1920,
+      "fixedTodayAndMtd": "business dates with same selection",
+      "invalidSelection": "explicit reset; report suppressed"
+    },
+    {
+      "width": 1920,
+      "incompleteCategory": "explicit unavailable; no zero filling"
+    },
+    {
+      "width": 360,
+      "loading": 310,
+      "emptyHeight": 310,
+      "errorHeight": 310,
+      "retry": "pass"
+    },
+    {
+      "width": 1440,
+      "loading": 338,
+      "emptyHeight": 338,
+      "errorHeight": 338,
+      "retry": "pass"
+    },
+    {
+      "width": 1440,
+      "salesFailure": "explicit error and retry per section; showroom register stays visible"
+    }
+  ],
+  "pageErrors": [],
+  "requests": [
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "export": true,
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "sortBy": "value_desc",
+        "branchCodes": "QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "export": true,
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "sortBy": "value_desc",
+        "branchCodes": "QA7,QA8"
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "q": "unmatched",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-09"
+      }
+    },
+    {
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2025-03-01",
+        "to": "2026-09-13",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": ""
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": ""
+      }
+    }
+  ]
+}

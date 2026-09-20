@@ -66,6 +66,9 @@ const BRANCH_TTL_MS = 5 * 60 * 1000;
 
 const refreshBranchCache = async () => {
     if (Date.now() - branchCacheAt < BRANCH_TTL_MS && branchByCode.size > 0) return;
+    /* HISTORICAL (W2-10): resolves the showroom code on each source customer
+       row. A showroom closed since still owns its customers, so no is_active
+       filter; filtering would drop them as "unresolved" on every sync. */
     const { rows } = await pool.query(
         `SELECT id, UPPER(TRIM(code)) AS code FROM core.branches WHERE code IS NOT NULL`,
     );
@@ -232,6 +235,23 @@ const COLUMNS = [
     'last_synced_at', 'last_source', 'raw_row',
 ];
 
+/* CRM-owned columns of crm.customers that the source sync must never write:
+   the Celebrations date corrections, and the do-not-contact state and its
+   change record (W9-02, owner decisions OQ-04 and OQ-06; DDL in
+   crm-schema.sql, written only by contactPrivacy.service.js). None is in
+   COLUMNS or in the ON CONFLICT ... DO UPDATE list in bulkUpsert, so an
+   INSERT leaves them at their defaults and a re-sync leaves them exactly as
+   they were. The module refuses to load if one is ever added to COLUMNS. */
+export const SYNC_PROTECTED_COLUMNS = Object.freeze([
+    'corrected_birthday', 'corrected_anniversary', 'dates_corrected_by', 'dates_corrected_by_name', 'dates_corrected_at',
+    'contact_restriction', 'contact_restriction_reason', 'contact_restriction_source', 'contact_restriction_updated_at',
+    'contact_restriction_updated_by_type', 'contact_restriction_updated_by_id', 'contact_restriction_updated_by_name',
+]);
+const syncWritesProtected = COLUMNS.filter((column) => SYNC_PROTECTED_COLUMNS.includes(column));
+if (syncWritesProtected.length) {
+    throw new Error(`crmStorage: the source sync must not write CRM-owned columns: ${syncWritesProtected.join(', ')}`);
+}
+
 /** For an incoming batch, compare each row's (rso_name, rso_emp_code) with
  *  the existing row in crm.customers and INSERT into crm.rso_changes
  *  whenever they differ. Brand-new customers (no existing row) are NOT a
@@ -322,7 +342,10 @@ const bulkUpsert = async (client, rows, source) => {
            xmax tells us whether each row was inserted (xmax=0) or updated.
 
            RSO fields use EXCLUDED-wins (no COALESCE) because we WANT later
-           sync to overwrite RSO — that's the whole point of the change audit. */
+           sync to overwrite RSO — that's the whole point of the change audit.
+
+           SYNC_PROTECTED_COLUMNS (date corrections, do not contact) are
+           deliberately absent from this list: a sync never changes them. */
         const sql = `
             INSERT INTO crm.customers (${COLUMNS.join(', ')})
             VALUES ${values.join(', ')}
@@ -371,6 +394,8 @@ const refreshBranchDaySync = async (client, touchedCells, source) => {
         i++;
     }
     params.push(source);
+    /* HISTORICAL (W2-10): b snapshots the code of each touched (date,
+       showroom) cell's showroom; a closed showroom's cells keep their label. */
     const r = await client.query(`
         INSERT INTO crm.branch_day_sync
             (created_date, branch_id, branch_code, customer_count, last_sync_at, last_source)

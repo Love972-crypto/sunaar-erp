@@ -85,6 +85,12 @@ export const vendorProductApi = {
     update:          (id, body)    => api.put(`/vendor/products/${id}`, body).then((r) => r.data),
     updateStock:     (id, stock)   => api.patch(`/vendor/products/${id}/stock`, { stock_pcs: stock }).then((r) => r.data),
     cancel:          (id)          => api.delete(`/vendor/products/${id}`).then((r) => r.data),
+    /* Every own draft matching the tab filters, across all pages (capped). */
+    resolveDraftSelection: (params) =>
+        api.get(`/vendor/products/draft-selection${qs(params)}`, { timeout: APPROVAL_SELECTION_TIMEOUT_MS }).then((r) => r.data),
+    /* { deleted: [ids], skipped: [{ id, reason, name? }] } — own drafts only. */
+    deleteDrafts:    (productIds)  =>
+        api.post(`/vendor/products/delete-drafts`, { productIds }, { timeout: BULK_APPROVAL_TIMEOUT_MS }).then((r) => r.data),
 
     /* `publish` / `submit` are aliases — both call the submit-for-approval
        handler. Phase 4 should prefer `submit` in new code. */
@@ -127,6 +133,18 @@ export const vendorProductApi = {
 
     /* Admin-only soft delete (VENDOR_PRODUCT_DELETE_ROLES). */
     deleteByStaff:   (id, reason)  => api.delete(`/vendors/products/${id}`, { data: { reason } }).then((r) => r.data),
-    deleteBulk:      (productIds, reason) =>
-        api.post(`/vendors/products/delete-bulk`, { productIds, reason }).then((r) => r.data),
+    /* Read-only preview: { eligible, ineligible: [{ id, reason, order_no? }] }. */
+    resolveDeleteSelection: (productIds) =>
+        api.post(
+            `/vendors/products/delete-selection`,
+            { productIds },
+            { timeout: APPROVAL_SELECTION_TIMEOUT_MS },
+        ).then((r) => r.data),
+    /* mode 'all_or_nothing' (server default) or 'skip_ineligible'. */
+    deleteBulk:      (productIds, reason, { mode } = {}) =>
+        api.post(
+            `/vendors/products/delete-bulk`,
+            { productIds, reason, ...(mode ? { mode } : {}) },
+            { timeout: BULK_APPROVAL_TIMEOUT_MS },
+        ).then((r) => r.data),
 };

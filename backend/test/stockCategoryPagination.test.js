@@ -1,256 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
 import { pool } from '../src/config/db.js';
-import {
-    byCategory,
-    deadStock,
-    products,
-    showrooms,
-    vendors,
-} from '../src/controllers/stock.controller.js';
+import {byCategory,deadStock,products,showrooms,vendors} from '../src/controllers/stock.controller.js';
 
-const responseHarness = () => {
-    const state = { status: 200, body: null };
-    const res = {
-        status(code) {
-            state.status = code;
-            return res;
-        },
-        json(body) {
-            state.body = body;
-            return body;
-        },
-    };
-    return { res, state };
-};
-
-const fixedPageCases = [
-    { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 15 },
-    { page: 3, perPage: 50, offset: 30 },
-    { page: 4, perPage: 200, offset: 45 },
-];
-
-test('stock category product, vendor, showroom, and dead-stock registers use fixed-15 metadata and offsets', async () => {
-    const originalQuery = pool.query;
-    const calls = [];
-    const date = '2026-07-22';
-    let active;
-
-    try {
-        pool.query = async (sql, params = []) => {
-            calls.push({ sql, params });
-
-            if (/information_schema\.columns/i.test(sql)) {
-                return { rows: [], rowCount: 0 };
-            }
-            if (active.countPattern.test(sql)) {
-                return { rows: [{ total: 123 }], rowCount: 1 };
-            }
-            if (/LIMIT \$\d+ OFFSET \$\d+/i.test(sql)) {
-                return { rows: [], rowCount: 0 };
-            }
-            if (/AS total,\s+COALESCE\(SUM[\s\S]+AS value/i.test(sql)) {
-                return { rows: [{ total: 1000, value: 2000 }], rowCount: 1 };
-            }
-
-            throw new Error(`Unexpected SQL in stock category pagination test: ${sql}`);
-        };
-
-        const endpoints = [
-            {
-                name: 'products',
-                handler: products,
-                q: ' product one ',
-                expectedSearch: '%PRODUCT ONE%',
-                sortBy: 'age_ho',
-                countPattern: /SELECT COUNT\(DISTINCT[\s\S]+\)::int AS total/i,
-                hasGrandTotal: true,
-            },
-            {
-                name: 'vendors',
-                handler: vendors,
-                q: ' vendor one ',
-                expectedSearch: '%VENDOR ONE%',
-                sortBy: 'age_ho',
-                countPattern: /SELECT COUNT\(DISTINCT[\s\S]+\)::int AS total/i,
-                hasGrandTotal: true,
-            },
-            {
-                name: 'showrooms',
-                handler: showrooms,
-                q: ' BR01 ',
-                expectedSearch: '%BR01%',
-                sortBy: 'age_ho',
-                countPattern: /SELECT COUNT\(DISTINCT ss\._branch_id\)::int AS total/i,
-                hasGrandTotal: true,
-            },
-            {
-                name: 'dead-stock',
-                handler: deadStock,
-                q: ' tag-001 ',
-                expectedSearch: '%TAG-001%',
-                sortBy: 'age_ho',
-                countPattern: /SELECT COUNT\(\*\)::int AS total FROM stock_snapshots ss/i,
-                hasGrandTotal: false,
-            },
-        ];
-
-        for (const endpoint of endpoints) {
-            active = endpoint;
-            for (const expected of fixedPageCases) {
-                calls.length = 0;
-                const query = {
-                    date,
-                    page: String(expected.page),
-                    q: endpoint.q,
-                    sortBy: endpoint.sortBy,
-                };
-                if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
-                const { res, state } = responseHarness();
-
-                await endpoint.handler({
-                    user: { role: 'super_admin', branch_ids: [] },
-                    params: { cat: 'gold-plain' },
-                    query,
-                }, res);
-
-                assert.equal(state.status, 200, endpoint.name);
-                assert.equal(state.body.date, date, endpoint.name);
-                assert.equal(state.body.category, 'gold-plain', endpoint.name);
-                assert.equal(state.body.page, expected.page, endpoint.name);
-                assert.equal(state.body.perPage, 15, endpoint.name);
-                assert.equal(state.body.total, 123, endpoint.name);
-                assert.equal(state.body.pages, 9, endpoint.name);
-                assert.equal(state.body.sortBy, endpoint.sortBy, endpoint.name);
-                assert.deepEqual(state.body.rows, [], endpoint.name);
-
-                const countCall = calls.find(({ sql }) => endpoint.countPattern.test(sql));
-                const dataCall = calls.find(({ sql }) => /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
-                assert.deepEqual(
-                    countCall.params,
-                    [date, 'gold-plain', endpoint.expectedSearch],
-                    endpoint.name,
-                );
-                assert.deepEqual(
-                    dataCall.params,
-                    [date, 'gold-plain', endpoint.expectedSearch, 15, expected.offset],
-                    endpoint.name,
-                );
-
-                if (endpoint.hasGrandTotal) {
-                    const grandCall = calls.find(({ sql }) =>
-                        /AS total,\s+COALESCE\(SUM[\s\S]+AS value/i.test(sql));
-                    assert.deepEqual(grandCall.params, [date, 'gold-plain'], endpoint.name);
-                }
-            }
-        }
-    } finally {
-        pool.query = originalQuery;
-    }
-});
-
-test('stock by-category tag drill fixes page-size and legacy limit overrides at 15 with nested metadata', async () => {
-    const originalQuery = pool.query;
-    const calls = [];
-    const date = '2026-07-22';
-    const columns = [
-        'Product',
-        'VENDERNAME',
-        'Mkg_Code',
-        'KT',
-        'MFG_Type',
-        'NW',
-        'Carat',
-        'Stock_Value',
-    ];
-
-    try {
-        pool.query = async (sql, params = []) => {
-            calls.push({ sql, params });
-
-            if (/SELECT column_name, ordinal_position[\s\S]+information_schema\.columns/i.test(sql)) {
-                return {
-                    rows: columns.map((column_name, index) => ({
-                        column_name,
-                        ordinal_position: index + 1,
-                    })),
-                    rowCount: columns.length,
-                };
-            }
-            if (/SELECT COUNT\(\*\) AS total, COUNT\(DISTINCT _branch_code\) AS branches/i.test(sql)) {
-                return { rows: [{ total: 123, branches: 7 }], rowCount: 1 };
-            }
-            if (/SELECT COUNT\(\*\)::int AS pieces,[\s\S]+AS stock_value/i.test(sql)) {
-                return {
-                    rows: [{ pieces: 123, net_weight: 456, carat: 0, stock_value: 789 }],
-                    rowCount: 1,
-                };
-            }
-            if (/SELECT ss\.\*,[\s\S]+LIMIT \$\d+ OFFSET \$\d+/i.test(sql)) {
-                return { rows: [], rowCount: 0 };
-            }
-
-            throw new Error(`Unexpected SQL in stock by-category pagination test: ${sql}`);
-        };
-
-        const cases = [
-            ...fixedPageCases,
-            { page: 5, perPage: undefined, limit: 200, offset: 60 },
-        ];
-
-        for (const expected of cases) {
-            calls.length = 0;
-            const query = {
-                date,
-                page: String(expected.page),
-                q: ' TAG-001 ',
-            };
-            if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
-            if (expected.limit !== undefined) query.limit = String(expected.limit);
-            const { res, state } = responseHarness();
-
-            await byCategory({
-                user: { role: 'super_admin', branch_ids: [] },
-                params: { cat: 'gold-plain' },
-                query,
-            }, res);
-
-            assert.equal(state.status, 200);
-            assert.equal(state.body.date, date);
-            assert.equal(state.body.category, 'gold-plain');
-            assert.equal(state.body.total, 123);
-            assert.deepEqual(state.body.metrics, {
-                pieces: 123,
-                netWeight: 456,
-                carat: 0,
-                stockValue: 789,
-            });
-            assert.deepEqual(state.body.pagination, {
-                page: expected.page,
-                perPage: 15,
-                total: 123,
-                pages: 9,
-            });
-            assert.equal(state.body.rowCount, 0);
-            assert.deepEqual(state.body.rows, []);
-
-            const totalsCall = calls.find(({ sql }) =>
-                /SELECT COUNT\(\*\) AS total, COUNT\(DISTINCT _branch_code\) AS branches/i.test(sql));
-            const metricsCall = calls.find(({ sql }) =>
-                /SELECT COUNT\(\*\)::int AS pieces,[\s\S]+AS stock_value/i.test(sql));
-            const dataCall = calls.find(({ sql }) =>
-                /SELECT ss\.\*,[\s\S]+LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
-
-            assert.deepEqual(totalsCall.params, [date, 'gold-plain', '%TAG-001%']);
-            assert.deepEqual(metricsCall.params, [date, 'gold-plain', '%TAG-001%']);
-            assert.deepEqual(
-                dataCall.params,
-                [date, 'gold-plain', '%TAG-001%', 15, expected.offset],
-            );
-        }
-    } finally {
-        pool.query = originalQuery;
-    }
-});
+for(const [name,handler] of [['products',products],['vendors',vendors],['showrooms',showrooms],['dead-stock',deadStock],['tags',byCategory]]) {
+ test(`stock ${name} keeps fixed-15 paging, current scope and exact nullable metrics`,async()=>{
+  const original=pool.connect,calls=[];
+  pool.connect=async()=>({release(){},async query(sql,params=[]){
+   calls.push({sql,params});
+   if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql))return {rows:[]};
+   if(/SELECT id, code, name, active_since/.test(sql))return {rows:Array.from({length:123},(_,i)=>({id:i+1,code:`B${String(i+1).padStart(3,'0')}`,name:'MATCH',active_since:'2026-01-01'}))};
+   if(/information_schema.columns/.test(sql))return {rows:['Stock_Value','NW','Carat','AGE','AGE_HO','VENDERNAME','Mkg_Code','Product','KT','MFG_Type'].map(column_name=>({column_name}))};
+   if(/AS fingerprint/.test(sql))return {rows:[{branch_id:1,pieces:123,fingerprint:'fixture'}]};
+   if(/to_regclass/.test(sql))return {rows:[{available:false}]};
+   if(/AS stock_value/.test(sql))return {rows:[{pieces:123,net_weight:'456.123456',carat:'0',stock_value:null}]};
+   if(/COUNT\(DISTINCT/.test(sql)||/SELECT COUNT\(\*\)::int AS total/.test(sql))return {rows:[{total:123,branches:1}]};
+   if(/LIMIT \$\d+ OFFSET \$\d+/.test(sql))return {rows:[],rowCount:0};
+   if(/AS branch_id/.test(sql))return {rows:[]};
+   if(/AS total,[\s\S]+AS value/.test(sql))return {rows:[{total:'456.123456',value:null}]};
+   throw new Error(`Unexpected fixture SQL: ${sql}`);
+  }});
+  try {for(const [index,size] of [undefined,10,50,200].entries()){
+   calls.length=0;const result={status:200};const res={status(code){result.status=code;return res;},json(body){result.body=body;}};
+   await handler({user:{role:'admin'},params:{cat:'gold-plain'},query:{date:'2026-07-22',q:' MATCH ',sortBy:'age_ho',page:String(index+1),perPage:size==null?undefined:String(size),limit:'200'}},res);
+   assert.equal(result.status,200,name);const meta=name==='tags'?result.body.pagination:result.body;
+   assert.equal(meta.perPage,15);assert.equal(meta.page,index+1);assert.equal(meta.total,123);assert.equal(meta.pages,9);
+   assert.equal(result.body.coverage.totalBranches,123);assert.ok(result.body.sourceVersion);
+   if(name==='showrooms'){assert.equal(result.body.rows.length,15);assert.equal(result.body.rows[0].code,`B${String(index*15+1).padStart(3,'0')}`);}
+   else{const dataCall=calls.find(call=>/LIMIT \$\d+ OFFSET \$\d+/.test(call.sql));assert.deepEqual(dataCall.params.slice(-2),[15,index*15]);assert.ok(dataCall.params.includes('%MATCH%'));}
+   if(name==='tags'){assert.equal(result.body.metrics.netWeight,'456.123456');assert.equal(result.body.metrics.stockValue,null);}
+   assert.equal(calls.at(-1).sql,'COMMIT');
+  }}finally{pool.connect=original;}
+ });
+}

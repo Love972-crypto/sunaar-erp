@@ -1,64 +1,75 @@
 /* ============================================================
-   AppSearchBar — THE search input (36px, icon, clear, focus ring)
+   AppSearchBar — shared search input, clear action and focus ring
    ============================================================ */
 
 .app-searchbar {
     position: relative;
     display: inline-flex;
     align-items: center;
-    width: clamp(180px, 24vw, 280px);
+    width: min(100%, var(--cols-card-min));
+    min-width: 0;
 }
 
 .app-searchbar__icon {
     position: absolute;
-    left: 11px;
+    left: var(--space-3);
     display: inline-flex;
-    color: #8a93a8;
+    color: var(--color-text-muted);
     pointer-events: none;
 }
 
 .app-searchbar input {
     width: 100%;
-    height: 36px;
-    padding: 0 30px 0 33px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 10px;
-    background: #fbfcfe;
+    height: var(--control-height-md);
+    padding: 0 var(--control-height-md) 0 var(--space-8);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface-muted);
     font-family: var(--font);
     font-size: var(--fs-sm);
-    font-weight: 400;
-    letter-spacing: 0.02em;
-    color: #101426;
+    font-weight: var(--font-weight-body);
+    letter-spacing: var(--ls-normal);
+    color: var(--color-text);
     outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+    transition: border-color var(--duration-fast) var(--ease-ios), background var(--duration-fast) var(--ease-ios);
 }
 
-.app-searchbar input::placeholder { color: #9aa3b5; font-weight: 300; }
+.app-searchbar input::placeholder { color: var(--color-text-muted); }
 
-.app-searchbar input:hover { border-color: rgba(18, 28, 60, 0.22); }
+.app-searchbar input:hover { border-color: var(--color-border-strong); }
 
 .app-searchbar input:focus {
-    background: #ffffff;
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    background: var(--color-surface);
+    border-color: var(--color-accent-hover);
+    box-shadow: 0 0 0 var(--space-1) var(--gold-glow);
 }
 
-.app-searchbar:focus-within .app-searchbar__icon { color: #6366f1; }
+.app-searchbar:focus-within .app-searchbar__icon { color: var(--color-accent-hover); }
 
 .app-searchbar__clear {
     position: absolute;
-    right: 6px;
+    right: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: var(--touch-target);
+    height: var(--touch-target);
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-control);
     background: transparent;
-    color: #8a93a8;
+    color: var(--color-text-muted);
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition: background var(--duration-fast) var(--ease-ios), color var(--duration-fast) var(--ease-ios);
 }
 
-.app-searchbar__clear:hover { background: rgba(18, 28, 60, 0.06); color: #3c4357; }
+.app-searchbar__clear:hover { background: var(--color-surface-inset); color: var(--color-text); }
+
+/* Optional form-labelled variant; existing unlabelled toolbar width is unchanged. */
+.app-searchbar-field { min-width: 0; }
+.app-searchbar-field > .app-searchbar { width: 100%; }
+.app-searchbar.is-disabled input,
+.app-searchbar.is-disabled .app-searchbar__clear { cursor: not-allowed; }
+.app-searchbar.is-disabled input { color: var(--color-text-muted); background: var(--color-surface-inset); }
+.app-searchbar.is-disabled input:hover { border-color: var(--color-border); }
+.app-searchbar.is-disabled .app-searchbar__clear:hover { color: var(--color-text-muted); background: transparent; }
+.app-searchbar-field.is-error input { border-color: var(--color-danger); }

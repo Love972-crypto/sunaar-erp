@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "mode": "strict",
+  "projectRoot": "D:\\Apps\\Sunaar The Jeweller ERP",
+  "findings": [],
+  "summary": {
+    "total": 0,
+    "errors": 0,
+    "warnings": 0,
+    "violations": 0,
+    "unresolved": 0
+  },
+  "scope": [
+    "web\\src\\pages\\org\\OrgDashboard.jsx",
+    "web\\src\\pages\\org\\RecentActivity.jsx",
+    "web\\src\\pages\\org\\orgReportModel.js",
+    "web\\src\\styles\\org-pages.css"
+  ]
+}

@@ -8,9 +8,9 @@ import { masterApi } from '../../api/master.api.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
 import {
-    AppButton, AppDropdown, AppInput, AppSearchBar, BrandLoader,
-    AppPagination, BulkActionBar, EntityActiveFilters, EntityFilterPopover,
-    EntityToolbar, KpiCard, SectionCard,
+    AppButton, AppDropdown, AppInput, AppSearchBar,
+    AppPagination, BulkActionBar, EntityActiveFilters, EntityEmptyState, EntityFilterPopover, EntitySkeletonList,
+    EntityToolbar, KpiCard, SectionCard, SelectableKpi,
 } from '../../components/shared/index.js';
 import {
     CATEGORY_OPTIONS as ALL_CATEGORY_OPTIONS,
@@ -91,6 +91,22 @@ const SKIP_REASONS = {
     wrong_vendor:   'belongs to another vendor',
 };
 
+/* Why the delete-drafts endpoint kept a selected product. */
+const DRAFT_DELETE_SKIP_REASONS = {
+    not_found:   'no longer available',
+    not_draft:   'no longer a draft',
+    has_history: 'has order or mapping history',
+};
+const DRAFT_NAME_PREVIEW_LIMIT = 20;
+const draftLabel = (item) => (item?.name
+    ? `${item.name}${item.vendor_tag_id ? ` (${item.vendor_tag_id})` : ''}`
+    : `#${item?.id}`);
+const nameList = (items, format = draftLabel, limit = DRAFT_NAME_PREVIEW_LIMIT) => {
+    const shown = items.slice(0, limit).map(format).join(', ');
+    const more = items.length - limit;
+    return more > 0 ? `${shown} and ${more} more` : shown;
+};
+
 /* Master-category labels + canonical option list are imported from
    the shared constants module — never duplicate them here. Phase B+D
    migrated the legacy slugs ('diamond' → 'diamond-jewellery',
@@ -111,14 +127,15 @@ const STATUS_DISPLAY = {
     ordered:      'Ordered',
 };
 
-/* Locked product-status tones (vnx-pill): draft slate · submitted
-   indigo · approved emerald · rejected rose · ordered violet. */
+/* Locked product-status tones (vnx-pill): draft neutral · submitted
+   info · approved success · rejected danger · ordered neutral (canvas neu;
+   no status pill is gold, D-tokens-9). */
 const STATUS_TONE = {
-    draft:        'slate',
-    submitted:    'indigo',
-    approved:     'emerald',
-    rejected:     'rose',
-    ordered:      'violet',
+    draft:        'neutral',
+    submitted:    'info',
+    approved:     'success',
+    rejected:     'danger',
+    ordered:      'neutral',
 };
 
 export const VendorMyProducts = () => {
@@ -157,6 +174,16 @@ export const VendorMyProducts = () => {
     const [bulkSubmitting, setBulkSubmitting] = useState(false);
     const [confirmBulk, setConfirmBulk] = useState(null);     // { ids } | null
     const [confirmCancel, setConfirmCancel] = useState(null); // row pending unpublish-from-submitted
+    /* Draft removal. Single: ConfirmDialog on a draft card. Bulk: the
+       selected drafts, or every draft in the tab across all pages. */
+    const [confirmDeleteDraft, setConfirmDeleteDraft] = useState(null);   // row
+    const [deletingDraftId, setDeletingDraftId] = useState(null);
+    const [confirmDeleteDrafts, setConfirmDeleteDrafts] = useState(null); // { ids, drafts, kept }
+    const [bulkDeleting, setBulkDeleting] = useState(false);
+    const [draftSnapshot, setDraftSnapshot] = useState(null);             // { products, total, limit }
+    const [resolvingDrafts, setResolvingDrafts] = useState(false);
+    const draftSnapshotRef = useRef(null);
+    const draftFilterKeyRef = useRef('');
 
     /* Vendor's allowed categories — driven by admin assignment in Phase B's
        JWT payload (user.main_categories: string[] of canonical slugs).
@@ -221,8 +248,8 @@ export const VendorMyProducts = () => {
         queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
     };
 
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
+    /* A list-load failure shows only the inline alert below (UIB-35 parity
+       with the approval queue): no toast repeats it. */
 
     /* Live updates — silent refetch + toast on events for this vendor. */
     const myVendorId = user?.account_type === 'vendor' ? user?.id : null;
@@ -233,6 +260,7 @@ export const VendorMyProducts = () => {
         'product.bulk.approved',
         'product.bulk.rejected',
         'product.bulk.deleted',
+        'product.bulk.draft_deleted',
     ], (event) => {
         const p = event?.payload || {};
         const byV = p.by_vendor || {};
@@ -280,9 +308,17 @@ export const VendorMyProducts = () => {
     const showError  = !!loadError && rows.length === 0;
     const showEmpty  = !!listQ.data && !busy && !showError && rows.length === 0;
 
-    /* Clear selection when filters or pagination change — selected ids
-       may no longer be on the current page. */
-    useEffect(() => { setSelected(new Set()); }, [tab, q, statusF, catF, page]);
+    /* Clear selection when filters change. A page change clears a
+       page-sized selection only; an all-drafts selection spans every page
+       of the tab and stays until the filters change or it is cleared. */
+    const draftFilterKey = JSON.stringify({ tab, q: q.trim(), statusF, catF });
+    draftFilterKeyRef.current = draftFilterKey;
+    useEffect(() => { draftSnapshotRef.current = draftSnapshot; }, [draftSnapshot]);
+    useEffect(() => { setSelected(new Set()); setDraftSnapshot(null); }, [tab, q, statusF, catF]);
+    useEffect(() => { if (!draftSnapshotRef.current) setSelected(new Set()); }, [page]);
+    useEffect(() => {
+        if (selected.size === 0 && draftSnapshot) setDraftSnapshot(null);
+    }, [selected.size, draftSnapshot]);
 
     useEffect(() => {
         if (!listQ.data || listQ.isFetching) return;
@@ -324,10 +360,39 @@ export const VendorMyProducts = () => {
         [rows, selected],
     );
 
-    const selectedIsValidForBulkSubmit = selectedRows.length > 0
+    /* Selected products known to be drafts: rows on this page, plus ids
+       that only the all-drafts selection knows about (other pages). */
+    const selectedDrafts = useMemo(() => {
+        const rowById = new Map(rows.map((r) => [r.id, r]));
+        const snapById = new Map((draftSnapshot?.products || []).map((p) => [p.id, p]));
+        const out = [];
+        for (const id of selected) {
+            const row = rowById.get(id);
+            if (row) {
+                if (row.status === 'draft') out.push({ id, name: row.name, vendor_tag_id: row.vendor_tag_id });
+                continue;
+            }
+            const snap = snapById.get(id);
+            if (snap) out.push(snap);
+        }
+        return out;
+    }, [rows, selected, draftSnapshot]);
+    const selectedNonDrafts = useMemo(
+        () => selectedRows
+            .filter((r) => r.status !== 'draft')
+            .map((r) => ({ id: r.id, name: r.name, vendor_tag_id: r.vendor_tag_id, status: r.status })),
+        [selectedRows],
+    );
+
+    /* Off-page selected ids only ever come from the all-drafts selection. */
+    const selectedIsValidForBulkSubmit = selected.size > 0
         && selectedRows.every((r) => r.status === 'draft' || r.status === 'rejected');
 
     const selectedAllHavePhoto = selectedRows.every((r) => r.primary_photo_url);
+
+    /* "Select all drafts in this tab" is offered where drafts are in view. */
+    const draftsInView = (tab === 'draft' || (tab === 'all' && (!statusF.length || statusF.includes('draft'))))
+        && Number(counts.draft || 0) > 0;
 
     const submitBulkNow = async () => {
         const ids = Array.from(selected);
@@ -355,6 +420,7 @@ export const VendorMyProducts = () => {
                 toast.error(`Nothing was submitted — ${skipped.length} skipped.`);
             }
             setSelected(new Set());
+            setDraftSnapshot(null);
             setConfirmBulk(null);
             invalidateProducts();
         } catch (err) {
@@ -376,9 +442,90 @@ export const VendorMyProducts = () => {
         } finally { setBusyId(null); }
     };
 
+    /* Single draft delete — closes only after the server confirms. */
+    const deleteDraftNow = async () => {
+        const row = confirmDeleteDraft;
+        if (!row || deletingDraftId) return;
+        setDeletingDraftId(row.id);
+        try {
+            await vendorProductApi.cancel(row.id);
+            toast.success(`Draft "${row.name}" deleted.`);
+            setConfirmDeleteDraft(null);
+            setSelected((cur) => {
+                if (!cur.has(row.id)) return cur;
+                const next = new Set(cur);
+                next.delete(row.id);
+                return next;
+            });
+            invalidateProducts();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not delete this draft.'));
+        } finally { setDeletingDraftId(null); }
+    };
+
+    /* Every own draft matching this tab's search and category, across all
+       pages (the server caps it at its delete limit and reports the total). */
+    const selectAllDraftsInTab = async () => {
+        if (resolvingDrafts || bulkDeleting || bulkSubmitting) return;
+        const requestedKey = draftFilterKeyRef.current;
+        setResolvingDrafts(true);
+        try {
+            const res = await vendorProductApi.resolveDraftSelection({ q: q.trim(), master_category: catF });
+            if (draftFilterKeyRef.current !== requestedKey) return;
+            const products = Array.isArray(res?.products) ? res.products : [];
+            if (!products.length) { toast.error('No drafts match this tab any more.'); return; }
+            const total = Number.isSafeInteger(Number(res?.total)) ? Number(res.total) : products.length;
+            setSelected(new Set(products.map((p) => p.id)));
+            setDraftSnapshot({ products, total, limit: Number(res?.limit) || products.length });
+            toast.success(total > products.length
+                ? `First ${fullN(products.length)} of ${fullN(total)} drafts selected.`
+                : `All ${fullN(products.length)} draft${products.length === 1 ? '' : 's'} in this tab selected.`);
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not select the drafts. Try again.'));
+        } finally { setResolvingDrafts(false); }
+    };
+
+    const openDeleteDraftsConfirm = () => {
+        if (!selectedDrafts.length || bulkDeleting) return;
+        setConfirmDeleteDrafts({ ids: Array.from(selected), drafts: selectedDrafts, kept: selectedNonDrafts });
+    };
+
+    /* The server rechecks every id: only this vendor's drafts without order
+       or mapping history are deleted; the rest come back with a reason. */
+    const deleteSelectedDraftsNow = async () => {
+        const pending = confirmDeleteDrafts;
+        if (!pending || bulkDeleting) return;
+        setBulkDeleting(true);
+        try {
+            const res = await vendorProductApi.deleteDrafts(pending.ids);
+            const deleted = Array.isArray(res?.deleted) ? res.deleted : [];
+            const skipped = Array.isArray(res?.skipped) ? res.skipped : [];
+            const known = new Map([...pending.drafts, ...pending.kept].map((p) => [p.id, p]));
+            const keptText = nameList(
+                skipped.map((s) => ({ ...known.get(s.id), ...s, name: s.name || known.get(s.id)?.name })),
+                (s) => `${draftLabel(s)} — ${DRAFT_DELETE_SKIP_REASONS[s.reason] || 'kept'}`,
+                5,
+            );
+            const plural = deleted.length === 1 ? '' : 's';
+            if (deleted.length && !skipped.length) {
+                toast.success(`Deleted ${fullN(deleted.length)} draft${plural}.`);
+            } else if (deleted.length) {
+                toast.success(`Deleted ${fullN(deleted.length)} draft${plural}. Kept ${fullN(skipped.length)}: ${keptText}.`, { duration: 9000 });
+            } else {
+                toast.error(`No drafts were deleted. Kept ${fullN(skipped.length)}: ${keptText}.`, { duration: 9000 });
+            }
+            setConfirmDeleteDrafts(null);
+            setSelected(new Set());
+            setDraftSnapshot(null);
+            invalidateProducts();
+        } catch (err) {
+            toast.error(getApiErrorMessage(err, 'Could not delete the selected drafts.'));
+        } finally { setBulkDeleting(false); }
+    };
+
     /* Disabled-reason copy for the bulk submit action. */
     const bulkBlockedReason = (() => {
-        if (!selectedRows.length) return '';
+        if (!selected.size) return '';
         if (!selectedIsValidForBulkSubmit)
             return 'Only draft or rejected products can be submitted in bulk.';
         if (!selectedAllHavePhoto)
@@ -406,10 +553,10 @@ export const VendorMyProducts = () => {
                 </div>
             )}
 
-            {/* Status filter strip — clickable shared KpiCards. Active tile
-                gets a subtle indigo tint + 3px left bar (RULEBOOK selection
-                rule). Clickable filter contract unchanged — onClick still
-                calls setTab(). */}
+            {/* Status filter strip — clickable shared KpiCards. The active
+                tile takes the shared selected look (a stronger border and an
+                inset bar, kpi.css). Clickable filter contract unchanged —
+                onClick still calls setTab(). */}
             <div
                 className="vnx-kpis"
                 role="tablist"
@@ -422,13 +569,12 @@ export const VendorMyProducts = () => {
                         : Number(counts[t.key] || 0);
                     const active = tab === t.key;
                     return (
-                        <button
+                        <SelectableKpi
                             key={t.key}
-                            type="button"
                             role="tab"
                             aria-selected={active}
-                            className={`vnx-kpibtn${active ? ' is-on' : ''}`}
-                            onClick={() => {
+                            selected={active}
+                            onSelect={() => {
                                 setPage(1);
                                 setTab(t.key);
                                 if (searchParams.get('tab')) {
@@ -446,7 +592,7 @@ export const VendorMyProducts = () => {
                                 title={fullN(n)}
                                 sub={t.hint}
                             />
-                        </button>
+                        </SelectableKpi>
                     );
                 })}
             </div>
@@ -526,16 +672,19 @@ export const VendorMyProducts = () => {
                 )}
             >
                 <div className="vnx-paged-region" aria-busy={busy || undefined}>
-                {showLoader && <BrandLoader label="Loading your products…" className="vnx-pageloader" />}
+                {/* First load: product-card skeletons in the grid's own region (aria-busy above), never a page loader. */}
+                {showLoader && <EntitySkeletonList count={6} className="vp-grid" />}
                 {showError && (
-                    <div className="vnx-empty" role="alert">
-                        <strong>Could not load your products</strong>
-                        {getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
-                        <div style={{ marginTop: 10 }}>
-                            <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={() => load()}>
-                                Retry
-                            </AppButton>
-                        </div>
+                    <div role="alert">
+                        <EntityEmptyState
+                            title="Could not load your products"
+                            hint={getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
+                            action={(
+                                <AppButton size="sm" variant="secondary" icon={<IconRefresh size={13} />} onClick={() => load()}>
+                                    Retry
+                                </AppButton>
+                            )}
+                        />
                     </div>
                 )}
                 {showEmpty && (() => {
@@ -559,7 +708,7 @@ export const VendorMyProducts = () => {
                             <strong>{copy.title}</strong>
                             {copy.hint}
                             {showAddCta && (
-                                <div style={{ marginTop: 10 }}>
+                                <div className="vnx-empty__action">
                                     <AppButton
                                         variant="primary"
                                         size="sm"
@@ -596,6 +745,7 @@ export const VendorMyProducts = () => {
                                     onSubmit={() => onQuickSubmit(row)}
                                     onUnpublish={() => onQuickUnpublish(row)}
                                     onCancelSubmission={() => setConfirmCancel(row)}
+                                    onDeleteDraft={() => setConfirmDeleteDraft(row)}
                                     onZoom={() => row.primary_photo_url && setLightbox({
                                         url: row.primary_photo_url,
                                         alt: row.name,
@@ -611,8 +761,8 @@ export const VendorMyProducts = () => {
 
             <BulkActionBar
                 selected={selected}
-                totalAvailable={rows.length}
-                onClear={() => setSelected(new Set())}
+                totalAvailable={draftSnapshot ? Math.max(draftSnapshot.products.length, selected.size) : rows.length}
+                onClear={() => { setSelected(new Set()); setDraftSnapshot(null); }}
                 actions={[
                     {
                         key: 'submit',
@@ -620,21 +770,49 @@ export const VendorMyProducts = () => {
                         icon: <IconSend size={13} />,
                         variant: 'primary',
                         onClick: () => setConfirmBulk({ ids: Array.from(selected) }),
-                        disabled: !selectedIsValidForBulkSubmit || !selectedAllHavePhoto || bulkSubmitting,
+                        disabled: !selectedIsValidForBulkSubmit || !selectedAllHavePhoto || bulkSubmitting || bulkDeleting,
                         loading: bulkSubmitting,
                         title: bulkBlockedReason || `Submit ${selected.size} for staff approval`,
                     },
+                    {
+                        key: 'delete-drafts',
+                        label: `Delete ${selectedDrafts.length} draft${selectedDrafts.length === 1 ? '' : 's'}`,
+                        icon: <IconTrash size={13} />,
+                        variant: 'danger',
+                        onClick: openDeleteDraftsConfirm,
+                        disabled: !selectedDrafts.length || bulkDeleting || bulkSubmitting || resolvingDrafts,
+                        loading: bulkDeleting,
+                        title: selectedDrafts.length
+                            ? `Permanently delete ${selectedDrafts.length} selected draft${selectedDrafts.length === 1 ? '' : 's'}`
+                            : 'Only drafts can be deleted.',
+                    },
                 ]}
             >
-                <div className="vp-bulk-links">
-                    {selectablePageIds.length > selected.size && (
-                        <button
-                            type="button"
-                            className="vp-bulk-link"
-                            onClick={selectAllOnPage}
+                <div className="vp-bulk-links" aria-live="polite">
+                    {!draftSnapshot && selectablePageIds.length > selected.size && (
+                        <AppButton variant="text" size="sm" onClick={selectAllOnPage}>
+                            Select all submittable on this page ({selectablePageIds.length})
+                        </AppButton>
+                    )}
+                    {!draftSnapshot && draftsInView && (
+                        <AppButton
+                            variant="text"
+                            size="sm"
+                            loading={resolvingDrafts}
+                            disabled={bulkDeleting || bulkSubmitting}
+                            onClick={selectAllDraftsInTab}
                         >
-                            Select all submittable in this tab ({selectablePageIds.length})
-                        </button>
+                            {!q.trim() && !catF.length
+                                ? `Select all ${fullN(Number(counts.draft || 0))} drafts in this tab`
+                                : 'Select all drafts in this tab'}
+                        </AppButton>
+                    )}
+                    {draftSnapshot && (
+                        <span>
+                            {draftSnapshot.total > draftSnapshot.products.length
+                                ? `First ${fullN(draftSnapshot.products.length)} of ${fullN(draftSnapshot.total)} drafts in this tab selected (all pages)`
+                                : `All ${fullN(draftSnapshot.products.length)} drafts in this tab selected (all pages)`}
+                        </span>
                     )}
                     {bulkBlockedReason && (
                         <span className="vp-bulk-warning">{bulkBlockedReason}</span>
@@ -666,7 +844,7 @@ export const VendorMyProducts = () => {
                 open={bulkOpen}
                 onClose={() => setBulkOpen(false)}
                 allowedCategories={vendorAllowedCategories}
-                onImported={() => { setBulkOpen(false); invalidateProducts(); }}
+                onImported={({ keepOpen = false } = {}) => { if (!keepOpen) setBulkOpen(false); invalidateProducts(); }}
             />
 
             <BulkPhotosDialog
@@ -730,6 +908,46 @@ export const VendorMyProducts = () => {
                 onCancel={() => busyId !== confirmCancel?.id && setConfirmCancel(null)}
                 onConfirm={cancelSubmissionNow}
             />
+
+            {/* Confirm single draft delete (hard delete, own drafts only). */}
+            <ConfirmDialog
+                open={!!confirmDeleteDraft}
+                title={`Delete draft "${confirmDeleteDraft?.name || ''}"?`}
+                message="This permanently removes the draft and its photos. A draft with order or mapping history is kept."
+                confirmLabel="Delete draft"
+                cancelLabel="Keep draft"
+                tone="danger"
+                busy={!!confirmDeleteDraft && deletingDraftId === confirmDeleteDraft.id}
+                onCancel={() => { if (!deletingDraftId) setConfirmDeleteDraft(null); }}
+                onConfirm={deleteDraftNow}
+            />
+
+            {/* Confirm bulk draft delete: count, names and the selected rows
+                that will be kept. The server rechecks and reports reasons. */}
+            <ConfirmDialog
+                open={!!confirmDeleteDrafts}
+                title={`Delete ${fullN(confirmDeleteDrafts?.drafts?.length || 0)} draft${confirmDeleteDrafts?.drafts?.length === 1 ? '' : 's'}?`}
+                message={confirmDeleteDrafts ? (
+                    <>
+                        Permanently deletes {nameList(confirmDeleteDrafts.drafts)}.
+                        {confirmDeleteDrafts.kept.length > 0 && (
+                            <>
+                                {' '}<strong>
+                                    {fullN(confirmDeleteDrafts.kept.length)} selected product{confirmDeleteDrafts.kept.length === 1 ? '' : 's'} will be kept
+                                </strong>{' '}because only drafts can be deleted:{' '}
+                                {nameList(confirmDeleteDrafts.kept, (k) => `${draftLabel(k)} — ${STATUS_DISPLAY[k.status] || k.status}`)}.
+                            </>
+                        )}
+                        {' '}Drafts with order or mapping history are also kept.
+                    </>
+                ) : ''}
+                confirmLabel={`Delete ${fullN(confirmDeleteDrafts?.drafts?.length || 0)} draft${confirmDeleteDrafts?.drafts?.length === 1 ? '' : 's'}`}
+                cancelLabel="Cancel"
+                tone="danger"
+                busy={bulkDeleting}
+                onCancel={() => { if (!bulkDeleting) setConfirmDeleteDrafts(null); }}
+                onConfirm={deleteSelectedDraftsNow}
+            />
         </div>
     );
 };
@@ -747,10 +965,10 @@ export const VendorMyProducts = () => {
      what to fix without opening the drawer. */
 const ProductCard = ({
     row, busy, selected, onToggleSelect, onEdit, onHistory,
-    onSubmit, onUnpublish, onCancelSubmission, onZoom,
+    onSubmit, onUnpublish, onCancelSubmission, onZoom, onDeleteDraft,
 }) => {
     const statusLabel = STATUS_DISPLAY[row.status] || row.status;
-    const tone = STATUS_TONE[row.status] || 'slate';
+    const tone = STATUS_TONE[row.status] || 'neutral';
     const noPhoto = !row.primary_photo_url;
     const rejectReason = row.review_reason || row.status_reason;
 
@@ -836,8 +1054,8 @@ const ProductCard = ({
                     )}
                 </div>
                 <div className="vp-card__meta">
-                    <span className="vnx-pill vnx-pill--indigo">
-                        {row.stock_pcs ?? 1} pcs in stock
+                    <span className="vnx-pill vnx-pill--info">
+                        {row.stock_pcs == null ? 'Availability not known' : `${row.stock_pcs} pcs available`}
                     </span>
                 </div>
                 {row.status === 'rejected' && rejectReason && (
@@ -853,24 +1071,35 @@ const ProductCard = ({
                         (Activity / Details). Card body click also opens
                         Details so these are belt-and-suspenders. */}
                     <div className="vp-card__actions-tray">
-                        <button
-                            type="button"
+                        <AppButton
+                            variant="ghost"
+                            size="sm"
                             className="vp-card__icon-btn"
+                            icon={<IconClock size={14} />}
                             onClick={onHistory}
                             title="View activity timeline"
                             aria-label="View activity"
-                        >
-                            <IconClock size={14} />
-                        </button>
-                        <button
-                            type="button"
+                        />
+                        <AppButton
+                            variant="ghost"
+                            size="sm"
                             className="vp-card__icon-btn"
+                            icon={<IconEye size={14} />}
                             onClick={onEdit}
                             title="Open details"
                             aria-label="Open details"
-                        >
-                            <IconEye size={14} />
-                        </button>
+                        />
+                        {row.status === 'draft' && onDeleteDraft && (
+                            <AppButton
+                                variant="ghost"
+                                size="sm"
+                                icon={<IconTrash size={14} />}
+                                onClick={onDeleteDraft}
+                                disabled={busy}
+                                title="Delete draft"
+                                aria-label={`Delete draft ${row.name || ''}`.trim()}
+                            />
+                        )}
                     </div>
                     <div className="vp-card__actions-primary">
                         {/* Status-aware PRIMARY action — exactly one per card. */}
@@ -942,6 +1171,13 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
     const [loading, setLoading] = useState(false);
     const [editing, setEditing] = useState(false);
     const [form, setForm] = useState(EMPTY_FORM);
+    /* GAP-10: the product exactly as the server sent it. Typed edits that
+       differ from it are unsaved work, and Escape or a tap on the background
+       must ask before throwing them away. Photos are NOT part of this: on an
+       existing product they are already saved on the server, so nothing is
+       lost by closing. */
+    const [baseline, setBaseline] = useState(EMPTY_FORM);
+    const formRef = useRef(null);
     const [touched, setTouched] = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -960,20 +1196,22 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
         try {
             const { data } = await vendorProductApi.getMine(row.id);
             setDetail(data);
-            setForm({
+            const seed = {
                 name:            data.name || '',
                 vendor_tag_id:   data.vendor_tag_id || '',
                 master_category: data.master_category || '',
                 gross_weight:    data.gross_weight != null ? String(data.gross_weight) : '',
                 net_weight:      data.net_weight   != null ? String(data.net_weight)   : '',
                 diamond_carat:   data.diamond_carat!= null ? String(data.diamond_carat): '',
-                stock_pcs:       data.stock_pcs   != null ? String(data.stock_pcs)   : '1',
+                stock_pcs:       data.stock_pcs   != null ? String(data.stock_pcs)   : '',
                 diamond_color:      data.diamond_color   || '',
                 diamond_clarity:    data.diamond_clarity || '',
                 diamond_pcs:        data.diamond_pcs  != null ? String(data.diamond_pcs)  : '',
                 color_stones_carat: data.color_stones_carat != null ? String(data.color_stones_carat) : '',
                 stone_weight:       data.stone_weight != null ? String(data.stone_weight) : '',
-            });
+            };
+            setForm(seed);
+            setBaseline(seed);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Could not load product.'));
         } finally { setLoading(false); }
@@ -1006,7 +1244,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
     const onSave = async (e) => {
         e?.preventDefault?.();
         setSubmitAttempted(true);
-        if (!isValid) return;
+        if (!isValid) { requestAnimationFrame(() => formRef.current?.querySelector('[aria-invalid="true"]')?.focus()); return; }
 
         /* If product is Available (in catalog), backend rejects spec
            edits. Only stock can change. Use the dedicated stock endpoint
@@ -1107,6 +1345,11 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
         } finally { setActBusy(null); }
     };
 
+    /* Only while the fields are open for typing: the view mode holds nothing
+       unsaved, and the footer's own "Cancel" is an explicit choice to leave
+       edit mode, so it keeps closing without a prompt. */
+    const dirty = open && editing && JSON.stringify(form) !== JSON.stringify(baseline);
+
     const photos = detail?.photos || [];
     const canFullyEdit = detail?.is_editable !== false;  // draft/rejected → all fields
     /* Photos can be added / removed on Available products too — vendor
@@ -1121,14 +1364,20 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             title={row?.name || 'Product'}
             sub={detail ? `${row.vendor_tag_id} · ${catLabel(row.master_category)}` : 'Loading…'}
             width={680}
+            busy={saving || uploading}
+            isDirty={dirty}
+            discardTitle="Discard product changes?"
+            discardMessage="Your unsaved changes to this product will be discarded. Photos already uploaded are kept."
+            discardConfirmLabel="Discard changes"
+            discardCancelLabel="Keep editing"
             footer={detail ? (
                 <div className="vp-drawer-foot">
                     <div className="vp-drawer-foot__meta">
-                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'slate'}`}>
+                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'neutral'}`}>
                             {STATUS_DISPLAY[detail.status] || detail.status}
                         </span>
                         <span className="vp-drawer-foot__count">
-                            {photos.length} photo{photos.length === 1 ? '' : 's'} · {detail.stock_pcs ?? 1} pcs
+                            {photos.length} photo{photos.length === 1 ? '' : 's'} · {detail.stock_pcs == null ? 'Availability not known' : `${detail.stock_pcs} pcs`}
                         </span>
                     </div>
                     <div className="vp-drawer-foot__actions">
@@ -1174,10 +1423,9 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
             ) : null}
         >
             {loading && !detail && (
-                <div style={{ display: 'grid', gap: 12 }}>
-                    <div style={{ aspectRatio: '4/3', borderRadius: 10,
-                                  background: 'linear-gradient(120deg, #eef0f7, #f7f8fc, #eef0f7)' }} />
-                    <div style={{ height: 16, width: '60%', background: '#f1f3fa', borderRadius: 6 }} />
+                <div className="vpd-skeleton" aria-hidden="true">
+                    <div className="sk-cell vpd-skeleton__photo" />
+                    <div className="sk-cell vpd-skeleton__line" />
                 </div>
             )}
 
@@ -1186,11 +1434,8 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                     {/* Photos — primary + thumbnail strip, mirrors catalog drawer */}
                     {photos.length > 0 ? (
                         <div>
-                            <div style={{
-                                aspectRatio: '4/3', overflow: 'hidden', borderRadius: 10,
-                                background: '#f1f3fa', cursor: 'zoom-in',
-                            }} onClick={() => onOpenPhoto?.(photos[0].url, detail.name, detail.name)}>
-                                <img src={photos[0].url} alt={detail.name}
+                            <div className="vpd-photo-main" onClick={() => onOpenPhoto?.(photos[0].url, detail.name, detail.name)}>
+                                <SafeProductImg src={photos[0].url} alt={detail.name}
                                      style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                             </div>
                             <div style={{
@@ -1201,25 +1446,15 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                     <div key={p.id} style={{ position: 'relative', flexShrink: 0 }}>
                                         <button type="button"
                                                 onClick={() => onOpenPhoto?.(p.url, detail.name, detail.name)}
-                                                style={{
-                                                    width: 64, height: 64, borderRadius: 10,
-                                                    border: i === 0 ? '2px solid #6366f1' : '1px solid rgba(18, 28, 60, 0.10)',
-                                                    background: '#f1f3fa', padding: 0,
-                                                    overflow: 'hidden', cursor: 'zoom-in', display: 'block',
-                                                }}>
-                                            <img src={p.url} alt=""
+                                                className={`vpd-thumb${i === 0 ? ' is-primary' : ''}`}>
+                                            <SafeProductImg src={p.url} alt=""
                                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                         </button>
+                                        {i === 0 && <span className="vpd-thumb-cover">Cover</span>}
                                         {canManagePhotos && (
                                             <button type="button" onClick={() => onDeletePhoto(p.id)}
                                                     aria-label="Remove photo" title="Remove"
-                                                    style={{
-                                                        position: 'absolute', top: -4, right: -4,
-                                                        background: 'rgba(20,19,17,0.85)', color: '#fff',
-                                                        border: '2px solid var(--surface)', borderRadius: 999,
-                                                        width: 20, height: 20, cursor: 'pointer',
-                                                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                                    }}>
+                                                    className="vpd-photo-remove">
                                                 <IconTrash size={10} />
                                             </button>
                                         )}
@@ -1228,15 +1463,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                 {canManagePhotos && (
                                     <label
                                         title={uploading ? 'Uploading…' : 'Add more photos'}
-                                        style={{
-                                            width: 64, height: 64, flexShrink: 0,
-                                            borderRadius: 8,
-                                            border: '1px dashed var(--glass-border)',
-                                            background: '#f1f3fa',
-                                            cursor: 'pointer',
-                                            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                                            color: 'var(--text-muted)',
-                                        }}>
+                                        className="vpd-photo-add">
                                         <IconUpload size={14} />
                                         <input type="file" multiple accept={PHOTO_INPUT_ACCEPT}
                                                style={{ display: 'none' }}
@@ -1248,12 +1475,7 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                         </div>
                     ) : (
                         <div>
-                            <div style={{
-                                aspectRatio: '4/3', borderRadius: 10, background: '#f1f3fa',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                color: 'var(--text-muted)', fontSize: 13, border: '1px dashed var(--glass-border)',
-                                flexDirection: 'column', gap: 10,
-                            }}>
+                            <div className="vpd-photo-empty">
                                 <span>No photos yet — add at least one to publish</span>
                                 {canManagePhotos && (
                                     <label className="app-button app-button--secondary app-button--sm"
@@ -1272,11 +1494,11 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
 
                     {/* Status row (mirrors catalog drawer) */}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'slate'}`}>
+                        <span className={`vnx-pill vnx-pill--${STATUS_TONE[detail.status] || 'neutral'}`}>
                             {STATUS_DISPLAY[detail.status] || detail.status}
                         </span>
-                        <span className="vnx-pill vnx-pill--indigo">
-                            {detail.stock_pcs ?? 1} pcs in stock
+                        <span className="vnx-pill vnx-pill--info">
+                            {detail.stock_pcs == null ? 'Availability not known' : `${detail.stock_pcs} pcs available`}
                         </span>
                     </div>
 
@@ -1308,27 +1530,13 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                 ? [['Color stones (ct)', `${Number(detail.color_stones_carat).toFixed(3)} ct`]] : []),
                             ...(detail.master_category === 'pjws' && detail.stone_weight != null
                                 ? [['Stone weight', `${Number(detail.stone_weight).toFixed(3)} g`]] : []),
-                            ['Stock pieces',  `${detail.stock_pcs ?? 1}`],
+                            ['Stock pieces',  detail.stock_pcs == null ? 'Not known' : `${detail.stock_pcs}`],
                         ]} />
                     ) : (
-                        <form onSubmit={onSave} className="drawer-form" noValidate>
+                        <form ref={formRef} onSubmit={onSave} className="drawer-form" noValidate>
                             {!canFullyEdit && (
-                                <div style={{
-                                    padding: '12px 14px', borderRadius: 10,
-                                    background: 'rgba(245, 158, 11, 0.08)',
-                                    border: '1px solid rgba(245, 158, 11, 0.40)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 12,
-                                    flexWrap: 'wrap',
-                                }}>
-                                    <div style={{
-                                        flex: '1 1 220px',
-                                        minWidth: 0,
-                                        fontSize: 12,
-                                        color: 'var(--text)',
-                                        lineHeight: 1.45,
-                                    }}>
+                                <div className="vpd-warn vpd-warn--row">
+                                    <div className="vpd-warn__text">
                                         This product is <strong>Available</strong> in the catalog.
                                         Stock pieces can be edited here. To change the
                                         <strong> name, category, or weights</strong>, mark it
@@ -1389,9 +1597,9 @@ const VendorProductDetailDrawer = ({ row, allowedCategories = [], onClose, onSav
                                               error={showErr('diamond_carat')} placeholder="0.000"
                                               disabled={!canFullyEdit} />
                                 )}
-                                <AppInput label="Stock pieces" required type="number" step="1" min="1"
+                                <AppInput label="Stock pieces" required type="number" step="1" min="0" max="2147483647"
                                           value={form.stock_pcs} onChange={setField('stock_pcs')} onBlur={touchField('stock_pcs')}
-                                          error={showErr('stock_pcs')} placeholder="1" />
+                                          error={showErr('stock_pcs')} placeholder="Enter available pieces" hint="Enter 0 when out of stock." />
                             </div>
                             {form.master_category === 'diamond-jewellery' && (
                                 <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
@@ -1591,7 +1799,7 @@ const MasterProductNameField = ({
    immediately. Edit drawer reads the existing slug from the row. */
 const EMPTY_FORM = {
     name: '', vendor_tag_id: '', master_category: '',
-    gross_weight: '', net_weight: '', diamond_carat: '', stock_pcs: '1',
+    gross_weight: '', net_weight: '', diamond_carat: '', stock_pcs: '',
     diamond_color: '', diamond_clarity: '', diamond_pcs: '',
     color_stones_carat: '', stone_weight: '',
 };
@@ -1655,14 +1863,23 @@ const validateForm = (form, photos) => {
         if (!Number.isFinite(sw) || sw <= 0) errors.stone_weight = 'Positive number.';
     }
     const sp = Number(form.stock_pcs);
-    if (!form.stock_pcs || !Number.isInteger(sp) || sp <= 0)
-        errors.stock_pcs = 'Stock pieces required (whole number).';
+    if (!/^\d+$/.test(String(form.stock_pcs).trim()) || !Number.isSafeInteger(sp) || sp < 0 || sp > 2147483647)
+        errors.stock_pcs = 'Enter available whole pieces, or 0 when out of stock.';
     if (!photos?.length) errors.photos = 'At least one photo is required.';
     return errors;
 };
 
 const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) => {
     const [form, setForm] = useState(EMPTY_FORM);
+    /* GAP-10: the form as the drawer SEEDED it (an empty product with the
+       vendor's first allowed category already chosen). FormDrawer's isDirty
+       guard is opt-in and this drawer never passed it, so one Escape or one
+       tap on the background threw away a filled product AND revoked every
+       photo already picked — the reset effect below does exactly that on
+       close. Photos are part of dirty here because they are not saved
+       anywhere yet. */
+    const [baseline, setBaseline] = useState(EMPTY_FORM);
+    const formRef = useRef(null);
     const [touched, setTouched] = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -1687,10 +1904,14 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
             setPhotos([]);
         } else {
             const first = allowedCategories[0]?.value || '';
-            setForm((s) => ({ ...s, master_category: first }));
+            const seed = { ...EMPTY_FORM, master_category: first };
+            setForm(seed);
+            setBaseline(seed);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
+
+    const dirty = open && (JSON.stringify(form) !== JSON.stringify(baseline) || photos.length > 0);
 
     const setField = (k) => (v) => setForm((s) => ({ ...s, [k]: v }));
     const touchField = (k) => () => setTouched((s) => s[k] ? s : { ...s, [k]: true });
@@ -1719,7 +1940,7 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
     const onSubmit = async (e) => {
         e?.preventDefault?.();
         setSubmitAttempted(true);
-        if (!isValid) return;
+        if (!isValid) { requestAnimationFrame(() => formRef.current?.querySelector('[aria-invalid="true"]')?.focus()); return; }
         const isDiamond = form.master_category === 'diamond-jewellery';
         const isPjws    = form.master_category === 'pjws';
         const payload = {
@@ -1771,13 +1992,21 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
             title="Add product"
             sub="Fill the details, attach photos, and save. Once you publish, managers can order this from the catalog."
             width={680}
-            footer={(
+            busy={saving}
+            isDirty={dirty}
+            discardTitle="Discard this product?"
+            discardMessage="The details typed here and the photos picked for this product have not been saved. Discard them and close the form?"
+            discardConfirmLabel="Discard changes"
+            discardCancelLabel="Keep editing"
+            footer={({ requestClose }) => (
                 <div className="entity-form-foot">
                     {submitAttempted && !isValid && (
                         <span className="entity-form-foot__hint" role="status">Fix the highlighted fields to save.</span>
                     )}
                     <div className="entity-form-foot__actions">
-                        <AppButton variant="ghost" size="md" icon={<IconX size={13} />} onClick={onClose} disabled={saving}>
+                        {/* Cancel goes through the SAME guard as Escape, the
+                            scrim and the header close button. */}
+                        <AppButton variant="ghost" size="md" icon={<IconX size={13} />} onClick={requestClose} disabled={saving}>
                             Cancel
                         </AppButton>
                         <AppButton variant="primary" size="md" icon={<IconCheck size={13} />} loading={saving} onClick={onSubmit} type="submit">
@@ -1787,18 +2016,9 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                 </div>
             )}
         >
-            <form onSubmit={onSubmit} className="drawer-form" noValidate>
+            <form ref={formRef} onSubmit={onSubmit} className="drawer-form" noValidate>
                 {allowedCategories.length === 0 && (
-                    <div
-                        role="alert"
-                        style={{
-                            padding: '10px 12px', borderRadius: 10,
-                            background: 'rgba(245, 158, 11, 0.08)',
-                            border: '1px solid rgba(245, 158, 11, 0.40)',
-                            fontSize: 12, color: '#1b2030',
-                            lineHeight: 1.5,
-                        }}
-                    >
+                    <div role="alert" className="vpd-warn">
                         Your account doesn&apos;t have any product categories
                         assigned yet. Contact your administrator before adding
                         products.
@@ -1848,9 +2068,9 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                         <AppInput label="Net (g)" required type="number" step="0.001" min="0"
                                   value={form.net_weight} onChange={setField('net_weight')} onBlur={touchField('net_weight')}
                                   error={showErr('net_weight')} placeholder="0.000" />
-                        <AppInput label="Stock pieces" required type="number" step="1" min="1"
+                        <AppInput label="Stock pieces" required type="number" step="1" min="0" max="2147483647"
                                   value={form.stock_pcs} onChange={setField('stock_pcs')} onBlur={touchField('stock_pcs')}
-                                  error={showErr('stock_pcs')} placeholder="1" />
+                                  error={showErr('stock_pcs')} placeholder="Enter available pieces" hint="Enter 0 when out of stock." />
                     </div>
                 </div>
 
@@ -1898,7 +2118,7 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                 <div className="vp-form-section" style={{ marginTop: 4 }}>
                     <div className="vp-form-section__head">
                         <span className="vp-form-section__title">
-                            Photos <span style={{ color: 'var(--color-danger, #a4302a)' }}>*</span>
+                            Photos <span className="vpd-required">*</span>
                         </span>
                         <span className="vp-form-section__rule" aria-hidden />
                     </div>
@@ -1908,20 +2128,12 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                     {photos.length > 0 && (
                         <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))' }}>
                             {photos.map((p, i) => (
-                                <div key={p.previewUrl}
-                                     style={{ position: 'relative', aspectRatio: '1 / 1',
-                                              borderRadius: 8, overflow: 'hidden',
-                                              border: '1px solid var(--glass-border)',
-                                              background: '#f1f3fa' }}>
+                                <div key={p.previewUrl} className="vpd-upload-preview">
                                     <img src={p.previewUrl} alt={`Preview ${i + 1}`}
                                          style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                     <button type="button" onClick={() => removePhoto(i)}
                                             aria-label="Remove" title="Remove"
-                                            style={{ position: 'absolute', top: 4, right: 4,
-                                                     background: 'rgba(20,19,17,0.78)', color: '#fff',
-                                                     border: 0, borderRadius: 999,
-                                                     width: 22, height: 22, cursor: 'pointer',
-                                                     display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                                            className="vpd-photo-remove vpd-photo-remove--inset">
                                         <IconX size={11} />
                                     </button>
                                 </div>
@@ -1937,7 +2149,7 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
                                style={{ display: 'none' }} onChange={onPickPhotos} />
                     </label>
                     {showErr('photos') && (
-                        <div style={{ color: 'var(--color-danger, #a4302a)', fontSize: 12 }}>
+                        <div className="vpd-field-error">
                             {errors.photos}
                         </div>
                     )}
@@ -1951,7 +2163,8 @@ const AddProductDrawer = ({ open, onClose, allowedCategories = [], onCreated }) 
    3-step inline flow inside the drawer: template download → file pick
    + preview → import. Closes on success, returns to list. */
 const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported }) => {
-    const inputRef = useState(null);
+    const inputRef = useRef(null);
+    const operationRef = useRef(false);
     const [file, setFile]       = useState(null);
     const [preview, setPreview] = useState(null);
     const [busy, setBusy]       = useState(false);
@@ -1968,7 +2181,8 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
     };
 
     const runPreview = async () => {
-        if (!file) return;
+        if (!file || operationRef.current) return;
+        operationRef.current = true;
         setBusy(true);
         try {
             const res = await vendorProductApi.bulkUpload(file, { dryRun: true });
@@ -1976,48 +2190,33 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
             if (res.totalRows === 0) toast.error('No rows in the file.');
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Preview failed.'));
-        } finally { setBusy(false); }
+        } finally { operationRef.current = false; setBusy(false); }
     };
 
     const runImport = async () => {
-        if (!file) return;
+        if (!file || operationRef.current) return;
+        operationRef.current = true;
         setImporting(true);
         try {
             const res = await vendorProductApi.bulkUpload(file, { dryRun: false });
             const importedN = res.successRows || 0;
+            setPreview(res);
+            const finishImport = () => onImported?.({ keepOpen: res.failedRows > 0 });
 
             if (!submitAfter) {
                 toast.success(
                     `${importedN} of ${res.totalRows} rows imported as drafts.`,
                 );
-                onImported?.();
+                finishImport();
                 return;
             }
 
-            /* "Submit after import" is checked — pull every current draft
-               for this vendor and bulk-submit them. submitBulk skips
-               anything without a photo, so this is safe. */
-            let draftIds = [];
-            try {
-                const drafts = await fetchAllPages(async ({ page: draftPage, perPage }) => {
-                    const response = await vendorProductApi.listMine({
-                        status: ['draft'],
-                        page: draftPage,
-                        perPage,
-                    });
-                    return {
-                        rows: response?.data || [],
-                        pagination: response?.pagination,
-                    };
-                }, {}, { perPage: PAGINATION_PAGE_SIZE });
-                draftIds = drafts.rows.map((draft) => draft.id);
-            } catch (e) {
-                console.warn('listMine drafts failed:', e);
-            }
+            // Only the ids committed by this import belong to this action.
+            const draftIds = Array.isArray(res.importedProductIds) ? res.importedProductIds : [];
 
             if (!draftIds.length) {
                 toast.success(`${importedN} imported. Nothing to submit yet — add photos first.`);
-                onImported?.();
+                finishImport();
                 return;
             }
 
@@ -2026,7 +2225,7 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                 const submittedN = (submitRes?.submitted || []).length;
                 const skippedN   = (submitRes?.skipped || []).length;
                 const skipReasonNote = skippedN
-                    ? ` ${skippedN} skipped (likely missing photos).`
+                    ? ` ${skippedN} skipped; review their product status and photos.`
                     : '';
                 toast.success(
                     `${importedN} imported, ${submittedN} submitted for approval.${skipReasonNote}`,
@@ -2035,10 +2234,10 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
             } catch (sErr) {
                 toast.error(getApiErrorMessage(sErr, 'Imported but bulk submit failed.'));
             }
-            onImported?.();
+            finishImport();
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Import failed.'));
-        } finally { setImporting(false); }
+            toast.error(getApiErrorMessage(err, 'Import result is not confirmed. Preview the file again to check existing design codes before retrying.'));
+        } finally { operationRef.current = false; setImporting(false); }
     };
 
     const downloadErrorReport = () => {
@@ -2055,47 +2254,24 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
     return (
         <FormDrawer
             open={open}
-            onClose={() => !importing && onClose?.()}
+            onClose={() => !operationRef.current && onClose?.()}
             title="Bulk upload products"
             sub="Download the template, fill in your products, then upload. We'll preview row-wise errors before importing."
             width={620}
             footer={(
                 <div className="entity-form-foot" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-                    {preview && preview.successRows > 0 && (
-                        <label
-                            className="vp-bulk-submit-toggle"
-                            style={{
-                                display: 'flex', alignItems: 'flex-start', gap: 8,
-                                fontSize: 12, color: 'var(--text-soft)',
-                                padding: '8px 10px',
-                                background: '#f1f3fa',
-                                borderRadius: 8,
-                                cursor: importing ? 'not-allowed' : 'pointer',
-                            }}
-                        >
-                            <input
-                                type="checkbox"
-                                checked={submitAfter}
-                                onChange={(e) => setSubmitAfter(e.target.checked)}
-                                disabled={importing}
-                                style={{ marginTop: 2, flexShrink: 0 }}
-                            />
-                            <span>
-                                <strong style={{ color: 'var(--text)' }}>
-                                    Submit all uploaded products for approval immediately
-                                </strong>
-                                <br />
-                                <span>Otherwise they&apos;ll be saved as drafts — you can review and submit later from the Draft tab. Items without photos will stay as drafts either way.</span>
-                            </span>
-                        </label>
+                    {preview && preview.dryRun !== false && preview.successRows > 0 && (
+                        <AppDropdown label="After import" value={submitAfter ? 'submit' : 'draft'}
+                            onChange={value => setSubmitAfter(value === 'submit')} disabled={importing || busy}
+                            options={[{value:'draft',label:'Keep imported products as drafts'}, {value:'submit',label:'Submit imported products for approval'}]} />
                     )}
                     <div className="entity-form-foot__actions" style={{ marginLeft: 'auto' }}>
-                        <AppButton variant="ghost" size="md" onClick={onClose} disabled={importing}>
+                        <AppButton variant="ghost" size="md" onClick={onClose} disabled={importing || busy}>
                             {preview ? 'Close' : 'Cancel'}
                         </AppButton>
-                        {preview && preview.successRows > 0 && (
+                        {preview && preview.dryRun !== false && preview.successRows > 0 && (
                             <AppButton variant="primary" size="md" icon={<IconCheck size={13} />}
-                                       loading={importing} onClick={runImport}>
+                                       loading={importing} disabled={busy || preview.dryRun === false} onClick={runImport}>
                                 {submitAfter
                                     ? `Import & submit ${preview.successRows}`
                                     : `Import ${preview.successRows} row${preview.successRows === 1 ? '' : 's'}`}
@@ -2109,7 +2285,7 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                 <div className="ent-card" style={{ padding: 14 }}>
                     <h4 style={{ margin: 0, fontSize: 14 }}>1. Download the template</h4>
                     <p style={{ margin: '4px 0 10px', fontSize: 12, color: 'var(--text-muted)' }}>
-                        Required: Design Code, Product Name, Master Category, Gross Weight, Net Weight.
+                        Required: Design Code, Product Name, Main Category, Gross Weight, Net Weight and Stock Pieces. Enter 0 for out-of-stock products.
                         Diamond rows: Diamond Carat (req) + optional Color (D–M), Clarity (FL–I3), Diamond Pcs, Color Stones Carat.
                         PJWS Jewellery rows: optional Stone Weight.
                     </p>
@@ -2127,11 +2303,7 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                                disabled={allowedCategories.length === 0}>
                         Download Excel template
                     </AppButton>
-                    <p style={{
-                        margin: '10px 0 0', fontSize: 11, color: 'var(--text-muted)',
-                        padding: '8px 10px', borderRadius: 8,
-                        background: '#f1f3fa', lineHeight: 1.5,
-                    }}>
+                    <p className="vpd-tip">
                         <strong>Tip:</strong> use the <em>Categories</em> and{' '}
                         <em>Product Names</em> sheets in the template to copy
                         exact values into the Products sheet. Names are
@@ -2143,20 +2315,20 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
                 <div className="ent-card" style={{ padding: 14 }}>
                     <h4 style={{ margin: 0, fontSize: 14 }}>2. Upload your file (xlsx, xls or csv)</h4>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 10 }}>
-                        <label className="app-button app-button--secondary app-button--sm"
-                               style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <IconUpload size={13} />
-                            <span>{file ? 'Choose different file' : 'Choose file'}</span>
-                            <input type="file" accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
-                                   onChange={onFileChange} style={{ display: 'none' }} />
-                        </label>
+                        <AppButton variant="secondary" size="sm" icon={<IconUpload size={13} />}
+                            onClick={() => inputRef.current?.click()} disabled={importing || busy}>
+                            {file ? 'Choose different file' : 'Choose file'}
+                        </AppButton>
+                        <input ref={inputRef} type="file" hidden aria-label="Product spreadsheet"
+                            accept=".xlsx,.xls,.csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                            onChange={onFileChange} disabled={importing || busy} />
                         {file && (
                             <span style={{ fontSize: 13 }}>
                                 {file.name} <span style={{ color: 'var(--text-muted)' }}>({Math.round(file.size / 1024)} KB)</span>
                             </span>
                         )}
                         {file && (
-                            <AppButton variant="primary" size="sm" loading={busy} onClick={runPreview}>
+                            <AppButton variant="primary" size="sm" loading={busy} disabled={importing} onClick={runPreview}>
                                 Preview rows
                             </AppButton>
                         )}
@@ -2165,14 +2337,14 @@ const BulkUploadDialog = ({ open, onClose, allowedCategories = [], onImported })
 
                 {preview && (
                     <div className="ent-card" style={{ padding: 14 }}>
-                        <h4 style={{ margin: 0, fontSize: 14 }}>3. Review</h4>
+                        <h4 style={{ margin: 0, fontSize: 14 }}>{preview.dryRun === false ? '3. Import result' : '3. Review'}</h4>
                         <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(3, 1fr)', marginTop: 10 }}>
                             <Stat label="Total" value={preview.totalRows} tone="pill-muted" />
                             <Stat label="OK" value={preview.successRows} tone={preview.successRows ? 'pill-success' : 'pill-muted'} />
                             <Stat label="Errors" value={preview.failedRows} tone={preview.failedRows ? 'pill-danger' : 'pill-muted'} />
                         </div>
                         {preview.errors?.length > 0 && (
-                            <div style={{ marginTop: 12, padding: 10, background: '#f1f3fa', borderRadius: 8 }}>
+                            <div className="vpd-error-list">
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                                     <strong style={{ fontSize: 12 }}>Errors ({preview.errors.length})</strong>
                                     <AppButton variant="ghost" size="sm" icon={<IconDownload size={12} />} onClick={downloadErrorReport}>

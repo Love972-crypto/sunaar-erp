@@ -1,0 +1,8 @@
+{
+  "profile": "product-admin",
+  "sourceRoots": ["web/src/pages/org"],
+  "locale": "en-IN",
+  "canonicalMap": "docs/implementation/organization-ui-audit.md",
+  "requiredCapabilities": ["Form", "Date", "Table Selection"],
+  "ownership": { "Select/Listbox": "authored", "Date": "native" }
+}

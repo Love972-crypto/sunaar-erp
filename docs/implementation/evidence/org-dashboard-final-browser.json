@@ -1,0 +1,43 @@
+{
+  "fixtureOnly": true,
+  "finalStateOnly": true,
+  "checks": [
+    {
+      "width": 1440,
+      "compactStates": {
+        "loading": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ],
+        "error": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ],
+        "empty": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ]
+      }
+    }
+  ],
+  "errors": [],
+  "writes": []
+}

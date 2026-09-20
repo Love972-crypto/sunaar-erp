@@ -5,11 +5,15 @@
    "Active month(s)" = current month always; previous month only during the
    first KITTY_MONTH_GRACE_DAYS (default 3) of a new month, after which last
    month's PG copy is frozen (every sync persists). No manual run needed.
+   Every successful sync clears the analytics response cache (W6-09), exactly
+   as the manual sync paths in kitty.controller.js do; a failed one does not.
    ─────────────────────────────────────────────────────────────────── */
 
 import cron from 'node-cron';
 import { syncActive } from '../services/kitty.service.js';
 import { pool } from '../config/db.js';
+import { bustNamespace, bustPrefix } from '../lib/responseCache.js';
+import { logInternalError } from '../utils/httpError.js';
 
 const MIDNIGHT_SCHEDULE = process.env.KITTY_CRON_MIDNIGHT || '15 0 * * *';       // 00:15 IST (after sales 00:00, coll 00:10)
 const INTRADAY_SCHEDULE = process.env.KITTY_CRON_INTRADAY || '*/10 6-23 * * *';  // every 10m, 06–23 (like sales)
@@ -31,15 +35,40 @@ const midnightAlreadySynced = async () => {
     } catch { return false; }
 };
 
+const bustAnalyticsCache = () => {
+    bustPrefix('sales:');
+    bustNamespace('targets:dashboard');
+};
+
+/* Collaborators, replaceable by tests only (setKittyCronDependencies). */
+const defaults = Object.freeze({ syncActive, midnightAlreadySynced, bustAnalyticsCache });
+let deps = { ...defaults };
+
+/** Tests only: replace collaborators; returns a function that restores them. */
+export const setKittyCronDependencies = (overrides = {}) => {
+    const unknown = Object.keys(overrides).filter((name) => !Object.hasOwn(defaults, name));
+    if (unknown.length) throw new Error(`Unknown kitty cron dependencies: ${unknown.join(', ')}`);
+    deps = { ...deps, ...overrides };
+    return () => { deps = { ...defaults }; };
+};
+
+/* Called only after a sync resolved. A failed bust must not read as a failed
+   sync (that would re-run the MSSQL pull); the 60 s TTL still bounds it. */
+const bustAfterSync = () => {
+    try { deps.bustAnalyticsCache(); }
+    catch (err) { logInternalError('[kitty-cron] analytics cache bust failed', err, { level: 'warn' }); }
+};
+
 const runMidnightWithRetries = async () => {
     if (midnightBusy) return;
     midnightBusy = true;
     try {
         if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-        if (await midnightAlreadySynced()) { attempt = 0; return; }
+        if (await deps.midnightAlreadySynced()) { attempt = 0; return; }
         try {
             const source = attempt === 0 ? 'midnight-cron' : 'midnight-cron-retry';
-            const r = await syncActive({ source });
+            const r = await deps.syncActive({ source });
+            bustAfterSync();
             console.log(`[kitty-cron] midnight complete — months=${r.months.join(',')} ins=${r.inserted} del=${r.deleted}`);
             attempt = 0;
         } catch (err) {
@@ -55,7 +84,8 @@ const runIntradayOnce = async () => {
     if (intradayBusy) return;
     intradayBusy = true;
     try {
-        const r = await syncActive({ source: 'intraday-cron' });
+        const r = await deps.syncActive({ source: 'intraday-cron' });
+        bustAfterSync();
         console.log(`[kitty-intraday ${stamp()}] ok — months=${r.months.join(',')} ins=${r.inserted} del=${r.deleted}`);
     } catch (err) {
         console.warn(`[kitty-intraday ${stamp()}] failed: ${err.message} (next slot retries)`);

@@ -6,12 +6,15 @@
      legitimately. So instead of a (DATE, branch) signal, CRM detection
      rolls up to (MONTH, branch_id). A cell is "missing" when:
 
-       - the branch is "active" (appeared in crm.branch_day_sync with
-         customer_count > 0 in the last ACTIVITY_WINDOW_MONTHS months)
+       - the branch is on the active roster (core.v_active_branches with
+         is_active = TRUE and an opening date) and is "live" (appeared in
+         crm.branch_day_sync with customer_count > 0 in the last
+         ACTIVITY_WINDOW_MONTHS months)
        - a peer branches (>= MIN_PEERS) got >= MIN_PEER_CUSTOMERS in that
          month
        - this branch's customer_count for the same month is 0
-       - the month is not earlier than that branch's first known activity
+       - the month is not earlier than that branch's opening month or its
+         first known activity, whichever is later
 
      Heal action = syncMonth(yyyyMM), which re-fetches the month from
      MSSQL and UPSERTs into crm.customers. branch_day_sync is refreshed
@@ -41,23 +44,33 @@ const MAX_HEALS_PER_CYCLE     = Number(process.env.CRM_HEAL_MAX_PER_CYCLE       
  *  zero customers but peers got plenty. Queue them at the 1st of the
  *  month. */
 export const detectAndQueueMissing = async () => {
+    /* ROSTER (W2-10): which showrooms exist comes from the roster view, not
+       from branch_day_sync (the table whose gaps this hunts). The view exposes
+       is_active without filtering on it, so a closed showroom and a registered,
+       not-yet-trading one (active_since NULL) are dropped here explicitly.
+       Liveness is still customer_count > 0 within the activity window, and the
+       floor month is the later of the opening month and the first activity
+       month, so no month before a showroom opened is ever queued. Same shape
+       as paymentsHealing.service.js. */
     const sql = `
         WITH active_branches AS (
-            /* Branch was active in the recent window. Keep its first known
-               activity month so a newly-opened showroom is never projected
-               backwards into months when it did not exist. */
-            SELECT branch_id,
-                   DATE_TRUNC('month', MIN(created_date))::date AS first_active_month
-              FROM crm.branch_day_sync
-             WHERE branch_id IS NOT NULL
-             GROUP BY branch_id
-            HAVING BOOL_OR(
-                created_date >= (
-                    DATE_TRUNC('month', CURRENT_DATE)
-                    - ($2 || ' months')::interval
-                )::date
-                AND customer_count > 0
-            )
+            SELECT v.id AS branch_id,
+                   GREATEST(
+                       DATE_TRUNC('month', v.active_since)::date,
+                       (SELECT DATE_TRUNC('month', MIN(s.created_date))::date
+                          FROM crm.branch_day_sync s
+                         WHERE s.branch_id = v.id)
+                   ) AS first_active_month
+              FROM core.v_active_branches v
+             WHERE v.is_active = TRUE
+               AND v.active_since IS NOT NULL
+               AND EXISTS (SELECT 1 FROM crm.branch_day_sync s
+                            WHERE s.branch_id = v.id
+                              AND s.created_date >= (
+                                      DATE_TRUNC('month', CURRENT_DATE)
+                                      - ($2 || ' months')::interval
+                                  )::date
+                              AND s.customer_count > 0)
         ),
         peer_months AS (
             /* months where >= MIN_PEERS branches each got >= MIN_PEER_CUSTOMERS */
@@ -163,14 +176,21 @@ export const processHealQueue = async () => {
     const pruned = await prunePreActivityQueueRows();
     const reaped = await reapHealedRows();
 
+    /* ROSTER (W2-10): only a showroom still on the active roster, and only
+       for a month that ends after it opened, is worked. A cell queued before
+       a showroom closed stays as recorded; the source is never re-run for it.
+       Same eligibility idea as paymentsHealing.service.js, at month grain. */
     const dueRes = await pool.query(`
-        SELECT TO_CHAR(created_date, 'YYYY-MM-DD') AS created_date,
-               branch_id,
-               attempt_count
-          FROM crm.branch_heal_queue
-         WHERE status = 'pending'
-           AND next_attempt_at <= NOW()
-         ORDER BY next_attempt_at ASC
+        SELECT TO_CHAR(q.created_date, 'YYYY-MM-DD') AS created_date,
+               q.branch_id,
+               q.attempt_count
+          FROM crm.branch_heal_queue q
+          JOIN core.v_active_branches v ON v.id = q.branch_id AND v.is_active = TRUE
+         WHERE q.status = 'pending'
+           AND q.next_attempt_at <= NOW()
+           AND v.active_since IS NOT NULL
+           AND v.active_since < (q.created_date + INTERVAL '1 month')
+         ORDER BY q.next_attempt_at ASC
          LIMIT $1
     `, [MAX_HEALS_PER_CYCLE]);
 
@@ -266,17 +286,23 @@ export const processHealQueue = async () => {
 export const listHealQueue = async ({ status = 'active', limit = 200 } = {}) => {
     const cap = Math.min(Math.max(1, Number(limit) || 200), 1000);
     let where = '';
-    if (status === 'pending')      where = `WHERE status = 'pending'`;
-    else if (status === 'stuck')   where = `WHERE status = 'stuck'`;
-    else if (status === 'healed')  where = `WHERE status = 'healed'`;
-    else if (status === 'active')  where = `WHERE status IN ('pending', 'stuck')`;
+    if (status === 'pending')      where = `AND q.status = 'pending'`;
+    else if (status === 'stuck')   where = `AND q.status = 'stuck'`;
+    else if (status === 'healed')  where = `AND q.status = 'healed'`;
+    else if (status === 'active')  where = `AND q.status IN ('pending', 'stuck')`;
+
+    /* ROSTER (W2-10): list exactly the cells processHealQueue may work, a
+       showroom on the active roster for a month ending after it opened. A
+       closed showroom is never shown as pending or stuck. */
     const { rows } = await pool.query(`
         SELECT q.created_date, q.branch_id, b.code AS branch_code,
                q.status, q.attempt_count,
                q.first_detected_at, q.last_attempt_at, q.next_attempt_at,
                q.healed_at, q.healed_count, q.last_error
           FROM crm.branch_heal_queue q
-          LEFT JOIN core.branches b ON b.id = q.branch_id
+          JOIN core.v_active_branches b ON b.id = q.branch_id AND b.is_active = TRUE
+         WHERE b.active_since IS NOT NULL
+           AND b.active_since < (q.created_date + INTERVAL '1 month')
          ${where}
          ORDER BY q.first_detected_at DESC
          LIMIT $1

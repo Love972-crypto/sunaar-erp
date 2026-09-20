@@ -64,7 +64,11 @@ Every shared component declares and handles:
 2. **Size** via a `size` prop (`sm`, `md`, `lg`) where applicable.
 3. **Disabled state** — visually distinct + non-interactive.
 4. **Loading state** — for async actions (e.g., button shows spinner).
-5. **Focus state** — visible focus ring using `--gold-glow`.
+5. **Focus state** — visible focus ring using `--color-focus` (gold-600
+   `#94681e`) with the `--color-focus-ring` halo (theme.css, both themes).
+   Superseded by Pearl & Platinum (docs/implementation/OWNER_DECISIONS_2026-09-14.md,
+   OQ-18): the old `--gold-glow` ring is a compatibility alias only; see
+   [ACCESSIBILITY.md](ACCESSIBILITY.md) "Focus indicators".
 6. **Hover state** — subtle elevation / color shift.
 7. **Active / pressed state** — distinct from hover.
 8. **Error state** — for inputs (red border + helper text).

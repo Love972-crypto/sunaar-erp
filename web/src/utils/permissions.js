@@ -9,6 +9,25 @@ export const ROLES = {
     FLOOR_MANAGER:  'floor_manager',
     INVENTORY:      'inventory',
     USER:           'user',
+    VENDOR:         'vendor',
+};
+
+/* Showroom and head-office staff whose home is the main dashboard. Mirrors
+   CORE_STAFF_ROLES in App.jsx, which gates /dashboard. */
+const DASHBOARD_HOME_ROLES = [
+    ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER,
+    ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER,
+];
+
+/** The first page a role can always open. Vendors and inventory users cannot
+ *  open /dashboard, so sending them there bounces them to /unauthorized and
+ *  back again. Returns null for a role with no home in the app, so callers
+ *  never build a redirect loop out of a guess. */
+export const homeForRole = (role) => {
+    if (role === ROLES.VENDOR) return '/vendor/dashboard';
+    if (role === ROLES.INVENTORY) return '/stock/dashboard';
+    if (DASHBOARD_HOME_ROLES.includes(role)) return '/dashboard';
+    return null;
 };
 
 /* Vendor orders raised from a showroom need head-office sign-off before the
@@ -25,14 +44,38 @@ export const canApproveVendorOrders = (user) =>
 export const isShowroomOrderRole = (user) =>
     !!user && SHOWROOM_ORDER_ROLES.includes(user.role);
 
-/** Can edit norms (Product Norms / Category Norms / Slabs / Values). */
+/** Can edit showroom norm VALUES (product, MFG and category cells) for
+ *  assigned showrooms. Mirrors allowNormsEdit in routes/org.routes.js. */
 export const canEditNorms = (user) =>
     !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.INVENTORY].includes(user.role);
 
-/** Can download stock dashboard reports (Vendor / Showroom / Dead Stock CSV).
- *  Allowed for every role EXCEPT the bottom-tier 'user'. */
+/** Can change norm STRUCTURE: products, MFG types, slabs, stock turn and
+ *  visibility. Structure is global — one change moves every showroom's
+ *  allowance — so branch managers are excluded. Mirrors allowNormStructureEdit. */
+export const canEditNormStructure = (user) =>
+    !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.INVENTORY].includes(user.role);
+
+/** Can approve or reject a branch manager's higher Product PCS norm (owner
+ *  decision OQ-12, W9-04). Mirrors allowNormApprove in
+ *  backend/src/routes/org.routes.js. Today it is the same role list as
+ *  canEditNormStructure, but the two rules are separate on the server, so
+ *  they are separate here too. */
+export const canApproveNormIncreases = (user) =>
+    !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.INVENTORY].includes(user.role);
+
+/** Can download stock dashboard reports (stock, norm and Vendor Turn XLSX).
+ *  Equals EXPORT_ROLES.stock (STOCK_VIEW in backend/src/middleware/exportPolicy.js):
+ *  every staff role except the bottom-tier 'user'. Listed explicitly so a
+ *  'vendor' account is never offered a stock export either. */
 export const canExportStock = (user) =>
-    !!user && user.role !== ROLES.USER;
+    !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.INVENTORY].includes(user.role);
+
+/** Can download the sales analytics CSVs (SalesCategory, SalesBranchDetail,
+ *  SalesRsoDetail). Owner decision OQ-17: export rights equal view rights, so
+ *  this equals EXPORT_ROLES.sales (SHOWROOM_VIEW in
+ *  backend/src/middleware/exportPolicy.js), which admits the RSO ('user'). */
+export const canExportSales = (user) =>
+    !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER].includes(user.role);
 
 /** Sees all branches (vs. only own assigned branches). */
 export const seesAllBranches = (user) =>

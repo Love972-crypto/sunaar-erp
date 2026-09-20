@@ -1,0 +1,27 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    1440
+  ],
+  "requests": [
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    }
+  ],
+  "errors": [],
+  "passed": true
+}

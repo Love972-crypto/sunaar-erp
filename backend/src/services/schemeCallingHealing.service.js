@@ -51,12 +51,18 @@ export const reapCovered = async () => {
 
 export const processHealQueue = async () => {
     const reaped = await reapCovered();
+    /* ROSTER (W2-10): the snapshot is current-state, so a showroom that has
+       closed (or has not opened) can never become covered. Never spend a full
+       source refresh on it, and never let it hold the head of the queue. */
     const { rows } = await pool.query(`
-        SELECT branch_id, branch_code, attempt_count
-          FROM kitty.scheme_calling_heal_queue
-         WHERE status='pending' AND next_attempt_at <= NOW()
-         ORDER BY first_detected_at, branch_id
-         LIMIT 1`);
+        SELECT q.branch_id, q.branch_code, q.attempt_count
+          FROM kitty.scheme_calling_heal_queue q
+          JOIN core.v_active_branches roster ON roster.id=q.branch_id AND roster.is_active=TRUE
+         WHERE q.status='pending' AND q.next_attempt_at <= NOW()
+           AND roster.active_since IS NOT NULL
+           AND roster.active_since <= $1::date
+         ORDER BY q.first_detected_at, q.branch_id
+         LIMIT 1`, [todayYmd()]);
     const target = rows[0];
     if (!target) return { reaped, attempts: 0, healed: 0, stillPending: 0, stuck: 0 };
 
@@ -103,18 +109,27 @@ export const processHealQueue = async () => {
     return { reaped, attempts: 1, healed: 0, stillPending: 1, stuck: 0 };
 };
 
+/* ROSTER (W2-10): status lists and counts exactly the rows processHealQueue
+   may work — an opened showroom on the active roster. A closed showroom's
+   leftover queue row is never reported as a coverage gap. */
+const HEAL_STATUS_ROSTER = `JOIN core.v_active_branches roster ON roster.id=q.branch_id AND roster.is_active=TRUE
+               AND roster.active_since IS NOT NULL AND roster.active_since <= $1::date`;
+
 export const healingStatus = async () => {
+    const today = todayYmd();
     const [summary, rows] = await Promise.all([
         pool.query(`
-            SELECT status, COUNT(*)::int AS count
-              FROM kitty.scheme_calling_heal_queue
-             GROUP BY status ORDER BY status`),
+            SELECT q.status, COUNT(*)::int AS count
+              FROM kitty.scheme_calling_heal_queue q
+              ${HEAL_STATUS_ROSTER}
+             GROUP BY q.status ORDER BY q.status`, [today]),
         pool.query(`
-            SELECT branch_id, branch_code, status, attempt_count,
-                   first_detected_at, last_attempt_at, next_attempt_at,
-                   healed_at, last_error
-              FROM kitty.scheme_calling_heal_queue
-             ORDER BY status, next_attempt_at, branch_code`),
+            SELECT q.branch_id, q.branch_code, q.status, q.attempt_count,
+                   q.first_detected_at, q.last_attempt_at, q.next_attempt_at,
+                   q.healed_at, q.last_error
+              FROM kitty.scheme_calling_heal_queue q
+              ${HEAL_STATUS_ROSTER}
+             ORDER BY q.status, q.next_attempt_at, q.branch_code`, [today]),
     ]);
     return { summary: summary.rows, rows: rows.rows };
 };

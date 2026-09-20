@@ -1,6 +1,12 @@
 /* ============================================================
-   BrandLoader — shared Anvatrix loading state
-   Logo breathes gently inside a spinning gradient arc.
+   BrandLoader — the app-level wait state (session boot and the
+   route Suspense fallback). Pearl & Platinum tokens only: a quiet
+   ring on the pearl canvas with the gold accent as its single arc,
+   and the typographic brand (BrandMark) on the splash. No logo
+   (owner decision OQ-18, AGENTS rule 4), no grid or aurora washes,
+   no gradients, no hex. Geometry is the pre-token geometry: the
+   stage sizes, gaps and padding are the same values expressed as
+   multiples of --space-1.
    ============================================================ */
 
 .brand-loader {
@@ -8,50 +14,21 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 14px;
-    padding: 18px;
+    gap: calc(var(--space-1) * 3.5);
+    padding: calc(var(--space-1) * 4.5);
 }
 
-/* Fullscreen: app boot / route switches — a designed splash, not a bare
-   spinner: Anvatrix-language canvas (aurora washes + fine grid) with the
-   brand topline hairline. */
+/* Fullscreen: app boot / route switches — the pearl canvas, the ring,
+   the status line and the wordmark under it. */
 .brand-loader--fullscreen {
     position: fixed;
     inset: 0;
-    z-index: 1000;
-    gap: 18px;
-    background-color: #f7f9fc;
-    background-image:
-        radial-gradient(46vw 46vw at -8vw -10vh, rgba(125, 165, 255, 0.24) 0%, rgba(125, 165, 255, 0) 62%),
-        radial-gradient(40vw 40vw at 108vw -8vh, rgba(147, 165, 250, 0.15) 0%, rgba(147, 165, 250, 0) 62%),
-        radial-gradient(44vw 44vw at -6vw 112vh, rgba(45, 212, 191, 0.14) 0%, rgba(45, 212, 191, 0) 62%),
-        linear-gradient(rgba(99, 102, 241, 0.045) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(99, 102, 241, 0.045) 1px, transparent 1px);
-    background-size: auto, auto, auto, 30px 30px, 30px 30px;
+    z-index: var(--layer-modal);
+    gap: calc(var(--space-1) * 4.5);
+    background: var(--color-canvas);
 }
 
-.brand-loader--fullscreen::before {
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, #2563eb 0%, #6366f1 34%, #8b5cf6 62%, #d946ef 100%);
-}
-
-/* splash shows the mark larger, with the wordmark under the status line */
-.brand-loader--fullscreen .brand-loader__stage { width: 104px; height: 104px; }
-
-.brand-loader--fullscreen::after {
-    content: 'Anvatrix \00d7\00a0 Sunaar The Jeweller';
-    font-family: var(--font);
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    color: #aab2c4;
-}
-
-/* ---------- Stage: ring + logo ---------- */
+/* ---------- Stage: the ring ---------- */
 
 .brand-loader__stage {
     position: relative;
@@ -59,36 +36,19 @@
     place-items: center;
 }
 
-.brand-loader--sm .brand-loader__stage { width: 52px;  height: 52px; }
-.brand-loader--md .brand-loader__stage { width: 76px;  height: 76px; }
-.brand-loader--lg .brand-loader__stage { width: 104px; height: 104px; }
+.brand-loader--sm .brand-loader__stage { width: calc(var(--space-1) * 13); height: calc(var(--space-1) * 13); }
+.brand-loader--md .brand-loader__stage { width: calc(var(--space-1) * 19); height: calc(var(--space-1) * 19); }
+.brand-loader--lg .brand-loader__stage { width: calc(var(--space-1) * 26); height: calc(var(--space-1) * 26); }
 
-/* Spinning arc — brand gradient (blue → violet → orange), masked to a ring */
+/* Neutral track, gold arc (gold = the one accent). */
 .brand-loader__ring {
     position: absolute;
     inset: 0;
     border-radius: 50%;
-    background: conic-gradient(
-        from 0deg,
-        transparent 0deg,
-        transparent 70deg,
-        #22b8f0 150deg,
-        #7c3aed 240deg,
-        #f5500a 330deg,
-        transparent 360deg
-    );
-    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
-    mask: radial-gradient(farthest-side, transparent calc(100% - 3.5px), #000 calc(100% - 3px));
+    border: calc(var(--space-1) * 0.75) solid var(--color-border);
+    /* D-tokens-18: the gold arc is --color-accent-hover. */
+    border-top-color: var(--color-accent-hover);
     animation: brand-loader-spin 1.1s linear infinite;
-}
-
-.brand-loader__logo {
-    width: 58%;
-    height: 58%;
-    object-fit: contain;
-    animation: brand-loader-breathe 2.2s ease-in-out infinite;
-    user-select: none;
-    pointer-events: none;
 }
 
 /* ---------- Label ---------- */
@@ -97,26 +57,48 @@
     margin: 0;
     font-family: var(--font);
     font-size: var(--fs-xs);
-    font-weight: 400;
-    letter-spacing: 0.18em;
+    font-weight: var(--font-weight-regular);
+    letter-spacing: var(--letter-spacing-caps-18);
     text-transform: uppercase;
-    color: #7a8398;
+    color: var(--color-text-muted);
     text-align: center;
 }
 
-/* Dark surfaces (e.g. login hero) */
-.brand-loader--on-dark .brand-loader__label { color: rgba(255, 255, 255, 0.55); }
+/* ---------- Wordmark (fullscreen only) ----------
+   The shared BrandMark markup, restyled small and quiet for the splash. The
+   global .brand-line generations in globals.css pin font-size and
+   line-height with !important, so those two need it here too (the same
+   treatment as .sb-brand in shell.css). */
+.brand-loader .brand-loader__brand {
+    align-items: center;
+    gap: var(--space-1-5);
+}
+
+.brand-loader .brand-loader__brand .brand-line {
+    font-family: var(--font);
+    font-size: var(--fs-2xs) !important;
+    font-weight: var(--font-weight-regular);
+    /* The indent repeats the tracking so the centred, tracked word stays
+       optically centred; both read the same caps token. */
+    letter-spacing: var(--letter-spacing-caps-22);
+    text-indent: var(--letter-spacing-caps-22);
+    text-transform: uppercase;
+    line-height: var(--line-height-ui) !important;
+    color: var(--color-text-muted);
+}
+
+.brand-loader .brand-loader__brand .brand-rule {
+    width: var(--space-10);
+    height: var(--app-border-width);
+    /* D-tokens-18: a gold hairline rule paints --color-accent-hover. */
+    background: var(--color-accent-hover);
+    opacity: 1;
+}
 
 /* ---------- Motion ---------- */
 
 @keyframes brand-loader-spin { to { transform: rotate(360deg); } }
 
-@keyframes brand-loader-breathe {
-    0%, 100% { transform: scale(0.97); }
-    50%      { transform: scale(1.04); }
-}
-
 @media (prefers-reduced-motion: reduce) {
     .brand-loader__ring { animation-duration: 2.4s; }
-    .brand-loader__logo { animation: none; }
 }

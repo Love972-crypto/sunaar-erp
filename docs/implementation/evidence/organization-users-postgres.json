@@ -1,0 +1,33 @@
+{
+  "status": "passed",
+  "suite": "backend/test/orgUsers.postgres.test.js",
+  "fixtureOnly": true,
+  "database": "sunaar_org_test_20260913",
+  "host": "127.0.0.1",
+  "port": 55432,
+  "tests": 5,
+  "passed": 5,
+  "failed": 0,
+  "skipped": 0,
+  "combinedAuthorizationRegressionTests": 12,
+  "preFixRegressions": [
+    "Canonical branch_ids were absent from listUsers DTO and metadata joins omitted unresolved assignment IDs",
+    "New and reassigned inactive branches were accepted",
+    "Bulk import inserted four rows instead of the expected two because inactive and Staff-owned employee-code rows were admitted"
+  ],
+  "checks": [
+    "Raw branch_ids preserve original order and primary showroom while missing metadata remains visible",
+    "updated_at is available for reviewed-record change detection",
+    "New users accept active registered/nontrading branches and reject inactive, absent, malformed, array/object/boolean assignment IDs",
+    "Unchanged historical and missing-metadata assignments survive unrelated edits without null-status coercion",
+    "Newly added or reassigned IDs use the active view; removed historical IDs cannot be reintroduced by a later update",
+    "Bulk rejects inactive codes and skips Staff-owned codes without changing relaxed importer password or User-role/Active defaults",
+    "Per-row savepoints allow a valid row after a duplicate-code failure",
+    "Generic admin authorization and self/last-active guards still pass the separate seven-test suite"
+  ],
+  "isolation": "Explicit DB_* fallback isolation, private loopback test credentials, empty-business-table guard and fixture identity/hr/core cleanup. Suites ran sequentially against the owned empty database.",
+  "limitations": [
+    "Existing concurrent-last-admin race remains a separate security task",
+    "User browser verification is not represented by these backend tests"
+  ]
+}

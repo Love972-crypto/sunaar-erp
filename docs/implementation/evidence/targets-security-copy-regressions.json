@@ -1,0 +1,50 @@
+{
+  "checkpoint": "7ebfb2",
+  "previousCheckpoint": "fd2b38:24/24",
+  "date": "2026-09-14",
+  "status": "passed",
+  "tests": 26,
+  "passed": 26,
+  "failed": 0,
+  "skipped": 0,
+  "actualPostgresqlTests": 9,
+  "offlinePureControllerTests": 17,
+  "actualDatabase": "sunaar_targets_test_20260913",
+  "databaseBoundary": "Owned synthetic loopback PostgreSQL 18.6 fixture only; project dotenv disabled; exact database guard; no production access.",
+  "files": [
+    "backend/test/targetsIntegrity.postgres.test.js",
+    "backend/test/targetsAuthorization.test.js",
+    "backend/test/targetsPagination.test.js",
+    "backend/test/targetAlertPagination.test.js",
+    "backend/test/targetDashboardIntegrity.test.js",
+    "web/test/target-reporting.test.mjs"
+  ],
+  "checks": [
+    "Own-only RSO salaries, targets, record counts, search and paging",
+    "Existing route role gates and admin-only copy remain",
+    "Strict boolean and canonical safe employee identity for status mutation",
+    "Live unambiguous active HR assignment plus authorized active showroom for manager status changes",
+    "Registered showroom ownership and admin POS-only employee keys remain valid",
+    "Employee and branch row locks block concurrent reassignment/deactivation",
+    "Transfer committed while status waits is rechecked and denied",
+    "Current employee-code conflict keys and removed target branch column compatibility",
+    "Exact copied salary/target values and showroom tiers; existing destination rows preserved",
+    "Failed copy leaves no empty destination scheme or partial copied rows",
+    "Scoped service copy resolves target ownership through source salary",
+    "Concurrent source amendments cannot mix snapshots during copy",
+    "Touched controller failures suppress internal detail and release/rollback",
+    "Existing dashboard null/roster/tier and unchanged legacy payout-default regressions",
+    "Same normalized month is rejected before DB access; lineage and timestamps remain unchanged"
+  ],
+  "priorFailures": [
+    "Old production copy SQL reproduced PostgreSQL42P10 against the current schema before repair.",
+    "Fixture parameter inference required explicit text casts; corrected.",
+    "Existing test import rewriting accidentally matched SQL from '[0-9]+'; narrowed to import declarations."
+  ],
+  "limitations": [
+    "No live financial reconciliation or provider call.",
+    "No new UI/browser claim for this backend-only phase.",
+    "Row locks protect existing HR rows; global canonical employee-code alias uniqueness is a separate Org policy.",
+    "Unchanged payout history/formulas, remaining target controllers/month validation, templates and editor workflows require separate phases."
+  ]
+}

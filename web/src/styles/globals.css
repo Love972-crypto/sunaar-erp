@@ -9,25 +9,7 @@ html, body, #root { height: 100%; }
 
 body {
     margin: 0;
-    /* Multi-stop mesh gradient — five colored regions anchored at the
-     * corners + a centre tint + a diagonal base sweep. Brand-aligned
-     * (warm cream / gold / emerald / violet / sky) so the surface feels
-     * alive without ever leaving the iOS-glass palette. background-
-     * attachment: fixed keeps it stable while content scrolls. */
-    background:
-        /* Top-left  · warm cream / peach */
-        radial-gradient(at 2% 4%,     rgba(255, 200, 140, 0.85) 0%, transparent 55%),
-        /* Top-right · gold haze */
-        radial-gradient(at 100% 0%,   rgba(255, 205, 120, 0.65) 0%, transparent 55%),
-        /* Bottom-right · emerald grounding */
-        radial-gradient(at 100% 100%, rgba(145, 215, 175, 0.75) 0%, transparent 55%),
-        /* Bottom-left · violet */
-        radial-gradient(at 0% 100%,   rgba(175, 150, 235, 0.72) 0%, transparent 55%),
-        /* Centre · soft sky */
-        radial-gradient(at 50% 50%,   rgba(150, 195, 235, 0.42) 0%, transparent 65%),
-        /* Base diagonal sweep */
-        linear-gradient(135deg, #fdf4e3 0%, #ebebe2 50%, #e4d9ee 100%);
-    background-attachment: fixed;
+    background: var(--color-canvas);
     color: var(--text);
     font-family: var(--font);
     font-weight: 300;
@@ -47,71 +29,31 @@ body {
     overflow-x: clip;
 }
 
-/* Drifting accent orb · violet — slowly migrates across mid-left so the
- * surface feels alive without ever being loud. Heavy blur keeps it as
- * pure atmosphere, not a shape. */
-body::before {
-    content: "";
-    position: fixed;
-    inset: 22% auto auto 8%;
-    width: 540px;
-    height: 540px;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(140, 90, 220, 0.45), transparent 65%);
-    filter: blur(100px);
-    pointer-events: none;
-    z-index: 0;
-    will-change: transform;
-    animation: app-orb-drift-a 28s ease-in-out infinite alternate;
-}
+/* The operating workspace has no continuously animated background. */
+body::before, body::after { content: none; }
 
-/* Drifting accent orb · coral — counter-balances the violet on the
- * right-bottom, drifts in the opposite direction. */
-body::after {
-    content: "";
-    position: fixed;
-    inset: 58% auto auto 60%;
-    width: 480px;
-    height: 480px;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(255, 140, 110, 0.42), transparent 65%);
-    filter: blur(110px);
-    pointer-events: none;
-    z-index: 0;
-    will-change: transform;
-    animation: app-orb-drift-b 34s ease-in-out infinite alternate;
-}
+/* Links read in the info blue with an underline on hover (canvas
+   base.css, D-tokens-13); gold stays on actions. This is the ONLY link
+   rule. :where() keeps it at zero specificity, so component links (the
+   sidebar, AppButton rendered as <a>, cards, the norms help button) keep
+   their own colour and decoration; the hover underline is for plain
+   content links (no class), so sidebar items never gain an underline. */
+:where(a) { color: var(--color-info); text-decoration: none; transition: color .25s var(--ease-ios); }
+:where(a:hover) { color: var(--color-info); }
+:where(a:not([class]):hover) { text-decoration: underline; }
 
-@keyframes app-orb-drift-a {
-    0%   { transform: translate(0, 0)        scale(1); }
-    100% { transform: translate(70px, -50px) scale(1.08); }
-}
+/* Text selection: ice provenance wash with ink text, never gold. */
+::selection { background: var(--color-provenance-soft); color: var(--color-text); }
 
-@keyframes app-orb-drift-b {
-    0%   { transform: translate(0, 0)        scale(1); }
-    100% { transform: translate(-60px, 40px) scale(0.94); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    body::before,
-    body::after {
-        animation: none;
-    }
-}
-
-a { color: var(--gold-deep); text-decoration: none; transition: color .25s var(--ease-ios); }
-a:hover { color: var(--gold); }
-
-::selection { background: var(--gold); color: var(--text-inv); }
-
-::-webkit-scrollbar { width: 10px; }
-::-webkit-scrollbar-track { background: var(--bg); }
+* { scrollbar-width: thin; scrollbar-color: var(--color-text-muted) transparent; }
+::-webkit-scrollbar { width: var(--space-2); height: var(--space-2); }
+::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-    background: rgba(42, 29, 16, 0.18);
-    border: 2px solid var(--bg);
-    border-radius: 8px;
+    background: var(--color-text-muted);
+    border: calc(var(--space-1) / 2) solid var(--bg);
+    border-radius: var(--r-control);
 }
-::-webkit-scrollbar-thumb:hover { background: rgba(42, 29, 16, 0.32); }
+::-webkit-scrollbar-thumb:hover { background: var(--color-text-soft); }
 
 /* ─── Stage ─────────────────────────────────────────────────────────────
    Cool near-white canvas with two very subtle slate-grey gradient orbs —
@@ -568,7 +510,6 @@ a:hover { color: var(--gold); }
 .sb-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 22px 22px 18px;
-    border-bottom: 1px solid rgba(54, 69, 79, 0.08);
 }
 .sb-brand { align-items: flex-start; gap: 8px; }
 .sb-brand .brand-line {
@@ -696,7 +637,7 @@ a:hover { color: var(--gold); }
 .sb-group-nested .sb-children {
     margin-left: 8px;
     padding: 2px 0 4px 10px;
-    border-left: 1px dashed rgba(54, 69, 79, 0.12);
+    /* border colour lives in shell.css (var(--color-border)) */
 }
 .sb-group-nested .sb-sublink {
     font-size: 11px;
@@ -730,7 +671,8 @@ a:hover { color: var(--gold); }
 .sb-scrim {
     display: none;
     position: fixed; inset: 0;
-    background: rgba(20, 25, 30, 0.45);
+    /* The veil colour lives in shell.css, on .sb-scrim and .sb-scrim.is-open
+       together, so the fade keeps one token colour (D-tokens-15). */
     backdrop-filter: blur(2px);
     z-index: 28;
     opacity: 0;
@@ -746,10 +688,9 @@ a:hover { color: var(--gold); }
     gap: 12px;
     padding: 12px 22px;
     border-bottom: 1px solid rgba(54, 69, 79, 0.08);
-    background: rgba(255, 255, 255, 0.65);
     backdrop-filter: blur(20px) saturate(180%);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
-    position: sticky; top: 0; z-index: 20;
+    position: sticky; top: 0;
 }
 .topbar-menu {
     display: inline-flex;
@@ -852,12 +793,6 @@ a:hover { color: var(--gold); }
     backdrop-filter: blur(20px) saturate(180%);
     -webkit-backdrop-filter: blur(20px) saturate(180%);
     box-shadow: inset 0 1px 0 rgba(255,255,255,0.9);
-}
-.role-chip .dot {
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    background: var(--gold);
-    box-shadow: 0 0 8px var(--gold-glow);
 }
 
 .page {
@@ -990,7 +925,7 @@ a:hover { color: var(--gold); }
     background: rgba(42, 29, 16, 0.06);
     border: 1px solid rgba(42, 29, 16, 0.10);
     color: var(--text-soft);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     overflow-x: auto;
     line-height: 1.6;
@@ -1065,14 +1000,19 @@ a:hover { color: var(--gold); }
 .date-field {
     display: flex; flex-direction: column; gap: 6px;
 }
+/* D-Calling-workspace-mobile-14: a date field's label is the same label as
+   every field beside it (the shared .app-field__label scale) — sentence case,
+   --fs-label, no tracking — so "Called on · IST" and "Called at · IST" stop
+   looking like two different kinds of control. `.date-field` is rendered only
+   by DateDisplayField, so this is that control's own label. */
 .date-field span {
     font-family: var(--font);
-    font-weight: 500;
-    font-size: 10px;
-    letter-spacing: 0.32em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-    padding-left: 2px;
+    font-weight: 600;
+    font-size: var(--fs-label);
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-soft);
+    padding-left: 0;
 }
 .date-field input[type="date"] {
     background: rgba(255,255,255,0.6);
@@ -1192,15 +1132,10 @@ a:hover { color: var(--gold); }
 .table-wrap {
     margin-top: 14px;
     border-radius: var(--r-md);
-    border: 1px solid rgba(255,255,255,0.85);
-    background: rgba(255,255,255,0.45);
     overflow: auto;
     max-height: 60vh;
     backdrop-filter: blur(14px) saturate(180%);
     -webkit-backdrop-filter: blur(14px) saturate(180%);
-    box-shadow:
-        inset 0 1px 0 rgba(255,255,255,0.85),
-        0 4px 12px -6px rgba(120, 80, 30, 0.12);
 }
 .data-table {
     width: 100%;
@@ -1214,10 +1149,8 @@ a:hover { color: var(--gold); }
     position: sticky;
     top: 0;
     z-index: 2;
-    background: rgba(255, 251, 244, 0.95);
     backdrop-filter: blur(20px) saturate(200%);
     -webkit-backdrop-filter: blur(20px) saturate(200%);
-    border-bottom: 1px solid rgba(42, 29, 16, 0.12);
     text-align: left;
     padding: 12px 14px;
     font-weight: 600;
@@ -1230,11 +1163,8 @@ a:hover { color: var(--gold); }
 .data-table th.num, .data-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .data-table tbody td {
     padding: 11px 14px;
-    border-bottom: 1px solid rgba(42, 29, 16, 0.06);
     white-space: nowrap;
 }
-.data-table tbody tr:nth-child(even) td { background: rgba(255,255,255,0.35); }
-.data-table tbody tr:hover td { background: rgba(54, 69, 79, 0.06); }
 
 /* ─── FY hint pill ──────────────────────────────────────────────────── */
 .fy-hint {
@@ -1284,7 +1214,7 @@ a:hover { color: var(--gold); }
     background: rgba(194, 90, 85, 0.15);
     border: 1px solid rgba(194, 90, 85, 0.35);
     color: var(--danger);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 11px;
     letter-spacing: 0.04em;
 }
@@ -1294,7 +1224,7 @@ a:hover { color: var(--gold); }
     border-radius: var(--r-sm);
     background: rgba(42, 29, 16, 0.06);
     border: 1px solid rgba(42, 29, 16, 0.10);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     line-height: 1.55;
     color: var(--text);
@@ -1380,7 +1310,7 @@ a:hover { color: var(--gold); }
     line-height: 1.5;
 }
 .elapsed {
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 22px;
     font-weight: 500;
     color: var(--text);
@@ -1658,7 +1588,7 @@ a:hover { color: var(--gold); }
 }
 .dt-table tbody tr:hover td { background: rgba(54, 69, 79, 0.04); }
 .dt-table .mono-cell {
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 500; letter-spacing: 0.02em;
 }
 .dt-state {
@@ -1733,28 +1663,9 @@ a:hover { color: var(--gold); }
 .pager-controls {
     display: inline-flex; align-items: center; gap: 4px;
 }
-.pg-btn {
-    appearance: none; cursor: pointer;
-    min-width: 32px; height: 32px;
-    padding: 0 10px;
-    border: 1px solid rgba(54, 69, 79, 0.16);
-    background: rgba(255,255,255,0.55);
-    color: var(--text-soft);
-    border-radius: 8px;
-    font-family: var(--font); font-size: 12px; font-weight: 500;
-    transition: all .2s var(--ease-ios);
-    display: inline-flex; align-items: center; justify-content: center;
-}
-.pg-btn:hover:not(:disabled):not(.is-active) {
-    color: var(--text); border-color: var(--text);
-}
-.pg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.pg-btn.is-active {
-    background: linear-gradient(180deg, #4a5a66 0%, #36454f 50%, #1f2a32 100%);
-    color: var(--text-inv);
-    border-color: rgba(255,255,255,0.18);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.20);
-}
+
+
+
 .pg-gap {
     padding: 0 4px;
     color: var(--text-muted);
@@ -1937,7 +1848,7 @@ a:hover { color: var(--gold); }
     border-radius: 6px;
     padding: 8px 10px;
     color: var(--text);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 13px;
     outline: 0;
     transition: border-color .15s var(--ease-ios), box-shadow .15s var(--ease-ios);
@@ -2144,12 +2055,15 @@ a:hover { color: var(--gold); }
     line-height: 1.6;
     white-space: nowrap;
 }
-.pill-deep    { background: linear-gradient(180deg, #4a5a66, #1f2a32); color: var(--text-inv); }
-.pill-mid     { background: rgba(54, 69, 79, 0.10);  color: var(--text);       border: 1px solid rgba(54, 69, 79, 0.22); }
-.pill-soft    { background: rgba(54, 69, 79, 0.06);  color: var(--text-soft);  border: 1px solid rgba(54, 69, 79, 0.16); }
-.pill-light   { background: rgba(255,255,255,0.65);  color: var(--text-muted); border: 1px solid rgba(54, 69, 79, 0.10); }
-.pill-success { background: rgba(79, 138, 106, 0.14); color: #2b6347;          border: 1px solid rgba(79, 138, 106, 0.30); }
-.pill-muted   { background: rgba(54, 69, 79, 0.06);  color: var(--text-muted); border: 1px solid rgba(54, 69, 79, 0.12); }
+/* The first pill generation keeps its ink only: every surface, border and
+   accent literal it declared is re-declared by the second generation below
+   (D-tokens-15). .pill-danger and .pill-info have no second generation, so
+   theirs stay until a token is chosen for them. */
+.pill-deep    { color: var(--text-inv); }
+.pill-mid     { color: var(--text); }
+.pill-soft    { color: var(--text-soft); }
+.pill-light   { color: var(--text-muted); }
+.pill-muted   { color: var(--text-muted); }
 .pill-danger  { background: rgba(164, 48, 42, 0.10); color: #8b2820;           border: 1px solid rgba(164, 48, 42, 0.28); }
 .pill-info    { background: rgba(37, 99, 235, 0.10); color: #1f4cb5;           border: 1px solid rgba(37, 99, 235, 0.28); }
 
@@ -2264,8 +2178,8 @@ a:hover { color: var(--gold); }
 }
 .np-stat {
     display: inline-flex; align-items: baseline; gap: 4px;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 11px; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-table-cell-compact); font-weight: 700;
     padding: 2px 6px;
     border-radius: 5px;
     line-height: 1.4;
@@ -2275,34 +2189,21 @@ a:hover { color: var(--gold); }
     font-style: normal;
     font-family: var(--font);
     font-weight: 500;
-    font-size: 9px;
-    letter-spacing: 0.10em;
+    font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header);
     text-transform: uppercase;
     color: inherit;
     opacity: 0.7;
 }
-.np-stat-norm  { background: rgba(54, 69, 79, 0.10); color: var(--text); }
-.np-stat-act   { background: rgba(200, 161, 90, 0.18); color: var(--text); }
+/* Pearl chips (D-tokens-1): Norm is soft ink on inset, Actual is ink on
+   muted surface, the difference carries the only state colour. The
+   selected card is a light ice row now, so the chips no longer invert. */
+.np-stat-norm  { background: var(--color-surface-inset); color: var(--color-text-soft); border-color: var(--color-border); }
+.np-stat-act   { background: var(--color-surface-muted); color: var(--color-text); border-color: var(--color-border); }
 .np-stat-diff  { font-weight: 800; }
-.np-stat-diff.is-pos  { background: rgba(46, 139, 87, 0.18);  color: #1f5731; }
-.np-stat-diff.is-neg  { background: rgba(192, 57, 43, 0.18);  color: #8a261f; }
-.np-stat-diff.is-zero { background: rgba(54, 69, 79, 0.10);   color: var(--text); }
-
-/* When the card is active (dark), invert chip colors */
-.np-item.is-active .np-stat-norm,
-.np-item.is-active .np-stat-act {
-    background: rgba(255, 255, 255, 0.10);
-    color: rgba(255, 250, 240, 0.92);
-}
-.np-item.is-active .np-stat-diff.is-pos {
-    background: rgba(46, 139, 87, 0.40); color: #d6f5e0;
-}
-.np-item.is-active .np-stat-diff.is-neg {
-    background: rgba(192, 57, 43, 0.45); color: #ffd7d0;
-}
-.np-item.is-active .np-stat-diff.is-zero {
-    background: rgba(255, 255, 255, 0.10); color: rgba(255, 250, 240, 0.75);
-}
+.np-stat-diff.is-pos  { background: var(--color-success-soft); color: var(--color-success); }
+.np-stat-diff.is-neg  { background: var(--color-danger-soft);  color: var(--color-danger); }
+.np-stat-diff.is-zero { background: var(--color-surface-inset); color: var(--color-text-muted); }
 
 /* ─── Stock Category Norms page (Diamond/Gold-Plain/PJWS/Others Norms) ─
    A product × branch matrix split into 3 column groups:
@@ -2407,7 +2308,7 @@ a:hover { color: var(--gold); }
     padding: 6px 8px;
     border-bottom: 1px solid rgba(39, 32, 24, 0.05);
     text-align: right;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     color: var(--ink);
     background: #fffefa;
@@ -2436,7 +2337,7 @@ a:hover { color: var(--gold); }
     padding: 6px 6px;
     text-align: right;
     color: var(--ink);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     font-weight: 500;
     outline: 0;
@@ -2462,7 +2363,7 @@ a:hover { color: var(--gold); }
 .cn-row-total {
     font-weight: 800;
     text-align: right !important;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
 }
 .cn-row-total-norm { background: #fff3d2 !important; color: #6f4f1d !important; }
 .cn-row-total-act  { background: #d9e6ee !important; color: #1f4863 !important; }
@@ -2485,27 +2386,29 @@ a:hover { color: var(--gold); }
     box-shadow: inset 2px 0 0 rgba(39, 32, 24, 0.10);
 }
 
-/* Light cream theme (stock-norms-page) chip overrides — explicit dark
-   text on a clearly tinted bg, so numbers pop on the cream card. */
+/* Stock norms product chips (Pearl, D-tokens-1). The !important stays so
+   these win over the shared.css / stock-pages.css chip layers. */
 .stock-norms-page .np-stat-norm  {
-    background: rgba(141, 101, 40, 0.24) !important;
-    color: #5a3f17 !important;
+    background: var(--color-surface-inset) !important;
+    color: var(--color-text-soft) !important;
+    border-color: var(--color-border) !important;
 }
 .stock-norms-page .np-stat-act   {
-    background: rgba(39, 90, 130, 0.22) !important;
-    color: #1f4863 !important;
+    background: var(--color-surface-muted) !important;
+    color: var(--color-text) !important;
+    border-color: var(--color-border) !important;
 }
 .stock-norms-page .np-stat-diff.is-pos  {
-    background: rgba(46, 139, 87, 0.30) !important;
-    color: #1f5731 !important;
+    background: var(--color-success-soft) !important;
+    color: var(--color-success) !important;
 }
 .stock-norms-page .np-stat-diff.is-neg  {
-    background: rgba(192, 57, 43, 0.28) !important;
-    color: #7a1f18 !important;
+    background: var(--color-danger-soft) !important;
+    color: var(--color-danger) !important;
 }
 .stock-norms-page .np-stat-diff.is-zero {
-    background: rgba(39, 32, 24, 0.14) !important;
-    color: #2c241c !important;
+    background: var(--color-surface-inset) !important;
+    color: var(--color-text-muted) !important;
 }
 .stock-norms-page .np-stat em {
     color: inherit !important;
@@ -2609,8 +2512,11 @@ a:hover { color: var(--gold); }
 
 .norms-date-picker .date-display-input-wrap {
     min-width: 154px;
-    min-height: 38px;
-    padding: 8px 30px 8px 10px;
+    min-height: var(--control-height-md);
+    /* Even side padding: the 30px right gutter was dead space reserved for
+       the retired ::after calendar glyph, which now sits inline at the
+       START of the field (D-Calling-workspace-10). */
+    padding: 0 10px;
     border-radius: 8px;
 }
 
@@ -2683,8 +2589,8 @@ a:hover { color: var(--gold); }
     padding: 10px 12px;
     text-align: center;
     border-bottom: 1px solid rgba(54, 69, 79, 0.12);
-    font-weight: 600; font-size: 10px;
-    letter-spacing: 0.18em; text-transform: uppercase;
+    font-weight: 600; font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header); text-transform: uppercase;
     color: var(--text);
     white-space: nowrap;
     background-clip: padding-box;
@@ -2708,13 +2614,6 @@ a:hover { color: var(--gold); }
     left: 0; z-index: 16;
     box-shadow: 1px 0 0 rgba(54, 69, 79, 0.10);
 }
-.norms-grid thead .ng-group {
-    /* Solid opaque - sticky thead must NOT let body rows bleed through. */
-    background: #f4ede0;
-    color: var(--text-muted);
-    font-size: 9px; letter-spacing: 0.32em;
-    border-bottom: 1px solid rgba(54, 69, 79, 0.08);
-}
 .norms-grid .ng-branch {
     text-align: center;
     /* Branch column header (second thead row) needs an opaque bg too */
@@ -2722,13 +2621,14 @@ a:hover { color: var(--gold); }
 }
 .ng-branch-code {
     display: block;
-    font-weight: 700; font-size: 11px;
+    font-weight: 700; font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header);
     color: var(--text);
 }
 .ng-branch-name {
     display: block;
-    font-weight: 400; font-size: 9px;
-    letter-spacing: 0.12em; text-transform: uppercase;
+    font-weight: 400; font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header); text-transform: uppercase;
     color: var(--text-muted);
     margin-top: 2px;
 }
@@ -2766,8 +2666,8 @@ a:hover { color: var(--gold); }
 .ng-slab-range {
     display: block;
     text-align: center;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-table-cell-compact);
     color: var(--text);
 }
 /* Avg-weight chip shown under the slab range — calculated as
@@ -2777,12 +2677,14 @@ a:hover { color: var(--gold); }
     display: block;
     margin-top: 4px;
     text-align: center;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-table-header-compact);
     color: var(--text-muted);
-    letter-spacing: 0.02em;
+    letter-spacing: var(--ls-table-header);
     font-style: italic;
 }
+/* Missing avg weight is a state (was an inline #a4302a in StockNorms). */
+.ng-slab-avg.is-missing { color: var(--color-danger); }
 .ng-cell input {
     width: 100%;
     min-width: 56px;
@@ -2793,7 +2695,7 @@ a:hover { color: var(--gold); }
     padding: 7px 6px;
     text-align: center;
     color: var(--text);
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 13px;
     font-weight: 500;
     outline: 0;
@@ -2815,7 +2717,7 @@ a:hover { color: var(--gold); }
 }
 .ng-total {
     text-align: right;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     font-size: 13px;
     color: var(--text);
@@ -2842,7 +2744,7 @@ a:hover { color: var(--gold); }
 .ng-totals-row .ng-grand {
     color: var(--text-inv);
     text-align: right;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-weight: 700;
     font-size: 14px;
     padding-right: 12px;
@@ -2899,8 +2801,8 @@ a:hover { color: var(--gold); }
 .ng-stack .ng-stack-act,
 .ng-stack .ng-stack-diff {
     text-align: center;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
-    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-table-cell-compact);
     line-height: 1.15;
     padding: 4px 4px;
     border-radius: 5px;
@@ -2911,28 +2813,27 @@ a:hover { color: var(--gold); }
     background: rgba(54, 69, 79, 0.04);
 }
 .ng-stack .ng-stack-act {
-    color: #234f73;
+    color: var(--color-text);
     font-weight: 800;
-    background: linear-gradient(180deg, rgba(39, 90, 130, 0.13), rgba(39, 90, 130, 0.06));
-    border: 1px solid rgba(39, 90, 130, 0.14);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
+    box-shadow: none;
 }
 .ng-stack .ng-stack-diff {
     font-weight: 700;
     letter-spacing: 0.01em;
-    font-size: 11px;
 }
 .ng-stack .ng-stack-diff.is-pos {
-    color: #2e6f3f;
-    background: rgba(46, 139, 87, 0.13);
+    color: var(--color-success);
+    background: var(--color-success-soft);
 }
 .ng-stack .ng-stack-diff.is-neg {
-    color: #a4302a;
-    background: rgba(192, 57, 43, 0.12);
+    color: var(--color-danger);
+    background: var(--color-danger-soft);
 }
 .ng-stack .ng-stack-diff.is-zero {
-    color: var(--text-muted);
-    background: rgba(54, 69, 79, 0.05);
+    color: var(--color-text-muted);
+    background: var(--color-surface-inset);
 }
 
 /* Editable Norm input inside the stack */
@@ -3002,11 +2903,11 @@ a:hover { color: var(--gold); }
     text-align: left !important;
 }
 .mfg-group-label {
-    color: var(--gold-deep);
+    color: var(--color-text);
 }
 .mfg-group-row td.mfg-group-label {
-    background: #f3eadc !important;
-    background-color: #f3eadc !important;
+    background: var(--color-surface-inset) !important;
+    background-color: var(--color-surface-inset) !important;
     z-index: 8;
 }
 .mfg-group-label strong {
@@ -3074,7 +2975,7 @@ a:hover { color: var(--gold); }
 .mfg-sum-row td.ng-slab {
     background: #fffbf4 !important;
     background-color: #fffbf4 !important;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 11px;
     z-index: 8;
 }
@@ -3095,7 +2996,7 @@ a:hover { color: var(--gold); }
 }
 .mfg-sum-cell {
     text-align: center !important;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     padding: 7px 10px !important;
     background: rgba(255, 253, 248, 0.82) !important;
 }
@@ -3108,7 +3009,7 @@ a:hover { color: var(--gold); }
     background: rgba(200, 161, 90, 0.14);
     border: 1px solid rgba(141, 101, 40, 0.14);
     border-radius: 5px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     font-weight: 800;
     line-height: 1.15;
@@ -3145,18 +3046,21 @@ a:hover { color: var(--gold); }
     transition: all .15s var(--ease-ios);
 }
 .norm-type-tab:hover { color: var(--text); }
+/* Segmented tabs (canvas .seg-tabs, D-tokens-1): a white raised segment
+   on the inset track. The old dark and solid-gold fills are retired. */
 .norm-type-tab.is-active {
-    background: linear-gradient(180deg, #4a5a66 0%, #36454f 100%);
-    color: var(--text-inv);
-    box-shadow: inset 0 1px 0 rgba(255,255,255,0.18),
-                0 4px 10px -4px rgba(54, 69, 79, 0.36);
+    background: var(--color-surface);
+    color: var(--color-text);
+    border: var(--app-border-width) solid var(--color-border);
+    box-shadow: var(--elevation-1);
 }
 .stock-norms-page .norm-type-tabs {
-    background: rgba(255, 253, 248, 0.7);
-    border-color: rgba(39, 32, 24, 0.12);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border);
 }
 .stock-norms-page .norm-type-tab.is-active {
-    background: linear-gradient(180deg, var(--gold-deep, #8d6528) 0%, #6f4f1d 100%);
+    background: var(--color-surface);
+    color: var(--color-text);
 }
 
 /* Product row hide button (Category Norm Matrix) */
@@ -3234,35 +3138,33 @@ a:hover { color: var(--gold); }
 .ng-total .ng-stack,
 .ng-grand .ng-stack { min-width: 70px; }
 
-/* Totals row inverts: stack uses high-contrast light-on-dark */
+/* Totals row: the row sits on the neutral surface (shared.css), so the
+   stack keeps the same Pearl chips as the body cells, only heavier. */
 .ng-totals-row .ng-stack-norm-ro {
-    color: #ffffff !important;
+    color: var(--color-text) !important;
     background: transparent !important;
     font-weight: 800;
-    font-size: 13px;
 }
 .ng-totals-row .ng-stack-act {
-    color: #ffffff !important;
-    background: rgba(39, 90, 130, 0.80) !important;
-    border-color: rgba(255, 255, 255, 0.16) !important;
+    color: var(--color-text) !important;
+    background: var(--color-surface-muted) !important;
+    border-color: var(--color-border) !important;
     font-weight: 800;
-    font-size: 12px;
 }
 .ng-totals-row .ng-stack-diff {
     font-weight: 800 !important;
-    font-size: 11px !important;
 }
 .ng-totals-row .ng-stack-diff.is-pos {
-    color: #ffffff !important;
-    background: rgba(46, 139, 87, 0.78) !important;
+    color: var(--color-success) !important;
+    background: var(--color-success-soft) !important;
 }
 .ng-totals-row .ng-stack-diff.is-neg {
-    color: #ffffff !important;
-    background: rgba(192, 57, 43, 0.78) !important;
+    color: var(--color-danger) !important;
+    background: var(--color-danger-soft) !important;
 }
 .ng-totals-row .ng-stack-diff.is-zero {
-    color: rgba(255, 255, 255, 0.92) !important;
-    background: rgba(255, 255, 255, 0.14) !important;
+    color: var(--color-text-muted) !important;
+    background: var(--color-surface-inset) !important;
 }
 
 /* ─── Bar list (used on Org Dashboard) ──────────────────────────────── */
@@ -3293,7 +3195,7 @@ a:hover { color: var(--gold); }
 }
 .bar-num {
     flex: 0 0 56px;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 13px; font-weight: 500;
     color: var(--text);
     text-align: right;
@@ -3406,8 +3308,6 @@ a:hover { color: var(--gold); }
 .ss-trigger {
     appearance: none;
     width: 100%;
-    background: #fff;
-    border: 1px solid rgba(54, 69, 79, 0.20);
     border-radius: var(--r-md);
     padding: 11px 12px;
     color: var(--text);
@@ -3418,12 +3318,9 @@ a:hover { color: var(--gold); }
     display: flex; align-items: center; gap: 8px;
     transition: border-color .2s var(--ease-ios),
                 box-shadow   .2s var(--ease-ios);
-    box-shadow: 0 1px 2px rgba(54, 69, 79, 0.04);
 }
-.ss-trigger:hover:not(:disabled) { border-color: rgba(54, 69, 79, 0.35); }
 .ss.is-open .ss-trigger {
     border-color: var(--text);
-    box-shadow: 0 0 0 3px rgba(54, 69, 79, 0.12);
 }
 .ss.is-err .ss-trigger { border-color: var(--danger); }
 .ss.is-disabled .ss-trigger { opacity: 0.55; cursor: not-allowed; }
@@ -3451,16 +3348,12 @@ a:hover { color: var(--gold); }
     cursor: pointer;
     transition: all .15s var(--ease-ios);
 }
-.ss-clear:hover { color: var(--danger); background: rgba(192, 65, 60, 0.10); }
+.ss-clear:hover { color: var(--danger); }
 
 .ss-panel {
     position: absolute;
     top: calc(100% + 4px); left: 0; right: 0;
-    background: #fff;
-    border: 1px solid rgba(54, 69, 79, 0.16);
     border-radius: var(--r-md);
-    box-shadow: 0 18px 44px -14px rgba(54, 69, 79, 0.28),
-                0 6px 18px -6px rgba(54, 69, 79, 0.16);
     z-index: 70;
     overflow: hidden;
     display: flex;
@@ -3477,8 +3370,6 @@ a:hover { color: var(--gold); }
     position: relative;
     z-index: 3;
     padding: 9px 12px;
-    border-bottom: 1px solid rgba(54, 69, 79, 0.08);
-    background: #fff;
     color: var(--text-muted);
 }
 .ss-search input {
@@ -3502,7 +3393,7 @@ a:hover { color: var(--gold); }
     color: var(--text-muted); cursor: pointer;
     padding: 2px; border-radius: 4px;
 }
-.ss-search-clear:hover { color: var(--text); background: rgba(54, 69, 79, 0.08); }
+.ss-search-clear:hover { color: var(--text); }
 
 .ss-list {
     list-style: none;
@@ -3526,9 +3417,8 @@ a:hover { color: var(--gold); }
     cursor: pointer;
     transition: background .15s var(--ease-ios);
 }
-.ss-opt.is-hl  { background: rgba(54, 69, 79, 0.06); color: var(--text); }
+.ss-opt.is-hl  { color: var(--text); }
 .ss-opt.is-sel { color: var(--text); font-weight: 500; }
-.ss-opt.is-sel.is-hl { background: rgba(54, 69, 79, 0.10); }
 .ss-opt svg { color: var(--text); flex: 0 0 12px; }
 .ss-opt-label {
     flex: 1; min-width: 0;
@@ -3568,8 +3458,6 @@ a:hover { color: var(--gold); }
     transition: all .15s var(--ease-ios);
 }
 .ss-tick.is-on {
-    background: linear-gradient(180deg, #4a5a66, #1f2a32);
-    border-color: #1f2a32;
     color: var(--text-inv);
 }
 
@@ -3583,7 +3471,6 @@ a:hover { color: var(--gold); }
     min-height: 48px;
     padding: 9px 12px;
     border-bottom: 1px solid rgba(54, 69, 79, 0.08);
-    background: #f8f2e6;
     font-family: var(--font); font-weight: 500;
     font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
     color: var(--text-muted);
@@ -3767,7 +3654,8 @@ a:hover { color: var(--gold); }
 }
 
 .ss-create:not(:disabled):hover {
-    border-color: var(--color-accent);
+    /* D-tokens-18: a gold rule is --color-accent-hover. */
+    border-color: var(--color-accent-hover);
     background: var(--color-gold-100);
 }
 
@@ -3795,7 +3683,7 @@ a:hover { color: var(--gold); }
 
 .ss-create-row.is-text-action .ss-create:not(:disabled):hover {
     border-color: transparent;
-    background: var(--color-primary-soft);
+    background: var(--color-gold-100); /* the gold action hover of the plain .ss-create above */
 }
 
 .ss-create-row.is-text-action .ss-create:focus-visible {
@@ -3890,7 +3778,7 @@ a:hover { color: var(--gold); }
     background: rgba(54, 69, 79, 0.06);
     border: 1px solid rgba(54, 69, 79, 0.14);
     border-radius: 999px;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     font-size: 11px;
     color: var(--text-soft);
 }
@@ -3944,6 +3832,7 @@ a:hover { color: var(--gold); }
         animation-duration: 0.001ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.001ms !important;
+        transition-property: none !important;   /* U127: no tween at all */
     }
     .rise { opacity: 1; transform: none; }
 }
@@ -3963,20 +3852,15 @@ body {
     letter-spacing: 0;
 }
 
-a {
-    color: var(--gold-deep);
-}
+/* (The second-generation `a { color: gold }` and ink/gold `::selection`
+   rules were removed — the single link and selection rules sit at the top
+   of this file, D-tokens-13.) */
 
 button,
 input,
 select,
 textarea {
     font: inherit;
-}
-
-::selection {
-    background: var(--ink);
-    color: var(--gold-soft);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -4050,14 +3934,24 @@ textarea {
 }
 
 .field-label,
-.d-field > span,
-.date-field span {
+.d-field > span {
     font-family: var(--font-condensed);
     font-size: 10px;
     font-weight: 600;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--text-muted);
+}
+
+/* D-Calling-workspace-mobile-14: the date label is NOT part of this legacy
+   tiny-uppercase generation — it is the shared .app-field__label (above). */
+.date-field span {
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-soft);
 }
 
 .field-shell,
@@ -4297,22 +4191,15 @@ textarea {
     min-height: 100dvh;
 }
 
-.shell-content {
-    padding-top: 72px;
-}
-
 .shell-topbar {
     position: fixed;
     top: 0;
     right: 0;
     left: 282px;
-    height: 72px;
     padding: 14px 28px;
-    background: rgba(255, 253, 248, 0.82);
     border-bottom: 1px solid rgba(39, 32, 24, 0.1);
     backdrop-filter: blur(18px) saturate(150%);
     -webkit-backdrop-filter: blur(18px) saturate(150%);
-    z-index: 20;
     transition: left .28s var(--ease-ios);
 }
 
@@ -4323,9 +4210,8 @@ textarea {
 .topbar-menu,
 .sb-close,
 .pwd-eye,
-.pg-btn,
 .dt-search-clear,
-.ss-search-clear {
+.ss-search-clear{
     width: 38px;
     height: 38px;
     border-radius: 8px;
@@ -4380,45 +4266,19 @@ textarea {
     text-transform: none;
 }
 
-.role-chip .dot {
-    background: var(--emerald);
-    box-shadow: 0 0 0 4px rgba(17, 116, 95, 0.12);
-}
-
+/* Width only. This generation's dark surface, border and shadow are gone:
+   the cream .sb below and then shell.css (Pearl tokens) paint the sidebar. */
 .sb {
     width: 282px;
     flex-basis: 282px;
-    background:
-        linear-gradient(180deg, rgba(20, 19, 17, 0.98), rgba(29, 25, 20, 0.98)),
-        repeating-linear-gradient(0deg, rgba(234, 211, 154, 0.05) 0 1px, transparent 1px 80px);
-    border-right: 1px solid rgba(234, 211, 154, 0.18);
-    box-shadow: 22px 0 70px -54px rgba(20, 19, 17, 0.9);
 }
 
 .sb-head {
     padding: 24px 18px 18px;
-    border-bottom: 1px solid rgba(234, 211, 154, 0.14);
 }
 
 .sb-brand .brand-line {
-    color: var(--gold-soft);
     font-size: 17px;
-}
-
-.sb-brand .brand-rule {
-    background: linear-gradient(90deg, var(--gold), rgba(234, 211, 154, 0.2));
-}
-
-.sb-close {
-    color: rgba(255, 250, 240, 0.7);
-    border-color: rgba(234, 211, 154, 0.18);
-    background: rgba(255, 255, 255, 0.04);
-}
-
-.sb-close:hover {
-    color: var(--gold-soft);
-    border-color: rgba(234, 211, 154, 0.42);
-    background: rgba(234, 211, 154, 0.08);
 }
 
 .sb-nav {
@@ -4430,43 +4290,15 @@ textarea {
 .sb-sublink {
     min-height: 42px;
     border-radius: 8px;
-    color: rgba(255, 250, 240, 0.72);
     font-family: var(--font);
     font-size: 14px;
     font-weight: 600;
     letter-spacing: 0;
 }
 
-.sb-link svg,
-.sb-group-head svg,
-.sb-sublink svg {
-    color: rgba(234, 211, 154, 0.72);
-}
-
-.sb-link:hover,
-.sb-group-head:hover,
-.sb-sublink:hover {
-    color: var(--text-inv);
-    background: rgba(255, 255, 255, 0.06);
-}
-
-.sb-link.is-active,
-.sb-sublink.is-active {
-    color: var(--text-inv);
-    background: linear-gradient(90deg, rgba(200, 161, 90, 0.28), rgba(17, 116, 95, 0.12));
-    border-color: rgba(234, 211, 154, 0.22);
-    box-shadow: inset 3px 0 0 var(--gold);
-}
-
-.sb-group.is-open .sb-group-head {
-    color: var(--gold-soft);
-    background: rgba(234, 211, 154, 0.06);
-}
-
 .sb-children {
     margin: 6px 0 8px 12px;
     padding-left: 12px;
-    border-left: 1px solid rgba(234, 211, 154, 0.16);
 }
 
 .sb-sublink {
@@ -4475,19 +4307,15 @@ textarea {
 }
 
 .sb-foot {
-    border-top: 1px solid rgba(234, 211, 154, 0.14);
     padding: 16px;
 }
 
 .sb-user {
     padding: 13px 14px;
     border-radius: 8px;
-    background: rgba(255, 255, 255, 0.055);
-    border: 1px solid rgba(234, 211, 154, 0.13);
 }
 
 .sb-user-name {
-    color: var(--text-inv);
     font-family: var(--font);
     font-size: 14px;
     font-weight: 700;
@@ -4496,7 +4324,6 @@ textarea {
 
 .sb-user-role {
     margin-top: 2px;
-    color: rgba(234, 211, 154, 0.74);
     font-family: var(--font);
     font-size: 12px;
     letter-spacing: 0;
@@ -4504,7 +4331,6 @@ textarea {
 }
 
 .sb-scrim {
-    background: rgba(20, 19, 17, 0.55);
     backdrop-filter: blur(4px);
 }
 
@@ -4659,7 +4485,7 @@ textarea {
     border-radius: 8px;
     background: var(--ink);
     color: var(--gold-soft);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     letter-spacing: 0;
 }
 
@@ -4857,9 +4683,6 @@ textarea {
 
 .table-wrap {
     border-radius: 8px;
-    border: 1px solid rgba(39, 32, 24, 0.11);
-    background: #fffefa;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86);
 }
 
 .data-table,
@@ -4898,10 +4721,15 @@ textarea {
     background: rgba(223, 241, 234, 0.82);
 }
 
+/* DESIGN-R1-G2-FU5: the track was a gold wash under a gold arc, so the
+   spinner read as two golds and gold is for actions only. Both sides are
+   tokens now and the arc is the ink the base rule already spins.
+   Tokenised, not restyled: the base .mini-spinner rule above uses the
+   same neutral border and --text arc. */
 .mini-spinner,
 .spinner {
-    border-color: rgba(200, 161, 90, 0.25);
-    border-top-color: var(--gold-deep);
+    border-color: var(--color-border);
+    border-top-color: var(--color-text);
 }
 
 .table-progress,
@@ -4949,7 +4777,7 @@ textarea {
 
 .err-detail {
     border-radius: 8px;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
 }
 
 .running-card {
@@ -4980,9 +4808,12 @@ textarea {
     gap: 8px;
 }
 
+/* Shared skeleton bar: platinum shimmer on the Pearl insets (no gold or
+   emerald). Other skeletons (vendor photo wells) reuse this class. */
 .sk-cell {
     border-radius: 8px;
-    background: linear-gradient(90deg, rgba(200, 161, 90, 0.1), rgba(255, 253, 248, 0.95), rgba(17, 116, 95, 0.08));
+    background: linear-gradient(90deg, var(--color-surface-inset), var(--color-surface-muted), var(--color-surface-inset));
+    background-size: 200% 100%;
 }
 
 .dt {
@@ -5040,7 +4871,7 @@ textarea {
 .mono-cell,
 .bar-num,
 .bulk-col-pill {
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
 }
 
 .dt-actions {
@@ -5091,8 +4922,6 @@ textarea {
 
 .pager {
     padding: 14px 18px;
-    background: rgba(247, 241, 227, 0.45);
-    border-top: 1px solid rgba(39, 32, 24, 0.08);
 }
 
 .pager-meta {
@@ -5101,24 +4930,6 @@ textarea {
     font-weight: 600;
     letter-spacing: 0;
     color: var(--text-muted);
-}
-
-.pg-btn {
-    border-color: rgba(39, 32, 24, 0.12);
-    background: rgba(255, 253, 248, 0.9);
-    color: var(--text);
-    font-family: var(--font);
-    font-weight: 700;
-}
-
-.pg-btn:hover:not(:disabled):not(.is-active) {
-    border-color: rgba(141, 101, 40, 0.34);
-    background: rgba(234, 211, 154, 0.16);
-}
-
-.pg-btn.is-active {
-    background: var(--ink);
-    color: var(--gold-soft);
 }
 
 .pg-gap {
@@ -5253,13 +5064,7 @@ textarea {
 
 .ss-panel {
     border-radius: 8px;
-    background: #fffefa;
-    border-color: rgba(39, 32, 24, 0.14);
     box-shadow: var(--shadow-pop);
-}
-
-.ss-search {
-    border-bottom-color: rgba(39, 32, 24, 0.08);
 }
 
 .ss-opt {
@@ -5267,10 +5072,6 @@ textarea {
     font-family: var(--font);
     font-weight: 600;
     letter-spacing: 0;
-}
-
-.ss-opt.is-hl {
-    background: rgba(234, 211, 154, 0.16);
 }
 
 .ss-opt.is-sel {
@@ -5288,7 +5089,6 @@ textarea {
 }
 
 .ss-multi-foot {
-    background: rgba(247, 241, 227, 0.62);
     font-family: var(--font);
     letter-spacing: 0.16em;
     text-transform: uppercase;
@@ -5351,13 +5151,8 @@ textarea {
         --norms-sticky-top: 56px;
     }
 
-    .shell-content {
-        padding-top: 68px;
-    }
-
     .shell-topbar {
         left: 0;
-        height: 68px;
         padding: 12px 16px;
     }
 
@@ -5468,15 +5263,9 @@ textarea {
 }
 
 /* Light executive refinement: compact headers + persistent icon rail. */
-.shell-content {
-    padding-top: 58px;
-}
-
 .shell-topbar {
     left: 282px;
-    height: 58px;
     padding: 10px 22px;
-    background: rgba(255, 253, 248, 0.9);
 }
 
 .shell.sb-hidden .shell-topbar {
@@ -5509,7 +5298,6 @@ textarea {
 .sb-head {
     min-height: 82px;
     padding: 18px 16px 16px;
-    border-bottom: 1px solid rgba(39, 32, 24, 0.1);
 }
 
 .sb-brand .brand-line {
@@ -5629,8 +5417,6 @@ textarea {
 
 .sb-group.is-open .sb-group-head {
     color: var(--gold-deep);
-    background: rgba(255, 253, 248, 0.8);
-    border-color: rgba(141, 101, 40, 0.14);
 }
 
 .sb-children {
@@ -5744,13 +5530,12 @@ textarea {
 
 .executive-note,
 .elapsed,
-.pg-btn.is-active,
 .pill-deep,
 .ss-tick.is-on,
 .tab.is-active,
 .activity-icon,
 .bulk-step-num,
-.bucket-icon {
+.bucket-icon{
     background: linear-gradient(135deg, rgba(247, 241, 227, 0.98), rgba(223, 241, 234, 0.84));
     color: var(--ink);
     border: 1px solid rgba(141, 101, 40, 0.18);
@@ -5771,14 +5556,9 @@ textarea {
 }
 
 @media (max-width: 1024px) {
-    .shell-content {
-        padding-top: 56px;
-    }
-
     .shell-topbar,
     .shell.sb-hidden .shell-topbar {
         left: 72px;
-        height: 56px;
         padding: 9px 14px;
     }
 
@@ -5870,8 +5650,6 @@ textarea {
     margin-top: 14px;
     padding: 12px 14px;
     border-radius: 8px;
-    background: rgba(255, 253, 248, 0.76);
-    border: 1px solid rgba(39, 32, 24, 0.09);
 }
 
 .pager-meta {
@@ -5884,24 +5662,6 @@ textarea {
     gap: 6px;
     flex-wrap: nowrap;
 }
-
-.pg-btn {
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
-    padding: 0;
-    border-radius: 8px;
-    background: rgba(255, 253, 248, 0.94);
-    border: 1px solid rgba(39, 32, 24, 0.12);
-    color: var(--ink);
-    font-weight: 700;
-}
-
-.pg-btn:hover:not(:disabled) {
-    border-color: rgba(141, 101, 40, 0.34);
-    background: rgba(234, 211, 154, 0.16);
-}
-
 .pg-edge-icon {
     display: inline-flex;
     align-items: center;
@@ -5934,7 +5694,7 @@ textarea {
     background: #fffefa;
     color: var(--ink);
     text-align: center;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 13px;
     font-weight: 700;
     outline: 0;
@@ -5951,7 +5711,7 @@ textarea {
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text-muted);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 12px;
     font-weight: 700;
 }
@@ -6174,25 +5934,25 @@ textarea {
 }
 .stock-norms-page .norms-search input {
     width: 100%;
-    height: 38px;
+    height: var(--control-height-md);
     padding: 0 32px 0 36px;
-    border: 1px solid rgba(39, 32, 24, 0.14);
-    border-radius: 8px;
-    background: #fffefa
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface-muted)
         url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23272018' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' opacity='0.55'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>")
         12px center no-repeat;
     font-family: var(--font);
     font-size: 13px;
-    color: var(--ink);
+    color: var(--color-text);
     outline: none;
     transition: border-color 0.15s, box-shadow 0.15s;
 }
 .stock-norms-page .norms-search input::placeholder {
-    color: rgba(39, 32, 24, 0.42);
+    color: var(--color-text-muted);
 }
 .stock-norms-page .norms-search input:focus {
-    border-color: rgba(141, 101, 40, 0.42);
-    box-shadow: 0 0 0 3px rgba(200, 161, 90, 0.18);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 3px var(--color-focus-ring);
 }
 .stock-norms-page .norms-search-clear {
     position: absolute;
@@ -6229,20 +5989,21 @@ textarea {
     border-color: rgba(17, 116, 95, 0.18);
 }
 
+/* Selected product (D-tokens-1): ice selection row + an ink bar, no gold. */
 .stock-norms-page .np-item.is-active {
-    color: var(--ink);
-    background: linear-gradient(90deg, rgba(200, 161, 90, 0.24), rgba(223, 241, 234, 0.86));
-    border-color: rgba(141, 101, 40, 0.24);
-    box-shadow: inset 3px 0 0 var(--gold);
+    color: var(--color-text);
+    background: var(--color-row-selected);
+    border-color: var(--color-border-strong);
+    box-shadow: inset calc(var(--app-border-width) * 3) 0 0 var(--color-text);
 }
 
 .stock-norms-page .np-item.is-active .np-name {
-    color: var(--ink);
+    color: var(--color-text);
 }
 
 .stock-norms-page .np-item.is-active .np-meta,
 .stock-norms-page .np-item.is-active .np-icon {
-    color: var(--gold-deep);
+    color: var(--color-text-soft);
 }
 
 .stock-norms-page .np-name {
@@ -6366,37 +6127,30 @@ textarea {
     overflow: auto !important;       /* both axes inside the wrap */
     max-height: none !important;
     scrollbar-width: thin;
-    scrollbar-color: rgba(141, 101, 40, 0.30) transparent;
+    scrollbar-color: var(--color-text-muted) transparent;
 }
 .stock-norms-page .norms-grid-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
 .stock-norms-page .norms-grid-wrap::-webkit-scrollbar-track {
-    background: rgba(141, 101, 40, 0.04);
+    background: var(--color-surface-muted);
 }
 .stock-norms-page .norms-grid-wrap::-webkit-scrollbar-thumb {
-    background: rgba(141, 101, 40, 0.28);
+    background: var(--color-text-muted);
     border-radius: 999px;
-    border: 2px solid #fffefa;
+    border: 2px solid var(--color-surface);
 }
 .stock-norms-page .norms-grid-wrap::-webkit-scrollbar-thumb:hover {
-    background: rgba(141, 101, 40, 0.45);
+    background: var(--color-text-soft);
 }
 
+/* Grid headers are labels, not actions: muted ink on the surface. */
 .stock-norms-page .norms-grid thead th {
-    background: linear-gradient(180deg, #fffdf8 0%, #f7f1e3 100%);
-    color: var(--gold-deep);
-    border-bottom-color: rgba(141, 101, 40, 0.18);
-    letter-spacing: 0.08em;
-    box-shadow: 0 1px 0 rgba(141, 101, 40, 0.12);
+    background: var(--color-surface);
+    color: var(--color-text-muted);
+    border-bottom-color: var(--color-border);
+    letter-spacing: var(--ls-table-header);
+    box-shadow: 0 var(--app-border-width) 0 var(--color-border);
 }
 
-.stock-norms-page .norms-grid thead .ng-group {
-    /* Solid opaque - sticky thead must NOT bleed body rows through. */
-    background: #dff1ea;
-    color: var(--emerald);
-    letter-spacing: 0.12em;
-    box-shadow: 0 1px 0 rgba(17, 116, 95, 0.16),
-                0 -1px 0 #dff1ea;
-}
 .stock-norms-page .norms-grid .ng-branch {
     background: linear-gradient(180deg, #fffdf8 0%, #f7f1e3 100%);
     box-shadow: 0 -1px 0 #fffdf8;
@@ -6485,47 +6239,49 @@ textarea {
     background: rgba(234, 211, 154, 0.34);
     border-color: rgba(141, 101, 40, 0.55);
 }
+/* Actual and difference chips (Pearl, D-tokens-1): actual is ink on the
+   muted surface, the difference alone carries state. */
 .stock-norms-page .ng-stack-act {
-    color: #1f587f;
-    background: linear-gradient(180deg, rgba(39, 90, 130, 0.14), rgba(39, 90, 130, 0.06));
-    border-color: rgba(39, 90, 130, 0.16);
+    color: var(--color-text);
+    background: var(--color-surface-muted);
+    border-color: var(--color-border);
     font-weight: 800;
 }
 .stock-norms-page .ng-stack-diff.is-pos {
-    color: var(--emerald);
-    background: rgba(46, 139, 87, 0.16);
+    color: var(--color-success);
+    background: var(--color-success-soft);
 }
 .stock-norms-page .ng-stack-diff.is-neg {
-    color: #a02a23;
-    background: rgba(192, 57, 43, 0.14);
+    color: var(--color-danger);
+    background: var(--color-danger-soft);
 }
 .stock-norms-page .ng-stack-diff.is-zero {
-    color: var(--ink);
-    background: rgba(39, 32, 24, 0.06);
+    color: var(--color-text-muted);
+    background: var(--color-surface-inset);
 }
-/* Totals row in light theme - keep light */
+/* Totals row keeps the same chips as the body cells */
 .stock-norms-page .ng-totals-row .ng-stack-norm-ro {
-    color: var(--ink) !important;
+    color: var(--color-text) !important;
     background: transparent !important;
     font-weight: 800;
 }
 .stock-norms-page .ng-totals-row .ng-stack-act {
-    color: #173f5f !important;
-    background: rgba(39, 90, 130, 0.13) !important;
-    border: 1px solid rgba(39, 90, 130, 0.20) !important;
+    color: var(--color-text) !important;
+    background: var(--color-surface-muted) !important;
+    border: var(--app-border-width) solid var(--color-border) !important;
     font-weight: 800;
 }
 .stock-norms-page .ng-totals-row .ng-stack-diff.is-pos {
-    color: #ffffff !important;
-    background: var(--emerald) !important;
+    color: var(--color-success) !important;
+    background: var(--color-success-soft) !important;
 }
 .stock-norms-page .ng-totals-row .ng-stack-diff.is-neg {
-    color: #ffffff !important;
-    background: #c0392b !important;
+    color: var(--color-danger) !important;
+    background: var(--color-danger-soft) !important;
 }
 .stock-norms-page .ng-totals-row .ng-stack-diff.is-zero {
-    color: var(--ink) !important;
-    background: rgba(39, 32, 24, 0.12) !important;
+    color: var(--color-text-muted) !important;
+    background: var(--color-surface-inset) !important;
 }
 
 @media (max-width: 980px) {
@@ -6596,16 +6352,11 @@ textarea {
         display: block;
     }
 
-    .shell-content {
-        padding-top: 54px !important;
-    }
-
     .shell-topbar,
     .shell.sb-hidden .shell-topbar,
     .shell.sb-shown .shell-topbar {
         left: 0 !important;
         right: 0;
-        height: 54px;
         padding: 8px 10px;
         gap: 8px;
     }
@@ -6864,12 +6615,6 @@ textarea {
         width: 100%;
         text-align: center;
     }
-
-    .pg-btn {
-        width: 34px;
-        min-width: 34px;
-    }
-
     .pg-page-jump {
         min-width: 0;
     }
@@ -6894,7 +6639,6 @@ textarea {
         position: sticky;
         left: 0;
         z-index: 3;
-        box-shadow: 2px 0 0 rgba(39, 32, 24, 0.08);
     }
 
     .data-table thead th:first-child {
@@ -7203,7 +6947,7 @@ textarea {
         background: rgba(255, 253, 248, 0.88);
         border: 1px solid rgba(39, 32, 24, 0.08);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 12px;
         font-weight: 900;
         padding: 7px 6px;
@@ -7268,7 +7012,7 @@ textarea {
            Tabs are pinned to row 1 with grid-column: 1 / -1, the rest of
            the children (date + buttons) auto-flow into row 2. */
         display: grid !important;
-        grid-template-columns: 140px repeat(4, 42px) minmax(0, 1fr) !important;
+        grid-template-columns: 140px repeat(4, var(--control-height-md)) minmax(0, 1fr) !important;
         gap: 8px !important;
         margin-top: 10px;
         align-items: end !important;
@@ -7302,25 +7046,25 @@ textarea {
 
     .stock-norms-page .norms-main-actions .norms-date-picker {
         grid-column: auto;
-        min-height: 42px;
+        min-height: var(--control-height-md);
         justify-content: center;
         padding: 0;
     }
 
     .stock-norms-page .norms-main-actions .norms-date-picker .date-display-input-wrap {
-        height: 42px !important;
-        min-height: 42px !important;
-        max-height: 42px !important;
+        height: var(--control-height-md) !important;
+        min-height: var(--control-height-md) !important;
+        max-height: var(--control-height-md) !important;
     }
 
     .stock-norms-page .norms-main-actions .norm-icon-action {
         position: relative;
-        width: 42px !important;
-        min-width: 42px !important;
-        height: 42px;
-        min-height: 42px;
+        width: var(--control-height-md) !important;
+        min-width: var(--control-height-md) !important;
+        height: var(--control-height-md);
+        min-height: var(--control-height-md);
         padding: 0 !important;
-        border-radius: 8px;
+        border-radius: var(--r-control);
         letter-spacing: 0;
     }
 
@@ -7346,10 +7090,10 @@ textarea {
         height: 18px;
         padding: 0 5px;
         border-radius: 999px;
-        background: var(--emerald);
-        color: #fff;
-        border: 2px solid #fffefa;
-        font-family: var(--font-mono);
+        background: var(--color-text);
+        color: var(--color-text-inverse);
+        border: 2px solid var(--color-surface);
+        font-variant-numeric: tabular-nums;
         font-size: 10px;
         font-weight: 900;
         line-height: 14px;
@@ -7359,7 +7103,7 @@ textarea {
     }
 
     .stock-norms-page .norms-main-actions .norm-icon-action:disabled .norm-action-badge {
-        background: rgba(39, 32, 24, 0.32);
+        background: var(--color-text-muted);
     }
 
     .stock-norms-page .norms-grid-wrap {
@@ -7441,7 +7185,7 @@ textarea {
         background: rgba(255, 253, 248, 0.96);
         padding: 8px;
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 13px;
         font-weight: 800;
         text-align: center;
@@ -7516,7 +7260,7 @@ textarea {
         border-radius: 8px;
         background: rgba(39, 32, 24, 0.06);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 13px;
         font-weight: 900;
         text-align: center;
@@ -7621,7 +7365,7 @@ textarea {
         border-radius: 7px;
         background: rgba(39, 32, 24, 0.05);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 12px;
         font-weight: 900;
         padding: 6px 7px;
@@ -7657,7 +7401,7 @@ textarea {
         border-radius: 8px;
         background: rgba(39, 32, 24, 0.06);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 12px;
         font-weight: 900;
         text-align: center;
@@ -7691,7 +7435,7 @@ textarea {
         border-radius: 8px;
         background: rgba(39, 32, 24, 0.04);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 12px;
         font-weight: 900;
     }
@@ -7793,7 +7537,7 @@ textarea {
         border-radius: 6px;
         background: rgba(255, 255, 255, 0.92);
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 14px;
         font-weight: 900;
         text-align: center;
@@ -7871,7 +7615,7 @@ textarea {
 .dl-row .dot.is-fresh { background: #16a34a; }
 .dl-row .dot.is-aging { background: #f59e0b; }
 .dl-row .dot.is-dead  { background: #dc2626; }
-.dl-row strong { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; color: var(--text); }
+.dl-row strong { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--text); }
 .dl-row em { font-style: normal; color: var(--text-muted); font-size: 11px; }
 
 /* ─── Vendor bar list (extends existing .bar-list/.bar-row) ────────── */
@@ -7891,7 +7635,7 @@ textarea {
     text-align: right; font-size: 11px; color: var(--text-muted);
     display: flex; align-items: center; gap: 8px; justify-content: flex-end;
 }
-.stock-category-page .bar-stats strong { color: var(--text); font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; }
+.stock-category-page .bar-stats strong { color: var(--text); font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; }
 .stock-category-page .bar-pct { color: var(--accent); font-weight: 600; }
 .stock-category-page .bar-dead-pct { color: #b91c1c; font-weight: 600; }
 
@@ -7900,7 +7644,7 @@ textarea {
     display: inline-block;
     padding: 3px 9px; border-radius: 999px;
     font-size: 11px; font-weight: 600;
-    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
     background: rgba(54, 69, 79, 0.08);
     color: var(--text);
     line-height: 1.4;
@@ -8295,8 +8039,6 @@ textarea {
 
 .sales-page .data-table tfoot td {
     padding: 12px 14px;
-    border-top: 1px solid rgba(39, 32, 24, 0.14);
-    background: #f8fafc;
     color: var(--text);
     font-weight: 800;
     white-space: nowrap;
@@ -8455,51 +8197,23 @@ textarea {
         position: sticky;
         left: 0;
         z-index: 4;
-        box-shadow: 2px 0 0 rgba(39, 32, 24, 0.08);
     }
 }
 
-/* Opaque tables: prevents sticky columns from showing scrolled numbers behind. */
-.table-wrap {
-    background: #fffdf8;
-}
-
-.data-table {
-    background: #fffdf8;
-}
-
+/* What is left of the cream table generation: every colour literal is
+   gone with D-tokens-15, because .data-table / .table-wrap / .pager are dead
+   class names (AppDataTable and AppPagination render .app-data-table__table
+   and .app-pagination). Only the sticky-column plumbing stays. */
 .data-table thead th {
-    background: #fbf3e4;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-}
-
-.data-table tbody td {
-    background: #fffdf8;
-}
-
-.data-table tbody tr:nth-child(even) td {
-    background: #fbf6ec;
-}
-
-.data-table tbody tr:hover td {
-    background: #f4efe5;
-}
-
-.data-table tfoot td {
-    background: #f8f1e5;
 }
 
 @media (max-width: 720px) {
     .data-table thead th:first-child,
     .data-table tbody td:first-child,
     .data-table tfoot td:first-child {
-        background: #fffdf8 !important;
         background-clip: padding-box;
-    }
-
-    .data-table tbody tr:nth-child(even) td:first-child {
-        background: #fbf6ec !important;
     }
 }
 
@@ -8519,22 +8233,79 @@ textarea {
     flex: 0 0 auto;
 }
 
+/* Shared date control: the Pearl .ctl surface (design canvas) from theme
+   tokens, platinum line, no shadow; hover strengthens the line and focus
+   uses the focus ring below. */
 .date-display-input-wrap,
 .sales-date-input-wrap {
     position: relative;
+    box-sizing: border-box;
     min-width: 170px;
-    min-height: 46px;
+    min-height: var(--control-height-md);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    border: 1px solid rgba(42, 29, 16, 0.14);
-    border-radius: var(--r-md);
-    background: #fffdf8;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface-muted);
     padding: 0 12px;
-    box-shadow:
-        inset 0 1px 0 rgba(255,255,255,0.9),
-        0 2px 6px -2px rgba(120, 80, 30, 0.08);
+    box-shadow: none;
+}
+
+/* DateDisplayField (D-Calling-workspace-10): the calendar icon sits INSIDE
+   the field at the start, like the canvas .ctl, so the value follows it.
+   The child selector is deliberate, not decoration: responsive-system.css
+   loads AFTER this sheet (main.jsx) and sets `justify-content: space-between;
+   gap: 0.6rem` on the bare `.date-display-input-wrap`. At equal specificity
+   that later rule would win and — now that the icon is the FIRST flow child
+   and the native input is absolutely positioned — pin the glyph to the left
+   edge and throw the value against the right edge. 0,2,0 keeps the canvas
+   .ctl layout (`display:flex; align-items:center; gap:8px`) app-wide. */
+.date-display-field > .date-display-input-wrap {
+    height: var(--control-height-md);
+    justify-content: flex-start;
+    gap: var(--space-2);
+}
+/* One shared date control, one surface. D-tokens-3 fixed it at
+   --color-surface-muted (platinum) across the 17 routes it measured; the
+   Calling workspace and Customer 360 briefly kept a white exception, and
+   the owner settled it on 20-Sep — 'the shared date control is platinum,
+   not white' (docs/implementation/OWNER_DECISIONS_2026-09-14.md:164). The
+   base rule below therefore owns every route, including those two, and
+   the .ss-trigger that shares those filter bars matches it. */
+.date-display-input-wrap .date-display-input-wrap__icon {
+    flex: 0 0 auto;
+    color: var(--color-text-muted);
+}
+/* Empty value: a muted placeholder ("Any day" / "Choose a date"). */
+.date-display-input-wrap .date-display-value.is-placeholder {
+    color: var(--color-text-muted);
+    font-weight: 400;
+    letter-spacing: 0;
+}
+/* The field label is the shared sentence-case .app-field__label. Since
+   D-Calling-workspace-mobile-14 the two base `.date-field span` generations
+   carry those same tokens and the phone `--fs-label-2 / --fs-label-3` pins no
+   longer list `.date-field span`, so this rule now agrees with the base rather
+   than fighting it. The size comes from the SHARED label scale (--fs-label,
+   the token every sibling filter label uses), so the date label tracks its
+   neighbours at every breakpoint instead of being pinned to 12px. The
+   !important flags stay as the guard against any page adding a new uppercase
+   pin over `.date-field span` (D-Calling-workspace-deskto-10). */
+.date-display-field > .date-display-field__label {
+    padding-left: 0;
+    color: var(--text-soft);
+    font-family: var(--font);
+    font-size: var(--fs-label) !important;
+    font-weight: 600;
+    letter-spacing: 0 !important;
+    text-transform: none !important;
+}
+
+.date-display-input-wrap:hover,
+.sales-date-input-wrap:hover {
+    border-color: var(--color-border-strong);
 }
 
 .date-display-input-wrap strong,
@@ -8547,7 +8318,8 @@ textarea {
     white-space: nowrap;
 }
 
-.date-display-input-wrap::after,
+/* Legacy CSS-drawn calendar glyph: only the old sales wrap keeps it — the
+   shared DateDisplayField renders a real IconCalendar inside the field. */
 .sales-date-input-wrap::after {
     content: "";
     width: 16px;
@@ -8746,8 +8518,8 @@ textarea {
 /* Keep these overrides last: responsive table/filter/pager polish. */
 .date-display-input-wrap { cursor: pointer; outline: 0; }
 .date-display-input-wrap:focus-visible {
-    border-color: var(--gold);
-    box-shadow: 0 0 0 3px rgba(184, 147, 90, 0.18), inset 0 1px 0 rgba(255,255,255,0.95);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 4px var(--color-focus-ring);
 }
 .date-display-input-wrap input[type="date"] {
     cursor: pointer;
@@ -8759,18 +8531,6 @@ textarea {
 .stock-page .table-wrap,
 .reports-page .table-wrap,
 .dt-wrap { background: #fffdf8; }
-.sales-page .data-table tbody td,
-.stock-page .data-table tbody td,
-.reports-page .data-table tbody td { background: #fffdf8; }
-.sales-page .data-table tbody tr:nth-child(even) td,
-.stock-page .data-table tbody tr:nth-child(even) td,
-.reports-page .data-table tbody tr:nth-child(even) td { background: #fbf6ec; }
-.sales-page .data-table thead th,
-.stock-page .data-table thead th,
-.reports-page .data-table thead th { background: #fbf2e4; }
-.sales-page .data-table tbody tr:hover td,
-.stock-page .data-table tbody tr:hover td,
-.reports-page .data-table tbody tr:hover td { background: #f4ead8; }
 .pager {
     display: flex;
     align-items: center;
@@ -8778,10 +8538,7 @@ textarea {
     gap: 12px;
     margin-top: 16px;
     padding: 8px 10px;
-    border: 1px solid rgba(42, 29, 16, 0.12);
     border-radius: 10px;
-    background: #fffdf8;
-    box-shadow: 0 10px 26px -24px rgba(39, 32, 24, 0.45);
 }
 .pager-meta {
     min-width: 0;
@@ -8798,25 +8555,10 @@ textarea {
     gap: 4px;
     min-width: 0;
     padding: 4px;
-    border: 1px solid rgba(42, 29, 16, 0.10);
     border-radius: 11px;
-    background: #fbf6ec;
 }
-.pg-btn {
-    width: 34px;
-    min-width: 34px;
-    height: 34px;
-    padding: 0;
-    border-radius: 8px;
-    border: 0;
-    background: transparent;
-    color: var(--text);
-}
-.pg-btn:hover:not(:disabled) {
-    background: #fffdf8;
-    transform: translateY(-1px);
-}
-.pg-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+
 .pg-page-jump {
     display: inline-flex;
     align-items: center;
@@ -8956,10 +8698,10 @@ textarea {
         max-width: 190px;
     }
     .stock-norms-page .norms-main-actions .norm-icon-action {
-        flex: 0 0 44px;
-        width: 44px;
-        min-width: 44px;
-        height: 44px;
+        flex: 0 0 var(--control-height-md);
+        width: var(--control-height-md);
+        min-width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
     }
 }
@@ -8984,7 +8726,7 @@ textarea {
     .sales-inline-date-controls { grid-template-columns: minmax(0, 1fr) auto; }
     .stock-norms-page .norms-main-actions {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) repeat(3, 44px);
+        grid-template-columns: minmax(0, 1fr) repeat(3, var(--control-height-md));
         align-items: end;
         gap: 10px;
         width: 100%;
@@ -9005,7 +8747,6 @@ textarea {
         gap: 4px;
     }
     .pg-edge { display: none; }
-    .pg-btn { width: 38px; min-width: 38px; height: 38px; }
     .pg-page-jump { min-width: 74px; height: 38px; }
     .sales-page .report-controls,
     .stock-page .report-controls,
@@ -9037,7 +8778,7 @@ textarea {
     .sales-daily-card-top button, .sales-link-cell { overflow-wrap: anywhere; }
     .stock-norms-page .norms-main-actions {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) repeat(3, 42px);
+        grid-template-columns: minmax(0, 1fr) repeat(3, var(--control-height-md));
         align-items: end;
         gap: 8px;
         width: 100%;
@@ -9047,9 +8788,9 @@ textarea {
         width: 100%;
     }
     .stock-norms-page .norms-main-actions .norm-icon-action {
-        width: 42px;
-        min-width: 42px;
-        height: 42px;
+        width: var(--control-height-md);
+        min-width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
     }
 }
@@ -9067,7 +8808,6 @@ textarea {
     .shell-topbar {
         left: 282px;
         right: 0;
-        height: 72px;
     }
 
     .shell.sb-hidden .shell-topbar {
@@ -9196,10 +8936,7 @@ textarea {
     gap: 14px;
     margin-top: 14px;
     padding: 14px 16px;
-    border: 1px solid rgba(39, 32, 24, 0.12);
     border-radius: 8px;
-    background: #fffdf8;
-    box-shadow: 0 10px 26px -24px rgba(20, 19, 17, 0.42);
 }
 
 .pager-meta {
@@ -9229,7 +8966,6 @@ textarea {
 }
 
 .pager-size,
-.pg-btn,
 .pg-gap {
     height: 42px;
     font-family: var(--font);
@@ -9243,9 +8979,7 @@ textarea {
     justify-content: center;
     min-width: 98px;
     padding: 0 14px;
-    border: 1px solid rgba(17, 116, 95, 0.16);
     border-radius: 8px;
-    background: rgba(223, 241, 234, 0.42);
     color: var(--ink);
     font-weight: 850;
     white-space: nowrap;
@@ -9255,53 +8989,6 @@ textarea {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-}
-
-.pg-btn {
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: auto;
-    min-width: 42px;
-    padding: 0 13px;
-    border: 1px solid rgba(39, 32, 24, 0.13);
-    border-radius: 8px;
-    background: #fffefa;
-    color: var(--ink);
-    cursor: pointer;
-    font-weight: 800;
-    line-height: 1;
-    box-shadow: 0 8px 20px -18px rgba(20, 19, 17, 0.46);
-    transition: background .16s var(--ease-ios), border-color .16s var(--ease-ios), color .16s var(--ease-ios), transform .16s var(--ease-ios);
-}
-
-.pg-btn:hover:not(:disabled):not(.is-active) {
-    background: #fbf6ec;
-    border-color: rgba(141, 101, 40, 0.28);
-    transform: translateY(-1px);
-}
-
-.pg-btn:disabled {
-    opacity: 0.48;
-    cursor: not-allowed;
-    transform: none;
-}
-
-.pg-btn.pg-page {
-    width: 42px;
-    padding: 0;
-}
-
-.pg-btn.pg-nav {
-    min-width: 92px;
-}
-
-.pg-btn.is-active {
-    border-color: rgba(17, 116, 95, 0.78);
-    background: #11745f;
-    color: #fff;
-    box-shadow: 0 12px 26px -18px rgba(17, 116, 95, 0.75);
 }
 
 .pg-gap {
@@ -9355,19 +9042,8 @@ textarea {
         gap: 6px;
         max-width: 100%;
         padding: 6px;
-        border: 1px solid rgba(39, 32, 24, 0.12);
         border-radius: 14px;
-        background: #fbf6ec;
     }
-
-    .pg-btn.pg-mobile-arrow {
-        width: 42px;
-        min-width: 42px;
-        height: 42px;
-        padding: 0;
-        box-shadow: none;
-    }
-
     .pg-mobile-count {
         display: inline-flex;
         align-items: center;
@@ -9404,11 +9080,8 @@ textarea {
     align-items: center;
     height: 46px;
     min-width: 124px;
-    border: 1px solid rgba(17, 116, 95, 0.22);
     border-radius: 10px;
-    background: rgba(223, 241, 234, 0.44);
     color: var(--ink);
-    box-shadow: 0 8px 22px -20px rgba(20, 19, 17, 0.38);
 }
 
 .pager-size-control select {
@@ -9435,21 +9108,6 @@ textarea {
     color: var(--ink);
 }
 
-.pg-btn {
-    height: 46px;
-    min-width: 46px;
-    border-color: rgba(39, 32, 24, 0.14);
-    background: #fffefa;
-}
-
-.pg-btn.pg-page,
-.pg-btn.pg-nav,
-.pg-btn.pg-edge {
-    width: 46px;
-    min-width: 46px;
-    padding: 0;
-}
-
 .pg-edge-icon {
     display: inline-flex;
     align-items: center;
@@ -9460,23 +9118,6 @@ textarea {
 .pg-edge-icon svg + svg {
     margin-left: -8px;
 }
-
-.pg-btn.is-active,
-.pg-btn.is-active:hover,
-.pg-btn.is-active:focus-visible {
-    border-color: rgba(17, 116, 95, 0.88);
-    background: #0f806a;
-    color: #fff;
-    transform: none;
-    box-shadow: 0 14px 28px -18px rgba(17, 116, 95, 0.76);
-}
-
-.pg-btn:hover:not(:disabled):not(.is-active),
-.pager-size-control:hover {
-    border-color: rgba(141, 101, 40, 0.32);
-    background: #fbf6ec;
-}
-
 @media (min-width: 721px) and (max-width: 1024px) {
     .pager {
         gap: 10px;
@@ -9495,15 +9136,6 @@ textarea {
     .pager-size-control select {
         font-size: 13px;
         padding-left: 13px;
-    }
-
-    .pg-btn,
-    .pg-btn.pg-page,
-    .pg-btn.pg-nav,
-    .pg-btn.pg-edge {
-        width: 42px;
-        min-width: 42px;
-        height: 42px;
     }
 }
 
@@ -9545,14 +9177,6 @@ textarea {
         gap: 4px;
         max-width: 100%;
     }
-
-    .pg-btn.pg-mobile-arrow {
-        width: clamp(34px, 10vw, 42px);
-        min-width: clamp(34px, 10vw, 42px);
-        height: clamp(36px, 10.6vw, 42px);
-        border-radius: 9px;
-    }
-
     .pg-mobile-count {
         min-width: clamp(72px, 22vw, 92px);
         height: clamp(36px, 10.6vw, 42px);
@@ -9578,9 +9202,6 @@ textarea {
     flex-wrap: wrap;
     gap: 12px;
     border-radius: 10px;
-    background: rgba(255, 253, 248, 0.84);
-    border: 1px solid rgba(39, 32, 24, 0.08);
-    box-shadow: 0 6px 16px -14px rgba(20, 19, 17, 0.18);
 }
 .pager-meta {
     flex: 1 1 auto;
@@ -9615,8 +9236,6 @@ textarea {
     margin-right: 8px;
     padding: 0 26px 0 12px;
     border-radius: 8px;
-    background: rgba(247, 241, 227, 0.5);
-    border: 1px solid rgba(141, 101, 40, 0.2);
     font-family: var(--font);
     font-size: 12px;
     font-weight: 600;
@@ -9635,49 +9254,10 @@ textarea {
 }
 .pager-size-control svg { position: absolute; right: 8px; opacity: 0.55; pointer-events: none; }
 
-/* All pager buttons — unified */
-.pager .pg-btn {
-    appearance: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: auto;
-    min-width: 36px;
-    height: 36px;
-    padding: 0 10px;
-    border: 1px solid rgba(39, 32, 24, 0.14);
-    border-radius: 8px;
-    background: #fffefa;
-    color: var(--ink);
-    font-family: var(--font);
-    font-size: 13px;
-    font-weight: 700;
-    line-height: 1;
-    cursor: pointer;
-    transition: background .16s var(--ease-ios),
-                border-color .16s var(--ease-ios),
-                color .16s var(--ease-ios),
-                transform .16s var(--ease-ios);
-}
-.pager .pg-btn:hover:not(:disabled):not(.is-active) {
-    background: #fbf6ec;
-    border-color: rgba(141, 101, 40, 0.34);
-    transform: translateY(-1px);
-}
-.pager .pg-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-    transform: none;
-}
-.pager .pg-btn.pg-page { width: 36px; min-width: 36px; padding: 0; }
-.pager .pg-btn.pg-nav  { min-width: 38px; }
-.pager .pg-btn.pg-edge { min-width: 38px; }
-.pager .pg-btn.is-active {
-    background: var(--ink);
-    color: #fff;
-    border-color: var(--ink);
-    box-shadow: 0 8px 18px -14px rgba(20, 19, 17, 0.5);
-}
+
+
+
+
 
 .pager .pg-pages {
     display: inline-flex;
@@ -9728,19 +9308,11 @@ textarea {
         justify-content: space-between;
         gap: 6px;
         padding: 6px;
-        border: 1px solid rgba(39, 32, 24, 0.1);
         border-radius: 12px;
-        background: #fbf6ec;
     }
     .pager-mobile .pager-size-mobile-control {
         align-self: center;
         margin-right: 0;
-    }
-    .pager .pg-btn.pg-mobile-arrow {
-        width: 44px;
-        min-width: 44px;
-        height: 44px;
-        padding: 0;
     }
     .pg-mobile-count {
         flex: 1;
@@ -9761,7 +9333,6 @@ textarea {
 
 /* ─── TABLET / 721–1024 — show fewer page numbers ───────────────────── */
 @media (min-width: 721px) and (max-width: 1024px) {
-    .pager .pg-btn.pg-edge { display: none; }
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -9953,7 +9524,6 @@ body { font-size: var(--fs-body-2); }
 .greet .tag,
 .auth-head .step,
 .field-label,
-.date-field span,
 .search-control input::placeholder,
 .kpi-card .hint,
 .result-meta,
@@ -10010,19 +9580,25 @@ body { font-size: var(--fs-body-2); }
         max-height: 70dvh !important;
         border-radius: 14px 14px 0 0 !important;
         z-index: 1200 !important;            /* above modals */
-        box-shadow: 0 -18px 50px -10px rgba(20, 19, 17, 0.28) !important;
         animation: ss-sheet-in .18s var(--ease-ios) !important;
     }
     @keyframes ss-sheet-in {
         from { transform: translateY(100%); opacity: 0.6; }
         to   { transform: translateY(0);    opacity: 1;   }
     }
-    /* Backdrop scrim so the sheet feels "modal" */
+    /* Backdrop scrim so the sheet feels "modal".
+     * DESIGN-R4-G4-FU2: this rule is currently inert — the later
+     * @media (max-width: 720px) block in this file (the dropdown generation of
+     * the .ss picker) declares `.ss.is-open::before { content: none !important }`
+     * and wins on order, so no scrim is generated at phone widths. The colour is
+     * kept in step with the one scrim recipe (.drawer-scrim.is-open in
+     * components/shared/shared.css) rather than the retired pre-Pearl literal,
+     * so it is already right if DESIGN-R4-G4-FU1 scopes that suppression. */
     .ss.is-open::before {
         content: "";
         position: fixed;
         inset: 0;
-        background: rgba(20, 19, 17, 0.32);
+        background: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
         z-index: 1199;
         animation: ss-scrim-in .18s var(--ease-ios);
     }
@@ -10046,7 +9622,7 @@ body { font-size: var(--fs-body-2); }
     --fs-h2-3:   15px;          /* was 18 */
     --fs-h3-3:   12px;          /* was 14 */
     --fs-kpi-3:  24px;          /* was 28 */
-    --fs-body-3: 12px;          /* was 12.5 */
+    --fs-body-3: var(--fs-body-text);   /* 13px, owner decision U044 (theme.css; was 12) */
     --fs-small-3: 10px;
     --fs-label-3: 9.5px;
 }
@@ -10079,7 +9655,6 @@ body { font-size: var(--fs-body-2); }
 .auth-head .step,
 .data-table th,
 .field-label,
-.date-field span,
 .seg-toggle .seg-btn,
 .btn, .btn-ghost, .btn-primary, .btn-download {
     font-size: var(--fs-label-3) !important;
@@ -10089,6 +9664,14 @@ body { font-size: var(--fs-body-2); }
 .kpi-card .value,
 .cat-stat .cs-num { font-size: var(--fs-kpi-3) !important; }
 
+/* Body !important pin — 13px on desktop and tablet, 12px on phones
+   (max-width 720px), per owner decision U044 of 19-Sep-2026
+   (OWNER_DECISIONS_2026-09-14.md, eighth batch; was 12px / 11.5px).
+   Many pages rely on this pin for unstyled text, so the selectors stay as
+   they are; --fs-body-3 now reads the theme.css body tokens
+   (--fs-body-text / --fs-body-text-phone). Shared components
+   (AppDataTable, controls, KpiCard) set their own token sizes and are not
+   affected by this pin. */
 .data-table td,
 .field-input,
 .date-field input,
@@ -10099,7 +9682,7 @@ body { font-size: var(--fs-body-3) !important; }
     :root {
         --fs-h1-3:   19px;
         --fs-kpi-3:  20px;
-        --fs-body-3: 11.5px;
+        --fs-body-3: var(--fs-body-text-phone);   /* 12px, owner decision U044 (was 11.5) */
     }
     .panel-head p {
         -webkit-line-clamp: 3;
@@ -10157,14 +9740,8 @@ body { font-size: var(--fs-body-3) !important; }
         font-size: 11px;
         text-align: center;
     }
-    .pager .pg-btn {
-        min-width: 32px;
-        height: 34px;
-        padding: 0 8px;
-        font-size: 11px;
-    }
-    .pager .pg-btn.pg-page { width: 32px; min-width: 32px; }
-    .pager .pg-btn.pg-edge { display: inline-flex; min-width: 32px; }
+
+
     .pager .pg-pages { gap: 3px; }
     .pager-size-control {
         height: 32px;
@@ -10188,11 +9765,13 @@ body { font-size: var(--fs-body-3) !important; }
 .table-wrap.is-busy {
     position: relative;
 }
+/* Busy veils and spinners are platinum (Pearl tokens): a glass veil and a
+   muted-ink arc on a border-colour track. The BrandLoader keeps its gold. */
 .table-wrap.is-busy::before {
     content: "";
     position: absolute;
     inset: 0;
-    background: rgba(255, 253, 248, 0.55);
+    background: var(--glass-fill-soft);
     backdrop-filter: blur(1px);
     z-index: 2;
     pointer-events: none;
@@ -10204,8 +9783,8 @@ body { font-size: var(--fs-body-3) !important; }
     top: 50%; left: 50%;
     width: 28px; height: 28px;
     margin: -14px 0 0 -14px;
-    border: 2.5px solid rgba(141, 101, 40, 0.18);
-    border-top-color: var(--gold-deep);
+    border: var(--app-border-width) solid var(--color-border);
+    border-top-color: var(--color-text-muted);
     border-radius: 50%;
     z-index: 3;
     animation: tw-spin .7s linear infinite;
@@ -10255,7 +9834,7 @@ body { font-size: var(--fs-body-3) !important; }
 }
 .async-content-region.is-busy::before {
     inset: 0;
-    background: rgba(255, 253, 248, 0.55);
+    background: var(--glass-fill-soft);
     backdrop-filter: blur(1px);
     animation: tw-busy-fade .14s var(--ease-ios);
 }
@@ -10263,8 +9842,8 @@ body { font-size: var(--fs-body-3) !important; }
     top: 50%; left: 50%;
     width: 28px; height: 28px;
     margin: -14px 0 0 -14px;
-    border: 2.5px solid rgba(141, 101, 40, 0.18);
-    border-top-color: var(--gold-deep);
+    border: var(--app-border-width) solid var(--color-border);
+    border-top-color: var(--color-text-muted);
     border-radius: 50%;
     animation: tw-spin .7s linear infinite;
     z-index: 3;
@@ -10329,14 +9908,14 @@ body { font-size: var(--fs-body-3) !important; }
 }
 .norms-grid-wrap.is-loading-shell::before {
     inset: 0;
-    background: rgba(255, 253, 248, 0.6);
+    background: var(--glass-fill-soft);
 }
 .norms-grid-wrap.is-loading-shell::after {
     top: 48px; left: 50%;
     width: 28px; height: 28px;
     margin-left: -14px;
-    border: 2.5px solid rgba(141, 101, 40, 0.18);
-    border-top-color: var(--gold-deep);
+    border: var(--app-border-width) solid var(--color-border);
+    border-top-color: var(--color-text-muted);
     border-radius: 50%;
     animation: tw-spin .7s linear infinite;
 }
@@ -10417,17 +9996,8 @@ h3[style*="0.32em"][style*="uppercase"] {
    R4.2 — Mobile pagination tighter (fewer numbers, smaller buttons)
    ──────────────────────────────────────────────────────────────────────── */
 @media (max-width: 720px) {
-    .pager .pg-btn {
-        min-width: 28px !important;
-        height: 28px !important;
-        padding: 0 6px !important;
-        font-size: 10px !important;
-        border-radius: 6px !important;
-    }
-    .pager .pg-btn.pg-page { width: 28px !important; min-width: 28px !important; }
-    .pager .pg-btn.pg-edge {
-        min-width: 28px !important;
-    }
+
+
     .pager .pg-pages { gap: 2px !important; }
     .pager .pg-gap {
         min-width: 14px !important;
@@ -10449,7 +10019,7 @@ h3[style*="0.32em"][style*="uppercase"] {
 .dt-wrap.is-busy::before {
     content: "";
     position: absolute; inset: 0;
-    background: rgba(255, 253, 248, 0.55);
+    background: var(--glass-fill-soft);
     backdrop-filter: blur(1px);
     z-index: 2;
     pointer-events: none;
@@ -10461,8 +10031,8 @@ h3[style*="0.32em"][style*="uppercase"] {
     top: 50%; left: 50%;
     width: 28px; height: 28px;
     margin: -14px 0 0 -14px;
-    border: 2.5px solid rgba(141, 101, 40, 0.18);
-    border-top-color: var(--gold-deep);
+    border: var(--app-border-width) solid var(--color-border);
+    border-top-color: var(--color-text-muted);
     border-radius: 50%;
     z-index: 3;
     animation: tw-spin .7s linear infinite;
@@ -10534,15 +10104,8 @@ h3[style*="0.32em"][style*="uppercase"] {
     border-radius: 8px !important;
 }
 .pager-meta { font-size: 10px !important; }
-.pager .pg-btn {
-    min-width: 28px !important;
-    height: 28px !important;
-    padding: 0 8px !important;
-    font-size: 10px !important;
-    border-radius: 6px !important;
-}
-.pager .pg-btn.pg-page { width: 28px !important; min-width: 28px !important; }
-.pager .pg-btn.pg-edge { min-width: 28px !important; }
+
+
 .pager .pg-pages { gap: 3px !important; margin: 0 2px !important; }
 .pager .pg-gap {
     min-width: 16px !important;
@@ -10558,15 +10121,6 @@ h3[style*="0.32em"][style*="uppercase"] {
 
 @media (max-width: 720px) {
     .pager { padding: 6px 8px !important; gap: 6px !important; }
-    .pager .pg-btn,
-    .pager .pg-btn.pg-page,
-    .pager .pg-btn.pg-edge {
-        min-width: 24px !important;
-        height: 24px !important;
-        padding: 0 6px !important;
-        font-size: 9.5px !important;
-        border-radius: 5px !important;
-    }
     .pager .pg-gap { min-width: 12px !important; height: 24px !important; font-size: 10px !important; }
     .pager-meta { font-size: 9.5px !important; }
 }
@@ -10588,12 +10142,13 @@ h3[style*="0.32em"][style*="uppercase"] {
         width: auto !important;
         max-height: min(60dvh, 360px) !important;
         border-radius: var(--r-md) !important;
-        box-shadow: 0 18px 40px -14px rgba(20, 19, 17, 0.24),
-                    0 6px 16px -6px rgba(20, 19, 17, 0.14) !important;
         z-index: 60 !important;
         animation: ss-in .14s var(--ease-ios) !important;
     }
-    /* No scrim — page stays visible behind */
+    /* No scrim — page stays visible behind. This is the rule that makes the
+     * earlier bottom-sheet scrim in this file, and the shared.css picker scrim,
+     * unreachable below 721px; whether the .stock-matrix-page pickers should be
+     * exempt is DESIGN-R4-G4-FU1, an open owner/design call. */
     .ss.is-open::before { content: none !important; }
 }
 
@@ -10730,7 +10285,7 @@ h3[style*="0.32em"][style*="uppercase"] {
         border: 1px solid rgba(39, 32, 24, 0.10);
         border-radius: 6px;
         text-align: center;
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-weight: 700;
         font-size: 12px;
         line-height: 1.2;
@@ -10756,7 +10311,7 @@ h3[style*="0.32em"][style*="uppercase"] {
         border: 0 !important;
         background: transparent !important;
         text-align: center !important;
-        font-family: var(--font-mono) !important;
+        font-variant-numeric: tabular-nums;
         font-size: 12px !important;
         font-weight: 700 !important;
         color: var(--ink) !important;
@@ -10777,7 +10332,7 @@ h3[style*="0.32em"][style*="uppercase"] {
         background: linear-gradient(180deg, rgba(255, 253, 248, 0.98), rgba(247, 241, 227, 0.5));
         border: 1px solid rgba(141, 101, 40, 0.18);
         border-radius: 6px;
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-weight: 700;
         font-size: 13px;
         line-height: 1.2;
@@ -10897,8 +10452,8 @@ h3[style*="0.32em"][style*="uppercase"] {
     max-width: 140px;
 }
 .norms-main-actions .date-display-input-wrap {
-    height: 40px !important;
-    min-height: 40px !important;
+    height: var(--control-height-md) !important;
+    min-height: var(--control-height-md) !important;
     /* Kill the global 170px floor so the date wrapper can shrink to the
        grid column width set on .norms-main-actions. */
     min-width: 0 !important;
@@ -10911,8 +10466,8 @@ h3[style*="0.32em"][style*="uppercase"] {
 .norms-main-actions .btn-ghost,
 .norms-main-actions .btn-primary,
 .norms-main-actions .norm-icon-action {
-    height: 40px !important;
-    min-height: 40px !important;
+    height: var(--control-height-md) !important;
+    min-height: var(--control-height-md) !important;
     padding: 0 14px !important;
     line-height: 1 !important;
     display: inline-flex !important;
@@ -11064,7 +10619,7 @@ h3[style*="0.32em"][style*="uppercase"] {
     content: "";
     position: absolute;
     inset: 0;
-    background: rgba(255, 253, 248, 0.62);
+    background: var(--glass-fill-soft);
     backdrop-filter: blur(1.5px);
     z-index: 2;
     pointer-events: none;
@@ -11077,8 +10632,8 @@ h3[style*="0.32em"][style*="uppercase"] {
     top: 50%; left: 50%;
     width: 32px; height: 32px;
     margin: -16px 0 0 -16px;
-    border: 3px solid rgba(141, 101, 40, 0.18);
-    border-top-color: var(--gold-deep);
+    border: var(--app-border-width) solid var(--color-border);
+    border-top-color: var(--color-text-muted);
     border-radius: 50%;
     z-index: 3;
     animation: dt-spin .7s linear infinite;
@@ -11157,7 +10712,7 @@ h3[style*="0.32em"][style*="uppercase"] {
     color: var(--text-muted);
     font-size: 12.5px;
     border: 1px solid rgba(141, 101, 40, 0.14);
-    background: rgba(255, 253, 248, 0.6);
+    background: var(--color-surface-muted);
     border-radius: 10px;
 }
 
@@ -11165,7 +10720,7 @@ h3[style*="0.32em"][style*="uppercase"] {
 .sales-audit-page .empty,
 .sales-page .empty {
     margin: 14px 0 !important;
-    background: rgba(255, 253, 248, 0.6) !important;
+    background: var(--color-surface-muted) !important;
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -11415,9 +10970,7 @@ table td.empty {
     font-size: 10.5px !important;
     letter-spacing: 0 !important;
     text-transform: none !important;
-    border: 1px solid rgba(141, 101, 40, 0.18);
     border-radius: 6px;
-    background: rgba(255, 253, 248, 0.9);
     color: var(--ink) !important;
 }
 .ss-clear-all > span { font-size: 10.5px; }
@@ -11834,13 +11387,13 @@ table td.empty {
        above it: italic, subtle gold/amber tint, top border separator.
        Internal sub-spans (label / pcs / weight) are color-coded so the
        three values are scannable at a glance. */
-    border-top: 1px dashed rgba(141, 101, 40, 0.30);
+    border-top: var(--app-border-width) dashed var(--color-border);
     margin-top: 4px;
     padding: 4px 6px 2px;
-    background: rgba(255, 247, 224, 0.55);
+    background: var(--color-surface-muted);
     font-family: var(--font);
     font-style: italic;
-    font-size: 10.5px;
+    font-size: var(--fs-table-cell-compact);
     font-weight: 700;
     line-height: 1.25;
     text-align: center;
@@ -11860,11 +11413,11 @@ table td.empty {
 }
 .ng-stack-sales .ng-sales-label {
     display: block;
-    color: var(--gold-deep, #8d6528);
+    color: var(--color-text-muted);
     font-style: normal;
     font-weight: 900;
-    letter-spacing: 0.04em;
-    font-size: 9.5px;
+    letter-spacing: var(--ls-table-header);
+    font-size: var(--fs-table-header-compact);
     text-transform: uppercase;
     white-space: nowrap;
     margin-bottom: 1px;
@@ -11876,11 +11429,11 @@ table td.empty {
     white-space: nowrap;
 }
 .ng-stack-sales .ng-sales-pcs {
-    color: #275a82;            /* matches the Actual blue */
+    color: var(--color-text);       /* ink, like the Actual chip */
     margin-right: 6px;
 }
 .ng-stack-sales .ng-sales-wt {
-    color: #2e8b57;            /* emerald for weight/carat */
+    color: var(--color-text-soft);  /* weight/carat, secondary ink */
 }
 .ng-stack-sales .ng-sales-sep {  /* legacy, in case rendered anywhere else */
     display: none;
@@ -11890,16 +11443,16 @@ table td.empty {
    cell, the parent .ng-stack-sales gets .is-zero — all sub-spans flip
    to red so "no sales activity" cells stand out at a glance. */
 .ng-stack-sales.is-zero {
-    background: rgba(180, 74, 58, 0.08);
-    border-top-color: rgba(180, 74, 58, 0.42);
+    background: var(--color-danger-soft);
+    border-top-color: color-mix(in srgb, var(--color-danger) 40%, transparent);
 }
 .ng-stack-sales.is-zero .ng-sales-label {
-    color: #a02a23;
-    background: rgba(180, 74, 58, 0.18);
+    color: var(--color-danger);
+    background: var(--color-danger-soft);
 }
 .ng-stack-sales.is-zero .ng-sales-pcs,
 .ng-stack-sales.is-zero .ng-sales-wt {
-    color: #a02a23;
+    color: var(--color-danger);
 }
 
 /* Mobile matrix cell — Actual is a clickable button (opens drill modal).
@@ -11915,7 +11468,7 @@ table td.empty {
         background: rgba(255, 253, 248, 0.96);
         padding: 8px;
         color: var(--ink);
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 13px;
         font-weight: 800;
         text-align: center;
@@ -11943,15 +11496,15 @@ table td.empty {
 }
 
 /* Computed norm weight (≈ X.X g) line, sits right below the norm input.
-   Confidence tint:
-     • high (sales / stock real data)  → blue
-     • low (thin data)                  → muted gray
-     • fallback (geometry)              → faded amber */
+   Confidence tint (Pearl tokens, D-tokens-1):
+     • high (sales / stock real data)  → ink
+     • low (thin data)                  → soft ink
+     • fallback (geometry estimate)     → warning pair */
 .ng-stack .ng-norm-weight {
     display: block;
     text-align: center;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-table-cell-compact);
     font-weight: 800;
     line-height: 1.2;
     padding: 2px 4px;
@@ -11960,20 +11513,19 @@ table td.empty {
     cursor: default;
 }
 .ng-stack .ng-norm-weight.is-high {
-    color: #1a4b78;
-    background: rgba(39, 90, 130, 0.08);
-    border: 1px dashed rgba(39, 90, 130, 0.30);
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) dashed var(--color-border-strong);
 }
 .ng-stack .ng-norm-weight.is-low {
-    color: #5a5a5a;
-    background: rgba(80, 80, 80, 0.06);
-    border: 1px dashed rgba(80, 80, 80, 0.22);
+    color: var(--color-text-soft);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) dashed var(--color-border);
 }
 .ng-stack .ng-norm-weight.is-fallback {
-    color: #8a6a20;
-    background: rgba(200, 161, 90, 0.10);
-    border: 1px dashed rgba(200, 161, 90, 0.30);
-    opacity: 0.85;
+    color: var(--color-warning);
+    background: var(--color-warning-soft);
+    border: var(--app-border-width) dashed color-mix(in srgb, var(--color-warning) 30%, transparent);
 }
 
 /* Auto-computed norm (Cat Norms matrix only) — sits below the manual
@@ -11983,7 +11535,7 @@ table td.empty {
 .ng-stack .ng-stack-auto-norm {
     display: block;
     text-align: center;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: 11.5px;
     font-weight: 800;
     line-height: 1.25;
@@ -12111,18 +11663,6 @@ table td.empty {
     margin: 0 0 8px !important;
     z-index: auto;
     box-shadow: none;
-}
-
-/* Sticky-left label on the group header so it stays visible while branches
-   scroll right. text-align:left + padding-left puts the label at the cell's
-   left edge; position:sticky on the inner span keeps it pinned to the
-   scroll viewport's left edge as the table moves under it. */
-.stock-norms-page .norms-grid thead .ng-group {
-    text-align: left !important;
-    padding-left: 16px !important;
-    position: sticky;
-    left: 0;
-    z-index: 4;
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -12312,7 +11852,7 @@ table td.empty {
         display: inline-flex;
         align-items: baseline;
         gap: 4px;
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 12px;
         font-weight: 800;
     }
@@ -12329,7 +11869,7 @@ table td.empty {
         color: var(--text-muted);
     }
     .mobile-mfg-check-delta {
-        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: 11px;
         font-weight: 900;
         padding: 2px 7px;
@@ -12398,19 +11938,22 @@ table td.empty {
     .stock-norms-page .norms-main-actions {
         align-items: center !important;
     }
+    /* Segmented tabs (canvas .seg-tabs): each segment is a full 44px
+       target, so the inset track wraps them instead of pinning a height. */
     .stock-norms-page .norms-main-actions > .norm-type-tabs {
         margin: 0 6px 0 0 !important;
         flex: 0 0 auto;
-        height: 40px;
+        height: auto;
+        min-height: var(--control-height-md);
         display: inline-flex;
         align-items: center;
         gap: 4px;
     }
     .stock-norms-page .norms-main-actions > .norm-type-tabs {
-        padding: 5px !important;
+        padding: 4px !important;
     }
     .stock-norms-page .norms-main-actions > .norm-type-tabs > .norm-type-tab {
-        height: 30px;
+        height: var(--control-height-md);
         padding: 0 14px;
         display: inline-flex;
         align-items: center;
@@ -12425,8 +11968,8 @@ table td.empty {
         max-width: 160px !important;
     }
     .stock-norms-page .norms-main-actions .date-display-input-wrap {
-        height: 40px !important;
-        min-height: 40px !important;
+        height: var(--control-height-md) !important;
+        min-height: var(--control-height-md) !important;
     }
 }
 
@@ -12530,7 +12073,7 @@ table td.empty {
     background: color-mix(in srgb, var(--surface) 86%, var(--bg-soft));
     color: var(--ink);
     box-shadow: inset 0 var(--app-border-width) 0 color-mix(in srgb, var(--surface) 80%, transparent);
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     line-height: 1.12;
     text-align: center;
     text-decoration: none;
@@ -12575,7 +12118,7 @@ table td.empty {
     border: 0;
     background: transparent;
     color: inherit;
-    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     font-size: var(--app-font-sm);
     font-weight: 900;
     line-height: 1.1;
@@ -13073,11 +12616,11 @@ table td.empty {
     width: 72px;
     height: 30px;
     padding: 0 8px;
-    border: 1px solid rgba(141, 101, 40, 0.32);
+    border: var(--app-border-width) solid var(--color-border);
     border-radius: 6px;
-    background: #fffefa;
-    color: var(--ink);
-    font-family: var(--font-mono);
+    background: var(--color-surface-muted);
+    color: var(--color-text);
+    font-variant-numeric: tabular-nums;
     font-size: 13px;
     font-weight: 800;
     text-align: center;
@@ -13085,8 +12628,8 @@ table td.empty {
     transition: border-color 0.15s, box-shadow 0.15s;
 }
 .norms-divisor-field input:focus {
-    border-color: rgba(141, 101, 40, 0.6);
-    box-shadow: 0 0 0 3px rgba(200, 161, 90, 0.18);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 3px var(--color-focus-ring);
 }
 .norms-divisor-field input::-webkit-outer-spin-button,
 .norms-divisor-field input::-webkit-inner-spin-button {
@@ -13096,39 +12639,39 @@ table td.empty {
 .norms-divisor-field input { -moz-appearance: textfield; }
 .norms-divisor-hint {
     font-size: 10px;
-    color: var(--gold-deep);
+    color: var(--color-text-muted);
     font-weight: 700;
     letter-spacing: 0.02em;
 }
 
 /* "Avg weight kaise nikalti hai?" help button — opens HTML guide in a new
-   tab. Compact icon-only circle so it never overflows the header row. */
+   tab. Icon-only secondary control on the 44px control rhythm (canvas
+   .btn.icon), neutral platinum so gold stays on the primary actions. */
 .norms-help-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 26px;
-    height: 26px;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
     padding: 0;
-    border: 1px solid rgba(141, 101, 40, 0.42);
-    border-radius: 50%;
-    background: rgba(255, 247, 224, 0.50);
-    color: var(--gold-deep, #8d6528);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
     cursor: pointer;
-    transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.1s;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
     margin-left: 6px;
     flex: 0 0 auto;
     text-decoration: none;
 }
 .norms-help-btn:hover {
-    background: rgba(255, 232, 175, 0.95);
-    border-color: rgba(141, 101, 40, 0.85);
-    color: #5a3a0a;
-    transform: scale(1.05);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
+    color: var(--color-text-soft);
 }
 .norms-help-btn:active {
-    background: rgba(255, 220, 150, 1);
-    transform: scale(0.95);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
 }
 .norms-help-btn svg {
     flex: 0 0 auto;
@@ -13794,34 +13337,10 @@ table td.empty {
         0 10px 22px -6px rgba(20, 19, 17, 0.20) !important;
 }
 
-/* ── Six-slot color rotation ──────────────────────────────────────── */
+/* (Cleanup U042: the dead six-slot .kpi-card gradient rotation was removed;
+   nothing renders .kpi-card.) */
 
-/* Slot 1 — Royal Blue (also the standalone default above) */
-.kpi-card:nth-child(6n+1) {
-    background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
-}
-/* Slot 2 — Emerald */
-.kpi-card:nth-child(6n+2) {
-    background: linear-gradient(135deg, #10b981 0%, #047857 100%);
-}
-/* Slot 3 — Violet */
-.kpi-card:nth-child(6n+3) {
-    background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
-}
-/* Slot 4 — Sunset Orange */
-.kpi-card:nth-child(6n+4) {
-    background: linear-gradient(135deg, #f97316 0%, #c2410c 100%);
-}
-/* Slot 5 — Rose */
-.kpi-card:nth-child(6n+5) {
-    background: linear-gradient(135deg, #ec4899 0%, #be185d 100%);
-}
-/* Slot 6 — Teal */
-.kpi-card:nth-child(6n) {
-    background: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
-}
-
-/* Mobile — keep gradients but tighten padding/sizes */
+/* Mobile — tighten padding/sizes */
 @media (max-width: 480px) {
     .kpi-card { min-height: 116px; padding: 16px; }
     .kpi-card .value { font-size: 24px !important; }
@@ -13844,25 +13363,19 @@ table td.empty {
     top: 0;
     right: 0;
     left: 282px;
-    height: 60px;
     padding: 0 24px;
     display: flex;
     align-items: center;
     gap: 12px;
-    background: rgba(255, 250, 240, 0.78);
+    /* Background comes from shell.css (var(--glass-fill-strong)), imported after this file. */
     border-bottom: 1px solid var(--glass-border);
     backdrop-filter: blur(24px) saturate(170%);
     -webkit-backdrop-filter: blur(24px) saturate(170%);
-    z-index: 20;
     transition: left .28s var(--ease-ios);
 }
 
 .sb-hidden .shell-topbar {
     left: 0;
-}
-
-.shell-content {
-    padding-top: 60px;
 }
 
 /* ─── Page header inside topbar — INLINE breadcrumb pattern ────────── */
@@ -13883,12 +13396,12 @@ table td.empty {
     font-weight: 700;
     letter-spacing: 0.18em;
     text-transform: uppercase;
-    color: var(--gold-deep);
+    color: var(--color-provenance);
     line-height: 1;
     padding: 4px 8px;
-    background: var(--gold-soft);
+    background: var(--color-provenance-soft);
     border-radius: 999px;
-    border: 1px solid var(--glass-border-hi);
+    border: 1px solid var(--color-provenance-border);
 }
 
 .topbar-page-title {
@@ -13936,16 +13449,24 @@ table td.empty {
 }
 
 @media (max-width: 768px) {
-    .shell-topbar { height: 56px; padding: 0 14px; gap: 8px; }
-    .shell-content { padding-top: 56px; }
+    .shell-topbar { padding: 0 14px; gap: 8px; }
     .topbar-page { gap: 8px; }
     .topbar-page-label { font-size: 9px; padding: 3px 7px; }
     .topbar-page-title { font-size: 14px; }
 }
 
 @media (max-width: 480px) {
-    /* On small phones, drop the label badge too — title alone. */
-    .topbar-page-label { display: none; }
+    /* Phones keep the ice provenance crumb ("Home") stacked above the
+       title, as on desktop and in the approved canvas at 390
+       (D-Main-Dashboard-mobile-39-22). Scoped under .topbar-page so it
+       outranks shell.css's desktop size. */
+    .topbar-page .topbar-page-label {
+        display: inline-flex;
+        align-self: flex-start;
+        font-size: var(--fs-3xs);
+        color: var(--color-provenance);
+        background: var(--color-provenance-soft);
+    }
 }
 
 /* ─── Topbar sign-out button ───────────────────────────────────────── */
@@ -13986,7 +13507,14 @@ table td.empty {
 }
 
 @media (max-width: 720px) {
-    .topbar-signout { padding: 0 10px; }
+    /* Icon-only on phones: at least a 44 × 44 touch target (aria-label
+       "Sign out" stays on the button). */
+    .topbar-signout {
+        padding: 0 10px;
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+        justify-content: center;
+    }
     .topbar-signout-label { display: none; }
 }
 
@@ -14058,10 +13586,7 @@ table td.empty {
     -webkit-backdrop-filter: blur(28px) saturate(170%);
 }
 
-.sb-head {
-    border-bottom: 1px solid var(--glass-border);
-    background: rgba(255, 250, 240, 0.35);
-}
+/* (.sb-head surface and border live in shell.css — Pearl & Platinum) */
 
 /* Topbar menu button — match the new toggle button vibe. */
 .topbar-menu {
@@ -14182,8 +13707,7 @@ table td.empty {
 .sb-group.is-open .sb-group-head,
 .sb-group.is-route-active .sb-group-head {
     color: var(--gold-deep);
-    background: rgba(200, 161, 90, 0.12);
-    border-color: rgba(141, 101, 40, 0.20);
+    /* surface and border live in shell.css (open group = surface-inset) */
 }
 
 .sb-group.is-open .sb-group-head svg,
@@ -14205,8 +13729,7 @@ table td.empty {
     z-index: 1300;
     min-width: 240px;
     max-width: 320px;
-    background: rgba(255, 250, 240, 0.96);
-    border: 1px solid var(--glass-border);
+    /* surface and border live in shell.css (Pearl & Platinum) */
     border-radius: var(--r-md);
     box-shadow: var(--shadow-pop);
     backdrop-filter: blur(22px) saturate(160%);
@@ -14331,8 +13854,7 @@ table td.empty {
     gap: 10px;
     padding: 14px 16px;
     min-height: auto;
-    border-bottom: 1px solid var(--glass-border);
-    background: rgba(255, 250, 240, 0.35);
+    /* surface and border live in shell.css (Pearl & Platinum) */
 }
 
 .sb-brand {
@@ -14429,12 +13951,16 @@ table td.empty {
 
 /* Lock topbar height + left offset across ALL viewport sizes so it
  * never jumps when the sidebar toggles, and never opens a visible gap
- * between the sidebar's right edge and the topbar's left edge. A
- * media query rule earlier in the file was forcing height: 72px and
- * left: 282px inside a breakpoint, causing the jump. */
+ * between the sidebar's right edge and the topbar's left edge. The
+ * height, the content offset and the sidebar head read the
+ * --shell-topbar-h token (responsive-system.css), and the stacking
+ * order reads --z-shell-topbar (U126). !important stays because the
+ * legacy .shell-content / .sb-head rules above and the more specific
+ * phone rule in responsive-system.css (z-index: var(--z-header)) would
+ * otherwise win. */
 
 .shell-topbar {
-    height: 60px !important;
+    height: var(--shell-topbar-h) !important;
     left: 232px !important;
     padding: 0 24px !important;
 }
@@ -14450,18 +13976,18 @@ table td.empty {
 }
 
 .shell-content {
-    padding-top: 60px !important;
+    padding-top: var(--shell-topbar-h) !important;
 }
 
 /* (topbar surface appearance now lives in shell.css — Anvatrix reskin) */
 
-/* Sidebar head locked to exactly the topbar's 60px height so the
- * toggle button + brand sit on the same horizontal centerline as the
- * topbar content, and the head's bottom border lines up perfectly
+/* Sidebar head locked to exactly the topbar's height (--shell-topbar-h)
+ * so the toggle button + brand sit on the same horizontal centerline as
+ * the topbar content, and the head's bottom border lines up perfectly
  * with the topbar's bottom border. */
 .sb-head {
-    height: 60px !important;
-    min-height: 60px !important;
+    height: var(--shell-topbar-h) !important;
+    min-height: var(--shell-topbar-h) !important;
     padding: 0 14px !important;
     display: flex !important;
     align-items: center !important;
@@ -14491,7 +14017,7 @@ table td.empty {
 .shell-topbar {
     position: fixed !important;
     top: 0 !important;
-    z-index: 50 !important;
+    z-index: var(--z-shell-topbar) !important;
 }
 
 .shell,
@@ -14930,7 +14456,7 @@ table td.empty {
 
 .bulk-action-bar__count {
     font-family: var(--font);
-    font-size: 13px;
+    font-size: var(--fs-table-cell-compact); /* 13px desktop, 12.5px floor: the shared table cell size */
     color: var(--color-text-soft);
     white-space: nowrap;
 }
@@ -14939,26 +14465,6 @@ table td.empty {
     font-weight: var(--font-weight-heading);
     font-variant-numeric: tabular-nums;
     margin-right: var(--space-1);
-}
-
-.bulk-action-bar__clear {
-    appearance: none;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm);
-    font-family: var(--font);
-    font-size: 12px;
-    color: var(--color-text-muted);
-    transition: background var(--duration-fast) var(--ease-standard);
-}
-.bulk-action-bar__clear:hover {
-    background: var(--color-surface-inset);
-    color: var(--color-text);
 }
 
 .bulk-action-bar__slot {
@@ -14974,60 +14480,6 @@ table td.empty {
     gap: var(--space-2);
     margin-left: auto;
     flex-wrap: wrap;
-}
-
-.bulk-action-bar__btn {
-    appearance: none;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1-5);
-    padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-md);
-    font-family: var(--font);
-    font-size: 12px;
-    font-weight: var(--font-weight-control);
-    line-height: 1;
-    border: 1px solid transparent;
-    min-height: 36px;
-    transition: background var(--duration-fast) var(--ease-standard),
-                color var(--duration-fast) var(--ease-standard),
-                transform var(--duration-fast) var(--ease-standard);
-}
-.bulk-action-bar__btn:disabled { opacity: 0.6; cursor: not-allowed; }
-.bulk-action-bar__btn:active:not(:disabled) { transform: translateY(1px); }
-
-.bulk-action-bar__btn.is-primary {
-    background: var(--color-primary);
-    color: var(--color-text-inverse);
-}
-.bulk-action-bar__btn.is-primary:hover:not(:disabled) {
-    background: var(--color-primary-hover);
-}
-.bulk-action-bar__btn.is-secondary {
-    background: var(--color-surface);
-    color: var(--color-text);
-    border-color: var(--color-border-strong);
-}
-.bulk-action-bar__btn.is-secondary:hover:not(:disabled) {
-    background: var(--color-surface-inset);
-}
-.bulk-action-bar__btn.is-danger {
-    background: var(--color-danger);
-    color: var(--color-text-inverse);
-}
-.bulk-action-bar__btn.is-danger:hover:not(:disabled) {
-    background: var(--color-danger);
-    filter: brightness(0.94);
-}
-
-.bulk-action-bar__btn:focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 2px;
-}
-
-.bulk-action-bar__btn-icon {
-    display: inline-flex;
 }
 
 /* Mobile — stack the action cluster underneath the count */
@@ -15047,10 +14499,6 @@ table td.empty {
         margin-left: 0;
         flex-direction: column;
         align-items: stretch;
-    }
-    .bulk-action-bar__btn {
-        justify-content: center;
-        width: 100%;
     }
 }
 
@@ -15088,10 +14536,19 @@ table td.empty {
     background: var(--color-surface-inset);
     color: var(--color-text);
 }
-.confirm-reason-chip.is-active {
-    background: var(--color-primary-soft);
-    color: var(--color-primary);
-    border-color: var(--color-primary-border);
+/* D-tokens-6 (OQ-18): a chosen preset reason is a selected option chip, not an
+   action — the canvas's .opt.on: white, with a 2px ink border. Gold stays for
+   primary actions, the active sidebar item and focus.
+
+   The hover twin is not decoration: at 0,3,0 it outranks the plain
+   .confirm-reason-chip:hover:not(:disabled) above, so hovering the chip that
+   is already chosen no longer repaints it to the inset surface. */
+.confirm-reason-chip.is-active,
+.confirm-reason-chip.is-active:hover:not(:disabled) {
+    background: var(--color-surface);
+    color: var(--color-text);
+    border-color: var(--color-text);
+    box-shadow: inset 0 0 0 var(--app-border-width) var(--color-text);
 }
 .confirm-reason-chip:disabled { opacity: 0.55; cursor: not-allowed; }
 

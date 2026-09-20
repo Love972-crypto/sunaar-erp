@@ -12,10 +12,15 @@ const keyFrom = (src = {}) => ({
 });
 const validKey = (k) => k.branch_code && Number.isFinite(k.order_id);
 
+/* A client error carries its machine code and details when the service set
+   one (e.g. CANCEL_DISPOSITION_REQUIRED), so the drawer can react to it; a
+   server error never exposes anything but a generic message. */
 const onErr = (res, err, where) => {
     const status = err.status && err.status < 500 ? err.status : 500;
     if (status >= 500) console.error(`[fulfilment] ${where} failed:`, err.message);
-    res.status(status).json({ message: status < 500 ? err.message : 'Something went wrong.' });
+    res.status(status).json(status < 500
+        ? { message: err.message, ...(err.code ? { code: err.code, details: err.details || {} } : {}) }
+        : { message: 'Something went wrong.' });
 };
 
 export const detail = async (req, res) => {
@@ -131,20 +136,41 @@ export const cancel = async (req, res) => {
     try {
         const key = keyFrom(req.body);
         if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
-        res.json(await svc.cancel({ actor: req.user, key, reason: req.body.reason }));
+        /* After dispatch the owner's OQ-11 rule needs what happened to the
+           piece and its reference; the service decides on the locked row. */
+        res.json(await svc.cancel({
+            actor: req.user, key,
+            reason: req.body.reason,
+            disposition: req.body.disposition ?? null,
+            dispositionReference: req.body.disposition_reference ?? req.body.dispositionReference ?? null,
+        }));
     } catch (e) { onErr(res, e, 'cancel'); }
 };
 
-/** Admin-only: directly mark a legacy/already-delivered order done. */
+/** Admin-only: close an order outside the workflow — only with a receipt reference (OQ-11). */
 export const markDone = async (req, res) => {
     try {
         const key = keyFrom(req.body);
         if (!validKey(key)) return res.status(400).json({ message: 'branch_code and order_id are required.' });
-        res.json(await svc.markDoneDirect({ actor: req.user, key, note: req.body.note }));
+        res.json(await svc.markDoneDirect({
+            actor: req.user, key,
+            note: req.body.note,
+            receiptReference: req.body.receipt_reference ?? req.body.receiptReference ?? null,
+        }));
     } catch (e) { onErr(res, e, 'mark-done'); }
 };
 
+/** GET /api/advance-orders/fulfilment/ageing?group_by=vendor|branch[&vendor_id][&branch_id]. */
+export const ageing = async (req, res) => {
+    try {
+        const filters = svc.normalizeAdvanceAgeingFilters(req.query);
+        res.json(await svc.advanceOrderAgeing({ user: req.user, ...filters }));
+    } catch (e) { onErr(res, e, 'ageing'); }
+};
+
 /* ── vendor-facing ── */
+/* q (order number, product or showroom) and month (YYYY-MM, IST month sent)
+   search the vendor's whole register, not the visible page (W6-04). */
 export const vendorList = async (req, res) => {
     try {
         const { page, perPage } = operationalPagination(req.query);
@@ -153,6 +179,8 @@ export const vendorList = async (req, res) => {
             status: req.query.status || 'confirm',
             page,
             perPage,
+            q: req.query.q ?? '',
+            month: req.query.month ?? '',
         }));
     }
     catch (e) { onErr(res, e, 'vendor-list'); }
@@ -162,6 +190,8 @@ export const vendorExport = async (req, res) => {
         const { buffer, filename, contentType } = await svc.exportVendorFulfilmentsXlsx({
             user: req.user,
             status: req.query.status || 'confirm',
+            q: req.query.q ?? '',
+            month: req.query.month ?? '',
         });
         res.setHeader('Content-Type', contentType);
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

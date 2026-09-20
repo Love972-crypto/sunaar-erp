@@ -195,24 +195,19 @@ export const GlobalEventNotifier = () => {
             (t) => (
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span>{what} was rejected — review the reason</span>
-                    <button
+                    {/* Shared primary action (gold, 36px sm control) —
+                        no inline colours or sizes (D-tokens-11). */}
+                    <AppButton
+                        variant="primary"
+                        size="sm"
                         type="button"
                         onClick={() => {
                             toast.dismiss(t.id);
                             navigate('/vendor/products?status=rejected');
                         }}
-                        style={{
-                            background: 'var(--accent, #b88a4a)',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '4px 10px',
-                            borderRadius: 6,
-                            fontSize: 12,
-                            cursor: 'pointer',
-                        }}
                     >
                         Open
-                    </button>
+                    </AppButton>
                 </span>
             ),
             { duration: TOAST_DURATION_MS, icon: '⚠️' },

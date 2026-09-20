@@ -1,0 +1,62 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    "initial send includes a stable key",
+    "unknown result preserves exact payload and freezes editing",
+    "reload restores the unresolved send without submitting",
+    "retry button is at least 44px, fully inside the viewport and its label fits at all 8 widths",
+    "retry reuses identical key and payload",
+    "only confirmed result clears saved request"
+  ],
+  "viewports": [
+    {
+      "width": 360,
+      "height": 44,
+      "left": 185,
+      "right": 348
+    },
+    {
+      "width": 390,
+      "height": 44,
+      "left": 200,
+      "right": 374
+    },
+    {
+      "width": 430,
+      "height": 44,
+      "left": 220,
+      "right": 414
+    },
+    {
+      "width": 768,
+      "height": 44,
+      "left": 357,
+      "right": 491
+    },
+    {
+      "width": 1024,
+      "height": 44,
+      "left": 613,
+      "right": 747
+    },
+    {
+      "width": 1280,
+      "height": 44,
+      "left": 1126,
+      "right": 1260
+    },
+    {
+      "width": 1440,
+      "height": 44,
+      "left": 1286,
+      "right": 1420
+    },
+    {
+      "width": 1920,
+      "height": 44,
+      "left": 1766,
+      "right": 1900
+    }
+  ],
+  "errors": []
+}

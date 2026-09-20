@@ -2,11 +2,26 @@
  *
  * Toolbar (search + filters + Add) → SectionCard with a sov-style grid
  * table; rows expand in place for full detail. FormDrawer create/edit,
- * ConfirmDialogs for activate/deactivate + empty-categories — ALL
- * original handlers, payloads and validation preserved.
+ * ConfirmDialog for activate + empty-categories.
  * Styles: styles/vendors-pages.css (.vnx namespace).
+ *
+ * Account governance (W2-06):
+ *   - Deactivation is a ConfirmWithReasonDialog. It previews the vendor's
+ *     open orders and advance fulfilments, requires a reason, and when any
+ *     are open requires an explicit acknowledgement that they stay open for
+ *     receipt. The acknowledgement sends the ids of the orders and
+ *     fulfilments the user reviewed. The server re-checks inside its
+ *     transaction: if anything open is missing from those ids (the preview
+ *     was empty, failed, or is out of date), its 409 carries the current
+ *     list, which replaces the preview and asks for acknowledgement again.
+ *   - Status is no longer editable from the edit drawer (the server refuses a
+ *     deactivation there), only from the row action.
+ *   - Saving a new password or email tells the user the vendor was signed out.
+ *   - Email/mobile omitted by the server for a role without contact access
+ *     render as "Hidden", never as blank data.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 
@@ -16,15 +31,16 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
 import { FormDrawer }    from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import {
     AppButton,
     AppDropdown,
     AppInput,
     AppPagination,
     AppSearchBar,
-    BrandLoader,
     EntityActiveFilters,
     EntityFilterPopover,
+    EntitySkeletonList,
     EntityToolbar,
     SectionCard,
 } from '../../components/shared/index.js';
@@ -54,6 +70,41 @@ const FALLBACK_CATEGORY_LABELS = {
     'pjws':              'PJWS Jewellery',
     'others':            'Others',
 };
+
+/* Open work listed in the deactivation dialog. */
+const OPEN_ORDER_STATUS_LABELS = {
+    pending_approval:    'Pending approval',
+    sent_to_vendor:      'Sent to vendor',
+    confirmed_by_vendor: 'Confirmed by vendor',
+    /* The server counts dispatched orders as open work (vendor.service.js
+       IN_TRANSIT_VENDOR_ORDER_STATUSES). */
+    dispatched:          'Dispatched (in transit)',
+    completed:           'Completed, not fully received',
+};
+const OPEN_FULFILMENT_STAGE_LABELS = {
+    sent_to_vendor:      'Sent to vendor',
+    confirmed_by_vendor: 'Confirmed by vendor',
+    dispatched:          'Dispatched',
+};
+const OPEN_WORK_PREVIEW_LIMIT = 6;
+const DEACTIVATE_REASON_PRESETS = [
+    'Vendor relationship ended',
+    'Vendor not supplying for now',
+    'Duplicate vendor account',
+];
+const CLOSED_DEACTIVATION = {
+    open: false,
+    row: null,
+    work: null,          // { orders, fulfilments, order_count, fulfilment_count }
+    workState: 'idle',   // idle | loading | ready | error
+    acknowledged: false,
+    ackMissing: false,
+    refreshed: false,    // the server found open work the preview did not show
+};
+
+/* The server omits email and mobile for roles without contact access. An
+ * absent key is hidden data, not a blank value. */
+const contactText = (value) => (value === undefined ? 'Hidden' : (value || '—'));
 
 const EMPTY = {
     vendor_name: '',
@@ -122,7 +173,7 @@ const CatChips = ({ slugs, labelFor }) => {
     if (!slugs.length) {
         return (
             <span
-                className="vnx-pill vnx-pill--rose"
+                className="vnx-pill vnx-pill--danger"
                 title="Admin must assign at least one main category before this vendor can upload products."
             >
                 No categories
@@ -161,16 +212,16 @@ const VendorRow = ({ row, labelFor, isOpen, onToggle, onEdit, onConfirmStatus })
                     <span className="vnx-entity__sub">{row.contact_person || '—'}</span>
                 </span>
                 <span role="cell" className="vnx-entity__col hide-md">
-                    <span className="vnx-when" title={row.email}>{row.email || '—'}</span>
+                    <span className="vnx-when" title={row.email || undefined}>{contactText(row.email)}</span>
                 </span>
                 <span role="cell" className="hide-md">
-                    <span className="vnx-when">{row.mobile || '—'}</span>
+                    <span className="vnx-when">{contactText(row.mobile)}</span>
                 </span>
                 <span role="cell" className="hide-sm">
                     <CatChips slugs={cats} labelFor={labelFor} />
                 </span>
                 <span role="cell">
-                    <span className={`vnx-pill ${active ? 'vnx-pill--emerald' : 'vnx-pill--slate'}`}>
+                    <span className={`vnx-pill ${active ? 'vnx-pill--success' : 'vnx-pill--neutral'}`}>
                         {active ? 'Active' : 'Inactive'}
                     </span>
                 </span>
@@ -214,11 +265,11 @@ const VendorRow = ({ row, labelFor, isOpen, onToggle, onEdit, onConfirmStatus })
                                 </div>
                                 <div>
                                     <dt>Email</dt>
-                                    <dd>{row.email || '—'}</dd>
+                                    <dd>{contactText(row.email)}</dd>
                                 </div>
                                 <div>
                                     <dt>Mobile</dt>
-                                    <dd>{row.mobile || '—'}</dd>
+                                    <dd>{contactText(row.mobile)}</dd>
                                 </div>
                                 <div>
                                     <dt>Main categories</dt>
@@ -258,10 +309,17 @@ export const VendorsList = () => {
     const [page, setPage]       = useState(1);
     const [drawer, setDrawer]   = useState({ open: false, editing: null });
     const [form, setForm]       = useState(EMPTY);
+    /* GAP-10: what the drawer was SEEDED with. FormDrawer's isDirty guard is
+       opt-in and this screen was one of the two that never passed it, so one
+       Escape or one tap on the background threw away a filled onboarding form
+       with no prompt at all. Password fields count as changes like any other
+       field. */
+    const [baseline, setBaseline] = useState(EMPTY);
     const [touched, setTouched] = useState({});
     const [submitAttempted, setSubmitAttempted] = useState(false);
     const [saving, setSaving]   = useState(false);
-    const [confirm, setConfirm] = useState({ open: false, row: null });
+    const [confirm, setConfirm] = useState({ open: false, row: null });   // activation
+    const [deactivation, setDeactivation] = useState(CLOSED_DEACTIVATION);
     const [statusBusy, setStatusBusy] = useState(false);
     const [openIds, setOpenIds] = useState(() => new Set());
     const [emptyCatsConfirm, setEmptyCatsConfirm] = useState({ open: false });
@@ -364,13 +422,13 @@ export const VendorsList = () => {
     const openAdd = () => {
         setDrawer({ open: true, editing: null });
         setForm(EMPTY);
+        setBaseline(EMPTY);
         setTouched({});
         setSubmitAttempted(false);
     };
 
     const openEdit = (row) => {
-        setDrawer({ open: true, editing: row });
-        setForm({
+        const seed = {
             ...EMPTY,
             vendor_name:     row.vendor_name    || '',
             contact_person:  row.contact_person || '',
@@ -378,7 +436,10 @@ export const VendorsList = () => {
             mobile:          row.mobile         || '',
             main_categories: Array.isArray(row.main_categories) ? row.main_categories : [],
             is_active:       row.is_active !== false,
-        });
+        };
+        setDrawer({ open: true, editing: row });
+        setForm(seed);
+        setBaseline(seed);
         setTouched({});
         setSubmitAttempted(false);
     };
@@ -386,6 +447,14 @@ export const VendorsList = () => {
     const close = () => {
         if (!saving) setDrawer({ open: false, editing: null });
     };
+
+    /* Category order carries no meaning, so re-picking the same set is not a
+       change. Everything else, passwords included, is compared as typed. */
+    const vendorFormFingerprint = (value) => JSON.stringify({
+        ...value,
+        main_categories: [...(value.main_categories || [])].map(String).sort(),
+    });
+    const dirty = drawer.open && vendorFormFingerprint(form) !== vendorFormFingerprint(baseline);
 
     /* Build & send the create/update payload. Extracted so that the
      * empty-categories confirm flow can call it after the user
@@ -398,20 +467,23 @@ export const VendorsList = () => {
             email:           form.email.trim(),
             mobile:          form.mobile.trim(),
             main_categories: Array.isArray(form.main_categories) ? form.main_categories : [],
-            is_active:       form.is_active,
         };
+        /* Status is set on create only. An existing vendor changes status
+         * from the row action, where open orders and a reason are checked. */
+        if (!isEdit) payload.is_active = form.is_active;
         if (form.password) payload.password = form.password;
 
         setSaving(true);
         try {
             if (isEdit) {
-                await vendorApi.update(drawer.editing.id, payload);
+                const saved = await vendorApi.update(drawer.editing.id, payload);
+                const signedOut = saved?.sessions_revoked === true;
                 if (payload.main_categories.length === 0) {
-                    toast('Vendor updated. No main categories assigned — they cannot upload products.', {
+                    toast(`Vendor updated. No main categories assigned — they cannot upload products.${signedOut ? ' The vendor must sign in again.' : ''}`, {
                         icon: 'i',
                     });
                 } else {
-                    toast.success('Vendor updated.');
+                    toast.success(signedOut ? 'Vendor updated. The vendor must sign in again.' : 'Vendor updated.');
                 }
             } else {
                 await vendorApi.create(payload);
@@ -451,17 +523,87 @@ export const VendorsList = () => {
         await submitPayload();
     };
 
-    const onToggleStatus = async () => {
+    /* Row status action: active vendors go through the reasoned deactivation
+     * dialog; inactive vendors get the plain activation confirm. */
+    const openStatusAction = (row) => {
+        if (row.is_active === false) {
+            setConfirm({ open: true, row });
+            return;
+        }
+        setDeactivation({ ...CLOSED_DEACTIVATION, open: true, row, workState: 'loading' });
+        vendorApi.openOrders(row.id)
+            .then((body) => {
+                setDeactivation((current) => (
+                    current.open && current.row?.id === row.id && current.workState === 'loading'
+                        ? { ...current, work: body?.data || null, workState: body?.data ? 'ready' : 'error' }
+                        : current
+                ));
+            })
+            .catch(() => {
+                setDeactivation((current) => (
+                    current.open && current.row?.id === row.id && current.workState === 'loading'
+                        ? { ...current, workState: 'error' }
+                        : current
+                ));
+            });
+    };
+
+    const closeDeactivation = () => {
+        if (!statusBusy) setDeactivation(CLOSED_DEACTIVATION);
+    };
+
+    const onActivate = async () => {
         if (!confirm.row) return;
         setStatusBusy(true);
         try {
-            const next = !confirm.row.is_active;
-            await vendorApi.setActive(confirm.row.id, next);
-            toast.success(next ? 'Vendor activated.' : 'Vendor deactivated.');
+            await vendorApi.setActive(confirm.row.id, true);
+            toast.success('Vendor activated.');
             setConfirm({ open: false, row: null });
             queryClient.invalidateQueries({ queryKey: ['vendors', 'list'] });
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Status change failed.'));
+        } finally {
+            setStatusBusy(false);
+        }
+    };
+
+    const openWorkCount = (work) => (work ? (work.order_count || 0) + (work.fulfilment_count || 0) : 0);
+
+    const onDeactivate = async (reason) => {
+        const { row, work, workState, acknowledged } = deactivation;
+        if (!row || workState === 'loading') return;
+        const hasOpenWork = workState === 'ready' && openWorkCount(work) > 0;
+        if (hasOpenWork && !acknowledged) {
+            setDeactivation((current) => ({ ...current, ackMissing: true }));
+            return;
+        }
+        setStatusBusy(true);
+        try {
+            /* The acknowledgement names exactly the list on screen. */
+            await vendorApi.setActive(row.id, false, { reason, acknowledgedWork: hasOpenWork && acknowledged ? work : null });
+            toast.success(hasOpenWork
+                ? 'Vendor deactivated. Their open orders stay open for receipt.'
+                : 'Vendor deactivated.');
+            setDeactivation(CLOSED_DEACTIVATION);
+            queryClient.invalidateQueries({ queryKey: ['vendors', 'list'] });
+        } catch (err) {
+            const body = err?.response?.data;
+            if (err?.response?.status === 409 && body?.code === 'VENDOR_HAS_OPEN_ORDERS' && body.details) {
+                /* The server found open work the user has not reviewed: the
+                 * preview was empty, failed, or is out of date. Show its
+                 * current list and ask again; the typed reason stays in the
+                 * dialog. */
+                setDeactivation((current) => ({
+                    ...current,
+                    work: body.details,
+                    workState: 'ready',
+                    acknowledged: false,
+                    ackMissing: false,
+                    refreshed: true,
+                }));
+            } else {
+                toast.error(getApiErrorMessage(err, 'Status change failed.'));
+            }
         } finally {
             setStatusBusy(false);
         }
@@ -577,7 +719,8 @@ export const VendorsList = () => {
                 )}
             >
                 <div className="vnx-paged-region" aria-busy={busy || undefined}>
-                    {showLoader && <BrandLoader label="Loading vendors…" className="vnx-pageloader" />}
+                    {/* First load: vendor-row skeletons in the list's own region (aria-busy above), never a page loader. */}
+                    {showLoader && <EntitySkeletonList count={5} />}
                     {showError && (
                         <div className="vnx-empty" role="alert">
                             <strong>Could not load vendors</strong>
@@ -632,7 +775,7 @@ export const VendorsList = () => {
                                     isOpen={openIds.has(row.id)}
                                     onToggle={() => toggleOpen(row.id)}
                                     onEdit={openEdit}
-                                    onConfirmStatus={(r) => setConfirm({ open: true, row: r })}
+                                    onConfirmStatus={openStatusAction}
                                 />
                             ))}
                         </div>
@@ -644,11 +787,17 @@ export const VendorsList = () => {
                 open={drawer.open}
                 title={drawer.editing ? 'Edit vendor' : 'Add vendor'}
                 sub={drawer.editing
-                    ? `Updating "${drawer.editing.vendor_name}". Leave password fields blank to keep the current one.`
+                    ? `Updating "${drawer.editing.vendor_name}". Leave password fields blank to keep the current one. A new password or email signs the vendor out.`
                     : 'Onboard a new vendor. They will use the email + password set here to log in.'}
                 onClose={close}
                 width={460}
-                footer={(
+                busy={saving}
+                isDirty={dirty}
+                discardTitle="Discard vendor changes?"
+                discardMessage="Your unsaved vendor details will be discarded."
+                discardConfirmLabel="Discard changes"
+                discardCancelLabel="Keep editing"
+                footer={({ requestClose }) => (
                     <div className="entity-form-foot">
                         {submitAttempted && !isValid && (
                             <span className="entity-form-foot__hint" role="status">
@@ -656,10 +805,12 @@ export const VendorsList = () => {
                             </span>
                         )}
                         <div className="entity-form-foot__actions">
+                            {/* Cancel goes through the SAME guard as Escape,
+                                the scrim and the header close button. */}
                             <AppButton
                                 variant="ghost"
                                 size="md"
-                                onClick={close}
+                                onClick={requestClose}
                                 disabled={saving}
                                 icon={<IconX size={13} />}
                             >
@@ -769,32 +920,61 @@ export const VendorsList = () => {
                         placeholder="Repeat the password"
                         autoComplete="new-password"
                     />
-                    <AppDropdown
-                        label="Status"
-                        value={form.is_active ? 'true' : 'false'}
-                        onChange={(value) => {
-                            updateField('is_active')(value === 'true');
-                            setTouched((current) => ({ ...current, is_active: true }));
-                        }}
-                        options={STATUS_OPTIONS}
-                        placeholder="Status"
-                        allowClear={false}
-                    />
+                    {/* Status is chosen on create only; an existing vendor
+                        changes status from its row action. */}
+                    {!drawer.editing && (
+                        <AppDropdown
+                            label="Status"
+                            value={form.is_active ? 'true' : 'false'}
+                            onChange={(value) => {
+                                updateField('is_active')(value === 'true');
+                                setTouched((current) => ({ ...current, is_active: true }));
+                            }}
+                            options={STATUS_OPTIONS}
+                            placeholder="Status"
+                            allowClear={false}
+                        />
+                    )}
                 </form>
             </FormDrawer>
 
             <ConfirmDialog
                 open={confirm.open}
                 busy={statusBusy}
-                title={confirm.row?.is_active ? 'Deactivate vendor?' : 'Activate vendor?'}
+                tone="primary"
+                title="Activate vendor?"
                 message={confirm.row
-                    ? (confirm.row.is_active
-                        ? `"${confirm.row.vendor_name}" will no longer be able to log in. Existing data stays intact.`
-                        : `"${confirm.row.vendor_name}" will be able to log in again.`)
+                    ? `"${confirm.row.vendor_name}" will be able to sign in again. Sessions from before the deactivation stay signed out.`
                     : ''}
-                confirmLabel={confirm.row?.is_active ? 'Deactivate' : 'Activate'}
+                confirmLabel="Activate"
                 onCancel={() => !statusBusy && setConfirm({ open: false, row: null })}
-                onConfirm={onToggleStatus}
+                onConfirm={onActivate}
+            />
+
+            <ConfirmWithReasonDialog
+                open={deactivation.open}
+                busy={statusBusy}
+                tone="danger"
+                title={deactivation.row ? `Deactivate ${deactivation.row.vendor_name}?` : 'Deactivate vendor?'}
+                message={deactivation.row ? (
+                    <DeactivationSummary
+                        state={deactivation}
+                        busy={statusBusy}
+                        onAcknowledge={(checked) => setDeactivation((current) => ({
+                            ...current,
+                            acknowledged: checked,
+                            ackMissing: false,
+                        }))}
+                    />
+                ) : null}
+                presets={DEACTIVATE_REASON_PRESETS}
+                reasonLabel="Reason for deactivation"
+                placeholder="Why is this vendor being deactivated?"
+                confirmLabel={deactivation.workState === 'ready' && openWorkCount(deactivation.work) > 0
+                    ? 'Deactivate and keep orders open'
+                    : 'Deactivate vendor'}
+                onCancel={closeDeactivation}
+                onConfirm={onDeactivate}
             />
 
             <ConfirmDialog
@@ -812,6 +992,115 @@ export const VendorsList = () => {
                 }}
             />
         </div>
+    );
+};
+
+/* Body of the deactivation dialog. ConfirmWithReasonDialog renders `message`
+ * inside a <p>, so everything here stays phrasing content: spans, links and
+ * one label. Unknown outstanding pieces read "not tracked", never 0. */
+const DeactivationSummary = ({ state, busy, onAcknowledge }) => {
+    const { row, work, workState, acknowledged, ackMissing, refreshed } = state;
+    const orders = Array.isArray(work?.orders) ? work.orders : [];
+    const fulfilments = Array.isArray(work?.fulfilments) ? work.fulfilments : [];
+    const orderCount = Number.isFinite(Number(work?.order_count)) ? Number(work.order_count) : orders.length;
+    const fulfilmentCount = Number.isFinite(Number(work?.fulfilment_count)) ? Number(work.fulfilment_count) : fulfilments.length;
+    const hasOpenWork = workState === 'ready' && orderCount + fulfilmentCount > 0;
+    const shownOrders = orders.slice(0, OPEN_WORK_PREVIEW_LIMIT);
+    const shownFulfilments = fulfilments.slice(0, OPEN_WORK_PREVIEW_LIMIT);
+
+    const line = { display: 'block', marginTop: 'var(--space-1)', fontSize: 'var(--fs-sm)' };
+    const warning = { ...line, color: 'var(--danger)' };
+    const counted = (count, one, many) => `${fullN(count)} ${count === 1 ? one : many}`;
+    const openHeading = [
+        orderCount ? counted(orderCount, 'open order', 'open orders') : null,
+        fulfilmentCount ? counted(fulfilmentCount, 'advance-order fulfilment', 'advance-order fulfilments') : null,
+    ].filter(Boolean).join(' and ');
+
+    return (
+        <>
+            <span style={{ display: 'block' }}>
+                {`"${row.vendor_name}" will no longer be able to sign in, and every session they have open ends. Deactivation never cancels orders.`}
+            </span>
+            {workState === 'loading' && (
+                <span style={line} role="status">Checking open orders…</span>
+            )}
+            {workState === 'error' && (
+                <span style={line} role="status">
+                    Open orders could not be loaded. They are checked again when you confirm.
+                </span>
+            )}
+            {workState === 'ready' && !hasOpenWork && (
+                <span style={line}>No open orders or advance-order fulfilments.</span>
+            )}
+            {hasOpenWork && (
+                <>
+                    {refreshed && (
+                        <span style={warning} role="alert">
+                            New open work was found when saving. Review it and confirm again.
+                        </span>
+                    )}
+                    <strong style={{ ...line, marginTop: 'var(--space-3)' }}>
+                        {`${openHeading} stay open for receipt`}
+                    </strong>
+                    {shownOrders.map((order) => (
+                        <span key={`order-${order.id}`} style={line}>
+                            <Link to={`/vendors/orders/${order.id}`}>{order.order_no}</Link>
+                            {' · '}{OPEN_ORDER_STATUS_LABELS[order.status] || order.status}
+                            {' · '}{order.branch_code || 'No showroom recorded'}
+                            {' · '}{order.outstanding_pcs === null || order.outstanding_pcs === undefined
+                                ? 'Outstanding not tracked'
+                                : `${fullN(order.outstanding_pcs)} pcs outstanding`}
+                        </span>
+                    ))}
+                    {orders.length > shownOrders.length && (
+                        <span style={line}>
+                            {`and ${fullN(orders.length - shownOrders.length)} more · `}
+                            <Link to={`/vendors/orders?vendor_id=${encodeURIComponent(row.id)}`}>View vendor orders</Link>
+                        </span>
+                    )}
+                    {orders.length > 0 && (
+                        <span style={line}>
+                            <Link to={`/vendors/order-exceptions?vendor_id=${encodeURIComponent(row.id)}`}>Order exceptions</Link>
+                            {' for this vendor'}
+                        </span>
+                    )}
+                    {shownFulfilments.map((fulfilment) => (
+                        <span key={`fulfilment-${fulfilment.id}`} style={line}>
+                            <Link to="/advance-orders">{fulfilment.order_no || 'Advance order'}</Link>
+                            {' · '}{OPEN_FULFILMENT_STAGE_LABELS[fulfilment.stage] || fulfilment.stage}
+                            {' · '}{fulfilment.branch_code || 'No showroom recorded'}
+                        </span>
+                    ))}
+                    {fulfilments.length > shownFulfilments.length && (
+                        <span style={line}>
+                            {`and ${fullN(fulfilments.length - shownFulfilments.length)} more · `}
+                            <Link to="/advance-orders">View advance orders</Link>
+                        </span>
+                    )}
+                    <label
+                        style={{
+                            display: 'flex',
+                            gap: 'var(--space-2)',
+                            alignItems: 'flex-start',
+                            marginTop: 'var(--space-3)',
+                            fontSize: 'var(--fs-sm)',
+                            cursor: busy ? 'default' : 'pointer',
+                        }}
+                    >
+                        <input
+                            type="checkbox"
+                            checked={acknowledged}
+                            disabled={busy}
+                            onChange={(event) => onAcknowledge(event.target.checked)}
+                        />
+                        <span>I understand these stay open and must still be received, or cancelled through their own workflow.</span>
+                    </label>
+                    {ackMissing && !acknowledged && (
+                        <span style={warning} role="alert">Tick the box above to confirm these orders stay open.</span>
+                    )}
+                </>
+            )}
+        </>
     );
 };
 

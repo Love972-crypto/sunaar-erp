@@ -1,0 +1,63 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    {
+      "width": 360,
+      "scrollWidth": 360,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    },
+    {
+      "width": 390,
+      "scrollWidth": 390,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    },
+    {
+      "width": 430,
+      "scrollWidth": 430,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    },
+    {
+      "width": 768,
+      "scrollWidth": 768,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    },
+    {
+      "width": 1024,
+      "scrollWidth": 1024,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    },
+    {
+      "width": 1280,
+      "scrollWidth": 1280,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    },
+    {
+      "width": 1440,
+      "scrollWidth": 1440,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    },
+    {
+      "width": 1920,
+      "scrollWidth": 1920,
+      "mobileSaveHeight": 44,
+      "reuseLabelHeight": 44
+    }
+  ],
+  "failures": [],
+  "flows": [
+    "Pending stock proof resolves only after API confirms reconciliation.",
+    "A reconciliation with a KHO first-arrival route names it; one without prints nothing.",
+    "Uncertain receipt save preserves exact reference, timestamp and tags for retry.",
+    "Approver reuse of reversed tags is an explicit checkbox sent as acknowledge_reused_tags with the verification.",
+    "Record receipt is disabled until the order is sent to the vendor.",
+    "Empty state retains receipt table and pager.",
+    "Load error presents source message and retry in receipt region."
+  ]
+}

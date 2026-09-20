@@ -1,0 +1,40 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 390,
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 430,
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 768,
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1024,
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1280,
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1440,
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1920,
+      "legacyFiveRouteEmptySmoke": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "writes": [],
+  "blockedExternal": []
+}

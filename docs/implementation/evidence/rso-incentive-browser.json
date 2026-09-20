@@ -1,0 +1,218 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "populatedReadAndEdit": "pass",
+      "dropdownBounds": "pass",
+      "fixed15SpecialTags": "pass",
+      "inTableLabelsHidden": "pass",
+      "payloadRulesPreserved": "pass",
+      "overflow": "none"
+    },
+    {
+      "firstInvalidFocus": "pass",
+      "specialTagCrossPageInvalidFocus": "pass",
+      "breakpointEditRetained": "pass",
+      "uniqueEditableIDs": "pass",
+      "duplicateSave": "blocked",
+      "failedSaveRetry": "pass",
+      "dirtyMonthAndNavigationGuard": "pass",
+      "staleRefetchRequiresReview": "pass",
+      "importExplicitReplacement": "pass",
+      "importDoesNotSave": "pass",
+      "canonicalCsvDownload": "pass",
+      "clearAndCancelGuards": "pass"
+    },
+    {
+      "heldLinkWhileSaving": "pass",
+      "heldNoteClears": "pass",
+      "dashboardCarriesMonth": "pass",
+      "monthChangeReplacesHistory": "pass"
+    },
+    {
+      "draftSurvivesSixIdleMinutes": "pass",
+      "draftRestoredOnReturn": "pass"
+    },
+    {
+      "payoutEveryShowroomAndUnassigned": "pass",
+      "breakdownAddsUpToGrand": "pass",
+      "grandMismatchStated": "pass",
+      "unexplainedGapNamesNoCause": "pass"
+    },
+    {
+      "blankTargetLabel": "pass",
+      "computedAtShown": "pass",
+      "payoutCsvReportBlock": "pass",
+      "staleNoteOnFailedRefresh": "pass"
+    },
+    {
+      "negativeReviewGoBack": "pass",
+      "negativeReviewSaveAnyway": "pass"
+    },
+    {
+      "emptyConfiguration": "pass",
+      "loadingHeight": 288,
+      "errorHeight": 288,
+      "retry": "pass",
+      "lockAndAdminAmendment": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "writes": [
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive/special-import",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/targets/incentive/special-import",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/incentive",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/targets/lock",
+      "method": "POST"
+    }
+  ],
+  "blockedExternal": [],
+  "accessibility": [
+    {
+      "label": "rso incentive read-only 360",
+      "blocking": [],
+      "known": [],
+      "known_matched": [],
+      "minor": []
+    },
+    {
+      "label": "rso incentive editing 360",
+      "blocking": [],
+      "known": [],
+      "known_matched": [],
+      "minor": []
+    },
+    {
+      "label": "rso incentive read-only 1440",
+      "blocking": [],
+      "known": [],
+      "known_matched": [],
+      "minor": []
+    },
+    {
+      "label": "rso incentive editing 1440",
+      "blocking": [],
+      "known": [],
+      "known_matched": [],
+      "minor": []
+    }
+  ]
+}

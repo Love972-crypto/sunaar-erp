@@ -1,9 +1,12 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 /* Login stays static — the entry point must render instantly.
-   Every other page is lazy: faster boot (code-splitting) and the shared
-   BrandLoader shows while a page chunk loads (route switches). */
+   Every other page is lazy (code-splitting, faster boot). The fullscreen
+   BrandLoader below covers app boot and the shell-less pages (forgot
+   password, unauthorized). In-shell route switches never reach it: AppShell
+   wraps its <Outlet /> in its own Suspense, so the sidebar and topbar stay
+   while a content skeleton shows in <main> until the page chunk loads. */
 import Login from './pages/Login.jsx';
 
 const ForgotPassword  = lazy(() => import('./pages/ForgotPassword.jsx'));
@@ -20,6 +23,7 @@ const StockCategory        = lazy(() => import('./pages/stock/StockCategory.jsx'
 const StockNorms           = lazy(() => import('./pages/stock/StockNorms.jsx'));
 const StockCategoryNorms   = lazy(() => import('./pages/stock/StockCategoryNorms.jsx'));
 const DailyLedgerDashboard = lazy(() => import('./pages/stock/DailyLedgerDashboard.jsx'));
+const StockNormCoverage    = lazy(() => import('./pages/stock/StockNormCoverage.jsx'));
 
 const SalesDashboard       = lazy(() => import('./pages/sales/SalesDashboard.jsx'));
 const WhatIsSold           = lazy(() => import('./pages/sales/WhatIsSold.jsx'));
@@ -55,7 +59,11 @@ const CrmNonConversion = lazy(() => import('./pages/crm/CrmNonConversion.jsx'));
 const CrmReturns       = lazy(() => import('./pages/crm/CrmReturns.jsx'));
 const CrmDataFillRate  = lazy(() => import('./pages/crm/CrmDataFillRate.jsx'));
 const Customer360      = lazy(() => import('./pages/crm/Customer360.jsx'));
+const CustomerDirectory = lazy(() => import('./pages/crm/CustomerDirectory.jsx'));
+const CustomerFollowUps = lazy(() => import('./pages/crm/CustomerFollowUps.jsx'));
+const CustomerMis = lazy(() => import('./pages/crm/CustomerMis.jsx'));
 const CustomerReferences = lazy(() => import('./pages/crm/CustomerReferences.jsx'));
+const ReceptionVisits    = lazy(() => import('./pages/crm/ReceptionVisits.jsx'));
 const GoogleReviews      = lazy(() => import('./pages/crm/GoogleReviews.jsx'));
 const Celebrations       = lazy(() => import('./pages/crm/Celebrations.jsx'));
 const SchemeCalling      = lazy(() => import('./pages/crm/SchemeCalling.jsx'));
@@ -68,7 +76,9 @@ const VendorApprovalQueue    = lazy(() => import('./pages/vendors/VendorApproval
 const VendorOrdersList       = lazy(() => import('./pages/vendors/VendorOrdersList.jsx'));
 const VendorOrderDetail      = lazy(() => import('./pages/vendors/VendorOrderDetail.jsx'));
 const VendorOrdersDashboard  = lazy(() => import('./pages/vendors/VendorOrdersDashboard.jsx'));
+const VendorOrderExceptions  = lazy(() => import('./pages/vendors/VendorOrderExceptions.jsx'));
 const VendorAdvanceOrders    = lazy(() => import('./pages/vendors/VendorAdvanceOrders.jsx'));
+const CapacityReview         = lazy(() => import('./pages/vendors/CapacityReview.jsx'));
 
 import { useAuth }        from './context/AuthContext.jsx';
 import { AppShell }       from './components/AppShell.jsx';
@@ -79,12 +89,26 @@ const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', '
 const INVENTORY_ROLE = 'inventory';
 const STAFF_ROLES  = [...CORE_STAFF_ROLES, INVENTORY_ROLE]; // vendors are explicitly OUT
 const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', INVENTORY_ROLE]; // not 'user'
+/* Norm coverage (design D-Norm-coverage-to-order-t-1). Must equal
+   NORM_COVERAGE_ROLES in web/src/pages/stock/components/NormCoverageSection.jsx
+   and the server's norm coverage guard. */
+const NORM_COVERAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE, 'manager', 'branch_manager', 'floor_manager'];
 const SUPER_ADMIN_ONLY = ['super_admin'];
+/* CRM Dashboard (owner answer U254, 19-Sep-2026): open to admin as well as
+   super_admin. Must equal EXPORT_ROLES.crmDashboard in
+   backend/src/middleware/exportPolicy.js and allowDashboardRead in
+   backend/src/routes/crm.routes.js. Its drill-throughs (Customer MIS, the
+   non-conversion list) stay SUPER_ADMIN_ONLY. */
+const CRM_DASHBOARD_ROLES = ['super_admin', 'admin'];
 const PRIV_ROLES   = ['super_admin', 'admin'];
 const TARGET_SET_ROLES = ['super_admin', 'admin'];   // BM/manager/user are view-only
 const REFERENCE_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — data is row-scoped server-side (RSO=own, mgr=branch, admin=all)
 const REVIEW_VIEW_ROLES = CORE_STAFF_ROLES; // Google Reviews + Data Fill: RSO ('user') sees only their own (scoped server-side); managers their branch; RSO is view-only on reviews
 const CELEBRATION_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — RSO sees own customers, mgr own branch, admin all (scoped server-side)
+/* Reception register imports (W11-01, owner decision OQ-03): branch managers
+   and above, each for their own showrooms. Must equal RECEPTION_VISIT_ROLES in
+   backend/src/services/receptionVisits.service.js. */
+const RECEPTION_VISIT_ROLES = ['super_admin', 'admin', 'branch_manager'];
 const VENDOR_MANAGE_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];          // vendor CRUD — not showroom staff
 const VENDOR_ANALYTICS_ROLES = ['super_admin', 'admin', INVENTORY_ROLE];      // cross-vendor dashboard
 /* Showroom staff browse the catalog, raise carts and track their OWN branch's
@@ -101,6 +125,14 @@ const VENDOR_ONLY  = ['vendor'];
 const VendorsIndexRedirect = () => {
     const { user } = useAuth();
     return <Navigate to={VENDOR_MANAGE_ROLES.includes(user?.role) ? '/vendors/list' : '/vendors/products'} replace />;
+};
+
+/* A retired path that moved without changing meaning keeps its query string
+   and hash, so an old /targets?month=2026-06 link still opens June. A plain
+   <Navigate to="…"> drops both. */
+const RedirectKeepingSearch = ({ to }) => {
+    const { search, hash } = useLocation();
+    return <Navigate to={{ pathname: to, search, hash }} replace />;
 };
 
 export default function App() {
@@ -152,6 +184,12 @@ export default function App() {
                 <Route path="/stock/cat-norms"        element={<Navigate to="/stock/cat-norms/gold-plain" replace />} />
                 <Route path="/stock/cat-norms/:main"  element={
                     <ProtectedRoute roles={STOCK_VIEW_ROLES}><StockCategoryNorms /></ProtectedRoute>
+                }/>
+                {/* Norm coverage has its own screen; a bare /stock/norm-coverage opens Gold plain.
+                   Declared before /stock/:cat, which would otherwise take the bare path. */}
+                <Route path="/stock/norm-coverage"       element={<Navigate to="/stock/norm-coverage/gold-plain" replace />} />
+                <Route path="/stock/norm-coverage/:main" element={
+                    <ProtectedRoute roles={NORM_COVERAGE_ROLES}><StockNormCoverage /></ProtectedRoute>
                 }/>
                 {/* Daily Ledger must come BEFORE /stock/:cat or it gets eaten by the catchall.
                    WIP — locked to super_admin until rollout. */}
@@ -210,8 +248,8 @@ export default function App() {
 
                 {/* Targets module is now SET-ONLY (owner). The achievement
                    dashboard + incentive payout moved under /sales/* — redirect
-                   old links there so nothing breaks. */}
-                <Route path="/targets"     element={<Navigate to="/sales/achievement" replace />} />
+                   old links there (with their ?month) so nothing breaks. */}
+                <Route path="/targets"     element={<RedirectKeepingSearch to="/sales/achievement" />} />
                 <Route path="/targets/set" element={<Navigate to="/targets/set/showroom" replace />} />
                 <Route path="/targets/set/showroom" element={
                     <ProtectedRoute roles={TARGET_SET_ROLES}><SetShowroomTargets /></ProtectedRoute>
@@ -231,7 +269,7 @@ export default function App() {
                 <Route path="/targets/scoring" element={
                     <ProtectedRoute roles={TARGET_SET_ROLES}><SetScoring /></ProtectedRoute>
                 }/>
-                <Route path="/targets/incentive-payout" element={<Navigate to="/sales/incentive" replace />} />
+                <Route path="/targets/incentive-payout" element={<RedirectKeepingSearch to="/sales/incentive" />} />
 
                 {/* Organisation — Super Admin + Admin only */}
                 <Route path="/org"             element={<Navigate to="/org/dashboard" replace />} />
@@ -269,24 +307,38 @@ export default function App() {
                 {/* CRM — customer-level analytics. Branch-scoped server-side. */}
                 <Route path="/crm"                  element={<Navigate to="/crm/dashboard" replace />} />
                 <Route path="/crm/dashboard"        element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmDashboard /></ProtectedRoute>
+                    <ProtectedRoute roles={CRM_DASHBOARD_ROLES}><CrmDashboard /></ProtectedRoute>
                 }/>
                 <Route path="/crm/conversion"       element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmConversion /></ProtectedRoute>
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><CrmConversion /></ProtectedRoute>
                 }/>
                 <Route path="/crm/non-conversion"   element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmNonConversion /></ProtectedRoute>
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><CrmNonConversion /></ProtectedRoute>
                 }/>
                 <Route path="/crm/returns"          element={
-                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CrmReturns /></ProtectedRoute>
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><CrmReturns /></ProtectedRoute>
                 }/>
                 <Route path="/crm/scheme-calling"   element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><SchemeCalling /></ProtectedRoute>
+                }/>
+                <Route path="/crm/follow-ups" element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CustomerFollowUps /></ProtectedRoute>
                 }/>
                 {/* Data Fill Rate — aggregate customer-data completeness per RSO /
                    showroom. Broader than CEO-only analytics (managers see own branch). */}
                 <Route path="/crm/data-fill"        element={
                     <ProtectedRoute roles={REVIEW_VIEW_ROLES}><CrmDataFillRate /></ProtectedRoute>
+                }/>
+                <Route path="/crm/customer-mis" element={
+                    <ProtectedRoute roles={SUPER_ADMIN_ONLY}><CustomerMis /></ProtectedRoute>
+                } />
+                {/* Customer Directory and Customer 360 (owner decision OQ-05, W8-04):
+                   every core staff role, each scoped server-side — admins all
+                   customers, managers their showrooms, an RSO own or assigned
+                   customers, contacts masked below manager. The Customer MIS
+                   above stays CEO-only. */}
+                <Route path="/crm/customers" element={
+                    <ProtectedRoute roles={CORE_STAFF_ROLES}><CustomerDirectory /></ProtectedRoute>
                 }/>
                 {/* Splat (`/*`) because uniqueCustomerId contains a slash, e.g. "25/2215". */}
                 <Route path="/crm/customer/*" element={
@@ -309,6 +361,12 @@ export default function App() {
                 <Route path="/crm/celebrations" element={
                     <ProtectedRoute roles={CELEBRATION_VIEW_ROLES}><Celebrations /></ProtectedRoute>
                 }/>
+                {/* Reception Visits — reception register (walk-in visit) import,
+                   history and visit figures. Showroom scope and the admin-only
+                   conversion figures are enforced server-side. No export. */}
+                <Route path="/crm/reception-visits" element={
+                    <ProtectedRoute roles={RECEPTION_VISIT_ROLES}><ReceptionVisits /></ProtectedRoute>
+                }/>
 
                 {/* Payment Method — super admin only. */}
                 <Route path="/payments"            element={<Navigate to="/payments/dashboard" replace />}/>
@@ -323,6 +381,11 @@ export default function App() {
                 <Route path="/vendors/approval-queue" element={
                     <ProtectedRoute roles={VENDOR_APPROVAL_ROLES}><VendorApprovalQueue /></ProtectedRoute>
                 }/>
+                {/* Capacity Review: readiness, review queue and remaps for norm ordering.
+                    Approvers only; the API repeats the same role check. */}
+                <Route path="/vendors/capacity-review" element={
+                    <ProtectedRoute roles={VENDOR_APPROVAL_ROLES}><CapacityReview /></ProtectedRoute>
+                }/>
                 <Route path="/vendors/list"       element={
                     <ProtectedRoute roles={VENDOR_MANAGE_ROLES}><VendorsList /></ProtectedRoute>
                 }/>
@@ -331,6 +394,13 @@ export default function App() {
                 }/>
                 <Route path="/vendors/dashboard"  element={
                     <ProtectedRoute roles={VENDOR_ANALYTICS_ROLES}><VendorOrdersDashboard /></ProtectedRoute>
+                }/>
+                {/* Order exceptions: the same roles as the orders list — approvers
+                    see every showroom, showroom staff their own, read-only. The
+                    literal path is declared before /vendors/orders/:id so it is
+                    never read as an order id. */}
+                <Route path="/vendors/order-exceptions" element={
+                    <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorOrderExceptions /></ProtectedRoute>
                 }/>
                 <Route path="/vendors/orders"     element={
                     <ProtectedRoute roles={VENDOR_ORDER_ROLES}><VendorOrdersList /></ProtectedRoute>

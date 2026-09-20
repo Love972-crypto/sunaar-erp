@@ -1,0 +1,39 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 390,
+      "alertBesideGrandTotal": "pass",
+      "grandTotalNotANumber": "pass",
+      "finalizeBlocked": "pass",
+      "rowsNotPaidAtBaseIncentive": "pass",
+      "noRupeeZeroAnywhere": "pass",
+      "breakdownCardsHidden": "pass",
+      "paidCountNotClaimed": "pass",
+      "expandedRowExplains": "pass",
+      "exportSaysScorecardUnreadable": "pass",
+      "scoredPayoutUnaffected": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "alertBesideGrandTotal": "pass",
+      "grandTotalNotANumber": "pass",
+      "finalizeBlocked": "pass",
+      "rowsNotPaidAtBaseIncentive": "pass",
+      "noRupeeZeroAnywhere": "pass",
+      "breakdownCardsHidden": "pass",
+      "paidCountNotClaimed": "pass",
+      "expandedRowExplains": "pass",
+      "exportSaysScorecardUnreadable": "pass",
+      "scoredPayoutUnaffected": "pass",
+      "overflow": "none"
+    }
+  ],
+  "unexpectedWrites": [],
+  "pageErrors": [],
+  "liveEvents": {
+    "tickets": 4,
+    "streams": 6
+  }
+}

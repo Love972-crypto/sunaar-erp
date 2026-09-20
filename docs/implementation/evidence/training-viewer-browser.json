@@ -1,0 +1,767 @@
+{
+  "syntheticOnly": true,
+  "realPdfBytes": 946,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    {
+      "width": 360,
+      "loading": 528,
+      "failed": 528,
+      "loaded": 528,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "loading": 528,
+      "failed": 528,
+      "loaded": 528,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 430,
+      "loading": 528,
+      "failed": 528,
+      "loaded": 528,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 768,
+      "loading": 528,
+      "failed": 528,
+      "loaded": 528,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 1024,
+      "loading": 528,
+      "failed": 528,
+      "loaded": 528,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 1280,
+      "loading": 576,
+      "failed": 576,
+      "loaded": 576,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "loading": 576,
+      "failed": 576,
+      "loaded": 576,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 1920,
+      "loading": 576,
+      "failed": 576,
+      "loaded": 576,
+      "realTwoPagePdf": true,
+      "targets": [
+        {
+          "label": "Back to resources",
+          "height": 44
+        },
+        {
+          "label": "Reload resource",
+          "height": 44
+        },
+        {
+          "label": "Previous page",
+          "height": 44
+        },
+        {
+          "label": "Next page",
+          "height": 44
+        },
+        {
+          "label": "Zoom out",
+          "height": 44
+        },
+        {
+          "label": "Zoom in",
+          "height": 44
+        }
+      ]
+    },
+    "requested page/resize hides previous canvas until completed",
+    "page render failure/retry",
+    "invalid PDF failure/retry",
+    "foreign/missing metadata starts no session",
+    "same-account changed branch scope reloads media",
+    "late metadata, PDF bytes and media ticket cannot revive prior resource",
+    "foreign/expired video tickets rejected",
+    "Library return filters/hash preserved",
+    {
+      "realSyntheticVideoBytes": 619,
+      "loadingBufferingErrorRetry": true,
+      "stableVideoHeight": 528
+    }
+  ],
+  "sourceReads": [
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        7
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 5,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 2,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 3,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 4,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        8
+      ]
+    },
+    {
+      "id": 1,
+      "scope": [
+        8
+      ]
+    }
+  ],
+  "simulatedSessionWrites": [
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7000/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7001/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7003/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7004/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7006/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7007/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7009/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7010/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7012/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7013/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7015/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7016/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7018/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7019/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7021/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7022/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7024/heartbeat",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/sessions/7024/end",
+      "sequence": 2
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7025/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7026/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7027/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7028/heartbeat",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/sessions/7028/end",
+      "sequence": 2
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7030/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7031/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7032/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/5/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7033/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7034/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/2/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7035/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/3/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7036/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/4/sessions"
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7038/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7039/end",
+      "sequence": 1
+    },
+    {
+      "endpoint": "/api/training/resources/1/sessions"
+    },
+    {
+      "endpoint": "/api/training/sessions/7040/end",
+      "sequence": 1
+    }
+  ],
+  "pageErrors": [],
+  "expectedPdfWorkerCancel": [
+    "Worker was terminated"
+  ],
+  "blockedExternal": [],
+  "unexpectedWrites": [],
+  "videoBytes": 619,
+  "videoBlobDecode": {
+    "valid": true,
+    "readyState": 4
+  }
+}

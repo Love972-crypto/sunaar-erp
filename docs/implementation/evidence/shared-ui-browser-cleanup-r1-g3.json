@@ -1,0 +1,112 @@
+{
+  "fixtureOnly": true,
+  "u128ConsecutiveRuns": [
+    "run 1 exit=0 285s ",
+    "run 2 exit=0 160s ",
+    "run 3 exit=0 162s ",
+    "run 4 exit=0 167s ",
+    "run 5 exit=0 91s ",
+    "run 6 exit=0 95s ",
+    "run 7 exit=0 156s ",
+    "run 8 exit=0 87s ",
+    "run 9 exit=0 207s ",
+    "run 10 exit=0 71s "
+  ],
+  "lastRun": {
+    "sharedControls": {
+      "busyGeometry": "pass",
+      "inputDescriptions": "pass",
+      "searchIme": "pass",
+      "clearFocus": "pass",
+      "nestedDialogs": "pass",
+      "mobileNavFocus": "pass",
+      "boundedTextarea": "pass",
+      "unknownKpi": "pass",
+      "reasonDialog": "pass",
+      "clippedDropdown": "pass",
+      "activeTableTreeAndResizeState": "pass",
+      "dirtyDrawerGuard": "pass",
+      "sectionCardNames": "pass",
+      "sectionStates": "pass",
+      "kpiLoading": "pass",
+      "exactlyOneH1": "pass",
+      "shellMotionWrapperGuard": "pass",
+      "kpiAccents": "pass",
+      "kpiDeltaBasis": "pass",
+      "pageContainerLandmarks": "pass",
+      "bulkActionBarButtons": "pass",
+      "stickyActions": "pass",
+      "roleColours": "pass",
+      "filterChips": "pass",
+      "buttonVariants": "pass",
+      "reducedMotion": "pass"
+    },
+    "filterChips": [
+      {
+        "width": 1440,
+        "display": "flex",
+        "flexWrap": "wrap",
+        "overflowX": "visible",
+        "insideBar": true,
+        "chipsInside": true,
+        "removeOne": "pass",
+        "clearAll": "pass"
+      },
+      {
+        "width": 360,
+        "display": "flex",
+        "flexWrap": "nowrap",
+        "overflowX": "auto",
+        "insideBar": true,
+        "chipsInside": true,
+        "removeOne": "pass",
+        "clearAll": "pass"
+      }
+    ],
+    "buttonVariants": [
+      {
+        "width": 1440,
+        "text": {
+          "background": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "borderWidth": "0px",
+          "paddingLeft": "0px",
+          "paddingRight": "0px",
+          "color": "rgb(148, 104, 30)",
+          "boxShadow": "none",
+          "textTransform": "none",
+          "height": 36
+        },
+        "action": "rgb(148, 104, 30)",
+        "iconOnly": {
+          "labelDisplay": "none",
+          "labelEmpty": true,
+          "offsetX": 0,
+          "offsetY": 0
+        }
+      },
+      {
+        "width": 360,
+        "text": {
+          "background": "rgba(0, 0, 0, 0)",
+          "backgroundImage": "none",
+          "borderWidth": "0px",
+          "paddingLeft": "0px",
+          "paddingRight": "0px",
+          "color": "rgb(148, 104, 30)",
+          "boxShadow": "none",
+          "textTransform": "none",
+          "height": 44
+        },
+        "action": "rgb(148, 104, 30)",
+        "iconOnly": {
+          "labelDisplay": "none",
+          "labelEmpty": true,
+          "offsetX": 0,
+          "offsetY": 0
+        }
+      }
+    ],
+    "failures": []
+  }
+}

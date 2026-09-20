@@ -1,3 +1,8 @@
+import { normalizeReportingBranches, reportingSelection } from './reportingScope.service.js';
+import { dateOnly } from '../utils/dateOnly.js';
+import { reportingDateRange, reportingMonthContext, reportingComparisonWindow, reportingDefaultFtdDate, reportingFtdWindow, REPORTING_COMPARISON_RULE } from '../utils/reportingDates.js';
+import { withReportingSnapshot } from './reportingSnapshot.service.js';
+export { normalizeReportingBranches };
 /* ───────────────────────────────────────────────────────────────────────
    Sales insights — analytics over sales.transactions for CEO dashboards.
 
@@ -20,6 +25,7 @@ import { pool } from '../config/db.js';
 import { ensureSchema as ensureSalesSchema } from './salesStorage.service.js';
 import { parseRso } from '../utils/rso.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { appendReportInfoSheet, formatIstDateTime, salesScopeLabel } from '../utils/exportMeta.js';
 
 /* ─── Constants ─────────────────────────────────────────────────────── */
 const CATEGORY_SLUGS = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
@@ -29,6 +35,14 @@ const BUCKET_TO_SLUG = {
     'diamond':    'diamond-jewellery',
     'pjws':       'pjws',
     'other':      'others',
+};
+
+export const normalizeReportingCategory = (value) => {
+    if (value == null || value === '') return null;
+    const category = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (!Object.hasOwn(BUCKET_TO_SLUG, category))
+        throw Object.assign(new Error('Unknown sales category.'), { status: 400 });
+    return category;
 };
 
 const weightColFor = (slug) => slug === 'diamond-jewellery' ? 'dmdwt' : 'nw';
@@ -69,15 +83,7 @@ const branchScope = (user, startIdx, columnPrefix = '') => {
 };
 
 /** Date-range filter (inclusive). Defaults to current month. */
-const dateRangeBounds = (from, to) => {
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    const [y, m] = today.split('-').map(Number);
-    const firstOfMonth = `${y}-${String(m).padStart(2,'0')}-01`;
-    return {
-        from: from || firstOfMonth,
-        to:   to   || today,
-    };
-};
+const dateRangeBounds = reportingDateRange;
 
 /** Build common WHERE clause (date + branch scope). */
 /** Resolve a user-supplied showroom code to a branch id, FAIL-CLOSED.
@@ -95,10 +101,12 @@ const dateRangeBounds = (from, to) => {
  *  in place of it, so a branch-scoped user picking someone else's showroom
  *  intersects to an empty set instead of leaking. The explicit membership
  *  check below is defence in depth on top of that. */
-export const resolveBranchFilter = async (user, branchCode) => {
+export const resolveBranchFilter = async (user, branchCode, { client = pool } = {}) => {
     const code = String(branchCode || '').trim();
     if (!code) return undefined;
-    const { rows } = await pool.query(
+    /* ROSTER lookup for a selected showroom: is_active is explicit. A caller
+       inside a reporting snapshot passes its client so scope and facts agree. */
+    const { rows } = await client.query(
         `SELECT id FROM core.branches
           WHERE UPPER(TRIM(code)) = UPPER($1) AND is_active = TRUE LIMIT 1`,
         [code],
@@ -133,7 +141,7 @@ const buildWhere = (user, from, to, cat = null, branchId = undefined) => {
     if (cat) {
         const slug = BUCKET_TO_SLUG[cat];
         if (!slug) return { sql: 'WHERE 1=0', params: [], nextIdx: idx };
-        sql += ` AND _main_category = $${idx}`;
+        sql += slug === 'others' ? ` AND COALESCE(_main_category,'others') = $${idx}` : ` AND _main_category = $${idx}`;
         params.push(slug);
         idx += 1;
     }
@@ -150,810 +158,738 @@ const buildWhere = (user, from, to, cat = null, branchId = undefined) => {
     return { sql, params, nextIdx: idx };
 };
 
+/* Shared reporting scope: roster first, then permission + selection + opening
+ * date on every fact scan. Unknown/mixed-disallowed selections fail closed. */
+const REPORT_ROSTER_PREDICATE = `EXISTS (SELECT 1 FROM core.v_active_branches reporting_branch
+    WHERE reporting_branch.id = _branch_id AND reporting_branch.is_active = TRUE
+      AND reporting_branch.active_since IS NOT NULL AND sale_date >= reporting_branch.active_since)`;
+const reportingWhere = (user, from, to, cat, selection) => {
+    const where = buildWhere(user, from, to, cat);
+    const idx = where.params.length + 1;
+    return { sql: `${where.sql} AND ${REPORT_ROSTER_PREDICATE} AND _branch_id = ANY($${idx}::int[])`,
+        params: [...where.params, selection.ids], nextIdx: idx + 1 };
+};
+const reportDate = dateOnly;
+const reportCoverage = (selection, to, observedIds) => {
+    const ids = new Set(observedIds.map(Number));
+    const registered = selection.selected.filter((branch) => !reportDate(branch.active_since)).length;
+    const future = selection.selected.filter((branch) => reportDate(branch.active_since) > to).length;
+    const eligible = selection.selected.length - registered - future;
+    const observed = selection.selected.filter((branch) => ids.has(Number(branch.id))).length;
+    return { basis: 'observed_records', completeness: 'unverified', showrooms: selection.selected.length,
+        eligibleShowrooms: eligible, observedShowrooms: observed, registeredShowrooms: registered,
+        notOpenShowrooms: future, missingShowrooms: Math.max(0, eligible - observed) };
+};
+const reportNumber = (value) => value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+/* Display labels for the canonical buckets. Antique and PJWS are one category
+   (owner definition), so the 'pjws' slug reads 'Antique / PJWS' everywhere. */
+const CATEGORY_LABELS = Object.freeze({
+    'gold-plain': 'Gold Plain', 'diamond-jewellery': 'Diamond', 'pjws': 'Antique / PJWS', 'others': 'Others',
+});
+/* Sales with no main category (NULL _main_category) stay inside Others, so the
+ * four buckets still reconcile to the total, and are disclosed beside it: a
+ * reader can see how much of Others is unmapped (DASH-12). */
+const unclassifiedColumns = (prefix = '') => `
+                (${strictSum(`${prefix}finalsalepricewithtax`, { filter: `${prefix}_main_category IS NULL` })})::float AS unclassified_value,
+                COUNT(*) FILTER (WHERE ${prefix}_main_category IS NULL)::int AS unclassified_pieces`;
+const unclassifiedOf = (row, observed) => !observed ? null : !row ? { value: 0, pieces: 0, includedIn: 'others' }
+    : { value: reportNumber(row.unclassified_value), pieces: reportNumber(row.unclassified_pieces), includedIn: 'others' };
+/* The five reporting buckets (W8-06, the brief's default under OQ-13): Gold
+ * Plain, Diamond, Antique / PJWS, Others (lines mapped to 'others' only) and
+ * Unclassified (no main category) as a visible bucket of its own. They are
+ * disjoint, so they add up to the total and no unmapped sale is dropped. The
+ * dashboards render `buckets`; `byCategory` keeps the four canonical buckets
+ * (Unclassified inside Others, disclosed) for the detail pages that read it.
+ * Both come from one grouped scan: the 'others' group carries the split. */
+export const REPORT_BUCKET_SLUGS = Object.freeze([...CATEGORY_SLUGS, 'unclassified']);
+const bucketColumns = (prefix = '') => {
+    const mapped = `${prefix}_main_category IS NOT NULL`;
+    const unmapped = `${prefix}_main_category IS NULL`;
+    return `
+                (${strictSum(`${prefix}finalsalepricewithtax`, { filter: mapped })})::float AS classified_value,
+                COUNT(*) FILTER (WHERE ${mapped})::int AS classified_pieces,
+                (${strictSum(`${prefix}nw`, { filter: mapped })})::float AS classified_net_weight_g,
+                (${strictSum(`${prefix}dmdwt`, { filter: mapped })})::float AS classified_dmd_carat,
+                (${strictSum(`${prefix}nw`, { filter: unmapped })})::float AS unclassified_net_weight_g,
+                (${strictSum(`${prefix}dmdwt`, { filter: unmapped })})::float AS unclassified_dmd_carat`;
+};
+/* Rows grouped by COALESCE(_main_category, 'others') → the five buckets. An
+ * observed scope without a bucket's lines sold nothing there (0); an unknown
+ * amount stays null; an unobserved scope has no figures at all. */
+const reportBuckets = (rows, observed, grandValue) => {
+    const byCat = new Map(rows.map((row) => [row.cat, row]));
+    const others = byCat.get('others');
+    const split = (side) => others ? { value: others[`${side}_value`], pieces: others[`${side}_pieces`],
+        net_weight_g: others[`${side}_net_weight_g`], dmd_carat: others[`${side}_dmd_carat`] } : null;
+    return REPORT_BUCKET_SLUGS.map((slug) => {
+        const row = slug === 'others' ? split('classified') : slug === 'unclassified' ? split('unclassified') : byCat.get(slug) || null;
+        const measure = (field) => !observed ? null : row ? reportNumber(row[field]) : 0;
+        const value = measure('value');
+        return { slug, label: slug === 'unclassified' ? 'Unclassified' : CATEGORY_LABELS[slug], value, pieces: measure('pieces'),
+            pct: value == null ? null : grandValue > 0 ? Number(((value / grandValue) * 100).toFixed(1)) : null,
+            net_weight_g: measure('net_weight_g'), dmd_carat: measure('dmd_carat'),
+            weight_unit: slug === 'diamond-jewellery' ? 'ct' : 'g' };
+    });
+};
+/* Returns inside the signed net (DASH-19). qty 1 is a sale line and qty -1 a
+ * return line (sales-schema.sql); qty 0 is a legacy row with no direction, so
+ * while one exists in the window the split is unknown (the caller nulls it).
+ * The ratio's denominator is explicit: |return value| ÷ gross sale value,
+ * rounded in SQL NUMERIC. */
+const returnSplitColumns = () => {
+    const gross = strictSum('finalsalepricewithtax', { filter: 'qty > 0' });
+    const returned = strictSum('finalsalepricewithtax', { filter: 'qty < 0' });
+    return `(${gross})::float AS gross_sale_value,
+                    (${returned})::float AS return_value,
+                    COUNT(*) FILTER (WHERE qty < 0)::int AS return_lines,
+                    COUNT(*) FILTER (WHERE qty IS NULL OR qty = 0)::int AS undirected_lines,
+                    (CASE WHEN (${gross}) > 0 THEN ROUND(ABS(${returned}) * 100 / (${gross}), 1) END)::float AS return_ratio_pct`;
+};
+/* Weights ride with the category split: grams for gold, Antique / PJWS and
+ * others, carats for diamond. Null-strict like the amounts. */
+const weightColumns = (prefix = '') => `
+                (${strictSum(`${prefix}nw`)})::float AS net_weight_g,
+                (${strictSum(`${prefix}dmdwt`)})::float AS dmd_carat`;
+const reportCategories = (rows, observed, grandValue) => {
+    const map = new Map(rows.map((row) => [row.cat, row]));
+    return CATEGORY_SLUGS.map((slug) => {
+        const row = map.get(slug);
+        const value = observed ? row ? reportNumber(row.value) : 0 : null;
+        const measure = (field) => !observed ? null : row ? reportNumber(row[field]) : 0;
+        return { slug, label: CATEGORY_LABELS[slug], value, pieces: observed ? row ? reportNumber(row.pieces) : 0 : null,
+            pct: value == null ? null : grandValue > 0 ? Number(((value / grandValue) * 100).toFixed(1)) : null,
+            net_weight_g: measure('net_weight_g'), dmd_carat: measure('dmd_carat'),
+            weight_unit: slug === 'diamond-jewellery' ? 'ct' : 'g',
+            ...(slug === 'others' ? { unclassified: unclassifiedOf(row, observed) } : {}) };
+    });
+};
+
+/* ─── Freshness (DASH-11) ───────────────────────────────────────────────
+ * When the selected showrooms' sales for the window were last loaded, from
+ * sales.branch_day_sync (refreshed inside every sales write). It is read per
+ * selected active showroom, so an unselected showroom's later sync never makes
+ * the selection look fresher. branch_day_sync holds a row only for a date with
+ * records, so a showroom with no records in the window has no sync time.
+ * Uses $1/$2 as the window bounds, like every reporting WHERE. */
+const branchLastSyncSql = (alias) => `(SELECT MAX(sync.last_sync_at) FROM sales.branch_day_sync sync
+            WHERE sync.branch_code = UPPER(TRIM(${alias}.code))
+              AND sync.sale_date >= $1::date AND sync.sale_date <= $2::date
+              AND ${alias}.active_since IS NOT NULL AND sync.sale_date >= ${alias}.active_since)`;
+const reportFreshness = (rows, selection, to) => {
+    const syncedById = new Map(rows.filter((row) => row.last_sync_at != null)
+        .map((row) => [Number(row.id), new Date(row.last_sync_at).getTime()]));
+    const eligible = selection.selected.filter((branch) => {
+        const since = reportDate(branch.active_since);
+        return since != null && since <= to;
+    });
+    const times = eligible.map((branch) => syncedById.get(Number(branch.id))).filter((time) => Number.isFinite(time));
+    const instant = (time) => new Date(time).toISOString();
+    return {
+        lastSyncAt: times.length ? instant(Math.max(...times)) : null,
+        oldestBranchSyncAt: times.length ? instant(Math.min(...times)) : null,
+        source: 'sales.branch_day_sync', basis: 'latest_load_of_each_selected_showroom_in_window',
+        eligibleShowrooms: eligible.length, showroomsWithSyncRecord: times.length,
+    };
+};
+
+/* Null-strict sum. SUM() skips a NULL amount, so a partly unknown showroom,
+ * day or category would read as a smaller, confident figure. One unknown line
+ * makes the aggregate unknown instead (missing data is never shown as zero).
+ * `filter` scopes one head inside an observed group, where no matching line is
+ * a real zero. `present` names the column that proves a line exists when the
+ * scan is LEFT JOINed from the roster (a showroom with no sales has one
+ * all-NULL padding row). */
+const strictSum = (column, { filter = null, present = '*' } = {}) => {
+    const unknown = `COUNT(${present}) FILTER (WHERE ${filter ? `(${filter}) AND ` : ''}${column} IS NULL) > 0`;
+    const known = filter ? `COALESCE(SUM(${column}) FILTER (WHERE ${filter}), 0)` : `SUM(${column})`;
+    return `CASE WHEN ${unknown} THEN NULL ELSE ${known} END`;
+};
+/* Canonical FY / branch / invoice bill identity; a blank invoice is not a bill. */
+const billCount = (prefix = '') =>
+    `COUNT(DISTINCT CASE WHEN NULLIF(TRIM(${prefix}invno), '') IS NOT NULL THEN ${prefix}unique_bill_id END)`;
+const saleValue = (prefix = '') => strictSum(`${prefix}finalsalepricewithtax`);
+/* Per-BILL average (total sale ÷ unique invoices) — true ticket size. */
+const avgTicket = (prefix = '') =>
+    `(CASE WHEN ${billCount(prefix)} > 0 THEN (${saleValue(prefix)}) / ${billCount(prefix)} ELSE NULL END)`;
+/* Every reporting payload below reads all of its statements from one
+ * REPEATABLE READ snapshot (withReportingSnapshot) and says so. */
+const REPORT_METADATA = Object.freeze({
+    source: 'sales.v_transactions', readConsistency: 'repeatable_read_request',
+    billIdentity: 'fy/branch_id/invoice_no', monetaryBasis: 'signed_source_line_amount', monetaryUnit: 'INR',
+    unknownAmounts: 'any_unknown_line_amount_makes_the_aggregate_unknown', completeness: 'unverified',
+});
+
+/* Rows from GROUP BY GROUPING SETS ((period), (period, category)) → newest
+ * period first, each with its four-category split. A category absent from an
+ * observed period sold nothing that period (0); an unknown amount stays null. */
+const periodSeries = (rows, key) => {
+    const categoriesByPeriod = new Map();
+    for (const row of rows) {
+        if (Number(row.all_cats) === 1) continue;
+        if (!categoriesByPeriod.has(row[key])) categoriesByPeriod.set(row[key], new Map());
+        categoriesByPeriod.get(row[key]).set(row.cat, row);
+    }
+    return rows.filter((row) => Number(row.all_cats) === 1)
+        .sort((a, b) => String(b[key]).localeCompare(String(a[key])))
+        .map((row) => {
+            /* A calendar slot with no records is a gap: every figure null. */
+            if (row.pieces == null) return {
+                [key]: row[key], observed: false, pieces: null, bills: null, value: null, avgTicket: null,
+                byCategory: CATEGORY_SLUGS.map((slug) => ({ slug, value: null, pieces: null, pct: null })),
+            };
+            const value = reportNumber(row.value);
+            const categories = categoriesByPeriod.get(row[key]) || new Map();
+            return {
+                [key]:     row[key],
+                observed:  true,
+                pieces:    Number(row.pieces) || 0,
+                bills:     Number(row.bills)  || 0,
+                value,
+                avgTicket: reportNumber(row.avg_ticket),
+                byCategory: CATEGORY_SLUGS.map((slug) => {
+                    const hit = categories.get(slug);
+                    const categoryValue = hit ? reportNumber(hit.value) : 0;
+                    return {
+                        slug,
+                        value:  categoryValue,
+                        pieces: hit ? Number(hit.pieces) || 0 : 0,
+                        pct:    categoryValue != null && value != null && value > 0
+                            ? Number(((categoryValue / value) * 100).toFixed(1)) : null,
+                    };
+                }),
+            };
+        });
+};
+
 /* ═══════════════════════════════════════════════════════════════════════
    COMPANY-WIDE OVERVIEW
    ═══════════════════════════════════════════════════════════════════════ */
-export const overviewInsights = async ({ user, from, to, branchCode = null } = {}) => {
+export const overviewInsights = async ({ user, from, to, branchCode = null, branchCodes = null } = {}) => {
     const range = dateRangeBounds(from, to);
-    /* User-chosen showroom filter. undefined = none, null = deny. */
-    const branchId = await resolveBranchFilter(user, branchCode);
-    const { sql: whereSql, params } = buildWhere(user, range.from, range.to, null, branchId);
-    const scopedBranchIds = !user || ['super_admin', 'admin'].includes(user.role)
-        ? null
-        : (Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : []);
+    normalizeReportingBranches(branchCodes ?? branchCode);   // a malformed filter is a 400 before any connection
+    /* One snapshot for every statement: a sales sync that commits mid-request
+       cannot leave totals, categories, showroom rows and trends reading
+       different data (and that torn reply cached for the whole TTL). */
+    return withReportingSnapshot(async (client) => {
+        /* User-chosen showroom filter; an unknown or disallowed code denies the set. */
+        const selection = await reportingSelection(user, branchCode, branchCodes, { client });
+        const { sql: whereSql, params } = reportingWhere(user, range.from, range.to, null, selection);
 
-    /* Headline totals + customer mix */
-    const totalsSql = `
-        SELECT
-            COUNT(*)::int                                     AS pieces,
-            COALESCE(SUM(qty), 0)::int                        AS qty,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float    AS value,
-            /* Per-BILL average (total sale ÷ unique invoices) — true ticket size. */
-            CASE WHEN COUNT(DISTINCT invno) > 0
-                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                 ELSE 0 END::float                             AS avg_ticket,
-            COUNT(DISTINCT invno)::int                        AS bills,
-            COUNT(DISTINCT _branch_id)::int                   AS branches,
-            /* ADMIN = shared counter login, not an RSO (owner rule) */
-            COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL
-                                            AND UPPER(TRIM(rsoname)) <> 'ADMIN')::int
-                                                              AS rsos,
-            COALESCE(SUM(taxamount), 0)::float                AS tax,
-            COALESCE(SUM(totaldiscount), 0)::float            AS discount,
-            COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename, '')) LIKE '%NEW%')::int
-                                                              AS new_cust_rows,
-            COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename, '')) LIKE '%EXIST%')::int
-                                                              AS existing_cust_rows
-          FROM sales.transactions
-         ${whereSql}`;
+        /* Headline totals + customer mix */
+        const totalsSql = `
+            SELECT
+                COUNT(*)::int                                     AS pieces,
+                (${strictSum('qty')})::int                        AS qty,
+                (${saleValue()})::float                           AS value,
+                ${avgTicket()}::float                             AS avg_ticket,
+                ${billCount()}::int                               AS bills,
+                COUNT(DISTINCT _branch_id)::int                   AS branches,
+                /* ADMIN = shared counter login, not an RSO (owner rule) */
+                COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL
+                                                AND UPPER(TRIM(rsoname)) <> 'ADMIN')::int
+                                                                  AS rsos,
+                (${strictSum('taxamount')})::float                AS tax,
+                (${strictSum('totaldiscount')})::float            AS discount,
+                COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename, '')) LIKE '%NEW%')::int
+                                                                  AS new_cust_rows,
+                COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename, '')) LIKE '%EXIST%')::int
+                                                                  AS existing_cust_rows
+              FROM sales.v_transactions
+             ${whereSql}`;
 
-    /* Per-category breakdown */
-    const catSql = `
-        SELECT
-            COALESCE(_main_category, 'others') AS cat,
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-            /* Per-BILL average (total sale ÷ unique invoices) — true ticket size. */
-            CASE WHEN COUNT(DISTINCT invno) > 0
-                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                 ELSE 0 END::float                          AS avg_ticket,
-            COALESCE(SUM(nw), 0)::float                    AS net_weight_g,
-            COALESCE(SUM(dmdwt), 0)::float                 AS dmd_carat
-          FROM sales.transactions
-         ${whereSql}
-         GROUP BY 1`;
+        /* Per-category breakdown */
+        const catSql = `
+            SELECT
+                COALESCE(_main_category, 'others')                AS cat,
+                COUNT(*)::int                                     AS pieces,
+                (${saleValue()})::float                           AS value,
+                ${avgTicket()}::float                             AS avg_ticket,
+                (${strictSum('nw')})::float                       AS net_weight_g,
+                (${strictSum('dmdwt')})::float                    AS dmd_carat,${unclassifiedColumns()}
+              FROM sales.v_transactions
+             ${whereSql}
+             GROUP BY 1`;
 
-    /* Per-branch breakdown (top 50 by value) */
-    const branchSql = `
-        SELECT
-            ss._branch_id                                  AS branch_id,
-            COALESCE(b.code, ss.code, '—')                 AS code,
-            COALESCE(b.name, '')                           AS name,
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float AS value,
-            CASE WHEN COUNT(DISTINCT ss.invno) > 0
-                 THEN COALESCE(SUM(ss.finalsalepricewithtax), 0) / COUNT(DISTINCT ss.invno)
-                 ELSE 0 END::float                              AS avg_ticket
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         ${whereSql}
-         GROUP BY ss._branch_id, b.code, ss.code, b.name
-         ORDER BY value DESC
-         LIMIT 50`;
+        /* Every observed authorized branch; no top-N cutoff on roster metrics. */
+        const branchSql = `
+            SELECT
+                ss._branch_id                                     AS branch_id,
+                COALESCE(b.code, ss.branch_code, '—')             AS code,
+                COALESCE(b.name, '')                              AS name,
+                COUNT(*)::int                                     AS pieces,
+                (${saleValue('ss.')})::float                      AS value,
+                ${avgTicket('ss.')}::float                        AS avg_ticket
+              FROM sales.v_transactions ss
+         /* HISTORICAL: resolves the label of each sales line's showroom; the
+            roster scope already comes from REPORT_ROSTER_PREDICATE. */
+         LEFT JOIN core.branches b ON b.id = ss._branch_id
+             ${whereSql}
+             GROUP BY ss._branch_id, b.code, ss.branch_code, b.name
+             ORDER BY value DESC NULLS LAST`;
 
-    /* Top RSOs by value — ADMIN (shared counter login) is not an RSO */
-    const rsoSql = `
-        SELECT
-            COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)') AS name,
-            COUNT(*)::int                                  AS pieces,
-            COUNT(DISTINCT invno)::int                     AS bills,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions
-         ${whereSql}
-           AND UPPER(TRIM(COALESCE(rsoname, ''))) <> 'ADMIN'
-         GROUP BY 1
-         ORDER BY value DESC
-         LIMIT 10`;
+        /* Top RSOs by value — ADMIN (shared counter login) is not an RSO */
+        const rsoSql = `
+            SELECT
+                COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)') AS name,
+                COUNT(*)::int                                     AS pieces,
+                ${billCount()}::int                               AS bills,
+                (${saleValue()})::float                           AS value
+              FROM sales.v_transactions
+             ${whereSql}
+               AND UPPER(TRIM(COALESCE(rsoname, ''))) <> 'ADMIN'
+             GROUP BY 1
+             ORDER BY value DESC NULLS LAST, name
+             LIMIT 10`;
 
-    /* The four trend queries below do NOT go through buildWhere — they roll
-       their own WHERE off $1/$2 plus a bare branchScope. That is exactly why
-       the showroom filter has to be threaded in here explicitly: thread it
-       only into buildWhere and the KPI cards re-scope to one showroom while
-       the Date-wise Trend panel and the 13-month Trend table underneath stay
-       company-wide, with no error to give it away. Regression test: with a
-       showroom selected, SUM(dailyTrend.value) must equal totals.value. */
-    let tIdx = 3;
-    const trendBranchParams = [];
-    let trendBranchSql = '';
-    if (branchId === null) {
-        trendBranchSql = 'AND 1=0';
-    } else if (branchId !== undefined) {
-        trendBranchSql = `AND _branch_id = $${tIdx}`;
-        trendBranchParams.push(Number(branchId));
-        tIdx += 1;
-    }
-    /* Monthly trend — last 13 months bucket by sale_date */
-    const trendScope = branchScope(user, tIdx);
-    const trendSql = `
-        SELECT
-            to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
-            COUNT(*)::int                                  AS pieces,
-            COUNT(DISTINCT invno)::int                     AS bills,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-            CASE WHEN COUNT(DISTINCT invno) > 0
-                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                 ELSE 0 END::float                          AS avg_ticket
-          FROM sales.transactions
-         WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
-           AND sale_date <= $2::date
-           ${trendBranchSql}
-           ${trendScope.sql}
-         GROUP BY 1
-         ORDER BY 1`;
+        /* The trend scans roll their own WHERE off $1/$2 plus a bare
+           branchScope, so the showroom selection is threaded in explicitly:
+           without it the KPI cards re-scope while the Date-wise and 13-month
+           trends stay company-wide. Regression test: SUM(dailyTrend.value) must
+           equal totals.value. Each series is ONE scan — GROUPING SETS returns
+           the period total together with its per-category split. */
+        const trendScope = branchScope(user, 4);
+        const trendParams = [range.from, range.to, selection.ids, ...trendScope.params];
+        const categoryExpr = `COALESCE(_main_category, 'others')`;
+        /* Every calendar slot of the window comes from generate_series and is
+           LEFT JOINed to the facts, so a slot with no records is present with
+           null figures (a gap), never dropped and never a zero (DASH-20). */
+        const periodSql = (periodExpr, alias, lowerBound, slotFormat, slotStep) => `
+            WITH period_facts AS (
+                SELECT
+                    ${periodExpr}                                 AS ${alias},
+                    ${categoryExpr}                               AS cat,
+                    GROUPING(${categoryExpr})::int                AS all_cats,
+                    COUNT(*)::int                                 AS pieces,
+                    ${billCount()}::int                           AS bills,
+                    (${saleValue()})::float                       AS value,
+                    ${avgTicket()}::float                         AS avg_ticket
+                  FROM sales.v_transactions
+                 WHERE sale_date >= ${lowerBound}
+                   AND sale_date <= $2::date
+                   AND ${REPORT_ROSTER_PREDICATE} AND _branch_id = ANY($3::int[])
+                   ${trendScope.sql}
+                 GROUP BY GROUPING SETS ((${periodExpr}), (${periodExpr}, ${categoryExpr}))
+            )
+            SELECT to_char(slot, '${slotFormat}')                 AS ${alias},
+                   period_facts.cat,
+                   COALESCE(period_facts.all_cats, 1)             AS all_cats,
+                   period_facts.pieces, period_facts.bills, period_facts.value, period_facts.avg_ticket
+              FROM generate_series((${lowerBound})::timestamp, ($2::date)::timestamp, INTERVAL '${slotStep}') AS slot
+              LEFT JOIN period_facts ON period_facts.${alias} = to_char(slot, '${slotFormat}')
+             ORDER BY 1, 3 DESC, 2`;
+        /* Monthly trend — last 13 months bucketed by sale_date. */
+        const trendSql = periodSql(`to_char(date_trunc('month', sale_date), 'YYYY-MM')`, 'month',
+            `(DATE_TRUNC('month', $1::date) - INTERVAL '12 months')`, 'YYYY-MM', '1 month');
+        /* Daily trend — one row per calendar date in the selected range; the
+           per-category split drives the chart tooltip's ratio. */
+        const dailyTrendSql = periodSql(`to_char(sale_date, 'YYYY-MM-DD')`, 'date', '$1::date', 'YYYY-MM-DD', '1 day');
+        /* ROSTER: the selected active showrooms (is_active is explicit), each
+           with the time its sales for the window were last loaded. */
+        const freshnessSql = `SELECT reporting_expected.id, ${branchLastSyncSql('reporting_expected')} AS last_sync_at
+              FROM core.v_active_branches reporting_expected
+             WHERE reporting_expected.is_active = TRUE AND reporting_expected.id = ANY($3::int[])`;
 
-    /* Monthly trend × main-category — drives expandable Trend table. */
-    const trendCatSql = `
-        SELECT
-            to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
-            COALESCE(_main_category, 'others')                AS cat,
-            COUNT(*)::int                                      AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float     AS value
-          FROM sales.transactions
-         WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
-           AND sale_date <= $2::date
-           ${trendBranchSql}
-           ${trendScope.sql}
-         GROUP BY 1, 2`;
+        // One transaction client runs one statement at a time: sequential by design.
+        const t = (await client.query(totalsSql, params)).rows[0] || {};
+        const cats = (await client.query(catSql, params)).rows;
+        const branches = (await client.query(branchSql, params)).rows;
+        const rsos = (await client.query(rsoSql, params)).rows;
+        const trend = (await client.query(trendSql, trendParams)).rows;
+        const dailyTrend = (await client.query(dailyTrendSql, trendParams)).rows;
+        const freshness = reportFreshness((await client.query(freshnessSql, [range.from, range.to, selection.ids])).rows,
+            selection, range.to);
 
-    /* Daily trend — one row per date in the selected from/to range.
-     * Drives the "Date-wise Trend" panel; values + bills + pieces + avg
-     * ticket per date so the user can see day-to-day movement at a glance. */
-    /* Same param slots as trendScope — both queries bind the identical
-       [from, to, (branch), ...scope] prefix. */
-    const dailyTrendScope = trendScope;
-    const dailyTrendSql = `
-        SELECT
-            to_char(sale_date, 'YYYY-MM-DD')               AS date,
-            COUNT(*)::int                                  AS pieces,
-            COUNT(DISTINCT invno)::int                     AS bills,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-            CASE WHEN COUNT(DISTINCT invno) > 0
-                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                 ELSE 0 END::float                         AS avg_ticket
-          FROM sales.transactions
-         WHERE sale_date >= $1::date AND sale_date <= $2::date
-           ${trendBranchSql}
-           ${dailyTrendScope.sql}
-         GROUP BY 1
-         ORDER BY 1`;
+        const observed = Number(t.pieces) > 0;
+        const grandValue = observed ? reportNumber(t.value) : null;
+        const branchRowsById = new Map(
+            branches
+                .filter((branch) => branch.branch_id != null)
+                .map((branch) => [Number(branch.branch_id), branch]),
+        );
+        /* active_since rides along on every row so the UI can tell a showroom
+           that sold nothing apart from one that did not exist yet. `traded`
+           marks which of the two a zero row is — never let the caller guess. */
+        const stableBranchRows = selection.roster.map((branch) => {
+            const hit = branchRowsById.get(Number(branch.id));
+            const activeSince = reportDate(branch.active_since);
+            const selected = selection.ids.includes(Number(branch.id));
+            const traded = selected && Number(hit?.pieces) > 0;
+            return { branch_id: branch.id, code: branch.code, name: branch.name,
+                pieces: traded ? reportNumber(hit.pieces) : null,
+                value: traded ? reportNumber(hit.value) : null,
+                avg_ticket: traded ? reportNumber(hit.avg_ticket) : null,
+                active_since: activeSince, traded, selected, coverage: traded,
+                coverage_state: !selected ? 'not_selected' : !activeSince ? 'registered'
+                    : activeSince > range.to ? 'not_open' : traded ? 'data_present' : 'missing' };
+        });
+        const coverage = reportCoverage(selection, range.to, stableBranchRows.filter((branch) => branch.traded).map((branch) => branch.branch_id));
 
-    /* Daily trend × main-category — drives the chart tooltip's
-     * per-day Gold/Diamond/PJWS/Others ratio. Mirrors trendCatSql but
-     * bucketed by date instead of month. */
-    const dailyTrendCatSql = `
-        SELECT
-            to_char(sale_date, 'YYYY-MM-DD')               AS date,
-            COALESCE(_main_category, 'others')             AS cat,
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions
-         WHERE sale_date >= $1::date AND sale_date <= $2::date
-           ${trendBranchSql}
-           ${dailyTrendScope.sql}
-         GROUP BY 1, 2`;
+        const pct = (val) => val == null ? null : grandValue > 0 ? Number(((val / grandValue) * 100).toFixed(1)) : null;
 
-    /* The showroom grid is master-driven, not transaction-driven. This keeps
-     * newly added active showrooms visible with zero values until their first
-     * sale arrives, while still respecting the signed-in user's branch scope. */
-    /* Reads the canonical roster so `active_since` rides along: the UI needs
-       it to tell "this showroom had no sales" apart from "this showroom did
-       not exist yet", and the showroom picker is built from these rows.
-       Deliberately NOT narrowed by the showroom filter — it stays the full
-       roster so the picker keeps every option while one is selected. */
-    const activeBranchesSql = `
-        SELECT id, code, name, active_since
-          FROM core.v_active_branches
-         WHERE is_active = TRUE
-           AND ($1::int[] IS NULL OR id = ANY($1::int[]))
-         ORDER BY code`;
+        /* Build stable 4-category array */
+        const CAT_ORDER = [
+            { key: 'gold-plain',         label: 'Gold Plain',  unit: 'g',  short: 'gold-plain' },
+            { key: 'diamond-jewellery',  label: 'Diamond',     unit: 'ct', short: 'diamond' },
+            { key: 'pjws',               label: CATEGORY_LABELS.pjws, unit: 'g', short: 'pjws' },
+            { key: 'others',             label: 'Other Sales', unit: 'g',  short: 'other' },
+        ];
+        const catMap = Object.fromEntries(cats.map((r) => [r.cat, r]));
+        const categories = CAT_ORDER.map((c) => {
+            const hasCategory = Object.hasOwn(catMap, c.key);
+            const r = catMap[c.key] || {};
+            const pieces = observed ? Number(r.pieces) || 0 : null;
+            const value  = observed ? hasCategory ? reportNumber(r.value) : 0 : null;
+            return {
+                key:        c.key,
+                slug:       c.short,
+                label:      c.label,
+                unit:       c.unit,
+                pieces,
+                value,
+                pct:        pct(value),
+                avgTicket:  observed && pieces > 0 ? reportNumber(r.avg_ticket) : null,
+                /* Weights are null-strict too: an unknown weight line is not 0 g. */
+                netWeight:  observed ? hasCategory ? reportNumber(r.net_weight_g) : 0 : null,
+                dmdCarat:   observed ? hasCategory ? reportNumber(r.dmd_carat) : 0 : null,
+                ...(c.key === 'others' ? { unclassified: unclassifiedOf(hasCategory ? r : null, observed) } : {}),
+            };
+        });
 
-    const [totals, cats, branches, activeBranches, rsos, trend, trendCat, dailyTrend, dailyTrendCat] = await Promise.all([
-        pool.query(totalsSql, params),
-        pool.query(catSql,    params),
-        pool.query(branchSql, params),
-        pool.query(activeBranchesSql, [scopedBranchIds]),
-        pool.query(rsoSql,    params),
-        pool.query(trendSql,  [range.from, range.to, ...trendBranchParams, ...trendScope.params]),
-        pool.query(trendCatSql, [range.from, range.to, ...trendBranchParams, ...trendScope.params]),
-        pool.query(dailyTrendSql, [range.from, range.to, ...trendBranchParams, ...dailyTrendScope.params]),
-        pool.query(dailyTrendCatSql, [range.from, range.to, ...trendBranchParams, ...dailyTrendScope.params]),
-    ]);
-
-    /* Pivot trendCat → { month → { cat → {value, pieces} } } */
-    const catByMonth = new Map();
-    for (const r of trendCat.rows) {
-        if (!catByMonth.has(r.month)) catByMonth.set(r.month, {});
-        catByMonth.get(r.month)[r.cat] = {
-            value:  Number(r.value)  || 0,
-            pieces: Number(r.pieces) || 0,
-        };
-    }
-
-    /* Pivot dailyTrendCat → { date → { cat → {value, pieces} } } */
-    const catByDate = new Map();
-    for (const r of dailyTrendCat.rows) {
-        if (!catByDate.has(r.date)) catByDate.set(r.date, {});
-        catByDate.get(r.date)[r.cat] = {
-            value:  Number(r.value)  || 0,
-            pieces: Number(r.pieces) || 0,
-        };
-    }
-
-    const t = totals.rows[0] || {};
-    const grandValue = Number(t.value) || 0;
-    const branchRowsById = new Map(
-        branches.rows
-            .filter((branch) => branch.branch_id != null)
-            .map((branch) => [Number(branch.branch_id), branch]),
-    );
-    /* active_since rides along on every row so the UI can tell a showroom
-       that sold nothing apart from one that did not exist yet. `traded`
-       marks which of the two a zero row is — never let the caller guess. */
-    const stableBranchRows = activeBranches.rows.map((branch) => {
-        const hit = branchRowsById.get(Number(branch.id));
         return {
-            ...(hit || {
-                branch_id: branch.id,
-                code: branch.code,
-                name: branch.name,
-                pieces: 0,
-                value: 0,
-                avg_ticket: 0,
+            range, selection: selection.public, coverage,
+            totals: {
+                pieces:    observed ? reportNumber(t.pieces) : null,
+                qty:       observed ? reportNumber(t.qty) : null,
+                value:     grandValue,
+                avgTicket: observed ? reportNumber(t.avg_ticket) : null,
+                bills:     observed ? reportNumber(t.bills) : null,
+                /* COUNT(DISTINCT _branch_id) over the window — i.e. showrooms
+                   that actually SOLD. Kept for compatibility, but it is not a
+                   showroom count: it read "7 showrooms" directly above an
+                   8-row grid because KHO never sells. Render `showrooms`
+                   (the roster) and `showroomsTrading` instead. */
+                branches:  observed ? reportNumber(t.branches) : null,
+                showrooms:        coverage.showrooms,
+                showroomsTrading: coverage.observedShowrooms,
+                rsos:      observed ? reportNumber(t.rsos) : null,
+                tax:       observed ? reportNumber(t.tax) : null,
+                discount:  observed ? reportNumber(t.discount) : null,
+                newCustRows:      observed ? reportNumber(t.new_cust_rows) : null,
+                existingCustRows: observed ? reportNumber(t.existing_cust_rows) : null,
+            },
+            categories,
+            branches: stableBranchRows.map((b) => {
+                const value = reportNumber(b.value);
+                return {
+                    branchId:  Number(b.branch_id) || null,
+                    code:      b.code,
+                    name:      b.name,
+                    pieces:    reportNumber(b.pieces),
+                    value,
+                    pct:       pct(value),
+                    avgTicket: reportNumber(b.avg_ticket),
+                    /* activeSince null = registered, never traded anywhere.
+                       traded false with a real activeSince = open, but sold
+                       nothing in this window. The UI must render those two
+                       differently, and neither of them as a plain 0. */
+                    activeSince: dateOnly(b.active_since),
+                    traded:      !!b.traded,
+                    selected: b.selected, coverage: b.coverage, coverage_state: b.coverage_state,
+                };
             }),
-            active_since: branch.active_since,
-            traded: !!hit,
+            rsos: rsos.map((r) => {
+                const value = reportNumber(r.value);
+                return {
+                    name:   r.name,
+                    pieces: Number(r.pieces) || 0,
+                    bills:  Number(r.bills)  || 0,
+                    value,
+                    pct:    pct(value),
+                };
+            }),
+            /* Daily trend for the selected range and the 13-month trend, both
+             * newest first so tables read top-down as recent → older, each
+             * with its per-category split for the chart tooltip. */
+            dailyTrend: periodSeries(dailyTrend, 'date'),
+            trend: periodSeries(trend, 'month'),
+            freshness,
+            metadata: { ...REPORT_METADATA, seriesGaps: 'null_slot_without_records',
+                unclassifiedCategory: 'included_in_others_and_disclosed' },
         };
     });
-    /* Preserve any legacy/unresolved source codes for admins so data is never
-     * hidden while a branch mapping is being repaired. */
-    if (scopedBranchIds === null) {
-        stableBranchRows.push(...branches.rows.filter((branch) => branch.branch_id == null));
-    }
-
-    const pct = (val) => grandValue > 0 ? Number(((val / grandValue) * 100).toFixed(1)) : 0;
-
-    /* Build stable 4-category array */
-    const CAT_ORDER = [
-        { key: 'gold-plain',         label: 'Gold Plain',  unit: 'g',  short: 'gold-plain' },
-        { key: 'diamond-jewellery',  label: 'Diamond',     unit: 'ct', short: 'diamond' },
-        { key: 'pjws',               label: 'PJWS',        unit: 'g',  short: 'pjws' },
-        { key: 'others',             label: 'Other Sales', unit: 'g',  short: 'other' },
-    ];
-    const catMap = Object.fromEntries(cats.rows.map((r) => [r.cat, r]));
-    const categories = CAT_ORDER.map((c) => {
-        const r = catMap[c.key] || {};
-        const pieces = Number(r.pieces) || 0;
-        const value  = Number(r.value)  || 0;
-        return {
-            key:        c.key,
-            slug:       c.short,
-            label:      c.label,
-            unit:       c.unit,
-            pieces,
-            value,
-            pct:        pct(value),
-            avgTicket:  Number(r.avg_ticket) || 0,
-            netWeight:  Number(r.net_weight_g) || 0,
-            dmdCarat:   Number(r.dmd_carat)    || 0,
-        };
-    });
-
-    return {
-        range,
-        totals: {
-            pieces:    Number(t.pieces)   || 0,
-            qty:       Number(t.qty)      || 0,
-            value:     grandValue,
-            avgTicket: Number(t.avg_ticket) || 0,
-            bills:     Number(t.bills)    || 0,
-            /* COUNT(DISTINCT _branch_id) over the window — i.e. showrooms
-               that actually SOLD. Kept for compatibility, but it is not a
-               showroom count: it read "7 showrooms" directly above an
-               8-row grid because KHO never sells. Render `showrooms`
-               (the roster) and `showroomsTrading` instead. */
-            branches:  Number(t.branches) || 0,
-            showrooms:        stableBranchRows.length,
-            showroomsTrading: stableBranchRows.filter((b) => b.traded).length,
-            rsos:      Number(t.rsos)     || 0,
-            tax:       Number(t.tax)      || 0,
-            discount:  Number(t.discount) || 0,
-            newCustRows:      Number(t.new_cust_rows)      || 0,
-            existingCustRows: Number(t.existing_cust_rows) || 0,
-        },
-        categories,
-        branches: stableBranchRows.map((b) => {
-            const value = Number(b.value) || 0;
-            return {
-                branchId:  Number(b.branch_id) || null,
-                code:      b.code,
-                name:      b.name,
-                pieces:    Number(b.pieces) || 0,
-                value,
-                pct:       pct(value),
-                avgTicket: Number(b.avg_ticket) || 0,
-                /* activeSince null = registered, never traded anywhere.
-                   traded false with a real activeSince = open, but sold
-                   nothing in this window. The UI must render those two
-                   differently, and neither of them as a plain 0. */
-                activeSince: b.active_since
-                    ? new Date(b.active_since).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-                    : null,
-                traded:      !!b.traded,
-            };
-        }),
-        rsos: rsos.rows.map((r) => {
-            const value = Number(r.value) || 0;
-            return {
-                name:   r.name,
-                pieces: Number(r.pieces) || 0,
-                bills:  Number(r.bills)  || 0,
-                value,
-                pct:    pct(value),
-            };
-        }),
-        /* Daily trend for the selected from/to range — newest first so the
-         * table reads top-down as recent → older. byCategory attached so
-         * the chart's hover tooltip can show the per-day Gold / Diamond /
-         * PJWS / Others ratio without a second round-trip. */
-        dailyTrend: dailyTrend.rows.slice().reverse().map((r) => {
-            const m = catByDate.get(r.date) || {};
-            const total = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
-            return {
-                date:      r.date,
-                pieces:    Number(r.pieces)     || 0,
-                bills:     Number(r.bills)      || 0,
-                value:     Number(r.value)      || 0,
-                avgTicket: Number(r.avg_ticket) || 0,
-                byCategory: CATEGORY_SLUGS.map((slug) => {
-                    const v = m[slug]?.value  || 0;
-                    const p = m[slug]?.pieces || 0;
-                    return {
-                        slug,
-                        value:  v,
-                        pieces: p,
-                        pct:    total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0,
-                    };
-                }),
-            };
-        }),
-        /* Trend returned newest-first (most recent month at index 0) so
-         * tables read top-down as recent → older. */
-        trend: trend.rows.slice().reverse().map((t) => {
-            const m = catByMonth.get(t.month) || {};
-            const total = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
-            return {
-                month:     t.month,
-                pieces:    Number(t.pieces) || 0,
-                bills:     Number(t.bills)  || 0,
-                value:     Number(t.value)  || 0,
-                avgTicket: Number(t.avg_ticket) || 0,
-                byCategory: CATEGORY_SLUGS.map((slug) => {
-                    const v = m[slug]?.value  || 0;
-                    const p = m[slug]?.pieces || 0;
-                    return {
-                        slug,
-                        value:  v,
-                        pieces: p,
-                        pct:    total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0,
-                    };
-                }),
-            };
-        }),
-    };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
    PER-CATEGORY INSIGHTS
    ═══════════════════════════════════════════════════════════════════════ */
-export const categoryInsights = async ({ user, cat, from, to } = {}) => {
-    const slug = BUCKET_TO_SLUG[cat];
-    if (!slug) return null;
-    const range = dateRangeBounds(from, to);
-    const { sql: whereSql, params } = buildWhere(user, range.from, range.to, cat);
-
-    /* Headline totals */
-    const totalsSql = `
-        SELECT
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(qty), 0)::int                     AS qty,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-            /* Per-BILL average (total sale ÷ unique invoices) — true ticket size. */
-            CASE WHEN COUNT(DISTINCT invno) > 0
-                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                 ELSE 0 END::float                          AS avg_ticket,
-            COUNT(DISTINCT invno)::int                     AS bills,
-            COUNT(DISTINCT _branch_id)::int                AS branches,
-            COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL)::int AS rsos,
-            COUNT(DISTINCT vendorname) FILTER (WHERE vendorname IS NOT NULL)::int AS vendors,
-            COALESCE(SUM(nw), 0)::float                    AS net_weight_g,
-            COALESCE(SUM(dmdwt), 0)::float                 AS dmd_carat,
-            COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename, '')) LIKE '%NEW%')::int      AS new_cust_rows,
-            COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename, '')) LIKE '%EXIST%')::int    AS existing_cust_rows
-          FROM sales.transactions
-         ${whereSql}`;
-
-    /* Sub-category (cat field) breakdown */
-    const subcatSql = `
-        SELECT
-            COALESCE(NULLIF(TRIM(cat), ''), '(UNCLASSIFIED)') AS subcat,
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions
-         ${whereSql}
-         GROUP BY 1
-         ORDER BY value DESC`;
-
-    /* Customer mix */
-    const customerSql = `
-        SELECT
-            COALESCE(NULLIF(TRIM(sourcename), ''), '(UNKNOWN)') AS source,
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions
-         ${whereSql}
-         GROUP BY 1
-         ORDER BY value DESC`;
-
-    /* Karat profile (gold-plain / pjws — for diamond skip) */
-    const karatSql = `
-        SELECT
-            COALESCE(NULLIF(TRIM(rawmaterial), ''), '(UNKNOWN)') AS karat,
-            COUNT(*)::int                                  AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-            COALESCE(SUM(nw), 0)::float                    AS weight
-          FROM sales.transactions
-         ${whereSql}
-         GROUP BY 1
-         ORDER BY value DESC`;
-
-    /* Monthly trend (12 months) within category — pieces, bills, value,
-     * avg ticket, AND weight (NW grams) + diamond carat for the cat page. */
-    const trendScope = branchScope(user, 4);
-    const trendSql = `
-        SELECT
-            to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
-            COUNT(*)::int                                       AS pieces,
-            COUNT(DISTINCT invno)::int                          AS bills,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float      AS value,
-            CASE WHEN COUNT(DISTINCT invno) > 0
-                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                 ELSE 0 END::float                              AS avg_ticket,
-            COALESCE(SUM(nw),    0)::float                      AS net_weight,
-            COALESCE(SUM(dmdwt), 0)::float                      AS dmd_carat
-          FROM sales.transactions
-         WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
-           AND sale_date <= $2::date
-           AND _main_category = $3
-           ${trendScope.sql}
-         GROUP BY 1
-         ORDER BY 1`;
-
-    const [totals, subcat, customer, karat, trend] = await Promise.all([
-        pool.query(totalsSql,   params),
-        pool.query(subcatSql,   params),
-        pool.query(customerSql, params),
-        pool.query(karatSql,    params),
-        pool.query(trendSql,    [range.from, range.to, slug, ...trendScope.params]),
-    ]);
-
-    const t = totals.rows[0] || {};
-    const grandValue = Number(t.value) || 0;
-    const pct = (val) => grandValue > 0 ? Number(((val / grandValue) * 100).toFixed(1)) : 0;
-
-    return {
-        cat,
-        slug,
-        range,
-        unit: unitFor(slug),
-        totals: {
-            pieces:    Number(t.pieces) || 0,
-            qty:       Number(t.qty)    || 0,
-            value:     grandValue,
-            avgTicket: Number(t.avg_ticket) || 0,
-            bills:     Number(t.bills)    || 0,
-            branches:  Number(t.branches) || 0,
-            rsos:      Number(t.rsos)     || 0,
-            vendors:   Number(t.vendors)  || 0,
-            netWeight: Number(t.net_weight_g) || 0,
-            dmdCarat:  Number(t.dmd_carat)    || 0,
-            newCustRows:      Number(t.new_cust_rows)      || 0,
-            existingCustRows: Number(t.existing_cust_rows) || 0,
-        },
-        subCategories: subcat.rows.map((r) => {
-            const v = Number(r.value) || 0;
-            return { subcat: r.subcat, pieces: Number(r.pieces) || 0, value: v, pct: pct(v) };
-        }),
-        customers: customer.rows.map((r) => {
-            const v = Number(r.value) || 0;
-            return { source: r.source, pieces: Number(r.pieces) || 0, value: v, pct: pct(v) };
-        }),
-        karats: karat.rows.map((r) => {
-            const v = Number(r.value) || 0;
-            return {
-                karat:  r.karat,
-                pieces: Number(r.pieces) || 0,
-                weight: Number(r.weight) || 0,
-                value:  v,
-                pct:    pct(v),
-            };
-        }),
-        /* Newest-first ordering for category trend, matching overview.
-         * Each row carries enough to render Pieces / Bills / Sale value /
-         * Avg ticket plus NW (grams) and Carat (for diamond cat). */
-        trend: trend.rows.slice().reverse().map((r) => ({
-            month:     r.month,
-            pieces:    Number(r.pieces)     || 0,
-            bills:     Number(r.bills)      || 0,
-            value:     Number(r.value)      || 0,
-            avgTicket: Number(r.avg_ticket) || 0,
-            netWeight: Number(r.net_weight) || 0,
-            dmdCarat:  Number(r.dmd_carat)  || 0,
-        })),
-    };
-};
+export const categoryInsights = args => scopedSalesDetail(args, 'category');
 
 /* ═══════════════════════════════════════════════════════════════════════
    CEO PULSE — MTD vs Last-Month-MTD vs Last-Year-MTD
    "Where are we vs same window last month / last year?"
    ═══════════════════════════════════════════════════════════════════════ */
 
-/* Clamp day to last day of the target month so e.g. Mar 31 → Feb 28. */
-const clampDay = (y, m /* 1-12 */, d) => {
-    const last = new Date(y, m, 0).getDate();       // 0th day of next month
-    return Math.min(d, last);
-};
-const ymd = (y, m, d) => `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-
 /** Three windows: "this", "last month (same window)", "last year (same window)".
  *  Two modes:
  *    - MTD mode (default): use asOf (defaults to yesterday IST). Windows are
  *      1st-of-month → asOf, then shifted back 1 month / 1 year.
  *    - Range mode: when both `from` and `to` are provided, they are the
- *      "this" window verbatim. LM/LY windows shift both ends back by
- *      1 month / 1 year (day clamped to month length).
+ *      "this" window verbatim. LM/LY windows follow reportingComparisonWindow:
+ *      calendar months that have fully elapsed (IST) against complete months;
+ *      any other range, including a month still trading today, against the
+ *      same elapsed days (day clamped).
+ *  A comparison window that would overlap the selected range (e.g. a
+ *  financial-year range against last month) is unavailable: its growth is
+ *  null and its basis 'comparison-unavailable' — never a delta of a period
+ *  against itself.
+ *  FTD (owner decision OQ-01, "For The Day"): an explicit `asOf` also returns
+ *  `ftd`, that one IST business date with the same contract as the selected
+ *  period (thisMtd / lmMtd / lyMtd / growth / comparable / freshness; the
+ *  comparison days are the same date last month and last year). Without an
+ *  explicit asOf, `ftd` is null. When the selected range is exactly that date
+ *  the two share one read.
+ *  Every window carries `byCategory` (four canonical buckets, Unclassified
+ *  inside Others and disclosed) and `buckets` (five disjoint buckets with
+ *  Unclassified on its own, W8-06).
  *  When `cat` is supplied, all queries are scoped to that main_category. */
-export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCode = null } = {}) => {
-    /* Showroom filter applies to ALL THREE windows (this / last month /
-       last year). Applying it to one window only would compare a single
-       showroom against the whole company. Every query in this function
-       goes through buildWhere, so threading it here covers all 13. */
-    const branchId = await resolveBranchFilter(user, branchCode);
-    /* asOf defaults to YESTERDAY in IST (today is partial — exclude).
+export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCode = null, branchCodes = null, snapshotClient = null } = {}) => {
+    normalizeReportingBranches(branchCodes ?? branchCode);   // a malformed filter is a 400 before any connection
+    /* asOf defaults to YESTERDAY in IST (today is partial — exclude), the
+     * same date the FTD defaults to (reportingDefaultFtdDate, OQ-01).
      * Only used in MTD mode below. */
-    const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    let asOfStr = asOf || (() => {
-        const [yy, mm, dd] = todayIST.split('-').map(Number);
-        const dt = new Date(Date.UTC(yy, mm - 1, dd));
-        dt.setUTCDate(dt.getUTCDate() - 1);
-        return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth()+1).padStart(2,'0')}-${String(dt.getUTCDate()).padStart(2,'0')}`;
-    })();
+    let asOfStr = asOf || reportingDefaultFtdDate();
 
-    let thisFrom, thisTo, lmFrom, lmTo, lyFrom, lyTo;
-    const rangeMode = !!(from && to);
+    cat = normalizeReportingCategory(cat);
+    asOfStr = reportingDateRange(asOfStr, asOfStr).to;
+    const rangeMode = !!(from || to);
+    const current = rangeMode ? reportingDateRange(from, to)
+        : reportingDateRange(`${asOfStr.slice(0, 7)}-01`, asOfStr);
+    const { from: thisFrom, to: thisTo } = current;
+    const thisWindow = { from: thisFrom, to: thisTo, available: true, reason: null };
+    const momWindow = reportingComparisonWindow(thisFrom, thisTo, 1);
+    const yoyWindow = reportingComparisonWindow(thisFrom, thisTo, 12);
+    /* FTD only for an explicitly chosen date; a malformed one is a 400 before any connection. */
+    const ftdWindow = asOf ? reportingFtdWindow(asOfStr) : null;
 
-    if (rangeMode) {
-        /* ─── Range mode — user picked a custom from/to ─────────────────
-         * "Last month" = both ends shifted back 1 month, day clamped.
-         * "Last year"  = both ends shifted back 1 year, day clamped. */
-        const [fy, fm, fd] = from.split('-').map(Number);
-        const [ty, tm, td] = to.split('-').map(Number);
-        thisFrom = from;
-        thisTo   = to;
+    /* A caller already inside a reporting snapshot (the showroom export) passes
+       its client, so its Headline sheet reads the same data as its rows. */
+    const report = async (client) => {
+        /* Showroom filter applies to ALL THREE windows (this / last month /
+           last year). Applying it to one window only would compare a single
+           showroom against the whole company. Every query below goes through
+           reportingWhere with this one selection. */
+        const selection = await reportingSelection(user, branchCode, branchCodes, { client });
 
-        const lmFy = fm === 1 ? fy - 1 : fy;
-        const lmFm = fm === 1 ? 12     : fm - 1;
-        const lmTy = tm === 1 ? ty - 1 : ty;
-        const lmTm = tm === 1 ? 12     : tm - 1;
-        lmFrom = ymd(lmFy, lmFm, clampDay(lmFy, lmFm, fd));
-        lmTo   = ymd(lmTy, lmTm, clampDay(lmTy, lmTm, td));
+        /* Query one window — totals + per-category breakdown + observed showrooms.
+           `withSync` also reads each showroom's last load (the headline window). */
+        const windowData = async (window, { withSync = false } = {}) => {
+            if (!window.available) return {
+                window: { from: null, to: null, available: false, reason: window.reason },
+                coverage: { basis: 'observed_records', completeness: 'unavailable', showrooms: selection.selected.length,
+                    eligibleShowrooms: null, observedShowrooms: null, registeredShowrooms: selection.selected.filter(branch => !reportDate(branch.active_since)).length,
+                    notOpenShowrooms: null, missingShowrooms: null },
+                _observedIds: [], _rosterRows: [],
+                totals: { pieces: null, bills: null, value: null, avgTicket: null, branches: null, activeDays: null, rsos: null,
+                    grossSaleValue: null, returnValue: null, returnLines: null, undirectedLines: null, returnRatioPct: null },
+                byCategory: reportCategories([], false, null),
+                buckets: reportBuckets([], false, null),
+            };
 
-        lyFrom = ymd(fy - 1, fm, clampDay(fy - 1, fm, fd));
-        lyTo   = ymd(ty - 1, tm, clampDay(ty - 1, tm, td));
-    } else {
-        /* ─── MTD mode (default) — 1st of month → asOf ─────────────────── */
-        const [y, m, d] = asOfStr.split('-').map(Number);
-        thisFrom = ymd(y, m, 1);
-        thisTo   = asOfStr;
-
-        const lmY = m === 1 ? y - 1 : y;
-        const lmM = m === 1 ? 12    : m - 1;
-        lmFrom = ymd(lmY, lmM, 1);
-        lmTo   = ymd(lmY, lmM, clampDay(lmY, lmM, d));
-
-        const lyY = y - 1;
-        lyFrom = ymd(lyY, m, 1);
-        lyTo   = ymd(lyY, m, clampDay(lyY, m, d));
-    }
-
-    /* Query one window — totals + per-category breakdown */
-    const windowData = async (from, to) => {
-        const { sql: whereSql, params } = buildWhere(user, from, to, cat, branchId);
-        const [totals, cats] = await Promise.all([
-            pool.query(`
+            const { sql: whereSql, params } = reportingWhere(user, window.from, window.to, cat, selection);
+            const t = (await client.query(`
                 SELECT
                     COUNT(*)::int                                  AS pieces,
-                    COUNT(DISTINCT invno)::int                     AS bills,
-                    COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-                    CASE WHEN COUNT(DISTINCT invno) > 0
-                         THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                         ELSE 0 END::float                          AS avg_ticket,
+                    ${billCount()}::int                            AS bills,
+                    (${saleValue()})::float                        AS value,
+                    ${avgTicket()}::float                          AS avg_ticket,
                     COUNT(DISTINCT _branch_id) FILTER (WHERE _branch_id IS NOT NULL)::int AS branches,
                     /* How many days in this window actually traded. It is
                        what separates "sales fell" from "the showroom did not
-                       exist yet" — see newBase() below. Free: same scan. */
+                       exist yet". Free: same scan. */
                     COUNT(DISTINCT sale_date)::int                 AS active_days,
-                    COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL AND TRIM(rsoname) <> '' AND UPPER(TRIM(rsoname)) <> 'ADMIN')::int AS rsos
-                  FROM sales.transactions ${whereSql}`, params),
-            pool.query(`
+                    COUNT(DISTINCT rsoname) FILTER (WHERE rsoname IS NOT NULL AND TRIM(rsoname) <> '' AND UPPER(TRIM(rsoname)) <> 'ADMIN')::int AS rsos,
+                    ${returnSplitColumns()}
+                  FROM sales.v_transactions ${whereSql}`, params)).rows[0] || {};
+            const cats = (await client.query(`
                 SELECT COALESCE(_main_category, 'others')          AS cat,
                        COUNT(*)::int                                AS pieces,
-                       COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-                  FROM sales.transactions ${whereSql} GROUP BY 1`, params),
-        ]);
-        const t = totals.rows[0] || {};
-        const grandValue = Number(t.value) || 0;
-        const catMap = Object.fromEntries(cats.rows.map((r) => [r.cat, r]));
-        const byCategory = CATEGORY_SLUGS.map((slug) => {
-            const r = catMap[slug] || {};
-            const v = Number(r.value) || 0;
+                       (${saleValue()})::float                      AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
+                  FROM sales.v_transactions ${whereSql} GROUP BY 1`, params)).rows;
+            /* ROSTER: each selected active showroom (is_active is explicit), whether
+               it has observed records in the window and, for the headline window,
+               when its sales were last loaded. */
+            const rosterRows = (await client.query(`SELECT reporting_expected.id,
+                    EXISTS (SELECT 1 FROM sales.v_transactions ${whereSql}
+                        AND _branch_id = reporting_expected.id) AS observed,
+                    ${withSync ? branchLastSyncSql('reporting_expected') : 'NULL::timestamptz'} AS last_sync_at
+                  FROM core.v_active_branches reporting_expected
+                 WHERE reporting_expected.is_active = TRUE AND reporting_expected.id = ANY($${params.length}::int[])`, params)).rows;
+            const observedIds = rosterRows.filter((branch) => branch.observed === true).map((branch) => Number(branch.id));
+            const observed = Number(t.pieces) > 0;
+            const grandValue = observed ? reportNumber(t.value) : null;
+            /* A legacy line without a sale/return direction makes the split unknown. */
+            const directed = observed && Number(t.undirected_lines) === 0;
             return {
-                slug,
-                pieces: Number(r.pieces) || 0,
-                value:  v,
-                pct:    grandValue > 0 ? Number(((v / grandValue) * 100).toFixed(1)) : 0,
+                window: { from: window.from, to: window.to },
+                coverage: reportCoverage(selection, window.to, observedIds),
+                _observedIds: observedIds, _rosterRows: rosterRows,
+                totals: {
+                    pieces:    observed ? reportNumber(t.pieces) : null,
+                    bills:     observed ? reportNumber(t.bills) : null,
+                    value:     grandValue,
+                    avgTicket: observed ? reportNumber(t.avg_ticket) : null,
+                    branches:  observed ? reportNumber(t.branches) : null,
+                    activeDays: observed ? reportNumber(t.active_days) : null,
+                    rsos:      observed ? reportNumber(t.rsos) : null,
+                    grossSaleValue: directed ? reportNumber(t.gross_sale_value) : null,
+                    returnValue:    directed ? reportNumber(t.return_value) : null,
+                    returnLines:    observed ? reportNumber(t.return_lines) : null,
+                    undirectedLines: observed ? reportNumber(t.undirected_lines) : null,
+                    returnRatioPct: directed ? reportNumber(t.return_ratio_pct) : null,
+                },
+                byCategory: reportCategories(cats, observed, grandValue),
+                buckets: reportBuckets(cats, observed, grandValue),
             };
-        });
-        return {
-            window: { from, to },
-            totals: {
-                pieces:    Number(t.pieces)     || 0,
-                bills:     Number(t.bills)      || 0,
-                value:     grandValue,
-                avgTicket: Number(t.avg_ticket) || 0,
-                branches:  Number(t.branches)   || 0,
-            activeDays: Number(t.active_days) || 0,
-                rsos:      Number(t.rsos)       || 0,
-            },
-            byCategory,
         };
-    };
 
-    const [thisMtd, lmMtd, lyMtd] = await Promise.all([
-        windowData(thisFrom, thisTo),
-        windowData(lmFrom,   lmTo),
-        windowData(lyFrom,   lyTo),
-    ]);
-
-    /* Growth % helper — returns null when base is 0 (avoid divide-by-0). */
-    const pctDelta = (now, base) => {
-        if (!base) return now > 0 ? null : 0;       // null = "no base to compare against"
-        return Number((((now - base) / base) * 100).toFixed(1));
-    };
-
-    /* A base window that barely existed is not a baseline.
-       pctDelta only returns null when the base is EXACTLY zero, so a
-       showroom that opened mid-comparison produces a finite, enormous,
-       and completely meaningless number: JMI opened 2026-07-19, so its
-       "last month" window held Rs 32,180 against Rs 6.74 Cr this month
-       = +209,401.6%, rendered as a healthy green pill.
-       Company-wide this is masked by the other showrooms; the moment a
-       single showroom is selected it becomes the headline figure.
-       A base with under 30% of the current window's trading days is
-       treated as no baseline at all — null, plus an explicit reason so
-       the UI can say "new showroom" instead of drawing an arrow. */
-    const NEW_BASE_RATIO = 0.3;
-    const newBase = (nowT, baseT) => {
-        const nowDays  = Number(nowT?.activeDays)  || 0;
-        const baseDays = Number(baseT?.activeDays) || 0;
-        if (nowDays === 0) return false;
-        return baseDays < Math.ceil(nowDays * NEW_BASE_RATIO);
-    };
-    const guarded = (nowT, baseT, fn) => (newBase(nowT, baseT) ? null : fn());
-
-    const momNewBase = newBase(thisMtd.totals, lmMtd.totals);
-    const yoyNewBase = newBase(thisMtd.totals, lyMtd.totals);
-
-    const growth = {
-        /* basis: 'ok' when the comparison is meaningful, 'new-showroom'
-           when the base window predates the showroom. The UI must render
-           the second as text, never as a growth arrow. */
-        momBasis: momNewBase ? 'new-showroom' : 'ok',
-        yoyBasis: yoyNewBase ? 'new-showroom' : 'ok',
-        mom: {
-            value:  guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.value,  lmMtd.totals.value)),
-            pieces: guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.pieces, lmMtd.totals.pieces)),
-            bills:  guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.bills,  lmMtd.totals.bills)),
-            byCategory: CATEGORY_SLUGS.map((slug) => {
-                const a = thisMtd.byCategory.find((c) => c.slug === slug);
-                const b = lmMtd.byCategory.find((c) => c.slug === slug);
-                return { slug, pct: pctDelta(a?.value || 0, b?.value || 0) };
-            }),
-        },
-        yoy: {
-            value:  guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.value,  lyMtd.totals.value)),
-            pieces: guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.pieces, lyMtd.totals.pieces)),
-            bills:  guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.bills,  lyMtd.totals.bills)),
-            byCategory: CATEGORY_SLUGS.map((slug) => {
-                const a = thisMtd.byCategory.find((c) => c.slug === slug);
-                const b = lyMtd.byCategory.find((c) => c.slug === slug);
-                return { slug, pct: pctDelta(a?.value || 0, b?.value || 0) };
-            }),
-        },
-    };
-
-    /* ─── Comparable-set growth (apples to apples) ───────────────────────
-     * Real growth rate vs LM and LY can be inflated when new showrooms
-     * opened in between (e.g. Mar 2025 had 2 stores, Mar 2026 has 4).
-     * Restrict each pair of windows to branches present in BOTH periods. */
-    const branchesIn = async (from, to) => {
-        const { sql, params: ps } = buildWhere(user, from, to, cat, branchId);
-        const r = await pool.query(
-            `SELECT DISTINCT _branch_id FROM sales.transactions ${sql}
-             AND _branch_id IS NOT NULL`, ps);
-        return new Set(r.rows.map((x) => Number(x._branch_id)).filter(Boolean));
-    };
-
-    const totalsForBranches = async (from, to, branchIds) => {
-        if (!branchIds.length) return { value: 0, pieces: 0, bills: 0, activeDays: 0 };
-        const { sql, params: ps, nextIdx } = buildWhere(user, from, to, cat, branchId);
-        const r = await pool.query(
-            `SELECT COUNT(*)::int                                  AS pieces,
-                    COUNT(DISTINCT invno)::int                     AS bills,
-                    COUNT(DISTINCT sale_date)::int                 AS active_days,
-                    COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-               FROM sales.transactions ${sql}
-                AND _branch_id = ANY($${nextIdx}::int[])`,
-            [...ps, branchIds]);
-        const row = r.rows[0] || {};
-        return {
-            value:      Number(row.value)       || 0,
-            pieces:     Number(row.pieces)      || 0,
-            bills:      Number(row.bills)       || 0,
-            activeDays: Number(row.active_days) || 0,
+        /* Growth % helper — returns null when base is 0 (avoid divide-by-0). */
+        const pctDelta = (now, base) => {
+            if (now == null || base == null || base === 0) return null;       // null = "no base to compare against"
+            return Number((((now - base) / base) * 100).toFixed(1));
         };
+
+        /* ─── Comparable-set growth (apples to apples) ───────────────────────
+         * Real growth rate vs LM and LY can be inflated when new showrooms
+         * opened in between (e.g. Mar 2025 had 2 stores, Mar 2026 has 4).
+         * Restrict each pair of windows to branches present in BOTH periods. */
+        const totalsForBranches = async (window, branchIds) => {
+            if (!window.available || !branchIds.length) return { value: null, pieces: null, bills: null, activeDays: null, avgTicket: null };
+            const { sql, params: ps, nextIdx } = reportingWhere(user, window.from, window.to, cat, selection);
+            const row = (await client.query(
+                `SELECT COUNT(*)::int                                  AS pieces,
+                        ${billCount()}::int                            AS bills,
+                        COUNT(DISTINCT sale_date)::int                 AS active_days,
+                        (${saleValue()})::float                        AS value,
+                        ((${saleValue()}) / NULLIF(${billCount()}, 0))::float AS avg_ticket
+                   FROM sales.v_transactions ${sql}
+                    AND _branch_id = ANY($${nextIdx}::int[])`,
+                [...ps, branchIds])).rows[0] || {};
+            const observed = Number(row.pieces) > 0;
+            return {
+                value: observed ? reportNumber(row.value) : null,
+                pieces: observed ? reportNumber(row.pieces) : null,
+                bills: observed ? reportNumber(row.bills) : null,
+                activeDays: observed ? reportNumber(row.active_days) : null,
+                avgTicket: observed ? reportNumber(row.avg_ticket) : null,
+            };
+        };
+
+        /* One headline window against its LM and LY windows. The selected period
+           and the FTD use this same contract, so the UI reads both one way. */
+        const comparisonReport = async (current, lmWindow, lyWindow) => {
+            const thisMtd = await windowData(current, { withSync: true });
+            const lmMtd = await windowData(lmWindow);
+            const lyMtd = await windowData(lyWindow);
+
+            // Missing source observations are not evidence of a new showroom.
+            const guarded = (nowT, baseT, fn) => nowT.value == null || baseT.value == null ? null : fn();
+            const momMissing = thisMtd.totals.value == null || lmMtd.totals.value == null;
+            const yoyMissing = thisMtd.totals.value == null || lyMtd.totals.value == null;
+
+            const growth = {
+                // Raw selected-set changes are labelled; headline callers use comparable.
+                momBasis: !lmWindow.available ? 'comparison-unavailable' : momMissing ? 'no-observations' : 'all-selected-observations',
+                yoyBasis: !lyWindow.available ? 'comparison-unavailable' : yoyMissing ? 'no-observations' : 'all-selected-observations',
+                mom: {
+                    value:  guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.value,  lmMtd.totals.value)),
+                    pieces: guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.pieces, lmMtd.totals.pieces)),
+                    bills:  guarded(thisMtd.totals, lmMtd.totals, () => pctDelta(thisMtd.totals.bills,  lmMtd.totals.bills)),
+                    byCategory: CATEGORY_SLUGS.map((slug) => {
+                        const a = thisMtd.byCategory.find((c) => c.slug === slug);
+                        const b = lmMtd.byCategory.find((c) => c.slug === slug);
+                        return { slug, pct: pctDelta(a?.value, b?.value) };
+                    }),
+                },
+                yoy: {
+                    value:  guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.value,  lyMtd.totals.value)),
+                    pieces: guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.pieces, lyMtd.totals.pieces)),
+                    bills:  guarded(thisMtd.totals, lyMtd.totals, () => pctDelta(thisMtd.totals.bills,  lyMtd.totals.bills)),
+                    byCategory: CATEGORY_SLUGS.map((slug) => {
+                        const a = thisMtd.byCategory.find((c) => c.slug === slug);
+                        const b = lyMtd.byCategory.find((c) => c.slug === slug);
+                        return { slug, pct: pctDelta(a?.value, b?.value) };
+                    }),
+                },
+            };
+
+            const thisBranches = new Set(thisMtd._observedIds);
+            const lmBranches = new Set(lmMtd._observedIds);
+            const lyBranches = new Set(lyMtd._observedIds);
+            const momIds = [...thisBranches].filter((id) => lmBranches.has(id));
+            const yoyIds = [...thisBranches].filter((id) => lyBranches.has(id));
+
+            const momThis = await totalsForBranches(current, momIds);
+            const momLm = await totalsForBranches(lmWindow, momIds);
+            const yoyThis = await totalsForBranches(current, yoyIds);
+            const yoyLy = await totalsForBranches(lyWindow, yoyIds);
+
+            // Same observed branch set in both windows; synchronization remains unverified.
+            const comparableBasis = (window, ids) => !window.available ? 'comparison-unavailable'
+                : ids.length ? 'observed-records' : 'no-common-observations';
+            const comparable = {
+                mom: {
+                    window:  lmWindow,
+                    branchCount: momIds.length,
+                    basis: comparableBasis(lmWindow, momIds),
+                    coverageBasis: 'observed_records', completeness: 'unverified',
+                    thisMtd: momThis,
+                    lmMtd:   momLm,
+                    growth:  {
+                        value:  pctDelta(momThis.value,  momLm.value),
+                        pieces: pctDelta(momThis.pieces, momLm.pieces),
+                        bills:  pctDelta(momThis.bills,  momLm.bills),
+                    },
+                },
+                yoy: {
+                    window:  lyWindow,
+                    branchCount: yoyIds.length,
+                    basis: comparableBasis(lyWindow, yoyIds),
+                    coverageBasis: 'observed_records', completeness: 'unverified',
+                    thisMtd: yoyThis,
+                    lyMtd:   yoyLy,
+                    growth:  {
+                        value:  pctDelta(yoyThis.value,  yoyLy.value),
+                        pieces: pctDelta(yoyThis.pieces, yoyLy.pieces),
+                        bills:  pctDelta(yoyThis.bills,  yoyLy.bills),
+                    },
+                },
+            };
+
+            const freshness = reportFreshness(thisMtd._rosterRows, selection, current.to);
+            for (const windowReport of [thisMtd, lmMtd, lyMtd]) { delete windowReport._observedIds; delete windowReport._rosterRows; }
+            return { thisMtd, lmMtd, lyMtd, growth, comparable, freshness };
+        };
+
+        const selected = await comparisonReport(thisWindow, momWindow, yoyWindow);
+        /* FTD: the chosen date against the same date last month and last year.
+           When the selected range is that one date, the selected report is it. */
+        const ftd = !ftdWindow ? null : {
+            date: ftdWindow.date,
+            ...(thisFrom === ftdWindow.date && thisTo === ftdWindow.date
+                ? selected
+                : await comparisonReport(ftdWindow.window, ftdWindow.mom, ftdWindow.yoy)),
+        };
+        return { asOf: asOfStr, rangeMode, cat, selection: selection.public,
+            ...selected, ftd,
+            metadata: { ...REPORT_METADATA, comparisonRule: REPORTING_COMPARISON_RULE,
+                overlappingComparison: 'unavailable',
+                ftd: ftdWindow ? 'one_ist_business_date_asOf_vs_same_date_last_month_and_last_year' : 'not_requested_pass_asOf',
+                returnSplit: 'qty_gt_0_sale_qty_lt_0_return_unknown_while_any_qty_0_line',
+                returnRatioBasis: 'abs(return value) / gross sale value',
+                unclassifiedCategory: 'included_in_others_and_disclosed',
+                categoryBuckets: 'five_disjoint_buckets_unclassified_separate' } };
     };
-
-    const [thisBranches, lmBranches, lyBranches] = await Promise.all([
-        branchesIn(thisFrom, thisTo),
-        branchesIn(lmFrom,   lmTo),
-        branchesIn(lyFrom,   lyTo),
-    ]);
-    const momIds = [...thisBranches].filter((id) => lmBranches.has(id));
-    const yoyIds = [...thisBranches].filter((id) => lyBranches.has(id));
-
-    const [momThis, momLm, yoyThis, yoyLy] = await Promise.all([
-        totalsForBranches(thisFrom, thisTo, momIds),
-        totalsForBranches(lmFrom,   lmTo,   momIds),
-        totalsForBranches(thisFrom, thisTo, yoyIds),
-        totalsForBranches(lyFrom,   lyTo,   yoyIds),
-    ]);
-
-    /* Like-for-like: same branches in both windows. This is the honest
-       company growth figure — 2026-08 reads +34.2% here against +37.6%
-       headline, the gap being JMI and N18 opening.
-       It still needs the new-showroom guard: with ONE showroom selected
-       the "same branches" set collapses to that one branch, so JMI's
-       degenerate base comes straight back (+209,401.6%). `basis` says
-       which of the two the caller is looking at. */
-    const momComparableNew = newBase(momThis, momLm);
-    const yoyComparableNew = newBase(yoyThis, yoyLy);
-
-    const comparable = {
-        mom: {
-            branchCount: momIds.length,
-            basis: momComparableNew ? 'new-showroom' : 'ok',
-            thisMtd: momThis,
-            lmMtd:   momLm,
-            growth:  {
-                value:  momComparableNew ? null : pctDelta(momThis.value,  momLm.value),
-                pieces: momComparableNew ? null : pctDelta(momThis.pieces, momLm.pieces),
-                bills:  momComparableNew ? null : pctDelta(momThis.bills,  momLm.bills),
-            },
-        },
-        yoy: {
-            branchCount: yoyIds.length,
-            basis: yoyComparableNew ? 'new-showroom' : 'ok',
-            thisMtd: yoyThis,
-            lyMtd:   yoyLy,
-            growth:  {
-                value:  yoyComparableNew ? null : pctDelta(yoyThis.value,  yoyLy.value),
-                pieces: yoyComparableNew ? null : pctDelta(yoyThis.pieces, yoyLy.pieces),
-                bills:  yoyComparableNew ? null : pctDelta(yoyThis.bills,  yoyLy.bills),
-            },
-        },
-    };
-
-    return { asOf: asOfStr, rangeMode, cat, thisMtd, lmMtd, lyMtd, growth, comparable };
+    return snapshotClient ? report(snapshotClient) : withReportingSnapshot(report);
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -961,51 +897,141 @@ export const pulseInsights = async ({ user, asOf, from, to, cat = null, branchCo
    Used by "Yesterday" + "Today (live)" dashboard cards. When `cat` is
    supplied, scoped to that main_category (used by category pages).
    ═══════════════════════════════════════════════════════════════════════ */
-export const daySnapshot = async ({ user, date, cat = null } = {}) => {
+export const daySnapshot = async ({ user, date, cat = null, branchCode = null, branchCodes = null } = {}) => {
     const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    const day = date || todayIST;
-    const { sql: whereSql, params } = buildWhere(user, day, day, cat);
+    const day = reportingDateRange(date || todayIST, date || todayIST).to;
+    cat = normalizeReportingCategory(cat);
+    normalizeReportingBranches(branchCodes ?? branchCode);   // a malformed filter is a 400 before any connection
+    return withReportingSnapshot(async (client) => {
+        const selection = await reportingSelection(user, branchCode, branchCodes, { client });
+        const { sql: whereSql, params } = reportingWhere(user, day, day, cat, selection);
 
-    const [totals, cats] = await Promise.all([
-        pool.query(`
+        const t = (await client.query(`
             SELECT
                 COUNT(*)::int                                  AS pieces,
-                COUNT(DISTINCT invno)::int                     AS bills,
-                COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-                CASE WHEN COUNT(DISTINCT invno) > 0
-                     THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                     ELSE 0 END::float                          AS avg_ticket
-              FROM sales.transactions ${whereSql}`, params),
-        pool.query(`
+                ${billCount()}::int                            AS bills,
+                (${saleValue()})::float                        AS value,
+                ${avgTicket()}::float                          AS avg_ticket
+              FROM sales.v_transactions ${whereSql}`, params)).rows[0] || {};
+        const cats = (await client.query(`
             SELECT COALESCE(_main_category, 'others')          AS cat,
                    COUNT(*)::int                                AS pieces,
-                   COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-              FROM sales.transactions ${whereSql} GROUP BY 1`, params),
-    ]);
+                   (${saleValue()})::float                      AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
+              FROM sales.v_transactions ${whereSql} GROUP BY 1`, params)).rows;
+        /* ROSTER: each selected active showroom (is_active is explicit), whether it
+           has observed records on the day and when its sales were last loaded. */
+        const rosterRows = (await client.query(`SELECT reporting_expected.id,
+                EXISTS (SELECT 1 FROM sales.v_transactions ${whereSql}
+                    AND _branch_id = reporting_expected.id) AS observed,
+                ${branchLastSyncSql('reporting_expected')} AS last_sync_at
+              FROM core.v_active_branches reporting_expected
+             WHERE reporting_expected.is_active = TRUE AND reporting_expected.id = ANY($${params.length}::int[])`, params)).rows;
+        const observedIds = rosterRows.filter((branch) => branch.observed === true).map((branch) => branch.id);
 
-    const t = totals.rows[0] || {};
-    const grandValue = Number(t.value) || 0;
-    const catMap = Object.fromEntries(cats.rows.map((r) => [r.cat, r]));
-    const byCategory = CATEGORY_SLUGS.map((slug) => {
-        const r = catMap[slug] || {};
-        const v = Number(r.value) || 0;
+        const observed = Number(t.pieces) > 0;
+        const grandValue = observed ? reportNumber(t.value) : null;
         return {
-            slug,
-            pieces: Number(r.pieces) || 0,
-            value:  v,
-            pct:    grandValue > 0 ? Number(((v / grandValue) * 100).toFixed(1)) : 0,
+            date: day, selection: selection.public,
+            coverage: reportCoverage(selection, day, observedIds),
+            totals: {
+                pieces:    observed ? reportNumber(t.pieces) : null,
+                bills:     observed ? reportNumber(t.bills) : null,
+                value:     grandValue,
+                avgTicket: observed ? reportNumber(t.avg_ticket) : null,
+            },
+            byCategory: reportCategories(cats, observed, grandValue),
+            buckets: reportBuckets(cats, observed, grandValue),
+            freshness: reportFreshness(rosterRows, selection, day),
+            metadata: { ...REPORT_METADATA, unclassifiedCategory: 'included_in_others_and_disclosed',
+                categoryBuckets: 'five_disjoint_buckets_unclassified_separate' },
         };
     });
+};
 
+/* ═══════════════════════════════════════════════════════════════════════
+   SHOWROOM HEAD ACTUALS — the one per-showroom Sale / Diamond / Antique
+   reader shared by the Sales reports and Target vs Achievement. It uses the
+   same reportingWhere, roster predicate and null-strict sum as pulse and the
+   showroom rows, so a target's sale actual equals the showroom row and the
+   pulse total for the same showroom and window.
+   ═══════════════════════════════════════════════════════════════════════ */
+/** Per-showroom actuals over [from, to], on the caller's snapshot client.
+ *  Returns Map(branch_id → { total, diamond, antique, pieces }). Only showrooms
+ *  with observed lines appear. In an observed showroom a head with no line is
+ *  a real 0; any unknown amount in that head is null.
+ *
+ *  scope 'showroom_total' is the target dashboard's policy: the selection
+ *  (resolved for the caller) already limits branches to their permission, and
+ *  the 'user' role is shown its own showroom's whole total, labelled "Showroom
+ *  total", beside its own figures (owner decision OQ-13, fifth batch). Any
+ *  other scope applies the full permission layer, own-sales restriction
+ *  included. `withBuckets` adds the five disjoint reporting buckets (W8-06) to
+ *  each row for the dashboard path; other callers keep the four-bucket shape. */
+/* The four canonical buckets as SQL filters, matching COALESCE(_main_category,
+ * 'others'): an unmapped (NULL) category counts in Others and is also reported
+ * on its own as `unclassified`. Constant literals, never user input. */
+const CATEGORY_ACTUAL_FILTERS = Object.freeze([
+    ['gold_plain', `_main_category = 'gold-plain'`],
+    ['diamond', `_main_category = 'diamond-jewellery'`],
+    ['pjws', `_main_category = 'pjws'`],
+    ['others', `COALESCE(_main_category, 'others') = 'others'`],
+]);
+export const branchHeadActuals = async ({ user, from, to, selection, client = pool,
+    diamondSlug = BUCKET_TO_SLUG.diamond, antiqueSlug = BUCKET_TO_SLUG.pjws, scope = 'permission', withBuckets = false } = {}) => {
+    if (!selection || !Array.isArray(selection.ids))
+        throw new Error('branchHeadActuals needs a resolved reporting selection.');
+    const range = reportingDateRange(from, to);
+    const where = reportingWhere(scope === 'showroom_total' ? null : user, range.from, range.to, null, selection);
+    const diamond = `_main_category = $${where.nextIdx}`;
+    const antique = `_main_category = $${where.nextIdx + 1}`;
+    const categoryColumns = CATEGORY_ACTUAL_FILTERS.map(([key, filter]) =>
+        `(${strictSum('finalsalepricewithtax', { filter })})::float AS category_${key}`).join(',\n                ');
+    const { rows } = await client.query(
+        `SELECT _branch_id                                                        AS branch_id,
+                COUNT(*)::int                                                     AS pieces,
+                (${saleValue()})::float                                           AS sale_total,
+                (${saleValue()})::text                                            AS sale_total_exact,
+                (${strictSum('finalsalepricewithtax', { filter: diamond })})::float AS diamond,
+                (${strictSum('finalsalepricewithtax', { filter: antique })})::float AS antique,
+                ${categoryColumns},${unclassifiedColumns()},
+                (${strictSum('finalsalepricewithtax', { filter: `_main_category = 'others'` })})::float AS bucket_others_mapped
+           FROM sales.v_transactions ${where.sql}
+          GROUP BY _branch_id`,
+        [...where.params, diamondSlug, antiqueSlug],
+    );
+    return new Map(rows.map((row) => {
+        const categories = Object.fromEntries(CATEGORY_ACTUAL_FILTERS.map(([key]) => [key, reportNumber(row[`category_${key}`])]));
+        const unclassified = { value: reportNumber(row.unclassified_value), pieces: reportNumber(row.unclassified_pieces) };
+        return [Number(row.branch_id), {
+            total: reportNumber(row.sale_total), diamond: reportNumber(row.diamond),
+            antique: reportNumber(row.antique), pieces: Number(row.pieces) || 0,
+            /* Exact NUMERIC text of the sale total, for money arithmetic in SQL. */
+            totalExact: row.sale_total_exact ?? null,
+            categories,
+            unclassified,
+            /* The five disjoint reporting buckets (W8-06): Others without the
+               unmapped lines, and Unclassified on its own. */
+            ...(withBuckets ? { buckets: { gold_plain: categories.gold_plain, diamond: categories.diamond, pjws: categories.pjws,
+                others: reportNumber(row.bucket_others_mapped), unclassified: unclassified.value } } : {}),
+        }];
+    }));
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
+   REPORTING ROSTER — the authorized active showrooms and whether the chosen
+   selection is valid, without a fact scan. Feeds showroom pickers that used
+   to load the whole overview just for its branch list.
+   ═══════════════════════════════════════════════════════════════════════ */
+export const reportingRoster = async ({ user, branchCode = null, branchCodes = null } = {}) => {
+    const selection = await reportingSelection(user, branchCode, branchCodes);
+    const selected = new Set(selection.ids);
     return {
-        date: day,
-        totals: {
-            pieces:    Number(t.pieces)     || 0,
-            bills:     Number(t.bills)      || 0,
-            value:     grandValue,
-            avgTicket: Number(t.avg_ticket) || 0,
-        },
-        byCategory,
+        roster: selection.roster.map((branch) => ({
+            id: Number(branch.id), code: branch.code, name: branch.name,
+            active_since: dateOnly(branch.active_since), selected: selected.has(Number(branch.id)),
+        })),
+        selection: selection.public,
+        metadata: { source: 'core.v_active_branches', basis: 'active_authorized_showrooms' },
     };
 };
 
@@ -1014,201 +1040,7 @@ export const daySnapshot = async ({ user, date, cat = null } = {}) => {
    months, with current-month main-category mix for expansion. Optional
    `cat` scopes both grid + mix to a single main_category.
    ═══════════════════════════════════════════════════════════════════════ */
-export const branchTrendGrid = async ({ user, monthsBack = 12, from, to, cat = null } = {}) => {
-    /* Compute month list ending at the latest data month (today's month). */
-    const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-    const [ty, tm] = todayIST.split('-').map(Number);
-
-    /* Build month list newest-first (index 0 = current month, ..., index 12 = oldest). */
-    const months = [];
-    for (let i = 0; i <= monthsBack; i++) {
-        let mm = tm - i, yy = ty;
-        while (mm <= 0) { mm += 12; yy -= 1; }
-        months.push(`${yy}-${String(mm).padStart(2,'0')}`);
-    }
-    /* SQL window still needs from→to spanning the full range. */
-    const earliestMonth = months[months.length - 1];
-    const [eY, eM]      = earliestMonth.split('-').map(Number);
-    const gridFrom      = `${eY}-${String(eM).padStart(2,'0')}-01`;
-    const gridTo        = todayIST;
-
-    /* Per-branch × per-month aggregation across the 13-month window. */
-    const bs = branchScope(user, 3);
-    const params = [gridFrom, gridTo, ...bs.params];
-    let branchScopeSql = bs.sql;
-
-    /* Optional main-category filter (used by category pages). */
-    const catSlug = cat ? BUCKET_TO_SLUG[cat] : null;
-    let catClause = '';
-    if (cat && catSlug) {
-        catClause = ` AND ss._main_category = $${params.length + 1}`;
-        params.push(catSlug);
-    } else if (cat && !catSlug) {
-        /* Unknown cat — return empty result. */
-        return { months, rows: [], monthlyTotals: months.map((m) => ({ month: m, value: 0, pieces: 0, bills: 0 })),
-                 grandTotal: { value: 0, pieces: 0, bills: 0 }, range: { from: gridFrom, to: gridTo } };
-    }
-
-    const [gridRes, gridCatRes] = await Promise.all([
-        pool.query(`
-        SELECT
-            ss._branch_id                                       AS branch_id,
-            COALESCE(b.code, ss.code, '—')                      AS code,
-            COALESCE(b.name, '')                                AS name,
-            to_char(date_trunc('month', ss.sale_date), 'YYYY-MM') AS month,
-            COUNT(*)::int                                       AS pieces,
-            COUNT(DISTINCT ss.invno)::int                       AS bills,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         WHERE ss.sale_date >= $1::date AND ss.sale_date <= $2::date
-         ${branchScopeSql}
-         ${catClause}
-         GROUP BY ss._branch_id, b.code, ss.code, b.name, 4
-    `, params),
-        /* Per-branch × month × main-category — powers Monthly Trend showroom expand. */
-        pool.query(`
-        SELECT
-            ss._branch_id                                       AS branch_id,
-            to_char(date_trunc('month', ss.sale_date), 'YYYY-MM') AS month,
-            COALESCE(ss._main_category, 'others')               AS cat,
-            COUNT(*)::int                                       AS pieces,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value
-          FROM sales.transactions ss
-         WHERE ss.sale_date >= $1::date AND ss.sale_date <= $2::date
-         ${branchScopeSql}
-         ${catClause}
-         GROUP BY 1, 2, 3
-    `, params),
-    ]);
-
-    /* Per-branch × main-category split for the user-selected (or current-MTD) range.
-     * When `cat` is set, this collapses to one slug — still useful for showing 100%. */
-    const [rFrom, rTo] = [from || gridFrom, to || gridTo];
-    const bs2          = branchScope(user, 3);
-    const catParams    = [rFrom, rTo, ...bs2.params];
-    let catScopeSuffix = '';
-    if (cat && catSlug) {
-        catScopeSuffix = ` AND ss._main_category = $${catParams.length + 1}`;
-        catParams.push(catSlug);
-    }
-    const catRes = await pool.query(`
-        SELECT
-            ss._branch_id                                       AS branch_id,
-            COALESCE(ss._main_category, 'others')               AS cat,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value,
-            COUNT(*)::int                                       AS pieces
-          FROM sales.transactions ss
-         WHERE ss.sale_date >= $1::date AND ss.sale_date <= $2::date
-         ${bs2.sql}
-         ${catScopeSuffix}
-         GROUP BY ss._branch_id, 2
-    `, catParams);
-
-    /* Pivot rows: branchId → { name, monthly[], byCategory[], total } */
-    const byBranch = new Map();
-    for (const r of gridRes.rows) {
-        const key = `${r.branch_id ?? 0}::${r.code}`;
-        if (!byBranch.has(key)) {
-            byBranch.set(key, {
-                branchId: r.branch_id || null,
-                code:     r.code,
-                name:     r.name,
-                monthly:  {},
-                total:    { value: 0, pieces: 0, bills: 0 },
-                byCategory: [],
-            });
-        }
-        const row = byBranch.get(key);
-        row.monthly[r.month] = {
-            value:  Number(r.value)  || 0,
-            pieces: Number(r.pieces) || 0,
-            bills:  Number(r.bills)  || 0,
-        };
-        row.total.value  += Number(r.value)  || 0;
-        row.total.pieces += Number(r.pieces) || 0;
-        row.total.bills  += Number(r.bills)  || 0;
-    }
-
-    /* Inject byCategory (selected range) using the same _branch_id key. */
-    const catByBranch = new Map();   // _branch_id (or 0) → cat → value
-    for (const r of catRes.rows) {
-        const k = r.branch_id ?? 0;
-        if (!catByBranch.has(k)) catByBranch.set(k, {});
-        catByBranch.get(k)[r.cat] = { value: Number(r.value) || 0, pieces: Number(r.pieces) || 0 };
-    }
-
-    /* Pivot branch × month × category for Monthly Trend expand. */
-    const catByBranchMonth = new Map(); // branch_id → month → cat → { value, pieces }
-    for (const r of gridCatRes.rows) {
-        const k = r.branch_id ?? 0;
-        if (!catByBranchMonth.has(k)) catByBranchMonth.set(k, new Map());
-        const byM = catByBranchMonth.get(k);
-        if (!byM.has(r.month)) byM.set(r.month, {});
-        byM.get(r.month)[r.cat] = {
-            value:  Number(r.value)  || 0,
-            pieces: Number(r.pieces) || 0,
-        };
-    }
-
-    const buildByCategory = (m, totalHint = 0) => {
-        const total = totalHint > 0
-            ? totalHint
-            : CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
-        return CATEGORY_SLUGS.map((slug) => {
-            const v = m[slug]?.value || 0;
-            const p = m[slug]?.pieces || 0;
-            return {
-                slug,
-                value:  v,
-                pieces: p,
-                pct:    total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0,
-            };
-        });
-    };
-
-    for (const row of byBranch.values()) {
-        const k = row.branchId ?? 0;
-        const m = catByBranch.get(k) || {};
-        const branchTot = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
-        row.byCategory = buildByCategory(m, branchTot);
-    }
-
-    /* Sort branches by 13-month total value, build avg ticket. */
-    const rows = [...byBranch.values()]
-        .map((r) => ({
-            ...r,
-            monthly: months.map((m) => {
-                const base = r.monthly[m] || { value: 0, pieces: 0, bills: 0 };
-                const cm = catByBranchMonth.get(r.branchId ?? 0)?.get(m) || {};
-                return {
-                    month: m,
-                    ...base,
-                    byCategory: buildByCategory(cm, base.value),
-                };
-            }),
-            total: {
-                ...r.total,
-                avgTicket: r.total.bills > 0 ? r.total.value / r.total.bills : 0,
-            },
-        }))
-        .filter((r) => r.total.value > 0 || r.total.pieces > 0)
-        .sort((a, b) => b.total.value - a.total.value);
-
-    /* Monthly totals across all branches (footer row). */
-    const monthlyTotals = months.map((m) => {
-        const v = rows.reduce((acc, r) => acc + (r.monthly.find((x) => x.month === m)?.value || 0), 0);
-        const p = rows.reduce((acc, r) => acc + (r.monthly.find((x) => x.month === m)?.pieces || 0), 0);
-        const b = rows.reduce((acc, r) => acc + (r.monthly.find((x) => x.month === m)?.bills  || 0), 0);
-        return { month: m, value: v, pieces: p, bills: b };
-    });
-    const grandTotal = monthlyTotals.reduce(
-        (acc, m) => ({ value: acc.value + m.value, pieces: acc.pieces + m.pieces, bills: acc.bills + m.bills }),
-        { value: 0, pieces: 0, bills: 0 },
-    );
-
-    return { months, rows, monthlyTotals, grandTotal, range: { from: rFrom, to: rTo } };
-};
+export const branchTrendGrid = args => scopedSalesDetail(args, 'grid');
 
 /* ═══════════════════════════════════════════════════════════════════════
    PAGINATED LISTS — RSO, Branch, Product, Vendor, Transactions
@@ -1221,26 +1053,25 @@ export const branchTrendGrid = async ({ user, monthsBack = 12, from, to, cat = n
 const paginatedList = async ({
     user, from, to, cat = null,
     groupExpr, displayName, nameAgg = null,
-    page = 1, perPage = 20, q = '', sortBy = 'value',
+    page = 1, perPage = PAGINATION_PAGE_SIZE, q = '', sortBy = 'value',
     searchExprs = [],
     includeCategoryMix = false,
     includeCurrentBranch = false,
     branchCode = null,
+    branchCodes = null,
     extraWhere = null,           /* raw SQL fragment ANDed into the scan */
-} = {}) => {
+} = {}) => withReportingSnapshot(async client => {
+    perPage=PAGINATION_PAGE_SIZE;
+    page=Math.max(1,Number.parseInt(page,10)||1);
     const range = dateRangeBounds(from, to);
-    const { sql: whereSql, params, nextIdx } = buildWhere(user, range.from, range.to, cat);
+    cat=normalizeReportingCategory(cat);
+    const selection=await reportingSelection(user,branchCode,branchCodes,{client});
+    const { sql: whereSql, params, nextIdx } = reportingWhere(user, range.from, range.to, cat, selection);
     let where = whereSql;
     let idx   = nextIdx;
     const args = [...params];
 
     if (extraWhere) where += ` AND (${extraWhere})`;
-
-    if (branchCode) {
-        where += ` AND UPPER(COALESCE(b.code, ss.code, '')) = $${idx}`;
-        args.push(String(branchCode).trim().toUpperCase());
-        idx += 1;
-    }
 
     if (q && q.trim() && searchExprs.length) {
         const trimmed = q.trim();
@@ -1258,41 +1089,41 @@ const paginatedList = async ({
 
     const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
 
-    const totalRes = await pool.query(
+    const totalRes = await client.query(
         `SELECT COUNT(DISTINCT ${groupExpr})::int AS total
-           FROM sales.transactions ss
-      LEFT JOIN branches b ON b.id = ss._branch_id
+           FROM sales.v_transactions ss
+      LEFT JOIN core.branches b ON b.id = ss._branch_id /* HISTORICAL: line label; roster scope is REPORT_ROSTER_PREDICATE */
           ${where}`,
         args,
     );
     const total = totalRes.rows[0]?.total || 0;
 
-    const grandRes = await pool.query(
-        `SELECT COALESCE(SUM(ss.finalsalepricewithtax), 0)::float AS grand
-           FROM sales.transactions ss
-      LEFT JOIN branches b ON b.id = ss._branch_id
+    const grandRes = await client.query(
+        `SELECT CASE WHEN COUNT(*) FILTER (WHERE ss.finalsalepricewithtax IS NULL)>0 THEN NULL ELSE SUM(ss.finalsalepricewithtax) END::float AS grand
+           FROM sales.v_transactions ss
+      LEFT JOIN core.branches b ON b.id = ss._branch_id /* HISTORICAL: line label; roster scope is REPORT_ROSTER_PREDICATE */
           ${where}`,
         args,
     );
-    const grand = Number(grandRes.rows[0]?.grand) || 0;
+    const grand = reportNumber(grandRes.rows[0]?.grand);
 
-    const rowsRes = await pool.query(
+    const rowsRes = await client.query(
         `SELECT ${groupExpr}                                         AS group_key,
                 ${nameAgg || displayName}                            AS name,
                 COUNT(*)::int                                        AS pieces,
-                COUNT(DISTINCT ss.invno)::int                        AS bills,
-                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
-                CASE WHEN COUNT(DISTINCT ss.invno) > 0
-                     THEN COALESCE(SUM(ss.finalsalepricewithtax), 0) / COUNT(DISTINCT ss.invno)
-                     ELSE 0 END::float                                AS avg_ticket,
-                COALESCE(SUM(ss.nw), 0)::float                       AS net_weight,
-                COALESCE(SUM(ss.dmdwt), 0)::float                    AS dmd_carat,
-                COALESCE(SUM(ss.totaldiscount), 0)::float            AS discount
-           FROM sales.transactions ss
-      LEFT JOIN branches b ON b.id = ss._branch_id
+                COUNT(DISTINCT CASE WHEN NULLIF(TRIM(ss.invno), '') IS NOT NULL THEN ss.unique_bill_id END)::int                        AS bills,
+                CASE WHEN COUNT(*) FILTER (WHERE ss.finalsalepricewithtax IS NULL)>0 THEN NULL ELSE SUM(ss.finalsalepricewithtax) END::float    AS value,
+                CASE WHEN COUNT(DISTINCT CASE WHEN NULLIF(TRIM(ss.invno), '') IS NOT NULL THEN ss.unique_bill_id END) > 0
+                     THEN CASE WHEN COUNT(*) FILTER (WHERE ss.finalsalepricewithtax IS NULL)>0 THEN NULL ELSE SUM(ss.finalsalepricewithtax) END / COUNT(DISTINCT CASE WHEN NULLIF(TRIM(ss.invno), '') IS NOT NULL THEN ss.unique_bill_id END)
+                     ELSE NULL END::float                                AS avg_ticket,
+                CASE WHEN COUNT(*) FILTER (WHERE ss.nw IS NULL)>0 THEN NULL ELSE SUM(ss.nw) END::float                       AS net_weight,
+                CASE WHEN COUNT(*) FILTER (WHERE ss.dmdwt IS NULL)>0 THEN NULL ELSE SUM(ss.dmdwt) END::float                    AS dmd_carat,
+                CASE WHEN COUNT(*) FILTER (WHERE ss.totaldiscount IS NULL)>0 THEN NULL ELSE SUM(ss.totaldiscount) END::float            AS discount
+           FROM sales.v_transactions ss
+      LEFT JOIN core.branches b ON b.id = ss._branch_id /* HISTORICAL: line label; roster scope is REPORT_ROSTER_PREDICATE */
           ${where}
           GROUP BY ${nameAgg ? groupExpr : `${groupExpr}, ${displayName}`}
-          ORDER BY ${orderClause}
+          ORDER BY ${orderClause} NULLS LAST, group_key
           LIMIT $${idx} OFFSET $${idx + 1}`,
         [...args, perPage, offset],
     );
@@ -1301,14 +1132,14 @@ const paginatedList = async ({
     let currentBranchMap = null;
     if (includeCurrentBranch && rowsRes.rows.length > 0) {
         const keys = rowsRes.rows.map((r) => String(r.group_key));
-        const cbRes = await pool.query(
+        const cbRes = await client.query(
             `SELECT DISTINCT ON (${groupExpr})
                     ${groupExpr}                                AS group_key,
-                    COALESCE(b.code, ss.code, '—')              AS code,
+                    COALESCE(b.code, ss.branch_code, '—')              AS code,
                     COALESCE(b.name, '')                        AS name,
                     ss.sale_date                                AS last_sale_date
-               FROM sales.transactions ss
-          LEFT JOIN branches b ON b.id = ss._branch_id
+               FROM sales.v_transactions ss
+          LEFT JOIN core.branches b ON b.id = ss._branch_id /* HISTORICAL: line label; roster scope is REPORT_ROSTER_PREDICATE */
               ${where} AND ${groupExpr} = ANY($${idx}::text[])
               ORDER BY ${groupExpr}, ss.sale_date DESC`,
             [...args, keys],
@@ -1318,7 +1149,8 @@ const paginatedList = async ({
             currentBranchMap.set(String(r.group_key), {
                 code:         r.code,
                 name:         r.name,
-                lastSaleDate: r.last_sale_date,
+                lastSaleDate: dateOnly(r.last_sale_date),
+                basis: 'latest_observed_sale_in_selected_range',
             });
         }
     }
@@ -1330,13 +1162,13 @@ const paginatedList = async ({
     let categoryMix = null;
     if (includeCategoryMix && rowsRes.rows.length > 0) {
         const keys = rowsRes.rows.map((r) => String(r.group_key));
-        const mixRes = await pool.query(
+        const mixRes = await client.query(
             `SELECT ${groupExpr}                                AS group_key,
                     COALESCE(ss._main_category, 'others')       AS cat,
-                    COALESCE(SUM(ss.finalsalepricewithtax), 0)::float AS value,
+                    CASE WHEN COUNT(*) FILTER (WHERE ss.finalsalepricewithtax IS NULL)>0 THEN NULL ELSE SUM(ss.finalsalepricewithtax) END::float AS value,
                     COUNT(*)::int                                AS pieces
-               FROM sales.transactions ss
-          LEFT JOIN branches b ON b.id = ss._branch_id
+               FROM sales.v_transactions ss
+          LEFT JOIN core.branches b ON b.id = ss._branch_id /* HISTORICAL: line label; roster scope is REPORT_ROSTER_PREDICATE */
               ${where} AND ${groupExpr} = ANY($${idx}::text[])
               GROUP BY 1, 2`,
             [...args, keys],
@@ -1346,7 +1178,7 @@ const paginatedList = async ({
             const k = String(r.group_key);
             if (!categoryMix.has(k)) categoryMix.set(k, {});
             categoryMix.get(k)[r.cat] = {
-                value:  Number(r.value)  || 0,
+                value:  reportNumber(r.value),
                 pieces: Number(r.pieces) || 0,
             };
         }
@@ -1359,33 +1191,36 @@ const paginatedList = async ({
         total,
         pages: Math.max(1, Math.ceil(total / Number(perPage))),
         sortBy,
-        grandValue: grand,
+        grandValue: grand, selection:selection.public,
+        metadata:{source:'sales.v_transactions',readConsistency:'repeatable_read_request',category:cat,
+            billIdentity:'fy/branch_id/invoice_no',monetaryBasis:'signed_source_line_amount',monetaryUnit:'INR',
+            piecesBasis:'source_lines_including_returns',completeness:'unverified'},
         rows: rowsRes.rows.map((r) => {
-            const value = Number(r.value) || 0;
+            const value = reportNumber(r.value);
             const key   = String(r.group_key);
             const out = {
                 key,
                 name:      r.name,
-                pieces:    Number(r.pieces) || 0,
+                pieces:    Number(r.pieces) || 0, sourceLines:Number(r.pieces)||0,
                 bills:     Number(r.bills)  || 0,
                 value,
-                pct:       grand > 0 ? Number(((value / grand) * 100).toFixed(1)) : 0,
-                avgTicket: Number(r.avg_ticket) || 0,
-                netWeight: Number(r.net_weight) || 0,
-                dmdCarat:  Number(r.dmd_carat)  || 0,
-                discount:  Number(r.discount)   || 0,
+                pct:       grand > 0 && value!=null ? Number(((value / grand) * 100).toFixed(1)) : null,
+                avgTicket: reportNumber(r.avg_ticket),
+                netWeight: reportNumber(r.net_weight),
+                dmdCarat:  reportNumber(r.dmd_carat),
+                discount:  reportNumber(r.discount),
             };
             if (categoryMix) {
                 const m = categoryMix.get(key) || {};
-                const rowTotal = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
+                const rowTotal = Object.values(m).some(row=>row.value==null)?null:CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
                 out.byCategory = CATEGORY_SLUGS.map((slug) => {
-                    const v = m[slug]?.value  || 0;
+                    const v = m[slug] ? m[slug].value : 0;
                     const p = m[slug]?.pieces || 0;
                     return {
                         slug,
                         value:  v,
                         pieces: p,
-                        pct:    rowTotal > 0 ? Number(((v / rowTotal) * 100).toFixed(1)) : 0,
+                        pct:    rowTotal > 0 && v!=null ? Number(((v / rowTotal) * 100).toFixed(1)) : null,
                     };
                 });
             }
@@ -1395,7 +1230,7 @@ const paginatedList = async ({
             return out;
         }),
     };
-};
+});
 
 export const rsoList = async (args = {}) => {
     /* Group by EMP CODE — merges an RSO's name spellings AND showrooms into
@@ -1406,7 +1241,7 @@ export const rsoList = async (args = {}) => {
        the drill-through. See ../utils/rso.js. */
     const res = await paginatedList({
         ...args,
-        groupExpr:   `COALESCE('E:' || NULLIF(COALESCE((regexp_match(rsoname, '(\\d+)\\s*$'))[1], (regexp_match(rsoname, '^\\s*(\\d+)'))[1]), ''), NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
+        groupExpr:   `COALESCE('E:' || ss.rso_emp_code::text, NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
         displayName: `COALESCE(NULLIF(TRIM(rsoname), ''), '(UNASSIGNED)')`,
         nameAgg:     `COALESCE(mode() WITHIN GROUP (ORDER BY NULLIF(TRIM(rsoname), '')), '(UNASSIGNED)')`,
         searchExprs: [`COALESCE(rsoname, '')`],
@@ -1421,12 +1256,45 @@ export const rsoList = async (args = {}) => {
     return res;
 };
 
-export const branchList = (args = {}) => paginatedList({
-    ...args,
-    groupExpr:   `COALESCE(b.code, ss.code, '—')`,
-    displayName: `COALESCE(b.code, ss.code, '—') || CASE WHEN b.name IS NOT NULL THEN ' — ' || b.name ELSE '' END`,
-    searchExprs: [`COALESCE(b.code, ss.code, '')`, `COALESCE(b.name, '')`],
-});
+export const branchList = async ({user,from,to,cat=null,branchCode=null,branchCodes=null,page=1,q='',sortBy='value',includeCategoryMix=false}={}) => {
+    const range=reportingDateRange(from,to);cat=normalizeReportingCategory(cat);
+    return withReportingSnapshot(async client=>{
+        const selection=await reportingSelection(user,branchCode,branchCodes,{client});
+        const search=String(q||'').trim().toLowerCase();
+        const roster=selection.selected.filter(branch=>!search||`${branch.code} ${branch.name}`.toLowerCase().includes(search));
+        const where=reportingWhere(user,range.from,range.to,cat,{...selection,ids:roster.map(branch=>Number(branch.id))});
+        const bills="COUNT(DISTINCT unique_bill_id) FILTER (WHERE NULLIF(TRIM(invno),'') IS NOT NULL)";
+        const sum=column=>`CASE WHEN COUNT(*) FILTER (WHERE ${column} IS NULL)>0 THEN NULL ELSE SUM(${column}) END`;
+        const aggregated=(await client.query(`SELECT _branch_id AS branch_id,GROUPING(_branch_id)::int AS all_branches,
+            COUNT(*)::int AS pieces,${bills}::int AS bills,(${sum('finalsalepricewithtax')})::float AS value,
+            (${sum('nw')})::float AS net_weight,(${sum('dmdwt')})::float AS dmd_carat,(${sum('totaldiscount')})::float AS discount
+            FROM sales.v_transactions ${where.sql} GROUP BY GROUPING SETS((),(_branch_id))`,where.params)).rows;
+        const mix=includeCategoryMix?(await client.query(`SELECT _branch_id AS branch_id,COALESCE(_main_category,'others') AS cat,
+            COUNT(*)::int AS pieces,(${sum('finalsalepricewithtax')})::float AS value
+            FROM sales.v_transactions ${where.sql} GROUP BY 1,2`,where.params)).rows:[];
+        const grand=reportNumber(aggregated.find(row=>row.all_branches===1)?.value);
+        const rows=roster.map(branch=>{
+            const row=aggregated.find(row=>row.all_branches===0&&Number(row.branch_id)===Number(branch.id));
+            const observed=Number(row?.pieces)>0,activeSince=dateOnly(branch.active_since),value=observed?reportNumber(row.value):null;
+            const count=observed?Number(row.bills):null;
+            return {key:branch.code,code:branch.code,branchId:branch.id,name:`${branch.code} — ${branch.name}`,showroomName:branch.name,activeSince,
+                coverage:observed,coverageState:!activeSince?'registered':activeSince>range.to?'not_open':observed?'data_present':'missing',
+                value,bills:count,pieces:observed?Number(row.pieces):null,sourceLines:observed?Number(row.pieces):null,
+                avgTicket:count>0&&value!=null?value/count:null,pct:grand>0&&value!=null?Number((value/grand*100).toFixed(1)):null,
+                netWeight:observed?reportNumber(row.net_weight):null,dmdCarat:observed?reportNumber(row.dmd_carat):null,discount:observed?reportNumber(row.discount):null,
+                ...(includeCategoryMix?{byCategory:reportCategories(mix.filter(item=>Number(item.branch_id)===Number(branch.id)),observed,value)}:{})};
+        });
+        const field=sortBy==='pieces'?'pieces':sortBy==='avg_ticket'?'avgTicket':'value';
+        rows.sort((a,b)=>a[field]==null?(b[field]==null?a.code.localeCompare(b.code):1):b[field]==null?-1:b[field]-a[field]||a.code.localeCompare(b.code));
+        const currentPage=Math.max(1,Number.parseInt(page,10)||1),offset=(currentPage-1)*PAGINATION_PAGE_SIZE;
+        return {range,page:currentPage,perPage:PAGINATION_PAGE_SIZE,total:rows.length,pages:Math.max(1,Math.ceil(rows.length/PAGINATION_PAGE_SIZE)),
+            sortBy,grandValue:grand,rows:rows.slice(offset,offset+PAGINATION_PAGE_SIZE),selection:selection.public,
+            coverage:reportCoverage({...selection,selected:roster},range.to,rows.filter(row=>row.coverage).map(row=>row.branchId)),
+            metadata:{source:'sales.v_transactions',readConsistency:'repeatable_read_request',category:cat,
+                billIdentity:'fy/branch_id/invoice_no',monetaryBasis:'signed_source_line_amount',monetaryUnit:'INR',
+                piecesBasis:'source_lines_including_returns',completeness:'unverified'}};
+    });
+};
 
 export const productList = (args = {}) => paginatedList({
     ...args,
@@ -2288,10 +2156,48 @@ export const vendorTurnBreakdown = async ({
      - PJWS               (forced to ['pjws'])
      - Others             (forced to ['others'])
 
+   A 'Report info' sheet comes first (SEC-19): filters, date basis, IST
+   generation time, stock and sales as-of, coverage and access scope.
+
    Returns { buffer, filename, contentType } so the controller can pipe
    the binary straight to the client.
    ═══════════════════════════════════════════════════════════════════════ */
+
+const VENDOR_TURN_SORT_LABELS = Object.freeze({
+    turn: 'Turn % / month', rotation: 'Avg rotation days', sellthru: 'Sell-through %',
+    received: 'Received (lifetime)', sold: 'Sold (lifetime)', in_stock: 'In stock (today)',
+    stuck: 'Stuck %', stockvalue: 'Stuck capital', dead: 'Dead stock %',
+    relationship: 'Relationship (months)', revenue: 'Lifetime revenue', window: 'Revenue in window',
+    wt_turn: 'Turn % / month (weight)', wt_sellthru: 'Sell-through % (weight)', wt_received: 'Received (weight)',
+    wt_in_stock: 'In stock (weight)', wt_stuck: 'Stuck % (weight)', wt_dead: 'Dead % (weight)',
+});
+
+/* Freshness of the Vendor Turn workbook: the stock snapshot date its stock
+   CTE reads (always the latest snapshot) and the latest sales load among
+   the caller's active showrooms (sales.branch_day_sync). Null means unknown,
+   never a made-up time. Scope follows branchScope(): no user or an admin
+   sees every showroom. */
+const vendorTurnFreshness = async (user) => {
+    const admin = !user || ['super_admin', 'admin'].includes(user.role);
+    const ids = admin ? null : (Array.isArray(user.branch_ids)
+        ? user.branch_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : []);
+    const { rows } = await pool.query(`
+        SELECT (SELECT MAX(snapshot_date) FROM inventory.stock_snapshots)::text AS stock_snapshot_date,
+               (SELECT MAX(sync.last_sync_at)
+                  FROM sales.branch_day_sync sync
+                  -- ROSTER scope: the caller's active showrooms (is_active explicit).
+                  JOIN core.v_active_branches b
+                    ON UPPER(TRIM(b.code)) = sync.branch_code AND b.is_active = TRUE
+                 WHERE ($1::int[] IS NULL OR b.id = ANY($1::int[]))) AS sales_last_sync_at`,
+    [ids]);
+    return {
+        stockSnapshotDate: rows[0]?.stock_snapshot_date ? String(rows[0].stock_snapshot_date).slice(0, 10) : null,
+        salesLastSyncAt: rows[0]?.sales_last_sync_at ?? null,
+    };
+};
+
 export const vendorTurnExportXlsx = async (args = {}) => {
+    const generatedAt = args.generatedAt instanceof Date ? args.generatedAt : new Date();
     /* Single huge page — vendor counts are in the hundreds, never enough
      * to need pagination on export. 999999 ≫ any realistic vendor count. */
     const PER_PAGE = 999999;
@@ -2374,6 +2280,8 @@ export const vendorTurnExportXlsx = async (args = {}) => {
         { wch: 16 },
     ];
 
+    const vendorsBySheet = [];
+    let overallData = null;
     for (const sheet of SHEETS) {
         const data = await vendorTurnList({
             ...args,
@@ -2381,6 +2289,8 @@ export const vendorTurnExportXlsx = async (args = {}) => {
             page: 1,
             perPage: PER_PAGE,
         });
+        if (!overallData) overallData = data;
+        vendorsBySheet.push([`Vendors on ${sheet.label}`, (data.rows || []).length]);
 
         const rows = (data.rows || []).map((r) => [
             r.vendor,
@@ -2436,6 +2346,47 @@ export const vendorTurnExportXlsx = async (args = {}) => {
         XLSX.utils.book_append_sheet(workbook, ws, sheet.label);
     }
 
+    let freshness = null;
+    try {
+        freshness = await vendorTurnFreshness(args.user);
+    } catch (err) {
+        /* The workbook still ships; its as-of rows say the time is unknown. */
+        console.error('[vendor-turn-export] freshness read failed:', err?.message || err);
+    }
+    const range = overallData.range;
+    const mains = overallData.mainCategories || [];
+    const verdictNames = { green: 'Fast', amber: 'OK', red: 'Slow' };
+    const verdicts = overallData.verdicts || [];
+    appendReportInfoSheet(workbook, {
+        title: 'Vendor Turn — Sell-through and Rotation',
+        generatedAt,
+        scopeLabel: salesScopeLabel(args.user),
+        dateBasis: `Sale date ${range.from} to ${range.to} (inclusive) for the in-window columns (Revenue in window, `
+            + 'Pieces sold in window). Lifetime columns use all sales history; stock columns use the latest stock snapshot.',
+        asOf: [
+            ['Stock snapshot date', freshness ? (freshness.stockSnapshotDate || 'No stock snapshot loaded') : null],
+            ['Sales data as of', freshness ? (freshness.salesLastSyncAt ? formatIstDateTime(freshness.salesLastSyncAt) : 'Sync time unavailable') : null],
+        ],
+        filters: [
+            ['Showroom', 'All showrooms in the access scope (Vendor Turn has no showroom filter)'],
+            ['From', range.from],
+            ['To', range.to],
+            ['Search', String(args.q || '').trim() || 'None'],
+            ['Main categories (Overall sheet)', mains.length ? mains.map((slug) => CATEGORY_LABELS[slug] || slug) : 'All categories'],
+            ['Verdicts', verdicts.length > 0 && verdicts.length < 3 ? verdicts.map((v) => verdictNames[v] || v) : 'All verdicts'],
+            ['Minimum pieces received', overallData.minPieces],
+            ['Sort', VENDOR_TURN_SORT_LABELS[overallData.sortBy] || overallData.sortBy],
+            ['Basis', overallData.basis === 'weight' ? 'Weight' : 'Pieces'],
+        ],
+        coverage: [
+            ['Coverage', `Vendors with at least ${overallData.minPieces} pieces received (sold + in stock). `
+                + 'Sales: every recorded line in the access scope; completeness is not verified. '
+                + 'Stock: the latest snapshot only, so a showroom missing from it contributes no stock.'],
+            ['Weight columns', 'Only on a sheet covering exactly one of Gold Plain (grams), Diamond Jewellery (carat) or PJWS (grams). Grams and carats are never added together.'],
+            ...vendorsBySheet,
+        ],
+    });
+
     const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
     const from = args.from ? args.from : 'all';
     const to   = args.to   ? args.to   : 'now';
@@ -2449,747 +2400,355 @@ export const vendorTurnExportXlsx = async (args = {}) => {
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
+   FOUNDER FLOWS — the Main Dashboard's Business insights beside the 13-month
+   trend (owner decision OQ-13, batch 6). Admin and above only; any other
+   role gets `available: false`. Both figures use the applied dates and the
+   resolved showroom selection, on the caller's snapshot client.
+
+   - Old gold received: the payments GEP mode, SUM(gep) over payment
+     documents dated in the window at the selected showrooms (the same
+     column the Payment Method dashboard's GEP view sums). It is shown on its
+     own and never counted as sales. A NULL gep means the document used no
+     GEP; without any payment document in the window the figure is unknown.
+   - Customer ID conversion: customer IDs registered in the window at the
+     selected showrooms, and how many converted (a linked bill at any date,
+     or a Kitty member) — the CRM dashboard's locked rule. Until reception
+     visits are imported these are customer IDs, not walk-ins (OQ-03).
+   Table presence is read with to_regclass first: a missing table would
+   otherwise abort the whole snapshot transaction. Each figure then runs under
+   its own savepoint (owner decision OQ-18, sections load independently): a
+   failed or cancelled statement rolls back to it and returns status 'error'
+   for that figure only, so the 13-month trend on the same snapshot, and the
+   other figure, still load.
+   ═══════════════════════════════════════════════════════════════════════ */
+const FOUNDER_FLOW_ROLES = Object.freeze(['super_admin', 'admin']);
+/* Runs one founder-flow read under a savepoint; resolves `{ row }` or
+   `{ error }`. Only a failed rollback (a lost connection) still throws. */
+const isolatedFlowRead = async (client, savepoint, sql, params) => {
+    await client.query(`SAVEPOINT ${savepoint}`);
+    try {
+        const row = (await client.query(sql, params)).rows[0] || {};
+        await client.query(`RELEASE SAVEPOINT ${savepoint}`);
+        return { row };
+    } catch (error) {
+        await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+        await client.query(`RELEASE SAVEPOINT ${savepoint}`);
+        console.warn(`[sales] founder flow ${savepoint} failed:`, error?.code || error?.message);
+        return { error };
+    }
+};
+const founderFlows = async ({ user, range, selection, client }) => {
+    if (!FOUNDER_FLOW_ROLES.includes(user?.role)) return { available: false, reason: 'role_not_permitted' };
+    const ids = selection.ids;
+    const presence = (await client.query(`SELECT to_regclass('payments.collections') IS NOT NULL AS payments,
+            to_regclass('crm.v_customers') IS NOT NULL AS customers,
+            to_regclass('payments.v_bill_net') IS NOT NULL AS bill_net`)).rows[0] || {};
+    const oldGold = { status: presence.payments === true ? 'ok' : 'storage_not_configured', value: null, documents: null,
+        paymentDocuments: null, observedShowrooms: null, showrooms: ids.length,
+        source: 'payments.collections.gep', dateField: 'invoice_date', includedInTotalSales: false };
+    if (oldGold.status === 'ok' && ids.length) {
+        const { row, error } = await isolatedFlowRead(client, 'founder_old_gold',
+            `SELECT COUNT(*)::int                                            AS payment_documents,
+                    COUNT(*) FILTER (WHERE p.gep IS NOT NULL AND p.gep <> 0)::int AS gep_documents,
+                    COUNT(DISTINCT p._branch_id)::int                        AS observed_showrooms,
+                    COALESCE(SUM(p.gep), 0)::float                           AS gep_value
+               FROM payments.collections p
+              WHERE p.invoice_date >= $1::date AND p.invoice_date <= $2::date
+                AND p._branch_id = ANY($3::int[])
+                AND EXISTS (SELECT 1 FROM core.v_active_branches reporting_branch
+                     WHERE reporting_branch.id = p._branch_id AND reporting_branch.is_active = TRUE
+                       AND reporting_branch.active_since IS NOT NULL AND p.invoice_date >= reporting_branch.active_since)`,
+            [range.from, range.to, ids]);
+        if (error) oldGold.status = 'error';
+        else {
+            const observed = Number(row.payment_documents) > 0;
+            Object.assign(oldGold, { value: observed ? reportNumber(row.gep_value) : null,
+                documents: observed ? reportNumber(row.gep_documents) : null,
+                paymentDocuments: reportNumber(row.payment_documents) ?? 0,
+                observedShowrooms: reportNumber(row.observed_showrooms) ?? 0 });
+        }
+    }
+    const conversion = { status: presence.customers === true && presence.bill_net === true ? 'ok' : 'storage_not_configured',
+        registered: null, converted: null, billConverted: null, kittyOnly: null, conversionPct: null,
+        basis: 'customer_ids_registered_in_window', rule: 'linked_bill_at_any_date_or_kitty_member',
+        source: 'crm.v_customers, payments.v_bill_net', dateField: 'created_date' };
+    if (conversion.status === 'ok' && ids.length) {
+        const { row, error } = await isolatedFlowRead(client, 'founder_conversion',
+            `WITH registered AS (
+                SELECT c.unique_customer_id, (c.kitty IS TRUE) AS is_kitty
+                  FROM crm.v_customers c
+                 WHERE c.created_date BETWEEN $1::date AND $2::date
+                   AND c.branch_id = ANY($3::int[])
+             ), flags AS (
+                /* Linked bills only (W2-04): a bill with two customer keys, or
+                   none, converts nobody. The CRM dashboard's rule, probed per
+                   registered ID on ix_pay_bill_net_linked_customer instead of
+                   a DISTINCT scan over every bill. */
+                SELECT r.is_kitty, EXISTS (SELECT 1 FROM payments.v_bill_net b
+                         WHERE b.linked_unique_customer_id = r.unique_customer_id) AS has_bill
+                  FROM registered r
+             )
+             SELECT COUNT(*)::int                                   AS registered,
+                    COUNT(*) FILTER (WHERE has_bill OR is_kitty)::int AS converted,
+                    COUNT(*) FILTER (WHERE has_bill)::int           AS bill_converted,
+                    COUNT(*) FILTER (WHERE is_kitty AND NOT has_bill)::int AS kitty_only
+               FROM flags`,
+            [range.from, range.to, ids]);
+        if (error) conversion.status = 'error';
+        else {
+            const registered = reportNumber(row.registered);
+            const converted = reportNumber(row.converted);
+            Object.assign(conversion, { registered, converted, billConverted: reportNumber(row.bill_converted),
+                kittyOnly: reportNumber(row.kitty_only),
+                /* A percentage over no registered customer ID is not 0%: it is not available. */
+                conversionPct: registered > 0 && converted != null ? Number(((converted / registered) * 100).toFixed(1)) : null });
+        }
+    }
+    return { available: true, range, oldGoldReceived: oldGold, customerIdConversion: conversion,
+        metadata: { roles: FOUNDER_FLOW_ROLES, oldGold: 'payments_gep_mode_never_counted_as_sales',
+            conversion: 'customer_ids_registered_not_walkins_until_reception_visits_are_imported',
+            failure: 'status_error_per_figure_savepoint_trend_unaffected' } };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
    RSO DETAIL — full performance profile for a single RSO across the
    selected range + 13-month trend (with main-category mix per month).
    Drives /sales/rso/:name page.
    ═══════════════════════════════════════════════════════════════════════ */
-export const rsoDetail = async ({ user, name, from, to } = {}) => {
-    if (!name) return null;
-    const range  = dateRangeBounds(from, to);
-    const rsoTrim = String(name).trim();
-
-    /* Identity = EMP CODE (owner rule). Extract it from whatever the caller
-       passed — "153" / "E:153" / "AARZOO-153" — so the drill MERGES every
-       name spelling AND showroom for that person. No emp code in the value →
-       fall back to an exact-name match (unmergeable). */
-    const empCode = parseRso(rsoTrim).emp_code;
-    const empExpr = (col) => `NULLIF(COALESCE((regexp_match(${col}, '(\\d+)\\s*$'))[1], (regexp_match(${col}, '^\\s*(\\d+)'))[1]), '')::int`;
-    const rsoMatch = (col = 'rsoname') => empCode != null
-        ? `${empExpr(col)} = $3::int`
-        : `COALESCE(NULLIF(TRIM(${col}), ''), '(UNASSIGNED)') = $3`;
-    const rsoParam = empCode != null ? empCode : rsoTrim;
-
-    /* WHERE for the selected range, scoped to this RSO (emp code or name). */
-    const baseParams = [range.from, range.to, rsoParam];
-    let idx = 4;
-    let where = `WHERE sale_date >= $1 AND sale_date <= $2
-                 AND ${rsoMatch()}`;
-    const bs = branchScope(user, idx);
-    if (bs.sql) { where += ` ${bs.sql}`; idx = bs.nextIdx; }
-    const params = [...baseParams, ...bs.params];
-
-    /* Headline totals + main-category mix in selected range. */
-    const totalsRes = await pool.query(`
-        SELECT
-            COUNT(*)::int                                  AS pieces,
-            COUNT(DISTINCT invno)::int                     AS bills,
-            COUNT(DISTINCT _branch_id)::int                AS branches,
-            COUNT(DISTINCT vendorname) FILTER (WHERE vendorname IS NOT NULL)::int AS vendors,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value,
-            COALESCE(SUM(nw),    0)::float                 AS net_weight,
-            COALESCE(SUM(dmdwt), 0)::float                 AS dmd_carat,
-            COALESCE(SUM(totaldiscount), 0)::float         AS discount,
-            CASE WHEN COUNT(DISTINCT invno) > 0
-                 THEN COALESCE(SUM(finalsalepricewithtax), 0) / COUNT(DISTINCT invno)
-                 ELSE 0 END::float                          AS avg_ticket
-          FROM sales.transactions ${where}
-    `, params);
-
-    const catRes = await pool.query(`
-        SELECT COALESCE(_main_category, 'others')          AS cat,
-               COUNT(*)::int                                AS pieces,
-               COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions ${where} GROUP BY 1
-    `, params);
-
-    /* Per-branch breakdown — where this RSO sold (case the RSO works across branches). */
-    const brRes = await pool.query(`
-        SELECT
-            ss._branch_id                                       AS branch_id,
-            COALESCE(b.code, ss.code, '—')                      AS code,
-            COALESCE(b.name, '')                                AS name,
-            COUNT(*)::int                                       AS pieces,
-            COUNT(DISTINCT ss.invno)::int                       AS bills,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
-           AND ${rsoMatch('ss.rsoname')}
-           ${bs.sql.replace(/_branch_id/g, 'ss._branch_id')}
-         GROUP BY ss._branch_id, b.code, ss.code, b.name
-         ORDER BY value DESC
-    `, params);
-
-    /* 13-month trend + main-category mix per month for this RSO. */
-    const trendParams = [range.from, range.to, rsoParam, ...bs.params];
-    const trendRes = await pool.query(`
-        SELECT
-            to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
-            COUNT(*)::int                                  AS pieces,
-            COUNT(DISTINCT invno)::int                     AS bills,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions
-         WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
-           AND sale_date <= $2::date
-           AND ${rsoMatch()}
-           ${bs.sql}
-         GROUP BY 1 ORDER BY 1
-    `, trendParams);
-
-    const trendCatRes = await pool.query(`
-        SELECT
-            to_char(date_trunc('month', sale_date), 'YYYY-MM') AS month,
-            COALESCE(_main_category, 'others')                AS cat,
-            COUNT(*)::int                                      AS pieces,
-            COALESCE(SUM(finalsalepricewithtax), 0)::float     AS value
-          FROM sales.transactions
-         WHERE sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
-           AND sale_date <= $2::date
-           AND ${rsoMatch()}
-           ${bs.sql}
-         GROUP BY 1, 2
-    `, trendParams);
-
-    /* Sub-category (cat) breakdown — top sellers for this RSO in the range.
-     * Also emits the resolved master-category (_main_category) so the UI can
-     * group sub-cats under their parent master and offer expand-to-show. */
-    const subRes = await pool.query(`
-        SELECT COALESCE(NULLIF(TRIM(cat), ''), '(UNCLASSIFIED)') AS subcat,
-               COALESCE(_main_category, 'others')                AS main_cat,
-               COUNT(*)::int                                     AS pieces,
-               COUNT(DISTINCT invno)::int                        AS bills,
-               COALESCE(SUM(finalsalepricewithtax), 0)::float    AS value
-         FROM sales.transactions ${where}
-         GROUP BY 1, 2
-         ORDER BY value DESC
-    `, params);
-
-    /* "Current showroom" — the RSO's most recent sale's branch (ALL-TIME,
-     * not range-bounded — gives a true "where are they now" answer even
-     * if range filters slice them out). */
-    const cbBs = branchScope(user, 2);
-    const cbMatch = empCode != null
-        ? `${empExpr('ss.rsoname')} = $1::int`
-        : `COALESCE(NULLIF(TRIM(ss.rsoname), ''), '(UNASSIGNED)') = $1`;
-    const cbParams = [rsoParam, ...cbBs.params];
-    const cbRes = await pool.query(`
-        SELECT COALESCE(b.code, ss.code, '—')   AS code,
-               COALESCE(b.name, '')             AS name,
-               ss.sale_date                     AS last_sale_date
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         WHERE ${cbMatch}
-         ${cbBs.sql ? cbBs.sql.replace(/_branch_id/g, 'ss._branch_id') : ''}
-         ORDER BY ss.sale_date DESC
-         LIMIT 1
-    `, cbParams);
-    const currentBranch = cbRes.rows[0] ? {
-        code:         cbRes.rows[0].code,
-        name:         cbRes.rows[0].name,
-        lastSaleDate: cbRes.rows[0].last_sale_date,
-    } : null;
-
-    /* Pivot trendCat */
-    const catByMonth = new Map();
-    for (const r of trendCatRes.rows) {
-        if (!catByMonth.has(r.month)) catByMonth.set(r.month, {});
-        catByMonth.get(r.month)[r.cat] = {
-            value:  Number(r.value)  || 0,
-            pieces: Number(r.pieces) || 0,
+const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null, branchCodes, cat = null, monthsBack = 12 } = {}, kind = 'rso') => {
+    const branchMode = kind === 'branch';
+    const categoryMode = kind === 'category';
+    const gridMode = kind === 'grid';
+    cat = normalizeReportingCategory(cat);
+    if (categoryMode && !cat) throw Object.assign(new Error('Choose a sales category.'), { status: 400 });
+    const codeTrim = String(code ?? '').trim().toUpperCase();
+    const rsoTrim = String(name ?? '').trim();
+    if (branchMode ? !codeTrim : !categoryMode && !gridMode && !rsoTrim) return null;
+    const range = reportingDateRange(from, to);
+    normalizeReportingBranches(branchMode ? codeTrim : branchCodes ?? branchCode);
+    return withReportingSnapshot(async client => {
+        const selection = await reportingSelection(user, branchMode ? codeTrim : branchCode, branchMode ? undefined : branchCodes, { client });
+        const empCode = parseRso(rsoTrim).emp_code;
+        const identityParam = empCode ?? rsoTrim;
+        const whereFor = period => {
+            const where = reportingWhere(user, period.from, period.to, cat, selection);
+            if (branchMode || categoryMode || gridMode) return where;
+            where.sql += empCode != null ? ` AND rso_emp_code=$${where.nextIdx}::int`
+                : ` AND COALESCE(NULLIF(TRIM(rsoname),''),'(UNASSIGNED)')=$${where.nextIdx}`;
+            where.params.push(identityParam);
+            return where;
         };
-    }
-
-    const t = totalsRes.rows[0] || {};
-    const grandValue = Number(t.value) || 0;
-    const pct = (v) => grandValue > 0 ? Number(((v / grandValue) * 100).toFixed(1)) : 0;
-
-    const catMap = Object.fromEntries(catRes.rows.map((r) => [r.cat, r]));
-    const byCategory = CATEGORY_SLUGS.map((slug) => {
-        const r = catMap[slug] || {};
-        const v = Number(r.value) || 0;
+        const selected = whereFor(range);
+        const context = reportingMonthContext(range.to,gridMode?monthsBack:12);
+        const trendRange = { from: context.from, to: context.to };
+        const trendWhere = whereFor(trendRange);
+        const history = whereFor({ from: '0001-01-01', to: range.to });
+        const bills = "COUNT(DISTINCT unique_bill_id) FILTER (WHERE NULLIF(TRIM(invno),'') IS NOT NULL)";
+        const knownSum = column => `CASE WHEN COUNT(*) FILTER (WHERE ${column} IS NULL)>0 THEN NULL ELSE SUM(${column}) END`;
+        const rsoKey = "COALESCE('E:' || rso_emp_code::text, NULLIF(TRIM(rsoname),''), '(UNASSIGNED)')";
+        const rsoEligible = "UPPER(TRIM(COALESCE(rsoname,''))) <> 'ADMIN'";
+        const aggregate = `COUNT(*)::int AS pieces, ${bills}::int AS bills,
+            COUNT(DISTINCT _branch_id)::int AS observed_branches,
+            COUNT(DISTINCT ${rsoKey}) FILTER (WHERE ${rsoEligible})::int AS rsos,
+            COUNT(DISTINCT vendorname) FILTER (WHERE NULLIF(TRIM(vendorname),'') IS NOT NULL)::int AS vendors,
+            (${knownSum('finalsalepricewithtax')})::float AS value,
+            (${knownSum('nw')})::float AS net_weight, (${knownSum('dmdwt')})::float AS dmd_carat,
+            (${knownSum('totaldiscount')})::float AS discount,
+            (${knownSum('qty')})::int AS qty,
+            COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename,'')) LIKE '%NEW%')::int AS new_cust_rows,
+            COUNT(*) FILTER (WHERE UPPER(COALESCE(sourcename,'')) LIKE '%EXIST%')::int AS existing_cust_rows`;
+        if (gridMode) {
+            const gridAggregate=`COUNT(*)::int AS pieces, ${bills}::int AS bills, (${knownSum('finalsalepricewithtax')})::float AS value`;
+            // GROUPING SETS counts each invoice at its own report grain. Summing
+            // branch/month distinct counts cannot produce a context bill total.
+            const aggregates=(await client.query(`SELECT _branch_id AS branch_id,TO_CHAR(sale_date,'YYYY-MM') AS month,
+                GROUPING(_branch_id)::int AS all_branches,GROUPING(TO_CHAR(sale_date,'YYYY-MM'))::int AS all_months,${gridAggregate}
+                FROM sales.v_transactions ${trendWhere.sql}
+                GROUP BY GROUPING SETS ((),(_branch_id),(TO_CHAR(sale_date,'YYYY-MM')),(_branch_id,TO_CHAR(sale_date,'YYYY-MM')))`,trendWhere.params)).rows;
+            /* bucketColumns() carries mapped Others and unclassifiedColumns() the
+               Unclassified amount and pieces, so every byCategory below also has
+               its five-bucket `buckets` (U154): Unclassified is visible, never
+               dropped. Both are needed; reportBuckets() reads unclassified_value
+               from the second. weightColumns() fills the per-category weights. */
+            const monthCats=(await client.query(`SELECT _branch_id AS branch_id,TO_CHAR(sale_date,'YYYY-MM') AS month,
+                COALESCE(_main_category,'others') AS cat,COUNT(*)::int AS pieces,(${knownSum('finalsalepricewithtax')})::float AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
+                FROM sales.v_transactions ${trendWhere.sql} GROUP BY 1,2,3`,trendWhere.params)).rows;
+            const selectedCats=(await client.query(`SELECT _branch_id AS branch_id,COALESCE(_main_category,'others') AS cat,
+                COUNT(*)::int AS pieces,(${knownSum('finalsalepricewithtax')})::float AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
+                FROM sales.v_transactions ${selected.sql} GROUP BY 1,2`,selected.params)).rows;
+            const cell=row=>{
+                const coverage=Number(row?.pieces)>0,value=coverage?reportNumber(row.value):null,count=coverage?Number(row.bills):null;
+                return {value,bills:count,pieces:coverage?Number(row.pieces):null,sourceLines:coverage?Number(row.pieces):null,
+                    avgTicket:count>0&&value!=null?value/count:null,coverage};
+            };
+            const eligible=(branch,period)=>dateOnly(branch.active_since)&&dateOnly(branch.active_since)<=period.to;
+            const periods=context.months.filter(period=>selection.selected.some(branch=>eligible(branch,period))).reverse();
+            const find=(allBranches,allMonths,branchId,month)=>aggregates.find(row=>row.all_branches===allBranches&&row.all_months===allMonths
+                &&(branchId==null||Number(row.branch_id)===Number(branchId))&&(month==null||row.month===month));
+            const rows=selection.selected.map(branch=>{
+                const total=cell(find(0,1,branch.id)),activeSince=dateOnly(branch.active_since);
+                const branchCats=selectedCats.filter(row=>Number(row.branch_id)===Number(branch.id));
+                const selectedValue=branchCats.length&&!branchCats.some(row=>row.value==null)?branchCats.reduce((sum,row)=>sum+Number(row.value),0):null;
+                return {branchId:branch.id,code:branch.code,name:branch.name,activeSince,total,coverage:total.coverage,
+                    coverageState:!activeSince?'registered':activeSince>trendRange.to?'not_open':total.coverage?'data_present':'missing',
+                    byCategory:reportCategories(branchCats,branchCats.length>0,selectedValue),
+                    buckets:reportBuckets(branchCats,branchCats.length>0,selectedValue),
+                    monthly:periods.filter(period=>eligible(branch,period)).map(period=>{
+                        const base=cell(find(0,0,branch.id,period.month));
+                        const cats=monthCats.filter(row=>Number(row.branch_id)===Number(branch.id)&&row.month===period.month);
+                        return {month:period.month,...base,byCategory:reportCategories(cats,base.coverage,base.value),
+                            buckets:reportBuckets(cats,base.coverage,base.value)};
+                    })};
+            }).sort((a,b)=>a.total.value==null?(b.total.value==null?a.code.localeCompare(b.code):1):b.total.value==null?-1:b.total.value-a.total.value||a.code.localeCompare(b.code));
+            /* The all-category grid feeds the Main Dashboard's Business insights,
+               so it also carries the founder flows (admin and above; W8-06). */
+            const flows=cat==null?await founderFlows({user,range,selection,client}):null;
+            return {months:periods.map(period=>period.month),rows,monthlyTotals:periods.map(period=>({month:period.month,...cell(find(1,0,null,period.month))})),
+                founderFlows:flows,
+                grandTotal:cell(find(1,1)),range,trendRange,selection:selection.public,
+                showrooms:selection.roster.map(branch=>({...branch,activeSince:dateOnly(branch.active_since),active_since:dateOnly(branch.active_since)})),
+                coverage:reportCoverage(selection,trendRange.to,rows.filter(row=>row.coverage).map(row=>row.branchId)),
+                metadata:{readConsistency:'repeatable_read_request',source:'sales.v_transactions',billIdentity:'fy/branch_id/invoice_no',
+                    monetaryBasis:'signed_source_line_amount',monetaryUnit:'INR',piecesBasis:'source_lines_including_returns',
+                    completeness:'unverified',category:cat,monthlyTrendPeriod:'context_to_selected_end',monthsBack}};
+        }
+        const totals = (await client.query(`SELECT ${aggregate} FROM sales.v_transactions ${selected.sql}`,selected.params)).rows[0];
+        /* Every category scan carries weightColumns(), unclassifiedColumns() and
+           bucketColumns(), as daySnapshot does, so each byCategory below has its
+           five disjoint `buckets` beside it (U154) and they add up to the total. */
+        const categories = (await client.query(`SELECT COALESCE(_main_category,'others') AS cat,
+            COUNT(*)::int AS pieces, (${knownSum('finalsalepricewithtax')})::float AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
+            FROM sales.v_transactions ${selected.sql} GROUP BY 1`,selected.params)).rows;
+        const branches = (await client.query(`SELECT _branch_id AS branch_id, ${aggregate}
+            FROM sales.v_transactions ${selected.sql} GROUP BY _branch_id`,selected.params)).rows;
+        const trendTotalsRow = (await client.query(`SELECT ${aggregate} FROM sales.v_transactions ${trendWhere.sql}`,trendWhere.params)).rows[0];
+        const months = (await client.query(`SELECT TO_CHAR(sale_date,'YYYY-MM') AS month, ${aggregate}
+            FROM sales.v_transactions ${trendWhere.sql} GROUP BY 1 ORDER BY 1`,trendWhere.params)).rows;
+        const monthCategories = (await client.query(`SELECT TO_CHAR(sale_date,'YYYY-MM') AS month,
+            COALESCE(_main_category,'others') AS cat, COUNT(*)::int AS pieces,
+            (${knownSum('finalsalepricewithtax')})::float AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
+            FROM sales.v_transactions ${trendWhere.sql} GROUP BY 1,2`,trendWhere.params)).rows;
+        const trendCategories = (await client.query(`SELECT COALESCE(_main_category,'others') AS cat,
+            COUNT(*)::int AS pieces, (${knownSum('finalsalepricewithtax')})::float AS value,${weightColumns()},${unclassifiedColumns()},${bucketColumns()}
+            FROM sales.v_transactions ${trendWhere.sql} GROUP BY 1`,trendWhere.params)).rows;
+        const subs = (await client.query(`SELECT COALESCE(NULLIF(TRIM(cat),''),'(UNCLASSIFIED)') AS subcat,
+            COALESCE(_main_category,'others') AS main_cat, COUNT(*)::int AS pieces, ${bills}::int AS bills,
+            (${knownSum('finalsalepricewithtax')})::float AS value
+            FROM sales.v_transactions ${selected.sql} GROUP BY 1,2 ORDER BY value DESC NULLS LAST`,selected.params)).rows;
+        // Latest observed sales location is evidence, never an HR assignment.
+        const latest = branchMode || categoryMode ? null : (await client.query(`SELECT branch_code AS code, branch_name AS name, sale_date::text AS last_sale_date
+            FROM sales.v_transactions ${history.sql}
+            ORDER BY sale_date DESC, unique_bill_id, tagid, qty LIMIT 1`,history.params)).rows[0];
+        const spelling = branchMode || categoryMode ? null : (await client.query(`SELECT mode() WITHIN GROUP (ORDER BY NULLIF(TRIM(rsoname),'')) AS name
+            FROM sales.v_transactions ${history.sql}`,history.params)).rows[0]?.name;
+        const rsoRows = branchMode ? (await client.query(`SELECT ${rsoKey} AS key,
+            mode() WITHIN GROUP (ORDER BY COALESCE(NULLIF(TRIM(rsoname),''),'(UNASSIGNED)')) AS name,
+            MAX(rso_emp_code) AS emp_code, ${aggregate}
+            FROM sales.v_transactions ${selected.sql} AND ${rsoEligible}
+            GROUP BY 1 ORDER BY value DESC NULLS LAST, key`, selected.params)).rows : [];
+        const customerRows = categoryMode ? (await client.query(`SELECT COALESCE(NULLIF(TRIM(sourcename),''),'(UNKNOWN)') AS source,
+            ${aggregate} FROM sales.v_transactions ${selected.sql} GROUP BY 1 ORDER BY value DESC NULLS LAST,source`,selected.params)).rows : [];
+        const materialRows = categoryMode ? (await client.query(`SELECT COALESCE(NULLIF(TRIM(rawmaterial),''),'(UNKNOWN)') AS karat,
+            ${aggregate} FROM sales.v_transactions ${selected.sql} GROUP BY 1 ORDER BY value DESC NULLS LAST,karat`,selected.params)).rows : [];
+        const summary = row => {
+            const observed = Number(row?.pieces)>0;
+            const value = observed ? reportNumber(row.value) : null;
+            const count = observed ? Number(row.bills) : null;
+            return { pieces: observed ? Number(row.pieces) : null, sourceLines: observed ? Number(row.pieces) : null,
+                bills: count, value, branches: selection.selected.length, observedBranches: Number(row?.observed_branches ?? 0),
+                rsos: observed ? Number(row.rsos) : null, vendors: observed ? Number(row.vendors) : null, netWeight: observed ? reportNumber(row.net_weight) : null,
+                dmdCarat: observed ? reportNumber(row.dmd_carat) : null, discount: observed ? reportNumber(row.discount) : null,
+                qty: observed ? reportNumber(row.qty) : null, newCustRows: observed ? reportNumber(row.new_cust_rows) : null,
+                existingCustRows: observed ? reportNumber(row.existing_cust_rows) : null,
+                avgTicket: count>0 && value!=null ? value/count : null, coverage: observed };
+        };
+        const selectedTotals = summary(totals);
+        const trendTotals = summary(trendTotalsRow);
+        const share = (value,total) => value!=null && total>0 ? Number((value/total*100).toFixed(1)) : null;
+        const branchMap = new Map(branches.map(row=>[Number(row.branch_id),row]));
+        const monthMap = new Map(months.map(row=>[row.month,row]));
+        const trend = [];
+        for (const { month, to: effectiveEnd } of context.months) {
+            // Never chart a month before any selected showroom starts trading.
+            if (!selection.selected.some(branch=>dateOnly(branch.active_since) && dateOnly(branch.active_since)<=effectiveEnd)) continue;
+            const row = monthMap.get(month);
+            const value = row ? reportNumber(row.value) : null;
+            const cats = monthCategories.filter(item=>item.month===month);
+            trend.push({ month, pieces: row ? Number(row.pieces) : null, sourceLines: row ? Number(row.pieces) : null,
+                bills: row ? Number(row.bills) : null, value,
+                avgTicket: row && Number(row.bills)>0 && value!=null ? value/Number(row.bills) : null, coverage: Boolean(row),
+                netWeight:row?reportNumber(row.net_weight):null,dmdCarat:row?reportNumber(row.dmd_carat):null,
+                byCategory: reportCategories(cats,Boolean(row),value), buckets: reportBuckets(cats,Boolean(row),value) });
+        }
+        const result = {
+            name: spelling ? parseRso(spelling).name || spelling : parseRso(rsoTrim).name || rsoTrim,
+            emp_code: empCode, cat, range, trendRange, selection: selection.public,
+            showrooms: selection.roster.map(branch=>({...branch,active_since:dateOnly(branch.active_since),activeSince:dateOnly(branch.active_since)})),
+            currentBranch: latest ? { code: latest.code, name: latest.name, lastSaleDate:latest.last_sale_date,
+                basis:'latest_observed_sale_in_selected_showrooms_on_or_before_end' } : null,
+            totals:selectedTotals, byCategory:reportCategories(categories,selectedTotals.coverage,selectedTotals.value),
+            buckets:reportBuckets(categories,selectedTotals.coverage,selectedTotals.value),
+            coverage:reportCoverage(selection,range.to,branches.map(row=>row.branch_id)),
+            branches:selection.selected.map(branch=>{
+                const activeSince=dateOnly(branch.active_since), row=branchMap.get(Number(branch.id));
+                const state=!activeSince?'registered':activeSince>range.to?'not_open':row?'data_present':'missing';
+                const observed=state==='data_present';
+                return { branchId:branch.id,code:branch.code,name:branch.name,activeSince,coverage:observed,coverageState:state,
+                    pieces:observed?Number(row.pieces):null,sourceLines:observed?Number(row.pieces):null,
+                    bills:observed?Number(row.bills):null,value:observed?reportNumber(row.value):null,
+                    pct:share(observed?reportNumber(row.value):null,selectedTotals.value) };
+            }),
+            subCategories:subs.map(row=>({subcat:row.subcat,mainCat:row.main_cat,pieces:Number(row.pieces),sourceLines:Number(row.pieces),
+                bills:Number(row.bills),value:reportNumber(row.value),pct:share(reportNumber(row.value),selectedTotals.value)})),
+            trend:trend.reverse(), trendTotals:{...trendTotals,byCategory:reportCategories(trendCategories,trendTotals.coverage,trendTotals.value),
+                buckets:reportBuckets(trendCategories,trendTotals.coverage,trendTotals.value)},
+            metadata:{readConsistency:'repeatable_read_request',billIdentity:'fy/branch_id/invoice_no',source:'sales.v_transactions',
+                monetaryBasis:'signed_source_line_amount',monetaryUnit:'INR',piecesBasis:'source_lines_including_returns',
+                completeness:'unverified',monthlyTrendPeriod:'13_month_context_to_selected_end',category:cat,
+                unclassifiedCategory:'included_in_others_and_disclosed',categoryBuckets:'five_disjoint_buckets_unclassified_separate',
+                latestShowroomBasis:'latest_observed_sale_in_selected_showrooms_on_or_before_end'},
+        };
+        if (categoryMode) return {
+            ...result,cat,slug:BUCKET_TO_SLUG[cat],unit:unitFor(BUCKET_TO_SLUG[cat]),
+            customers:customerRows.map(row=>({...summary(row),source:row.source,pct:share(reportNumber(row.value),selectedTotals.value)})),
+            karats:materialRows.map(row=>({...summary(row),karat:row.karat,weight:reportNumber(row.net_weight),pct:share(reportNumber(row.value),selectedTotals.value)})),
+            metadata:{...result.metadata,latestShowroomBasis:undefined,customerClassificationBasis:'source_lines_matching_raw_source_text',
+                rsoPopulation:'observed_canonical_identities_excluding_admin_including_unassigned'},
+        };
+        if (!branchMode) return result;
+        const branch = result.branches[0];
         return {
-            slug,
-            pieces: Number(r.pieces) || 0,
-            value:  v,
-            pct:    pct(v),
+            code: codeTrim, name: branch?.name ?? '', activeSince: branch?.activeSince ?? null,
+            coverageState: branch?.coverageState ?? 'unavailable', coverage: branch?.coverage ?? false,
+            cat, range, trendRange, selection: result.selection, showrooms: result.showrooms,
+            totals: result.totals, byCategory: result.byCategory, buckets: result.buckets, subCategories: result.subCategories,
+            trend: result.trend, trendTotals: result.trendTotals,
+            rsos: rsoRows.map(row => ({...summary(row),key:row.key,
+                name:row.emp_code!=null ? parseRso(row.name).name || row.name : row.name,
+                emp_code:row.emp_code, pct:share(reportNumber(row.value),selectedTotals.value)})),
+            metadata:{...result.metadata,latestShowroomBasis:undefined,
+                rsoPopulation:'observed_canonical_identities_excluding_admin_including_unassigned'},
         };
     });
-
-    /* Representative display name when drilled by emp code: the most common
-       raw spelling for that emp, stripped to the clean name. */
-    let displayName = rsoTrim;
-    if (empCode != null) {
-        const nmRes = await pool.query(
-            `SELECT mode() WITHIN GROUP (ORDER BY NULLIF(TRIM(rsoname), '')) AS nm
-               FROM sales.transactions WHERE ${empExpr('rsoname')} = $1::int`,
-            [empCode]);
-        const raw = nmRes.rows[0]?.nm;
-        if (raw) displayName = parseRso(raw).name || raw;
-    }
-
-    return {
-        name: displayName,
-        emp_code: empCode ?? null,
-        range,
-        currentBranch,
-        totals: {
-            pieces:    Number(t.pieces) || 0,
-            bills:     Number(t.bills)  || 0,
-            value:     grandValue,
-            branches:  Number(t.branches) || 0,
-            vendors:   Number(t.vendors)  || 0,
-            netWeight: Number(t.net_weight) || 0,
-            dmdCarat:  Number(t.dmd_carat)  || 0,
-            avgTicket: Number(t.avg_ticket) || 0,
-            discount:  Number(t.discount)   || 0,
-        },
-        byCategory,
-        branches: brRes.rows.map((b) => {
-            const v = Number(b.value) || 0;
-            return {
-                branchId: b.branch_id || null,
-                code:     b.code,
-                name:     b.name,
-                pieces:   Number(b.pieces) || 0,
-                bills:    Number(b.bills)  || 0,
-                value:    v,
-                pct:      pct(v),
-            };
-        }),
-        subCategories: subRes.rows.map((s) => {
-            const v = Number(s.value) || 0;
-            return {
-                subcat:  s.subcat,
-                mainCat: s.main_cat,
-                pieces:  Number(s.pieces) || 0,
-                bills:   Number(s.bills)  || 0,
-                value:   v,
-                pct:     pct(v),
-            };
-        }),
-        /* Newest-first (matches dashboard / showroom ordering). */
-        trend: trendRes.rows.slice().reverse().map((t) => {
-            const m = catByMonth.get(t.month) || {};
-            const total = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
-            return {
-                month:  t.month,
-                pieces: Number(t.pieces) || 0,
-                bills:  Number(t.bills)  || 0,
-                value:  Number(t.value)  || 0,
-                byCategory: CATEGORY_SLUGS.map((slug) => {
-                    const v = m[slug]?.value  || 0;
-                    const p = m[slug]?.pieces || 0;
-                    return {
-                        slug,
-                        value:  v,
-                        pieces: p,
-                        pct:    total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0,
-                    };
-                }),
-            };
-        }),
-    };
 };
 
-/* ═══════════════════════════════════════════════════════════════════════
-   BRANCH (Showroom) DETAIL — same shape as rsoDetail but scoped to one
-   branch code. Drives /sales/branch/:code page.
-   ═══════════════════════════════════════════════════════════════════════ */
-export const branchDetail = async ({ user, code, from, to } = {}) => {
-    if (!code) return null;
-    const range     = dateRangeBounds(from, to);
-    const codeTrim  = String(code).trim().toUpperCase();
+export const rsoDetail = args => scopedSalesDetail(args, 'rso');
+export const branchDetail = args => scopedSalesDetail(args, 'branch');
 
-    /* Branch-scope (non-admin can only see their own branches). We rely on
-     * _branch_id IN (...) plus an equality on the resolved code. */
-    const baseParams = [range.from, range.to, codeTrim];
-    let idx = 4;
-    let where = `WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
-                 AND UPPER(COALESCE(b.code, ss.code, '')) = $3`;
-    const bs = branchScope(user, idx);
-    if (bs.sql) {
-        where += ` ${bs.sql.replace(/_branch_id/g, 'ss._branch_id')}`;
-        idx = bs.nextIdx;
-    }
-    const params = [...baseParams, ...bs.params];
 
-    /* Headline totals + main-category mix. */
-    const totalsRes = await pool.query(`
-        SELECT
-            COUNT(*)::int                                       AS pieces,
-            COUNT(DISTINCT ss.invno)::int                       AS bills,
-            COUNT(DISTINCT ss.rsoname) FILTER (WHERE ss.rsoname IS NOT NULL
-                                               AND UPPER(TRIM(ss.rsoname)) <> 'ADMIN')::int AS rsos,
-            COUNT(DISTINCT ss.vendorname) FILTER (WHERE ss.vendorname IS NOT NULL)::int AS vendors,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value,
-            COALESCE(SUM(ss.nw),    0)::float                   AS net_weight,
-            COALESCE(SUM(ss.dmdwt), 0)::float                   AS dmd_carat,
-            COALESCE(SUM(ss.totaldiscount), 0)::float           AS discount,
-            CASE WHEN COUNT(DISTINCT ss.invno) > 0
-                 THEN COALESCE(SUM(ss.finalsalepricewithtax), 0) / COUNT(DISTINCT ss.invno)
-                 ELSE 0 END::float                              AS avg_ticket,
-            MIN(b.name)                                         AS branch_name
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         ${where}
-    `, params);
-
-    const catRes = await pool.query(`
-        SELECT COALESCE(ss._main_category, 'others')            AS cat,
-               COUNT(*)::int                                    AS pieces,
-               COALESCE(SUM(ss.finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         ${where} GROUP BY 1
-    `, params);
-
-    /* Top RSOs at this branch in the selected range. */
-    const rsoRes = await pool.query(`
-        SELECT
-            COALESCE(NULLIF(TRIM(ss.rsoname), ''), '(UNASSIGNED)') AS name,
-            COUNT(*)::int                                       AS pieces,
-            COUNT(DISTINCT ss.invno)::int                       AS bills,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         ${where}
-         GROUP BY 1 ORDER BY value DESC LIMIT 50
-    `, params);
-
-    /* Sub-category breakdown. */
-    const subRes = await pool.query(`
-        SELECT COALESCE(NULLIF(TRIM(ss.cat), ''), '(UNCLASSIFIED)') AS subcat,
-               COUNT(*)::int                                    AS pieces,
-               COALESCE(SUM(ss.finalsalepricewithtax), 0)::float AS value
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         ${where} GROUP BY 1 ORDER BY value DESC
-    `, params);
-
-    /* 13-month trend + cat mix per month for this branch. Window is the
-     * trend window (12-month back), so build new params. */
-    const trendWhere = `
-        WHERE ss.sale_date >= (DATE_TRUNC('month', $1::date) - INTERVAL '12 months')
-          AND ss.sale_date <= $2::date
-          AND UPPER(COALESCE(b.code, ss.code, '')) = $3
-          ${bs.sql ? bs.sql.replace(/_branch_id/g, 'ss._branch_id') : ''}`;
-    const trendParams = [range.from, range.to, codeTrim, ...bs.params];
-
-    const trendRes = await pool.query(`
-        SELECT
-            to_char(date_trunc('month', ss.sale_date), 'YYYY-MM') AS month,
-            COUNT(*)::int                                       AS pieces,
-            COUNT(DISTINCT ss.invno)::int                       AS bills,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float   AS value
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         ${trendWhere}
-         GROUP BY 1 ORDER BY 1
-    `, trendParams);
-
-    const trendCatRes = await pool.query(`
-        SELECT
-            to_char(date_trunc('month', ss.sale_date), 'YYYY-MM') AS month,
-            COALESCE(ss._main_category, 'others')                AS cat,
-            COUNT(*)::int                                        AS pieces,
-            COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value
-          FROM sales.transactions ss
-     LEFT JOIN branches b ON b.id = ss._branch_id
-         ${trendWhere}
-         GROUP BY 1, 2
-    `, trendParams);
-
-    const catByMonth = new Map();
-    for (const r of trendCatRes.rows) {
-        if (!catByMonth.has(r.month)) catByMonth.set(r.month, {});
-        catByMonth.get(r.month)[r.cat] = {
-            value:  Number(r.value)  || 0,
-            pieces: Number(r.pieces) || 0,
-        };
-    }
-
-    const t = totalsRes.rows[0] || {};
-    const grandValue = Number(t.value) || 0;
-    const pct = (v) => grandValue > 0 ? Number(((v / grandValue) * 100).toFixed(1)) : 0;
-
-    const catMap = Object.fromEntries(catRes.rows.map((r) => [r.cat, r]));
-    const byCategory = CATEGORY_SLUGS.map((slug) => {
-        const r = catMap[slug] || {};
-        const v = Number(r.value) || 0;
-        return {
-            slug,
-            pieces: Number(r.pieces) || 0,
-            value:  v,
-            pct:    pct(v),
-        };
-    });
-
-    return {
-        code: codeTrim,
-        name: t.branch_name || '',
-        range,
-        totals: {
-            pieces:    Number(t.pieces) || 0,
-            bills:     Number(t.bills)  || 0,
-            value:     grandValue,
-            rsos:      Number(t.rsos)   || 0,
-            vendors:   Number(t.vendors)|| 0,
-            netWeight: Number(t.net_weight) || 0,
-            dmdCarat:  Number(t.dmd_carat)  || 0,
-            avgTicket: Number(t.avg_ticket) || 0,
-            discount:  Number(t.discount)   || 0,
-        },
-        byCategory,
-        rsos: rsoRes.rows.map((r) => {
-            const v = Number(r.value) || 0;
-            return {
-                name:   r.name,
-                pieces: Number(r.pieces) || 0,
-                bills:  Number(r.bills)  || 0,
-                value:  v,
-                pct:    pct(v),
-            };
-        }),
-        subCategories: subRes.rows.map((s) => {
-            const v = Number(s.value) || 0;
-            return { subcat: s.subcat, pieces: Number(s.pieces) || 0, value: v, pct: pct(v) };
-        }),
-        trend: trendRes.rows.slice().reverse().map((t) => {
-            const m = catByMonth.get(t.month) || {};
-            const total = CATEGORY_SLUGS.reduce((acc, slug) => acc + (m[slug]?.value || 0), 0);
-            return {
-                month:  t.month,
-                pieces: Number(t.pieces) || 0,
-                bills:  Number(t.bills)  || 0,
-                value:  Number(t.value)  || 0,
-                byCategory: CATEGORY_SLUGS.map((slug) => {
-                    const v = m[slug]?.value  || 0;
-                    const p = m[slug]?.pieces || 0;
-                    return {
-                        slug,
-                        value:  v,
-                        pieces: p,
-                        pct:    total > 0 ? Number(((v / total) * 100).toFixed(1)) : 0,
-                    };
-                }),
-            };
-        }),
-    };
-};
-
-/* ═══════════════════════════════════════════════════════════════════════
-   RSO change audit log — every recorded reassignment of an RSO on a
-   (sale_date, invno, tagid) row.  CEO uses this to spot mid-month credit
-   grabbing or roster manipulation.
-   ═══════════════════════════════════════════════════════════════════════ */
-export const rsoAuditList = async ({
-    user, from, to,
-    page = 1, perPage = 50, q = '',
-    rsoFilter = null,
-    saleDate = '',
-    invno = '',
-    tagid = '',
-} = {}) => {
-    /* Make sure rso_changes table exists (schema runs on first call only). */
-    await ensureSalesSchema();
-    const range = dateRangeBounds(from, to);
-    const params = [range.from, range.to];
-    let idx = 3;
-    let where = `WHERE c.sale_date >= $1 AND c.sale_date <= $2`;
-
-    /* Branch scope: filter via JOIN on current transactions row. */
-    const bs = branchScope(user, idx);
-    if (bs.sql) {
-        where += ` AND EXISTS (
-            SELECT 1 FROM sales.transactions t
-             WHERE t.sale_date = c.sale_date
-               AND t.invno     = c.invno
-               AND t.tagid     = c.tagid
-               ${bs.sql.replace('_branch_id', 't._branch_id')}
-        )`;
-        params.push(...bs.params);
-        idx = bs.nextIdx;
-    }
-
-    if (rsoFilter && rsoFilter.trim()) {
-        where += ` AND (
-            UPPER(COALESCE(c.old_rso, '')) ILIKE $${idx}
-            OR UPPER(COALESCE(c.new_rso, '')) ILIKE $${idx}
-        )`;
-        params.push(`%${rsoFilter.trim().toUpperCase()}%`);
-        idx += 1;
-    }
-
-    if (saleDate && saleDate.trim()) {
-        where += ` AND c.sale_date = $${idx}`;
-        params.push(saleDate.trim().slice(0, 10));
-        idx += 1;
-    }
-
-    if (invno && invno.trim()) {
-        where += ` AND c.invno = $${idx}`;
-        params.push(invno.trim());
-        idx += 1;
-    }
-
-    if (tagid && tagid.trim()) {
-        where += ` AND c.tagid = $${idx}`;
-        params.push(tagid.trim());
-        idx += 1;
-    }
-
-    if (q && q.trim()) {
-        where += ` AND (
-            c.invno ILIKE $${idx}
-            OR c.tagid ILIKE $${idx}
-            OR UPPER(COALESCE(c.old_rso, '')) ILIKE $${idx}
-            OR UPPER(COALESCE(c.new_rso, '')) ILIKE $${idx}
-        )`;
-        params.push(`%${q.trim()}%`);
-        idx += 1;
-    }
-
-    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
-
-    const totalRes = await pool.query(
-        `SELECT COUNT(*)::int AS total FROM sales.rso_changes c ${where}`,
-        params,
-    );
-    const total = totalRes.rows[0]?.total || 0;
-
-    const rowsRes = await pool.query(
-        `SELECT c.id, to_char(c.sale_date, 'YYYY-MM-DD') AS sale_date,
-                c.invno, c.tagid, c.old_rso, c.new_rso, c.detected_at,
-                (SELECT COALESCE(b.code, t.code, '-')
-                   FROM sales.transactions t
-              LEFT JOIN branches b ON b.id = t._branch_id
-                  WHERE t.sale_date = c.sale_date
-                    AND t.invno     = c.invno
-                    AND t.tagid     = c.tagid
-                  LIMIT 1) AS branch_code
-           FROM sales.rso_changes c
-           ${where}
-           ORDER BY c.detected_at DESC, c.id DESC
-           LIMIT $${idx} OFFSET $${idx + 1}`,
-        [...params, perPage, offset],
-    );
-
-    /* Headline counters for the UI strip */
-    const headRes = await pool.query(
-        `SELECT
-            COUNT(*)::int                                   AS total_changes,
-            COUNT(DISTINCT c.invno)::int                    AS bills_affected,
-            COUNT(DISTINCT c.tagid)::int                    AS tags_affected,
-            COUNT(DISTINCT c.new_rso) FILTER (WHERE c.new_rso IS NOT NULL)::int
-                                                            AS rsos_who_got_credit
-           FROM sales.rso_changes c ${where}`,
-        params,
-    );
-
-    return {
-        range,
-        page: Number(page),
-        perPage: Number(perPage),
-        total,
-        pages: Math.max(1, Math.ceil(total / Number(perPage))),
-        head: headRes.rows[0] || {},
-        rows: rowsRes.rows,
-    };
-};
-
-/* ═══════════════════════════════════════════════════════════════════════
-   RSO change AUDIT SUMMARY — aggregates raw rso_changes rows into
-   per (sale_date, invno, tagid) net status, so flip-flops collapse and
-   manual reviews mark issues as resolved.
-
-   Status:
-     - 'reviewed'  → admin has marked it OK in rso_change_reviews
-     - 'resolved'  → first_old_rso == last_new_rso (auto-reverted)
-     - 'active'    → still changed (first_old_rso != last_new_rso)
-   ═══════════════════════════════════════════════════════════════════════ */
-export const rsoAuditSummary = async ({
-    user, from, to,
-    status = 'active',          // 'active' | 'resolved' | 'reviewed' | 'all'
-    page = 1, perPage = PAGINATION_PAGE_SIZE,
-    q = '',
-} = {}) => {
-    await ensureSalesSchema();
-    const range = dateRangeBounds(from, to);
-    const params = [range.from, range.to];
-    let idx = 3;
-    let scope = `WHERE c.sale_date >= $1 AND c.sale_date <= $2`;
-
-    const bs = branchScope(user, idx);
-    if (bs.sql) {
-        scope += ` AND EXISTS (
-            SELECT 1 FROM sales.transactions t
-             WHERE t.sale_date = c.sale_date
-               AND t.invno     = c.invno
-               AND t.tagid     = c.tagid
-               ${bs.sql.replace('_branch_id', 't._branch_id')}
-        )`;
-        params.push(...bs.params);
-        idx = bs.nextIdx;
-    }
-
-    /* Free-text search across bill / tag / either RSO. */
-    if (q && q.trim()) {
-        scope += ` AND (
-            c.invno ILIKE $${idx}
-            OR c.tagid ILIKE $${idx}
-            OR UPPER(COALESCE(c.old_rso, '')) ILIKE $${idx}
-            OR UPPER(COALESCE(c.new_rso, '')) ILIKE $${idx}
-        )`;
-        params.push(`%${q.trim()}%`);
-        idx += 1;
-    }
-
-    /* Build summary CTE — first/last RSO + flip count, then derive status. */
-    const summaryCte = `
-        WITH agg AS (
-            SELECT
-                c.sale_date,
-                c.invno,
-                c.tagid,
-                (ARRAY_AGG(c.old_rso ORDER BY c.detected_at ASC,  c.id ASC ))[1]  AS first_old_rso,
-                (ARRAY_AGG(c.new_rso ORDER BY c.detected_at DESC, c.id DESC))[1]  AS last_new_rso,
-                MIN(c.detected_at)        AS first_detected,
-                MAX(c.detected_at)        AS last_detected,
-                COUNT(*)::int             AS flips
-              FROM sales.rso_changes c
-              ${scope}
-              GROUP BY c.sale_date, c.invno, c.tagid
-        ),
-        joined AS (
-            SELECT
-                a.*,
-                to_char(a.sale_date, 'YYYY-MM-DD') AS sale_date_ymd,
-                r.reviewed_at,
-                r.reviewer_name,
-                r.note          AS review_note,
-                /* derive status */
-                CASE
-                    WHEN r.reviewed_at IS NOT NULL                              THEN 'reviewed'
-                    WHEN COALESCE(a.first_old_rso, '') = COALESCE(a.last_new_rso, '') THEN 'resolved'
-                    ELSE 'active'
-                END AS net_status,
-                /* current branch resolved from the underlying transactions row */
-                (SELECT COALESCE(b.code, t.code, '—')
-                   FROM sales.transactions t
-              LEFT JOIN branches b ON b.id = t._branch_id
-                  WHERE t.sale_date = a.sale_date AND t.invno = a.invno AND t.tagid = a.tagid
-                  LIMIT 1)                                  AS branch_code
-              FROM agg a
-         LEFT JOIN sales.rso_change_reviews r
-                ON r.sale_date = a.sale_date AND r.invno = a.invno AND r.tagid = a.tagid
-        )`;
-
-    /* Status filter (post-aggregation). */
-    let statusFilter = '';
-    if (status === 'active' || status === 'resolved' || status === 'reviewed') {
-        statusFilter = ` WHERE net_status = $${idx}`;
-        params.push(status);
-        idx += 1;
-    }
-
-    /* Head counters across the full scope (ignore pagination + status filter). */
-    const headRes = await pool.query(`
-        ${summaryCte}
-        SELECT
-            COUNT(*)::int                                        AS total_groups,
-            COUNT(*) FILTER (WHERE net_status = 'active')::int   AS active_count,
-            COUNT(*) FILTER (WHERE net_status = 'resolved')::int AS resolved_count,
-            COUNT(*) FILTER (WHERE net_status = 'reviewed')::int AS reviewed_count
-          FROM joined
-    `, params.slice(0, statusFilter ? params.length - 1 : params.length));
-
-    /* Paginated rows. */
-    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
-    const dataRes = await pool.query(`
-        ${summaryCte}
-        SELECT *
-          FROM joined
-          ${statusFilter}
-          ORDER BY (net_status = 'active') DESC,
-                   last_detected DESC, sale_date DESC
-          LIMIT $${idx} OFFSET $${idx + 1}
-    `, [...params, perPage, offset]);
-
-    /* Total under status filter (for pagination). */
-    const countRes = await pool.query(`
-        ${summaryCte}
-        SELECT COUNT(*)::int AS total FROM joined ${statusFilter}
-    `, params);
-
-    const total = countRes.rows[0]?.total || 0;
-
-    return {
-        range,
-        page: Number(page),
-        perPage: Number(perPage),
-        total,
-        pages: Math.max(1, Math.ceil(total / Number(perPage))),
-        status,
-        head: headRes.rows[0] || {},
-        rows: dataRes.rows.map((r) => ({
-            sale_date:     r.sale_date_ymd || r.sale_date,
-            invno:         r.invno,
-            tagid:         r.tagid,
-            branch_code:   r.branch_code,
-            first_old_rso: r.first_old_rso,
-            last_new_rso:  r.last_new_rso,
-            flips:         Number(r.flips) || 0,
-            first_detected:r.first_detected,
-            last_detected: r.last_detected,
-            reviewed_at:   r.reviewed_at,
-            reviewer_name: r.reviewer_name,
-            review_note:   r.review_note,
-            net_status:    r.net_status,
-        })),
-    };
-};
-
-/* ═══════════════════════════════════════════════════════════════════════
-   Mark / un-mark an RSO change group as reviewed (admin only).
-   Body: { sale_date, invno, tagid, note? }
-   ═══════════════════════════════════════════════════════════════════════ */
-export const markRsoAuditReviewed = async ({ user, sale_date, invno, tagid, note = null }) => {
-    if (!sale_date || !invno || !tagid) throw new Error('Missing sale_date/invno/tagid.');
-    /* JWT payload uses `sub` for the account id. Older tokens may not have
-     * full_name/email — fall back to a stable identifier. */
-    const reviewerId   = user?.sub ?? user?.id ?? null;
-    const reviewerName = user?.full_name || user?.email
-                          || (reviewerId ? `user#${reviewerId}` : 'unknown');
-    const r = await pool.query(`
-        INSERT INTO sales.rso_change_reviews
-            (sale_date, invno, tagid, reviewed_by, reviewer_name, note)
-        VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (sale_date, invno, tagid) DO UPDATE
-           SET reviewed_at   = NOW(),
-               reviewed_by   = EXCLUDED.reviewed_by,
-               reviewer_name = EXCLUDED.reviewer_name,
-               note          = EXCLUDED.note
-        RETURNING *
-    `, [sale_date, invno, tagid, reviewerId, reviewerName, note]);
-    return r.rows[0];
-};
-
-export const unmarkRsoAuditReviewed = async ({ sale_date, invno, tagid }) => {
-    if (!sale_date || !invno || !tagid) throw new Error('Missing sale_date/invno/tagid.');
-    const r = await pool.query(`
-        DELETE FROM sales.rso_change_reviews
-         WHERE sale_date = $1 AND invno = $2 AND tagid = $3
-    `, [sale_date, invno, tagid]);
-    return { removed: r.rowCount };
-};
+export { rsoAuditList, rsoAuditSummary, rsoAuditExport, markRsoAuditReviewed, unmarkRsoAuditReviewed } from './salesAudit.service.js';
 
 /** Tag-level drill-down (one row per sale line item). */
 export const transactionsList = async ({
     user, from, to, cat = null,
     page = 1, perPage = PAGINATION_PAGE_SIZE, q = '',
-} = {}) => {
+    branchCode=null,branchCodes=null,
+} = {}) => withReportingSnapshot(async client => {
+    perPage=PAGINATION_PAGE_SIZE;page=Math.max(1,Number.parseInt(page,10)||1);
     const range = dateRangeBounds(from, to);
-    const { sql: whereSql, params, nextIdx } = buildWhere(user, range.from, range.to, cat);
+    cat=normalizeReportingCategory(cat);
+    const selection=await reportingSelection(user,branchCode,branchCodes,{client});
+    const { sql: whereSql, params, nextIdx } = reportingWhere(user, range.from, range.to, cat, selection);
     let where = whereSql;
     let idx   = nextIdx;
     const args = [...params];
@@ -3202,26 +2761,27 @@ export const transactionsList = async ({
             OR UPPER(COALESCE(ss.rsoname,    '')) ILIKE $${idx}
             OR UPPER(COALESCE(ss.vendorname, '')) ILIKE $${idx}
             OR UPPER(COALESCE(ss.cat,        '')) ILIKE $${idx}
-            OR UPPER(COALESCE(b.code, ss.code, '')) ILIKE $${idx}
+            OR UPPER(COALESCE(b.code, ss.branch_code, '')) ILIKE $${idx}
         )`;
         args.push(`%${t}%`);
         idx += 1;
     }
 
     const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
-    const totalRes = await pool.query(
+    const totalRes = await client.query(
         `SELECT COUNT(*)::int AS total
-           FROM sales.transactions ss
-      LEFT JOIN branches b ON b.id = ss._branch_id
+           FROM sales.v_transactions ss
+      LEFT JOIN core.branches b ON b.id = ss._branch_id /* HISTORICAL: line label; roster scope is REPORT_ROSTER_PREDICATE */
           ${where}`,
         args,
     );
     const total = totalRes.rows[0]?.total || 0;
 
-    const rowsRes = await pool.query(
-        `SELECT ss.sale_date, ss.invno, ss.tagid, ss.qty,
+    const rowsRes = await client.query(
+        `SELECT ss.sale_date::text AS sale_date, ss.invno, ss.tagid, ss.qty,
+                ss.source_row_id,ss.source_code,ss.unique_bill_id,ss._branch_id,ss.fy_year,ss.bill_fy_year,
                 ss.mastercat, ss.productcat, ss.cat,
-                COALESCE(b.code, ss.code, '—')                       AS branch_code,
+                COALESCE(b.code, ss.branch_code, '—')                       AS branch_code,
                 COALESCE(b.name, '')                                 AS branch_name,
                 ss.rsoname, ss.vendorname, ss.sourcename,
                 ss.rawmaterial, ss.gw, ss.nw, ss.dmdwt, ss.cswt,
@@ -3229,10 +2789,10 @@ export const transactionsList = async ({
                 ss.mrpwithtax, ss.finalsalepricewithtax, ss.margin,
                 ss.age, ss.age_in_ho, ss.size, ss.design, ss.gender,
                 ss.synced_at
-           FROM sales.transactions ss
-      LEFT JOIN branches b ON b.id = ss._branch_id
+           FROM sales.v_transactions ss
+      LEFT JOIN core.branches b ON b.id = ss._branch_id /* HISTORICAL: line label; roster scope is REPORT_ROSTER_PREDICATE */
           ${where}
-          ORDER BY ss.sale_date DESC, ss.invno DESC, ss.tagid
+          ORDER BY ss.sale_date DESC, ss.invno DESC, ss.tagid,ss.source_code,ss.qty
           LIMIT $${idx} OFFSET $${idx + 1}`,
         [...args, perPage, offset],
     );
@@ -3244,8 +2804,12 @@ export const transactionsList = async ({
         total,
         pages: Math.max(1, Math.ceil(total / Number(perPage))),
         rows: rowsRes.rows,
+        selection:selection.public,
+        metadata:{source:'sales.v_transactions',readConsistency:'repeatable_read_request',category:cat,
+            rowIdentity:'sale_date/source_code/invoice/tag/qty',billIdentity:'fy/branch_id/invoice_no',
+            monetaryBasis:'signed_source_line_amount',monetaryUnit:'INR',completeness:'unverified'},
     };
-};
+});
 
 /* ═══════════════════════════════════════════════════════════════════════
    SHOWROOMS BY RANGE — paginated per-branch performance for the Sales
@@ -3253,12 +2817,12 @@ export const transactionsList = async ({
 
    Returns one row per showroom in the selected from/to window with:
      - value   = SUM(finalsalepricewithtax)
-     - bills   = COUNT(DISTINCT invno)
+     - bills   = COUNT(DISTINCT unique_bill_id) from sales.v_transactions
      - pieces  = COUNT(*)
      - avg_ticket = value / bills
      - ratio_pct  = row.value / rangeTotal.value × 100   (computed in JS)
      - by_category[]  = always 4 entries (gold-plain, diamond-jewellery,
-                        pjws, others) — zero-stuffed when missing — with
+                        pjws, others) — null without branch observations — with
                         value, pieces, and per-row pct (slug / row total).
 
    `rangeTotal` is the headline sum across ALL matching showrooms (not
@@ -3277,13 +2841,19 @@ export const transactionsList = async ({
    case-insensitive).
    ═══════════════════════════════════════════════════════════════════════ */
 const SHOWROOM_RANGE_SORTS = {
-    value_desc:  'value DESC, branch_code',
-    value_asc:   'value ASC, branch_code',
+    value_desc:  'value DESC NULLS LAST, branch_code',
+    value_asc:   'value ASC NULLS LAST, branch_code',
     name_asc:    'branch_name ASC, branch_code',
-    bills_desc:  'bills DESC, value DESC',
-    pieces_desc: 'pieces DESC, value DESC',
-    ratio_desc:  'value DESC, branch_code', /* ratio is monotonic in value */
+    bills_desc:  'bills DESC NULLS LAST, value DESC NULLS LAST, branch_code',
+    pieces_desc: 'pieces DESC NULLS LAST, value DESC NULLS LAST, branch_code',
+    ratio_desc:  'value DESC NULLS LAST, branch_code', /* ratio is monotonic in value */
 };
+/* The same orders in words, for the export's Report info sheet. */
+const SHOWROOM_RANGE_SORT_LABELS = Object.freeze({
+    value_desc: 'Total sales, high to low', value_asc: 'Total sales, low to high',
+    name_asc: 'Showroom name, A to Z', bills_desc: 'Bills, high to low',
+    pieces_desc: 'Source lines, high to low', ratio_desc: 'Share of network, high to low',
+});
 
 /* `rangeTotal` semantics — IMPORTANT:
  *
@@ -3300,231 +2870,180 @@ const SHOWROOM_RANGE_SORTS = {
  */
 export const showroomsByRange = async ({
     user, from, to,
-    page = 1, perPage = 20, q = '', sortBy = 'value_desc',
+    page = 1, perPage = PAGINATION_PAGE_SIZE, q = '', sortBy = 'value_desc',
     branchCode = null,
+    branchCodes = null,
+    snapshotClient = null,
 } = {}) => {
     const range = dateRangeBounds(from, to);
-
-    /* Param layout for the rows + count query:
-     *   $1 = from
-     *   $2 = to
-     *   $3..$N = branchScope (when applicable)
-     *   $(N+1) = search %q% (only if q is non-empty)
-     *   trailing 2 params on the rows query = LIMIT, OFFSET */
-    const params = [range.from, range.to];
-    let idx = 3;
-    const bs = branchScope(user, idx, 'ss.');
-    params.push(...bs.params);
-    idx = bs.nextIdx;
-
-    /* Params for the UNFILTERED-by-search grand-summary query — same as
-     * `params` BEFORE the search %q% gets pushed. Used to compute the
-     * denominator for ratio_pct so the "share of network" stays honest
-     * even when the user is searching a single branch. */
-    const grandParams = params.slice();
-
-    /* Showroom filter — deliberately applied to `params` only, i.e. to
-       baseCte, and NOT to grandParams/grandCte. grandCte is the
-       share-of-network denominator; narrowing it too would silently turn
-       every Share cell into 100%, which contradicts the contract above.
-       Note the `ss.` prefix: this query joins core.branches b, so an
-       unqualified _branch_id would be ambiguous here (unlike inside
-       buildWhere, whose consumers scan the bare table). */
-    const branchId = await resolveBranchFilter(user, branchCode);
-    let branchSql = '';
-    if (branchId === null) {
-        branchSql = ' AND 1=0';
-    } else if (branchId !== undefined) {
-        branchSql = ` AND ss._branch_id = $${idx}`;
-        params.push(Number(branchId));
-        idx += 1;
-    }
-
-    let searchSql = '';
-    const trimmedQ = String(q || '').trim();
-    if (trimmedQ) {
-        searchSql = ` AND (UPPER(COALESCE(b.code, ss.code, '')) LIKE UPPER($${idx})
-                        OR UPPER(COALESCE(b.name, '')) LIKE UPPER($${idx}))`;
-        params.push(`%${trimmedQ}%`);
-        idx += 1;
-    }
-
-    const orderClause = SHOWROOM_RANGE_SORTS[sortBy] || SHOWROOM_RANGE_SORTS.value_desc;
-
-    /* Aggregated per-branch CTE — single source of truth for both the
-     * count/rangeTotal query and the paginated rows query. Includes the
-     * active search filter so paginated rows reflect what the user
-     * searched for. */
-    const baseCte = `
-        WITH per_branch AS (
-            SELECT
-                ss._branch_id                                        AS _branch_id,
-                COALESCE(b.code, ss.code, '—')                       AS branch_code,
-                COALESCE(b.name, '')                                 AS branch_name,
-                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
-                COUNT(DISTINCT ss.invno)::int                        AS bills,
-                COUNT(*)::int                                        AS pieces,
-                CASE WHEN COUNT(DISTINCT ss.invno) > 0
-                     THEN COALESCE(SUM(ss.finalsalepricewithtax), 0)
-                          / COUNT(DISTINCT ss.invno)
-                     ELSE 0 END::float                                AS avg_ticket
-              FROM sales.transactions ss
-         LEFT JOIN branches b ON b.id = ss._branch_id
-             WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
-               ${bs.sql}
-               ${branchSql}
-               ${searchSql}
-             GROUP BY ss._branch_id, b.code, ss.code, b.name
-        )`;
-
-    /* Searched summary — `total` is "# of showrooms matching the search". */
-    const searchedSummarySql = `
-        ${baseCte}
-        SELECT
-            COUNT(*)::int                       AS total,
-            COALESCE(SUM(value),  0)::float     AS total_value,
-            COALESCE(SUM(bills),  0)::int       AS total_bills,
-            COALESCE(SUM(pieces), 0)::int       AS total_pieces
-          FROM per_branch`;
-
-    /* Grand summary — identical CTE but with no searchSql appended.
-     * Drives `rangeTotal` so ratio_pct denominators stay stable across
-     * search-narrowed views. Uses `grandParams` (search %q% not pushed). */
-    const grandCte = `
-        WITH per_branch AS (
-            SELECT
-                ss._branch_id                                        AS _branch_id,
-                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
-                COUNT(DISTINCT ss.invno)::int                        AS bills,
-                COUNT(*)::int                                        AS pieces
-              FROM sales.transactions ss
-         LEFT JOIN branches b ON b.id = ss._branch_id
-             WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
-               ${bs.sql}
-             GROUP BY ss._branch_id
-        )`;
-    const grandSummarySql = `
-        ${grandCte}
-        SELECT
-            COALESCE(SUM(value),  0)::float     AS total_value,
-            COALESCE(SUM(bills),  0)::int       AS total_bills,
-            COALESCE(SUM(pieces), 0)::int       AS total_pieces
-          FROM per_branch`;
-
-    /* Visible page only. */
-    const offset = Math.max(0, (Number(page) - 1) * Number(perPage));
-    const rowsSql = `
-        ${baseCte}
-        SELECT *
-          FROM per_branch
-         ORDER BY ${orderClause}
-         LIMIT $${idx} OFFSET $${idx + 1}`;
-
-    const [searchedSummaryRes, grandSummaryRes, rowsRes] = await Promise.all([
-        pool.query(searchedSummarySql, params),
-        pool.query(grandSummarySql, grandParams),
-        pool.query(rowsSql, [...params, Number(perPage), offset]),
-    ]);
-
-    const searchedSummary = searchedSummaryRes.rows[0] || {};
-    const grandSummary    = grandSummaryRes.rows[0]    || {};
-    /* rangeTotal uses GRAND values so ratio_pct = "share of the whole
-     * network the user can see", not "share of the search result". */
-    const rangeTotalValue  = Number(grandSummary.total_value)  || 0;
-    const rangeTotalBills  = Number(grandSummary.total_bills)  || 0;
-    const rangeTotalPieces = Number(grandSummary.total_pieces) || 0;
-
-    /* Per-branch × main_category breakdown — only fetched for the
-     * visible page's branch IDs to keep the second query cheap. */
-    const branchIds = rowsRes.rows
-        .map((r) => Number(r._branch_id))
-        .filter((id) => Number.isFinite(id));
-
-    const catByBranch = new Map();
-    if (branchIds.length > 0) {
-        /* Re-use the same date + search filters so the per-branch slice
-         * mirrors the visible row exactly. branchScope is irrelevant
-         * here because we're already constraining to specific IDs from
-         * the already-scoped page. */
-        const catParams = [range.from, range.to, branchIds];
-        let cIdx = 4;
-        let catSearchSql = '';
-        if (trimmedQ) {
-            catSearchSql = ` AND (UPPER(COALESCE(b.code, ss.code, '')) LIKE UPPER($${cIdx})
-                                OR UPPER(COALESCE(b.name, '')) LIKE UPPER($${cIdx}))`;
-            catParams.push(`%${trimmedQ}%`);
-            cIdx += 1;
+    const selectedCodes = normalizeReportingBranches(branchCodes);   // a malformed filter is a 400 before any connection
+    /* One snapshot for the selection, both summaries, the page and its
+       category split: a sync commit between them would otherwise leave rows,
+       totals and network shares on different data. A caller already inside a
+       reporting snapshot (the XLSX export) passes its client. */
+    const report = async (client) => {
+        const admin = ['super_admin', 'admin'].includes(user?.role);
+        const allowedIds = admin ? null : (Array.isArray(user?.branch_ids)
+            ? user.branch_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : []);
+        const params = [range.from, range.to, allowedIds];
+        const scope = branchScope(user, 4, 'ss.');
+        params.push(...scope.params);
+        const grandParams = params.slice();
+        let idx = scope.nextIdx;
+        const filters = [];
+        if (selectedCodes) {
+            const selection = await reportingSelection(user, null, selectedCodes, { client });
+            filters.push(`_branch_id = ANY($${idx++}::int[])`);
+            params.push(selection.ids);
+        } else {
+            const branchId = await resolveBranchFilter(user, branchCodes == null ? branchCode : null, { client });
+            if (branchId === null) filters.push('1=0');
+            else if (branchId !== undefined) {
+                filters.push(`_branch_id = $${idx++}`);
+                params.push(Number(branchId));
+            }
         }
-        const catSql = `
-            SELECT
-                ss._branch_id                                        AS _branch_id,
-                COALESCE(ss._main_category, 'others')                AS slug,
-                COALESCE(SUM(ss.finalsalepricewithtax), 0)::float    AS value,
-                COUNT(*)::int                                        AS pieces
-              FROM sales.transactions ss
-         LEFT JOIN branches b ON b.id = ss._branch_id
-             WHERE ss.sale_date >= $1 AND ss.sale_date <= $2
-               AND ss._branch_id = ANY($3::int[])
-               ${catSearchSql}
-             GROUP BY ss._branch_id, COALESCE(ss._main_category, 'others')`;
-        const catRes = await pool.query(catSql, catParams);
-        for (const r of catRes.rows) {
-            const bid = Number(r._branch_id);
-            if (!catByBranch.has(bid)) catByBranch.set(bid, {});
-            catByBranch.get(bid)[r.slug] = {
-                value:  Number(r.value)  || 0,
-                pieces: Number(r.pieces) || 0,
-            };
+        const search = String(q || '').trim();
+        if (search) {
+            filters.push(`(UPPER(branch_code) LIKE UPPER($${idx}) OR UPPER(branch_name) LIKE UPPER($${idx}))`);
+            params.push(`%${search}%`);
+            idx += 1;
         }
-    }
-
-    const round1 = (n) => Number((n).toFixed(1));
-
-    const rows = rowsRes.rows.map((r) => {
-        const value = Number(r.value) || 0;
-        const bid   = Number(r._branch_id);
-        const catMap = catByBranch.get(bid) || {};
-        /* Always emit all 4 canonical slugs in the canonical order so
-         * the frontend can render stacked bars / pie wedges without
-         * defensive checks. Zero-stuffed for branches that have no
-         * activity in a given category. */
-        const byCategory = CATEGORY_SLUGS.map((slug) => {
-            const v = catMap[slug]?.value  || 0;
-            const p = catMap[slug]?.pieces || 0;
+        const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+        // The existing resolved sales view supplies the FY/branch/invoice key.
+        // A tag line, repeated invoice number, or signed return is not a new key.
+        const showroomBills = `COUNT(DISTINCT ss.unique_bill_id) FILTER (WHERE NULLIF(BTRIM(ss.invno), '') IS NOT NULL)`;
+        /* Null-strict: ss.tagid proves a sales line exists, because every roster
+           row LEFT JOINs its sales and a showroom with none has a padding row. */
+        const showroomValue = strictSum('ss.finalsalepricewithtax', { present: 'ss.tagid' });
+        const cte = `
+            WITH roster AS MATERIALIZED (
+                SELECT b.id, b.code, b.name, b.active_since
+                  FROM core.v_active_branches b
+                 WHERE b.is_active = TRUE
+                   AND ($3::int[] IS NULL OR b.id = ANY($3::int[]))
+            ), scoped_sales AS (
+                SELECT ss.*
+                  FROM sales.v_transactions ss
+                  JOIN roster b ON b.id = ss._branch_id
+                 WHERE ss.sale_date >= $1::date AND ss.sale_date <= $2::date
+                   AND b.active_since IS NOT NULL AND ss.sale_date >= b.active_since
+                   ${scope.sql}
+            ), per_branch AS (
+                SELECT b.id AS _branch_id, b.code AS branch_code,
+                       COALESCE(b.name, b.code) AS branch_name,
+                       b.active_since::text AS active_since,
+                       COUNT(ss.tagid) > 0 AS coverage,
+                       CASE WHEN b.active_since IS NULL THEN 'registered'
+                            WHEN b.active_since > $2::date THEN 'not_open'
+                            WHEN COUNT(ss.tagid) = 0 THEN 'missing'
+                            ELSE 'data_present' END AS coverage_state,
+                       (${showroomValue})::float AS value,
+                       CASE WHEN COUNT(ss.tagid) > 0 THEN ${showroomBills} END::int AS bills,
+                       CASE WHEN COUNT(ss.tagid) > 0 THEN COUNT(ss.tagid) END::int AS pieces,
+                       ((${showroomValue}) / NULLIF(${showroomBills}, 0))::float AS avg_ticket
+                  FROM roster b
+                  LEFT JOIN scoped_sales ss ON ss._branch_id = b.id
+                 GROUP BY b.id, b.code, b.name, b.active_since
+            )`;
+        /* A total over showrooms is unknown when any observed showroom's value is. */
+        const summary = `
+            COUNT(*)::int AS total,
+            (CASE WHEN COUNT(*) FILTER (WHERE coverage AND value IS NULL) > 0 THEN NULL ELSE SUM(value) END)::float AS total_value,
+            SUM(bills)::int AS total_bills, SUM(pieces)::int AS total_pieces,
+            COUNT(*) FILTER (WHERE coverage)::int AS observed_showrooms,
+            COUNT(*) FILTER (WHERE coverage_state IN ('missing', 'data_present'))::int AS eligible_showrooms,
+            COUNT(*) FILTER (WHERE coverage_state = 'missing')::int AS missing_showrooms,
+            COUNT(*) FILTER (WHERE coverage_state = 'registered')::int AS registered_showrooms,
+            COUNT(*) FILTER (WHERE coverage_state = 'not_open')::int AS not_open_showrooms`;
+        const currentPage = Math.max(1, Number.parseInt(page, 10) || 1);
+        const pageSize = Math.max(1, Number.parseInt(perPage, 10) || PAGINATION_PAGE_SIZE);
+        const order = SHOWROOM_RANGE_SORTS[sortBy] || SHOWROOM_RANGE_SORTS.value_desc;
+        const searched = (await client.query(`${cte} SELECT ${summary} FROM per_branch ${where}`, params)).rows[0] || {};
+        const grand = (await client.query(`${cte} SELECT ${summary} FROM per_branch /* authorized network */`, grandParams)).rows[0] || {};
+        const pageResult = await client.query(`${cte} SELECT * FROM per_branch ${where}
+                ORDER BY ${order} LIMIT $${idx} OFFSET $${idx + 1}`,
+            [...params, pageSize, (currentPage - 1) * pageSize]);
+        const nullableNumber = (value) => value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+        const totalFrom = (row) => ({ value: nullableNumber(row.total_value),
+            bills: nullableNumber(row.total_bills), pieces: nullableNumber(row.total_pieces) });
+        const rangeTotal = totalFrom(grand);
+        const branchIds = pageResult.rows.filter((row) => row.coverage === true).map((row) => Number(row._branch_id));
+        const catByBranch = new Map();
+        if (branchIds.length) {
+            const catScope = branchScope(user, 4, 'ss.');
+            const { rows: categories } = await client.query(`
+                SELECT ss._branch_id AS _branch_id, COALESCE(ss._main_category, 'others') AS slug,
+                       (${strictSum('ss.finalsalepricewithtax')})::float AS value, COUNT(*)::int AS pieces,${unclassifiedColumns('ss.')},${bucketColumns('ss.')}
+                  FROM sales.v_transactions ss
+                  JOIN core.v_active_branches b ON b.id = ss._branch_id AND b.is_active = TRUE
+                 WHERE ss.sale_date >= $1::date AND ss.sale_date <= $2::date
+                   AND b.active_since IS NOT NULL AND ss.sale_date >= b.active_since
+                   AND ss._branch_id = ANY($3::int[])
+                   ${catScope.sql}
+                 GROUP BY ss._branch_id, COALESCE(ss._main_category, 'others')`,
+            [range.from, range.to, branchIds, ...catScope.params]);
+            for (const row of categories) {
+                const id = Number(row._branch_id);
+                if (!catByBranch.has(id)) catByBranch.set(id, new Map());
+                catByBranch.get(id).set(row.slug, { value: nullableNumber(row.value), pieces: nullableNumber(row.pieces),
+                    unclassified_value: row.unclassified_value, unclassified_pieces: row.unclassified_pieces,
+                    classified_value: row.classified_value, classified_pieces: row.classified_pieces });
+            }
+        }
+        const round1 = (value) => Number(value.toFixed(1));
+        /* The five disjoint reporting buckets of one showroom row (W8-06). */
+        const rowBuckets = (categories, coverage, value) => REPORT_BUCKET_SLUGS.map((slug) => {
+            const others = categories?.get('others');
+            const source = slug === 'others' ? others && { value: nullableNumber(others.classified_value), pieces: nullableNumber(others.classified_pieces) }
+                : slug === 'unclassified' ? others && { value: nullableNumber(others.unclassified_value), pieces: nullableNumber(others.unclassified_pieces) }
+                    : categories?.get(slug);
+            const bucketValue = coverage ? (source ? source.value : 0) : null;
+            return { slug, value: bucketValue, pieces: coverage ? (source ? source.pieces : 0) : null,
+                pct: !coverage || bucketValue == null ? null : value > 0 ? round1(bucketValue / value * 100) : null };
+        });
+        const rows = pageResult.rows.map((row) => {
+            const coverage = row.coverage === true;
+            const value = coverage ? nullableNumber(row.value) : null;
+            const categories = catByBranch.get(Number(row._branch_id));
             return {
-                slug,
-                value:  v,
-                pieces: p,
-                pct:    value > 0 ? round1((v / value) * 100) : 0,
+                _branch_id: Number(row._branch_id), branch_code: row.branch_code, branch_name: row.branch_name,
+                active_since: row.active_since ?? null, coverage,
+                coverage_state: row.coverage_state,
+                value, bills: coverage ? nullableNumber(row.bills) : null,
+                pieces: coverage ? nullableNumber(row.pieces) : null,
+                avg_ticket: coverage ? nullableNumber(row.avg_ticket) : null,
+                ratio_pct: value != null && rangeTotal.value > 0 ? round1(value / rangeTotal.value * 100) : null,
+                by_category: CATEGORY_SLUGS.map((slug) => {
+                    const category = categories?.get(slug);
+                    const categoryValue = coverage ? (category ? category.value : 0) : null;
+                    return { slug, value: categoryValue,
+                        pieces: coverage ? (category ? category.pieces : 0) : null,
+                        pct: !coverage || categoryValue == null ? null : value > 0 ? round1(categoryValue / value * 100) : null,
+                        ...(slug === 'others' ? { unclassified: unclassifiedOf(category, coverage) } : {}) };
+                }),
+                buckets: rowBuckets(categories, coverage, value),
             };
         });
+        const total = Number(searched.total) || 0;
         return {
-            _branch_id: Number.isFinite(bid) ? bid : null,
-            branch_code: r.branch_code,
-            branch_name: r.branch_name,
-            value,
-            bills:      Number(r.bills)  || 0,
-            pieces:     Number(r.pieces) || 0,
-            avg_ticket: Math.round(Number(r.avg_ticket) || 0),
-            ratio_pct:  rangeTotalValue > 0
-                ? round1((value / rangeTotalValue) * 100) : 0,
-            by_category: byCategory,
+            range, total, page: currentPage, perPage: pageSize, pages: Math.ceil(total / pageSize),
+            rangeTotal, filteredTotal: totalFrom(searched),
+            coverage: {
+                basis: 'observed_records', completeness: 'unverified',
+                showrooms: Number(grand.total) || 0,
+                observedShowrooms: Number(grand.observed_showrooms) || 0,
+                eligibleShowrooms: Number(grand.eligible_showrooms) || 0,
+                missingShowrooms: Number(grand.missing_showrooms) || 0,
+                registeredShowrooms: Number(grand.registered_showrooms) || 0,
+                notOpenShowrooms: Number(grand.not_open_showrooms) || 0,
+            },
+            rows,
+            metadata: { ...REPORT_METADATA },
         };
-    });
-
-    return {
-        total:   Number(searchedSummary.total) || 0, /* matching-rows count (after search) */
-        page:    Number(page),
-        perPage: Number(perPage),
-        rangeTotal: {                                /* grand totals — NOT filtered by search; ratio denominator */
-            value:  rangeTotalValue,
-            bills:  rangeTotalBills,
-            pieces: rangeTotalPieces,
-        },
-        rows,                                        /* matched rows (ratio_pct already computed) */
     };
+    return snapshotClient ? report(snapshotClient) : withReportingSnapshot(report);
 };
-
 /* ═══════════════════════════════════════════════════════════════════════
    SHOWROOM-BY-RANGE — multi-sheet XLSX export.
 
@@ -3533,129 +3052,292 @@ export const showroomsByRange = async ({
    branches — 999999 is well above any realistic count).
 
    Sheets:
-     - Overall      One row per showroom, totals + per-category split
-     - By Category  Same showrooms, one row each per main_category
-                    (gold-plain, diamond-jewellery, pjws, others)
+     - Report info  First sheet (utils/exportMeta.js): report title,
+                    filters, date basis, IST generation time (readable and
+                    ISO 8601), access scope, sales as-of and coverage
+     - Headline     Selected-period totals, returns, the five-bucket
+                    category mix (Unclassified on its own), same-showroom
+                    LM / LY comparisons and freshness, for exactly the
+                    showrooms on the Overall sheet, read in the same snapshot
+                    as its rows
+     - Overall      One row per showroom, totals + the five disjoint
+                    category buckets (Others mapped only, Unclassified), and
+                    month-labelled target, achievement and Kitty columns
+                    (base tier, showroom total)
+     - By Category  Same showrooms, one row each per reporting bucket
+                    (gold-plain, diamond-jewellery, pjws, others, unclassified)
+     - Summary      Totals and the basis of every column
 
-   Returns { buffer, filename, contentType } so the controller can pipe
-   the binary straight to the client.
+   Target columns come from the role-scoped target dashboard the caller
+   passes in (targetDashboard); without one they stay blank and the Summary
+   says why. Returns { buffer, filename, contentType } so the controller can
+   pipe the binary straight to the client.
    ═══════════════════════════════════════════════════════════════════════ */
 export const showroomsByRangeExportXlsx = async ({
-    user, from, to, q = '', sortBy = 'value_desc',
+    user, from, to, q = '', sortBy = 'value_desc', branchCode = null, branchCodes = null,
+    targetDashboard = null, targetDashboardStatus = null, generatedAt = new Date(),
 } = {}) => {
     /* One page big enough to swallow every matching showroom. Showrooms
      * are at most in the hundreds — 999999 ≫ any realistic count. */
     const PER_PAGE = 999999;
+    dateRangeBounds(from, to);
+    normalizeReportingBranches(branchCodes);   // a malformed filter is a 400 before any connection
 
-    const data = await showroomsByRange({
-        user, from, to, q, sortBy,
-        page: 1, perPage: PER_PAGE,
+    /* ONE snapshot for the showroom rows and the Headline sheet, so the Headline
+       total always equals the sum of the Overall rows. The Headline covers
+       exactly the showrooms listed (selection and search both applied). */
+    const { data, headline } = await withReportingSnapshot(async (client) => {
+        const rowsData = await showroomsByRange({
+            user, from, to, q, sortBy, branchCode, branchCodes,
+            page: 1, perPage: PER_PAGE, snapshotClient: client,
+        });
+        const codes = (rowsData.rows || []).map((row) => row.branch_code);
+        const pulse = codes.length
+            ? await pulseInsights({ user, from: rowsData.range.from, to: rowsData.range.to, branchCodes: codes, snapshotClient: client })
+            : null;
+        return { data: rowsData, headline: pulse };
     });
 
     const rows = data.rows || [];
+    const targetMonth = data.range.to.slice(0, 7);
+    const targetState = targetDashboard ? 'ok' : (targetDashboardStatus || 'not_requested');
+    const storeById = new Map((targetDashboard?.stores || []).map((store) => [Number(store.branch_id), store]));
 
-    /* Canonical slug → friendly label for the per-category columns. */
+    /* Reporting bucket slug → friendly label for the per-category columns. The
+       five buckets are disjoint (W8-06): Others is mapped Others only and
+       Unclassified (no main category) is its own column, so the category
+       columns add up to Total ₹. */
     const CAT_LABEL = {
         'gold-plain':        'Gold',
         'diamond-jewellery': 'Diamond',
-        'pjws':              'PJWS',
+        'pjws':              CATEGORY_LABELS.pjws,
         'others':            'Others',
+        'unclassified':      'Unclassified',
     };
 
-    /* Helper — pull the per-category value for a row by canonical slug. */
-    const catValue = (r, slug) => {
-        const hit = (r.by_category || []).find((c) => c.slug === slug);
-        return hit ? Number(hit.value) || 0 : 0;
+    /* Helper — pull the per-bucket value for a row by slug. */
+    const numberOrNull = (value) => value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+    const coverageLabel = (r) => ({ data_present: 'Observed records', missing: 'No data',
+        registered: 'Registered, not yet trading', not_open: 'Not open in this range' }[r.coverage_state] || 'No data');
+    const bucketOf = (r, slug) => (r.buckets || []).find((c) => c.slug === slug);
+    const catValue = (r, slug) => numberOrNull(bucketOf(r, slug)?.value);
+    const catPieces = (r, slug) => numberOrNull(bucketOf(r, slug)?.pieces);
+    /* Base (first) tier target and its achievement: the tier overall achievement
+       uses (owner decision OQ-13). Blank when not set or not known. */
+    const headCells = (r, slug) => {
+        const head = storeById.get(Number(r._branch_id))?.heads?.[slug];
+        return [numberOrNull(head?.base_target), numberOrNull(head?.base_achievement_pct)];
     };
-    const catPieces = (r, slug) => {
-        const hit = (r.by_category || []).find((c) => c.slug === slug);
-        return hit ? Number(hit.pieces) || 0 : 0;
-    };
+    const kittyGrossNew = (r) => numberOrNull(storeById.get(Number(r._branch_id))?.kitty?.grossNewValue);
+
+    const istDateTime = (value) => new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value));
+    const windowLabel = (window) => window?.from && window?.to ? `${window.from} to ${window.to}` : 'Not available';
+    const lastSyncAt = headline?.freshness?.lastSyncAt ?? null;
+    const salesAsOf = lastSyncAt ? `${istDateTime(lastSyncAt)} IST` : 'Sync time unavailable';
+    const noShowrooms = ['No showrooms in this range for the current filters.'];
 
     const workbook = XLSX.utils.book_new();
 
-    /* ── Sheet 1: Overall ─────────────────────────────────────────────
-       Full showroom list with totals + per-category value columns. */
+    /* ── Sheet 1: Headline ────────────────────────────────────────────
+       The dashboard headline and category mix for the listed showrooms. */
+    const headlineAoa = [['Section', 'Measure', 'Value', 'Share %', 'Window', 'Basis']];
+    if (!headline) {
+        headlineAoa.push(noShowrooms);
+    } else {
+        const current = headline.thisMtd;
+        const t = current.totals;
+        const w = windowLabel(current.window);
+        const selected = 'Selected period';
+        headlineAoa.push(
+            [selected, 'Total sales ₹', t.value, null, w, 'Signed source line amounts, returns netted; observed records'],
+            [selected, 'Bills', t.bills, null, w, 'FY / branch ID / invoice key'],
+            [selected, 'Source lines', t.pieces, null, w, 'Source line count, including return lines'],
+            [selected, 'Avg ticket ₹', t.avgTicket, null, w, 'Total sales ÷ bills'],
+            [selected, 'Gross sale value ₹', t.grossSaleValue, null, w, 'Lines with quantity above 0; blank while a line has no direction'],
+            [selected, 'Return value ₹', t.returnValue, null, w, 'Lines with quantity below 0; blank while a line has no direction'],
+            [selected, 'Return lines', t.returnLines, null, w, 'Source lines with quantity below 0'],
+            [selected, 'Return ratio %', t.returnRatioPct, null, w, 'Return value ÷ gross sale value'],
+            [selected, 'Showrooms with records', current.coverage.observedShowrooms, null, w,
+                `${current.coverage.eligibleShowrooms ?? 0} open of ${current.coverage.showrooms} listed; completeness unverified`],
+            [selected, 'Sales data as of (IST)', salesAsOf, null, w, 'Latest load of the listed showrooms (sales.branch_day_sync)'],
+        );
+        /* The five disjoint buckets; Unclassified is its own row, never folded into Others. */
+        for (const category of current.buckets) {
+            headlineAoa.push(['Category mix', `${CAT_LABEL[category.slug] || category.slug} ₹`, category.value, category.pct, w,
+                category.slug === 'unclassified'
+                    ? `Share of total; records with no main category (${category.pieces ?? 'unknown'} source lines), a bucket of their own`
+                    : category.slug === 'others' ? 'Share of total; lines mapped to Others only' : 'Share of selected-period total']);
+        }
+        for (const [key, label, previousKey] of [['mom', 'vs last month (same showrooms)', 'lmMtd'], ['yoy', 'vs last year (same showrooms)', 'lyMtd']]) {
+            const pair = headline.comparable[key];
+            const basis = pair.window.available
+                ? `${pair.basis}; ${pair.branchCount} showrooms with records in both periods`
+                : `Comparison unavailable (${pair.window.reason})`;
+            headlineAoa.push(
+                [label, 'Current ₹', pair.thisMtd.value, null, w, basis],
+                [label, 'Previous ₹', pair[previousKey].value, null, windowLabel(pair.window), basis],
+                [label, 'Growth %', pair.growth.value, null, `${w} vs ${windowLabel(pair.window)}`, basis],
+            );
+        }
+    }
+    const wsHeadline = XLSX.utils.aoa_to_sheet(headlineAoa);
+    wsHeadline['!cols'] = [{ wch: 30 }, { wch: 26 }, { wch: 18 }, { wch: 10 }, { wch: 30 }, { wch: 70 }];
+    XLSX.utils.book_append_sheet(workbook, wsHeadline, 'Headline');
+
+    /* ── Sheet 2: Overall ─────────────────────────────────────────────
+       Full showroom list with totals, per-category value columns and the
+       month-labelled target columns. */
     const overallHeaders = [
-        'Code', 'Name', 'Total ₹', 'Bills', 'Pieces',
+        'Code', 'Name', 'Coverage', 'Active Since', 'Total ₹', 'Bills', 'Source Lines',
         'Avg Ticket ₹', 'Share %',
-        'Gold ₹', 'Diamond ₹', 'PJWS ₹', 'Others ₹',
+        'Gold ₹', 'Diamond ₹', `${CATEGORY_LABELS.pjws} ₹`, 'Others ₹', 'Unclassified ₹',
+        `Sale target ₹ (${targetMonth})`, `Sale achievement % (${targetMonth})`,
+        `Diamond target ₹ (${targetMonth})`, `Diamond achievement % (${targetMonth})`,
+        `${CATEGORY_LABELS.pjws} target ₹ (${targetMonth})`, `${CATEGORY_LABELS.pjws} achievement % (${targetMonth})`,
+        `Kitty gross new ₹ (${targetMonth})`, `Kitty target ₹ (${targetMonth})`, `Kitty achievement % (${targetMonth})`,
     ];
 
     const overallRows = rows.map((r) => [
         r.branch_code,
         r.branch_name,
-        Number(r.value)      || 0,
-        Number(r.bills)      || 0,
-        Number(r.pieces)     || 0,
-        Number(r.avg_ticket) || 0,
-        Number(r.ratio_pct)  || 0,
+        coverageLabel(r),
+        r.active_since,
+        numberOrNull(r.value),
+        numberOrNull(r.bills),
+        numberOrNull(r.pieces),
+        numberOrNull(r.avg_ticket),
+        numberOrNull(r.ratio_pct),
         catValue(r, 'gold-plain'),
         catValue(r, 'diamond-jewellery'),
         catValue(r, 'pjws'),
         catValue(r, 'others'),
+        catValue(r, 'unclassified'),
+        ...headCells(r, 'sale'),
+        ...headCells(r, 'diamond'),
+        ...headCells(r, 'antique'),
+        kittyGrossNew(r),
+        ...headCells(r, 'kitty'),
     ]);
 
     const overallAoa = [overallHeaders, ...overallRows];
-    if (overallRows.length === 0) {
-        overallAoa.push(['No showrooms in this range for the current filters.']);
-    }
+    if (overallRows.length === 0) overallAoa.push(noShowrooms);
 
     const wsOverall = XLSX.utils.aoa_to_sheet(overallAoa);
     wsOverall['!cols'] = [
         { wch: 12 },  // Code
         { wch: 36 },  // Name
+        { wch: 28 },  // Coverage
+        { wch: 14 },  // Active Since
         { wch: 18 },  // Total
         { wch: 10 },  // Bills
-        { wch: 10 },  // Pieces
+        { wch: 10 },  // Source lines
         { wch: 16 },  // Avg Ticket
         { wch: 10 },  // Share %
         { wch: 16 },  // Gold
         { wch: 16 },  // Diamond
-        { wch: 16 },  // PJWS
+        { wch: 18 },  // Antique / PJWS
         { wch: 16 },  // Others
+        { wch: 16 },  // Unclassified
+        ...Array.from({ length: 9 }, () => ({ wch: 24 })),   // target, achievement and Kitty columns
     ];
     XLSX.utils.book_append_sheet(workbook, wsOverall, 'Overall');
 
-    /* ── Sheet 2: By Category ─────────────────────────────────────────
-       Same showroom list, but each branch contributes one row per main
-       category. Lets the user slice by category in Excel. */
+    /* ── Sheet 3: By Category ─────────────────────────────────────────
+       Same showroom list, but each branch contributes one row per reporting
+       bucket (the four main categories and Unclassified). Lets the user
+       slice by category in Excel; a showroom's five rows add up to its total. */
     const byCatHeaders = [
-        'Code', 'Name', 'Category', 'Value ₹', 'Pieces', 'Share of Showroom %',
+        'Code', 'Name', 'Coverage', 'Active Since', 'Category', 'Value ₹', 'Source Lines', 'Share of Showroom %',
     ];
 
     const byCatRows = [];
     for (const r of rows) {
-        const totalValue = Number(r.value) || 0;
-        for (const slug of CATEGORY_SLUGS) {
-            const v = catValue(r, slug);
-            const p = catPieces(r, slug);
+        for (const slug of REPORT_BUCKET_SLUGS) {
             byCatRows.push([
                 r.branch_code,
                 r.branch_name,
+                coverageLabel(r),
+                r.active_since,
                 CAT_LABEL[slug] || slug,
-                v,
-                p,
-                totalValue > 0 ? Number(((v / totalValue) * 100).toFixed(1)) : 0,
+                catValue(r, slug),
+                catPieces(r, slug),
+                numberOrNull(bucketOf(r, slug)?.pct),
             ]);
         }
     }
 
     const byCatAoa = [byCatHeaders, ...byCatRows];
-    if (byCatRows.length === 0) {
-        byCatAoa.push(['No showrooms in this range for the current filters.']);
-    }
+    if (byCatRows.length === 0) byCatAoa.push(noShowrooms);
 
     const wsByCat = XLSX.utils.aoa_to_sheet(byCatAoa);
     wsByCat['!cols'] = [
         { wch: 12 },  // Code
         { wch: 36 },  // Name
-        { wch: 14 },  // Category
+        { wch: 28 },  // Coverage
+        { wch: 14 },  // Active Since
+        { wch: 16 },  // Category
         { wch: 18 },  // Value
-        { wch: 10 },  // Pieces
+        { wch: 10 },  // Source lines
         { wch: 22 },  // Share of Showroom %
     ];
     XLSX.utils.book_append_sheet(workbook, wsByCat, 'By Category');
+
+    /* ── Sheet 4: Summary ─────────────────────────────────────────────
+       Totals and the basis of every figure. The report title, filters,
+       timezone, generation time, access scope, sales as-of and coverage
+       are on the Report info sheet (first). No personal data. */
+    const actualWindow = targetDashboard?.actualWindow;
+    const targetNote = targetState === 'ok'
+        ? `Month ${targetMonth}: base (first) tier targets; achievement uses actuals ${actualWindow?.available ? windowLabel(actualWindow) : 'not available (month not started)'} (IST). Showroom totals (all RSOs), so they can differ from the selected range and from own-sales rows.`
+        : targetState === 'unavailable'
+            ? 'Not available: the target dashboard could not be read, so target, achievement and Kitty cells are blank.'
+            : 'Not included in this export, so target, achievement and Kitty cells are blank.';
+    const summary = XLSX.utils.aoa_to_sheet([
+        ['Measure', 'Value'],
+        ['Matching showrooms', data.total],
+        ['Filtered total ₹', data.filteredTotal.value], ['Filtered bills', data.filteredTotal.bills],
+        ['Filtered source lines', data.filteredTotal.pieces],
+        ['Authorized network total ₹', data.rangeTotal.value], ['Authorized network bills', data.rangeTotal.bills],
+        ['Share denominator', 'Authorized network observed sales; unaffected by showroom filter or search'],
+        ['Missing values', 'Blank numeric cells mean no available figure; recorded zero remains numeric zero.'],
+        ['Bill basis', 'Existing FY / branch ID / invoice key in sales.v_transactions; returns retain source identity.'],
+        ['Pieces basis', 'Source line count, including return lines; not net quantity.'],
+        ['Others', 'Others holds lines mapped to Others only; unmapped category records (no main category) are the fifth bucket, Unclassified ₹, and are never dropped. The five category columns add up to Total ₹.'],
+        ['Target columns', targetNote],
+        ['Kitty', 'Gross new Kitty value for the target month (monthly source). It is never included in Total Sales.'],
+        ['Headline sheet', 'Selected-period totals, returns, category mix and same-showroom comparisons for the showrooms on the Overall sheet, read in the same snapshot.'],
+    ]);
+    summary['!cols'] = [{ wch: 30 }, { wch: 110 }];
+    XLSX.utils.book_append_sheet(workbook, summary, 'Summary');
+
+    /* ── Report info (first sheet) ────────────────────────────────────
+       One place for what the workbook is and how it was cut (SEC-19). */
+    const cover = data.coverage || {};
+    appendReportInfoSheet(workbook, {
+        title: 'Sales Overview — Showroom Performance',
+        generatedAt,
+        scopeLabel: salesScopeLabel(user),
+        dateBasis: `Sale date (bill date), ${data.range.from} to ${data.range.to} inclusive. Each showroom counts `
+            + `from its opening date. Target, achievement and Kitty columns use the month ${targetMonth}.`,
+        asOf: [['Sales data as of', salesAsOf]],
+        filters: [
+            ['Showroom', normalizeReportingBranches(branchCodes)?.join(', ')
+                || (branchCodes == null ? branchCode : null) || 'All authorized showrooms'],
+            ['From', data.range.from],
+            ['To', data.range.to],
+            ['Search', q || 'None'],
+            ['Sort', SHOWROOM_RANGE_SORT_LABELS[sortBy] || SHOWROOM_RANGE_SORT_LABELS.value_desc],
+        ],
+        coverage: [
+            ['Coverage', 'Observed records only. Complete synchronization and zero-sales days are not verified.'],
+            ['Showroom coverage (authorized network)', Number.isFinite(cover.showrooms)
+                ? `${cover.observedShowrooms} of ${cover.eligibleShowrooms} open showrooms have sales records; `
+                    + `${cover.missingShowrooms} open with no records; ${cover.registeredShowrooms} registered, not yet trading; `
+                    + `${cover.notOpenShowrooms} not open in this range (${cover.showrooms} listed).`
+                : null],
+        ],
+    });
 
     const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
     const fromTag = from || 'all';

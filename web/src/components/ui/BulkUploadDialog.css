@@ -1,0 +1,19 @@
+/* Shared upload dialog: bounded layout and the same token controls as drawers. */
+.bulk-upload-scrim .bulk-upload-dialog { display: flex; flex-direction: column; width: min(100%, var(--container-readable)); max-width: var(--container-readable); max-height: calc(100dvh - var(--space-8)); margin: 0; padding: 0; border: var(--app-border-width) solid var(--color-border); border-radius: var(--r-card); background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow-pop); overflow: hidden; font-family: var(--font); text-align: left; }
+.bulk-upload-head { display: flex; gap: var(--control-gap); align-items: center; justify-content: space-between; padding: var(--card-pad); border-bottom: var(--app-border-width) solid var(--color-border); }
+.bulk-upload-head h3 { margin: 0; font-size: var(--fs-section-title); line-height: var(--line-height-tight); overflow-wrap: anywhere; }
+.bulk-upload-body { display: grid; gap: var(--section-gap); padding: var(--card-pad); overflow-y: auto; min-height: 0; }
+.bulk-upload-body p { margin: 0; font-size: var(--fs-body-sm); line-height: var(--line-height-body); overflow-wrap: anywhere; }
+.bulk-upload-step, .bulk-upload-result { display: grid; gap: var(--control-gap); min-width: 0; }
+.bulk-upload-step h4, .bulk-upload-result h4 { margin: 0; font-size: var(--fs-body); font-weight: var(--font-weight-label); }
+.bulk-upload-step > .app-button { justify-self: start; }
+.bulk-upload-drop { display: grid; justify-items: center; gap: var(--space-2); padding: var(--card-pad); border: var(--app-border-width) dashed var(--color-border); border-radius: var(--r-control); background: var(--color-surface-inset); text-align: center; min-width: 0; }
+.bulk-upload-drop.is-over { border-color: var(--color-focus); }
+.bulk-upload-filename { max-width: 100%; font-weight: var(--font-weight-label); }
+.bulk-upload-actions { display: flex; justify-content: flex-end; gap: var(--control-gap); padding: var(--card-pad); border-top: var(--app-border-width) solid var(--color-border); }
+.bulk-upload-failure { padding: var(--space-3); border: var(--app-border-width) solid var(--color-danger); border-radius: var(--r-control); background: var(--color-danger-soft); color: var(--color-danger); }
+.bulk-upload-result .app-data-table__table { min-width: 100%; }
+.bulk-upload-result .mobile-data-card__row dd { overflow-wrap: anywhere; }
+.bulk-upload-result:focus-visible, .bulk-upload-failure:focus-visible { outline: calc(var(--app-border-width) * 2) solid var(--color-focus); outline-offset: var(--space-1); }
+@media (max-width: 767px) { .bulk-upload-scrim .bulk-upload-dialog { max-height: calc(100dvh - var(--space-4)); } .bulk-upload-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+

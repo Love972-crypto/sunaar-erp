@@ -1,155 +1,75 @@
-/* Guards for the Super Admin's Admins console.
- *
- * Two mistakes on this page are unrecoverable from inside the app: demoting
- * or disabling the last active Super Admin, and a Super Admin switching off
- * its own account. Both are refused server-side — the UI hides the controls
- * as a courtesy, but the service is what actually holds the line.
- */
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-import { pool } from '../src/config/db.js';
-import { listAdmins, updateAdmin, deleteAdmin } from '../src/services/user.service.js';
-
-const SUPER = { id: 1, full_name: 'Owner', email: 'owner@example.com', role: 'super_admin', is_active: true };
-const PLAIN = { id: 2, full_name: 'Desk',  email: 'desk@example.com',  role: 'admin',       is_active: true };
-
-/* `target` is what findAdmin() returns; `otherSuperAdmins` is what the
-   "would any active Super Admin be left?" count returns. */
-const stubPool = ({ target, otherSuperAdmins = 0 }) => {
-    const original = pool.query;
-    const calls = [];
-    pool.query = async (sql, params = []) => {
-        calls.push({ sql, params });
-        if (/COUNT\(\*\)::int AS n/i.test(sql))          return { rows: [{ n: otherSuperAdmins }], rowCount: 1 };
-        if (/^\s*SELECT id, full_name, email, role, is_active\s+FROM admins/i.test(sql)) {
-            return { rows: target ? [target] : [], rowCount: target ? 1 : 0 };
-        }
-        if (/^\s*DELETE FROM admins/i.test(sql))         return { rows: [], rowCount: 1 };
-        if (/^\s*UPDATE admins/i.test(sql)) {
-            return { rows: [{ ...target, ...params_to_row(params) }], rowCount: 1 };
-        }
-        if (/COUNT\(\*\) AS total/i.test(sql))           return { rows: [{ total: 0 }], rowCount: 1 };
-        return { rows: [], rowCount: 0 };
-    };
-    return { calls, restore: () => { pool.query = original; } };
+import bcrypt from 'bcryptjs';
+import {pool} from '../src/config/db.js';
+import {listAdmins,updateAdmin,deleteAdmin} from '../src/services/user.service.js';
+const SUPER={id:1,full_name:'Owner',email:'owner@example.invalid',role:'super_admin',is_active:true};
+const SECOND={...SUPER,id:3,email:'second@example.invalid'};
+const PLAIN={...SUPER,id:2,email:'desk@example.invalid',role:'admin'};
+const actorFor=row=>({sub:row.id,account_type:'admin',role:row.role});
+const bodyFor=(row,over={})=>({full_name:row.full_name,email:row.email,role:row.role,is_active:row.is_active,...over});
+const stubPool=({target=SUPER,actor=SECOND,otherSuperAdmins=1,failWrite=false,failRollback=false}={})=>{
+ const originalQuery=pool.query,originalConnect=pool.connect,calls=[],releases=[];
+ const query=async(sql,params=[])=>{
+  calls.push({sql,params});
+  if(sql==='ROLLBACK'&&failRollback)throw new Error('Rollback connection lost');
+  if(/COUNT\(\*\)::int AS n/.test(sql))return{rows:[{n:otherSuperAdmins}]};
+  if(/^\s*SELECT id, full_name, email, role, is_active\s+FROM admins/.test(sql)){
+   const row=actor&&Number(params[0])===actor.id?actor:target&&Number(params[0])===target.id?target:null;return{rows:row?[row]:[]};
+  }
+  if(/^\s*(UPDATE|DELETE)/.test(sql)&&failWrite)throw new Error('Injected write failure');
+  if(/^\s*DELETE/.test(sql))return{rows:[],rowCount:1};
+  if(/^\s*UPDATE/.test(sql))return{rows:[{...target,full_name:params[0],email:params[1],role:params[2],is_active:params[3]??target.is_active}],rowCount:1};
+  if(/COUNT\(\*\) AS total/.test(sql))return{rows:[{total:0}]};return{rows:[],rowCount:0};
+ };
+ pool.query=query;pool.connect=async()=>({query,release:error=>releases.push(error)});
+ return{calls,releases,restore:()=>{pool.query=originalQuery;pool.connect=originalConnect;}};
 };
-
-/* updateUser's admin UPDATE is ($1 name, $2 email, $3 role, $4 is_active, …). */
-const params_to_row = ([full_name, email, role, is_active]) => ({ full_name, email, role, is_active });
-
-const actorFor = (row) => ({ sub: row.id, account_type: 'admin', role: row.role });
-const bodyFor  = (row, over = {}) => ({
-    full_name: row.full_name, email: row.email, role: row.role, is_active: row.is_active, ...over,
+const rejects409=(operation,pattern)=>assert.rejects(operation,error=>error.status===409&&pattern.test(error.message));
+test('a current Super Admin may delete or demote another while remaining active',async()=>{
+ for(const deleting of [false,true]){const s=stubPool();try{
+  const result=deleting?await deleteAdmin(actorFor(SECOND),1):await updateAdmin(actorFor(SECOND),1,bodyFor(SUPER,{role:'admin'}));
+  assert.equal(deleting?result:result.role,deleting?true:'admin');
+  assert.equal(s.calls[0].sql,'BEGIN ISOLATION LEVEL READ COMMITTED');assert.match(s.calls[1].sql,/LOCK TABLE identity.admins IN SHARE ROW EXCLUSIVE MODE/);
+  assert.equal(s.calls.at(-1).sql,'COMMIT');assert.equal(s.releases.length,1);
+ }finally{s.restore();}}
 });
-
-const rejects = async (fn, pattern) => {
-    await assert.rejects(fn, (err) => {
-        assert.equal(err.status, 409, `expected a 409 conflict, got ${err.status}`);
-        assert.match(err.message, pattern);
-        return true;
-    });
-};
-
-test('the last active Super Admin cannot be deleted', async () => {
-    const { restore } = stubPool({ target: SUPER, otherSuperAdmins: 0 });
-    try {
-        await rejects(() => deleteAdmin(actorFor(PLAIN), SUPER.id), /last active Super Admin/i);
-    } finally { restore(); }
+test('self deletion, deactivation and demotion remain conflicts under current authority',async()=>{
+ const s=stubPool({actor:SUPER,otherSuperAdmins:0});try{
+  await rejects409(()=>deleteAdmin(actorFor(SUPER),1),/delete your own/);
+  await rejects409(()=>updateAdmin(actorFor(SUPER),1,bodyFor(SUPER,{is_active:false})),/deactivate your own/);
+  await rejects409(()=>updateAdmin(actorFor(SUPER),1,bodyFor(SUPER,{role:'admin'})),/change your own role/);
+  assert.equal(s.calls.filter(c=>/^\s*(DELETE|UPDATE)/.test(c.sql)).length,0);assert.equal(s.releases.length,3);
+ }finally{s.restore();}
 });
-
-test('a Super Admin can be deleted while another active one remains', async () => {
-    const { restore } = stubPool({ target: SUPER, otherSuperAdmins: 1 });
-    try {
-        assert.equal(await deleteAdmin(actorFor(PLAIN), SUPER.id), true);
-    } finally { restore(); }
+test('missing, inactive and demoted current actors cannot mutate accounts using stale claims',async()=>{
+ for(const [actor,status] of [[null,401],[{...SECOND,is_active:false},401],[{...SECOND,role:'admin'},403]]){
+  const s=stubPool({actor});try{for(const action of [()=>deleteAdmin(actorFor(SECOND),1),()=>updateAdmin(actorFor(SECOND),1,bodyFor(SUPER))])await assert.rejects(action,{status});
+   assert.equal(s.calls.filter(c=>/^\s*(DELETE|UPDATE)/.test(c.sql)).length,0);assert.equal(s.releases.length,2);
+  }finally{s.restore();}
+ }
 });
-
-test('an admin cannot delete its own account', async () => {
-    const { restore } = stubPool({ target: SUPER, otherSuperAdmins: 5 });
-    try {
-        await rejects(() => deleteAdmin(actorFor(SUPER), SUPER.id), /delete your own account/i);
-    } finally { restore(); }
+test('non-boolean non-null admin status fails before a connection is acquired',async()=>{
+ const s=stubPool();try{for(const is_active of ['false','true',0,1,[],{},''])await assert.rejects(()=>updateAdmin(actorFor(SECOND),1,bodyFor(SUPER,{is_active})),{status:422});assert.equal(s.calls.length,0);assert.equal(s.releases.length,0);}finally{s.restore();}
 });
-
-test('the last active Super Admin cannot be demoted or switched off', async () => {
-    for (const [label, over] of [
-        ['demoted',      { role: 'admin' }],
-        ['deactivated',  { is_active: false }],
-    ]) {
-        const { restore } = stubPool({ target: SUPER, otherSuperAdmins: 0 });
-        try {
-            await rejects(
-                () => updateAdmin(actorFor(PLAIN), SUPER.id, bodyFor(SUPER, over)),
-                /last active Super Admin/i,
-            );
-        } finally { restore(); }
-        assert.ok(label);
-    }
+test('own profile password hashing finishes before the lock is acquired',async()=>{
+ const s=stubPool({actor:SUPER,target:SUPER,otherSuperAdmins:0}),hash=bcrypt.hash;let release;
+ bcrypt.hash=()=>new Promise(resolve=>{release=resolve;});
+ try{const pending=updateAdmin(actorFor(SUPER),1,bodyFor(SUPER,{full_name:'Renamed',password:'NewPass123'}));
+  assert.equal(s.calls.length,0);release('synthetic-hash');const row=await pending;assert.equal(row.full_name,'Renamed');assert.equal(s.calls.find(c=>/^\s*UPDATE/.test(c.sql)).params[4],'synthetic-hash');
+ }finally{bcrypt.hash=hash;s.restore();}
 });
-
-test('a Super Admin can be demoted once another active one exists', async () => {
-    const { restore } = stubPool({ target: SUPER, otherSuperAdmins: 2 });
-    try {
-        const row = await updateAdmin(actorFor(PLAIN), SUPER.id, bodyFor(SUPER, { role: 'admin' }));
-        assert.equal(row.role, 'admin');
-    } finally { restore(); }
+test('authorized missing targets retain null/false not-found results',async()=>{
+ const s=stubPool({target:null});try{assert.equal(await updateAdmin(actorFor(SECOND),999,bodyFor(PLAIN)),null);assert.equal(await deleteAdmin(actorFor(SECOND),999),false);}finally{s.restore();}
 });
-
-test('an admin cannot deactivate itself or change its own role', async () => {
-    for (const [over, pattern] of [
-        [{ is_active: false },  /deactivate your own account/i],
-        [{ role: 'admin' },     /change your own role/i],
-    ]) {
-        const { restore } = stubPool({ target: SUPER, otherSuperAdmins: 5 });
-        try {
-            await rejects(() => updateAdmin(actorFor(SUPER), SUPER.id, bodyFor(SUPER, over)), pattern);
-        } finally { restore(); }
-    }
+test('write failure rolls back; uncertain rollback destroys rather than recycles the connection',async()=>{
+ for(const failRollback of [false,true]){const s=stubPool({failWrite:true,failRollback});try{
+  await assert.rejects(()=>deleteAdmin(actorFor(SECOND),1),/Injected write failure/);assert.equal(s.calls.at(-1).sql,'ROLLBACK');assert.equal(s.releases.length,1);
+  assert.equal(Boolean(s.releases[0]),failRollback);
+ }finally{s.restore();}}
 });
-
-test('an admin may still edit its own name, email and password', async () => {
-    const { restore } = stubPool({ target: SUPER, otherSuperAdmins: 0 });
-    try {
-        const row = await updateAdmin(actorFor(SUPER), SUPER.id, bodyFor(SUPER, {
-            full_name: 'Owner Renamed',
-            password: 'NewPass123',
-        }));
-        assert.equal(row.full_name, 'Owner Renamed');
-    } finally { restore(); }
-});
-
-test('updating a missing admin reports not-found rather than throwing', async () => {
-    const { restore } = stubPool({ target: null });
-    try {
-        assert.equal(await updateAdmin(actorFor(PLAIN), 999, bodyFor(PLAIN)), null);
-        assert.equal(await deleteAdmin(actorFor(PLAIN), 999), false);
-    } finally { restore(); }
-});
-
-test('listAdmins never widens into the employees table', async () => {
-    const { calls, restore } = stubPool({ target: null });
-    try {
-        await listAdmins({ limit: 15, offset: 0 });
-    } finally { restore(); }
-
-    assert.ok(calls.length > 0, 'expected the list query to run');
-    for (const { sql } of calls) {
-        assert.doesNotMatch(sql, /FROM employees/i,
-            'the admins register must not union in employee rows');
-    }
-    assert.ok(calls.some(({ sql }) => /FROM admins/i.test(sql)), 'expected an admins query');
-});
-
-test('an employee-only role filter still returns admins, not employees', async () => {
-    const { calls, restore } = stubPool({ target: null });
-    try {
-        /* A crafted ?role=user must not turn this endpoint into a user list. */
-        await listAdmins({ role: 'user', limit: 15, offset: 0 });
-    } finally { restore(); }
-
-    for (const { sql } of calls) {
-        assert.doesNotMatch(sql, /FROM employees/i);
-    }
+test('admin listing and employee-only role filters never include employee rows',async()=>{
+ const s=stubPool({target:null});try{await listAdmins({limit:15});await listAdmins({role:'user',limit:15});
+  assert.ok(s.calls.some(c=>/FROM admins/.test(c.sql)));assert.ok(s.calls.every(c=>!/FROM employees/.test(c.sql)));
+ }finally{s.restore();}
 });

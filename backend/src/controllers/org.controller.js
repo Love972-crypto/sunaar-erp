@@ -9,9 +9,37 @@ import * as userSvc     from '../services/user.service.js';
 import * as staffSvc    from '../services/staff.service.js';
 import { relinkStockHelpers } from '../services/stockStorage.service.js';
 import * as normSvc from '../services/norm.service.js';
+import { bustPrefix, bustNamespace } from '../lib/responseCache.js';
+import { listEntityChanges, normaliseChangeReason } from '../services/entityChange.service.js';
 
 const reLinkStock = () => relinkStockHelpers().catch((e) =>
     console.warn('[stock relink] failed:', e.message));
+
+/* Roster, category and account writes change cached dashboard figures: the
+   showroom list, the per-showroom target rows and staff/RSO achievement all
+   read this roster, and the analytics cache holds those payloads for
+   ANALYTICS_TTL_MS keyed by scope. Without this an admin who registered a
+   showroom or corrected an employee kept seeing the pre-write answer for up to
+   a minute, with nothing on screen to say so (SEC-22). invalidateRoster()
+   below clears a DIFFERENT cache (branchRoster) and does not cover these
+   payloads.
+
+   Covered here: every branch, category, user, admin and staff write, bulk
+   paths included.
+     - Categories because 'sales:insights-cat' and 'sales:branches' key on the
+       `cat` filter and label their rows from this master, so a renamed or
+       deactivated category changes both the labels and the mix denominator
+       those payloads return.
+     - The dedicated /admins routes because createUser/updateUser reach the
+       same userSvc.createAdmin/updateAdmin for role admin|super_admin and bust
+       there; without it the SAME account mutation would invalidate or not
+       purely by which route the client used. No cached payload actually holds
+       admin rows (scopeKey() collapses every admin to the bare role and admin
+       accounts are on no sales roster), so this is consistency, not a fix. */
+const bustAnalyticsCaches = () => {
+    bustPrefix('sales:');
+    bustNamespace('targets:dashboard');
+};
 
 export const uploader = multer({
     storage: multer.memoryStorage(),
@@ -53,6 +81,78 @@ const fail = (res, err) => {
     res.status(status).json({ message, ...(errors ? { errors } : {}) });
 };
 
+/* ═══════════════════════════════════════════════════════════════════════
+   Master data change history (W8-05, SEC-07 / SEC-M2; owner decision OQ-04)
+
+   Every branch, category, user, admin and staff write below passes the
+   signed-in account, an optional reason and its route to the service, which
+   records audit.entity_change_events in the same transaction as the change.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* resolveSession always sets account_type. A request that carries only a
+   role still maps to exactly one account table, because the two role sets
+   never overlap (user.service validRole): admin roles live in
+   identity.admins, every other login role in hr.employees. */
+const requestActor = (req) => {
+    const user = req.user;
+    if (!user || user.account_type) return user;
+    const accountType = userSvc.ADMIN_ROLES.has(user.role) ? 'admin'
+        : userSvc.EMP_ROLES.has(user.role) ? 'employee' : undefined;
+    return accountType ? { ...user, account_type: accountType } : user;
+};
+
+/** Optional reason (422 when it is not text or too long) and the route that
+ *  made the change, recorded as the event's source reference. */
+const changeContext = (req, sourceRef) => ({ reason: normaliseChangeReason(req.body?.reason), sourceRef });
+
+/* The service's own 409s carry a code the page can act on: the audit table
+   is missing (ENTITY_AUDIT_NOT_CONFIGURED), or a delete would drop history
+   (ORG_DEACTIVATE_INSTEAD, with the kinds of history that hold the record).
+   fail() would keep the message but drop both. */
+const ORG_CONFLICT_CODES = new Set(['ENTITY_AUDIT_NOT_CONFIGURED', 'ORG_DEACTIVATE_INSTEAD']);
+const failOrg = (res, err) => {
+    if (err?.status === 409 && ORG_CONFLICT_CODES.has(err.code)) {
+        return res.status(409).json({ code: err.code, message: err.message,
+            ...(Array.isArray(err.references) ? { references: err.references } : {}) });
+    }
+    return fail(res, err);
+};
+
+/* A delete that a foreign key refuses is a refusal, not a server fault. The
+   services check the known history first; this covers every other table
+   that still points at the record. ON DELETE RESTRICT raises 23001, NO
+   ACTION raises 23503. */
+const failDelete = (res, err, noun) => {
+    if (err?.code === '23503' || err?.code === '23001') {
+        return res.status(409).json({
+            code: 'ORG_DEACTIVATE_INSTEAD',
+            message: `This ${noun} still has linked records${err.table ? ` in "${err.table}"` : ''}, so it cannot be deleted. Deactivate it instead to keep that history.`,
+        });
+    }
+    return failOrg(res, err);
+};
+
+/* GET /api/org/history?entity_type=&entity_id=&page= (U166): one record's
+   change trail, newest first, fixed 15 per page. The route is admin-only
+   (super_admin, admin) because states can hold customer dates. Admin
+   accounts' own history follows the Admins policy: super_admin only, as
+   /admins and /users?include_admins=1 are. */
+export const getEntityHistory = async (req, res) => {
+    try {
+        const entityType = req.query.entity_type;
+        if (entityType === 'admin' && req.user?.role !== 'super_admin') {
+            return res.status(403).json({ code: 'ENTITY_HISTORY_FORBIDDEN',
+                message: 'Only a super admin can see the history of admin accounts.' });
+        }
+        ok(res, await listEntityChanges({ entityType, entityId: req.query.entity_id, page: req.query.page }));
+    } catch (err) {
+        if (err?.status === 400 && err.code === 'ENTITY_HISTORY_INVALID') {
+            return res.status(400).json({ code: err.code, message: err.message });
+        }
+        failOrg(res, err);
+    }
+};
+
 const ADMIN_BRANCH_SCOPE_ROLES = new Set(['super_admin', 'admin']);
 
 const branchScopeSet = (user) => {
@@ -76,6 +176,30 @@ const assertNormBranchScope = (user, items = []) => {
         throw forbidden('You can edit norms only for assigned branches.');
     }
 };
+
+/* Norm governance refusals carry a code and counts the page acts on (reason
+   required, dependencies, value-count confirmation, a commitment remap
+   preview); fail() would drop both. The whole-layout save also surfaces the
+   capacity engine's own remap refusals (REMAP_*, CAPACITY_*), which carry the
+   blocked lines. A restricting foreign key on a norm delete is a refusal,
+   never a 500: ON DELETE RESTRICT raises 23001, NO ACTION raises 23503. */
+const NORM_PASSTHROUGH_STATUSES = new Set([403, 404, 409, 422]);
+const NORM_PASSTHROUGH_CODE = /^(NORM_|REMAP_|CAPACITY_)[A-Z0-9_]+$/;
+const failNorm = (res, err) => {
+    if (err?.code === '23001' || err?.code === '23503') {
+        return res.status(409).json({ code: 'NORM_HAS_DEPENDENCIES',
+            message: 'This norm is used by a reviewed stock order scope or vendor mapping. Deactivate it instead.' });
+    }
+    const code = String(err?.code || '');
+    if (NORM_PASSTHROUGH_STATUSES.has(err?.status) && (NORM_PASSTHROUGH_CODE.test(code) || code === 'ORDER_CAPACITY_NOT_CONFIGURED')) {
+        return res.status(err.status).json({ message: err.message, code,
+            ...(err.details && Object.keys(err.details).length ? { details: err.details } : {}) });
+    }
+    return fail(res, err);
+};
+const normItems = (body) => (Array.isArray(body) ? body : body?.values);
+const normReason = (body) => (Array.isArray(body) ? undefined : body?.reason);
+const normDeleteOptions = (req) => ({ reason: req.body?.reason, confirm_value_count: req.body?.confirm_value_count });
 
 const pruneBranchMap = (map, allowed) => {
     if (!map || allowed === null) return map;
@@ -109,21 +233,6 @@ const pruneTripleBranchMap = (map, allowed) => {
 
 const addTotals = (target, source = {}, keys) => {
     for (const key of keys) target[key] = (target[key] || 0) + (Number(source?.[key]) || 0);
-};
-
-const sumNestedNumbers = (map = {}) => {
-    const byOuter = {};
-    const byBranch = {};
-    let grand = 0;
-    for (const [outerId, branchMap] of Object.entries(map || {})) {
-        for (const [branchId, value] of Object.entries(branchMap || {})) {
-            const n = Number(value) || 0;
-            byOuter[outerId] = (byOuter[outerId] || 0) + n;
-            byBranch[branchId] = (byBranch[branchId] || 0) + n;
-            grand += n;
-        }
-    }
-    return { byBranch, bySlab: byOuter, grand };
 };
 
 const sumNestedMetrics = (map = {}, keys) => {
@@ -179,7 +288,18 @@ const filterNormGridToBranchScope = (user, grid) => {
     if (grid.values) out.values = isMfgGrid
         ? pruneTripleBranchMap(grid.values, allowed)
         : pruneNestedBranchMap(grid.values, allowed);
+    /* Product and MFG grids key coverage by showroom; the category grid's
+       coverage is the source-proof summary and is left whole. */
+    if (grid.coverageStates) {
+        out.coverage = pruneBranchMap(grid.coverage, allowed);
+        out.coverageStates = pruneBranchMap(grid.coverageStates, allowed);
+    }
+    /* Current ordering position, last change and pending increases per cell (product grid). */
+    if (grid.capacity) out.capacity = pruneNestedBranchMap(grid.capacity, allowed);
+    if (grid.lastModified) out.lastModified = pruneNestedBranchMap(grid.lastModified, allowed);
+    if (grid.pendingProposals) out.pendingProposals = pruneNestedBranchMap(grid.pendingProposals, allowed);
     if (grid.productVals) out.productVals = pruneNestedBranchMap(grid.productVals, allowed);
+    if (grid.revisions && isMfgGrid) out.revisions = pruneTripleBranchMap(grid.revisions, allowed);
     if (grid.norms) out.norms = pruneNestedBranchMap(grid.norms, allowed);
     if (grid.autoNorms) out.autoNorms = pruneNestedBranchMap(grid.autoNorms, allowed);
     if (grid.actuals) out.actuals = isMfgGrid
@@ -195,8 +315,11 @@ const filterNormGridToBranchScope = (user, grid) => {
         ? pruneTripleBranchMap(grid.avgWeight, allowed)
         : pruneNestedBranchMap(grid.avgWeight, allowed);
 
-    if (out.actualsTotals && out.actuals) out.actualsTotals = sumNestedNumbers(out.actuals);
-    if (out.actualMetricTotals && out.actualMetrics) out.actualMetricTotals = sumNestedMetrics(out.actualMetrics, ['pcs', 'netWeight', 'carat']);
+    /* Actual totals stay the service's null-strict ones: a total is null when
+       any member showroom is unknown, and the service already read the grid for
+       this viewer's showrooms, so pruning above removes nothing it summed.
+       Re-adding them here would count an unknown showroom as 0 (W3-02).
+       Previous-FY sales are measured values, so their totals are re-summed. */
     if (out.sales3mTotals && out.sales3m) out.sales3mTotals = sumNestedMetrics(out.sales3m, ['count', 'qty', 'netWeight', 'carat']);
     if (out.salesTotals && out.sales && isMfgGrid) out.salesTotals = sumMfgSales(out.sales);
 
@@ -209,7 +332,7 @@ const filterNormGridToBranchScope = (user, grid) => {
 export const dashboard = async (req, res) => {
     try {
         const [b, u, a, c, rec, byRole] = await Promise.all([
-            pool.query(`SELECT COUNT(*)::int AS c FROM branches`),
+            pool.query(`SELECT COUNT(*)::int AS c FROM core.v_active_branches WHERE is_active = TRUE`),
             // Total / Active users count ONLY employees (admins & super_admins are hidden everywhere).
             pool.query(`SELECT COUNT(*)::int AS c FROM employees`),
             pool.query(`SELECT COUNT(*)::int AS c FROM employees WHERE is_active = true`),
@@ -293,7 +416,7 @@ export const createBranch = async (req, res) => {
     try {
         const errors = validateBranch(req.body);
         if (errors.length) return res.status(422).json({ message: errors.join(' '), errors });
-        const r = await branchSvc.createBranch(req.body);
+        const r = await branchSvc.createBranch(req.body, requestActor(req), changeContext(req, 'POST /api/org/branches'));
         /* AWAITED, and across every pipeline — not the old unawaited
            stock-only reLinkStock(). A showroom is often registered AFTER
            its first data has already arrived; those rows sat with
@@ -302,10 +425,11 @@ export const createBranch = async (req, res) => {
         const relink = await relinkBranch(r?.code || req.body?.code)
             .catch((e) => { console.warn('[org] relink after create failed:', e.message); return null; });
         invalidateRoster();
+        bustAnalyticsCaches();
         ok(res, { ...r, relink });
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A branch with this Showroom Code already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
@@ -313,36 +437,37 @@ export const updateBranch = async (req, res) => {
     try {
         const errors = validateBranch(req.body);
         if (errors.length) return res.status(422).json({ message: errors.join(' '), errors });
-        const row = await branchSvc.updateBranch(req.params.id, req.body);
+        const row = await branchSvc.updateBranch(req.params.id, req.body, requestActor(req),
+            changeContext(req, 'PUT /api/org/branches/:id'));
         if (!row) return res.status(404).json({ message: 'Branch not found.' });
         const relink = await relinkBranch(row?.code || req.body?.code)
             .catch((e) => { console.warn('[org] relink after update failed:', e.message); return null; });
         invalidateRoster();
+        bustAnalyticsCaches();
         ok(res, { ...row, relink });
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A branch with this Showroom Code already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
 export const deleteBranch = async (req, res) => {
     try {
-        const okDel = await branchSvc.deleteBranch(req.params.id);
+        const okDel = await branchSvc.deleteBranch(req.params.id, requestActor(req),
+            changeContext(req, 'DELETE /api/org/branches/:id'));
         if (!okDel) return res.status(404).json({ message: 'Branch not found.' });
         reLinkStock();
         invalidateRoster();
+        bustAnalyticsCaches();
         ok(res, { ok: true });
     } catch (err) {
         /* A branch that still owns real records is a REFUSAL, not a server
            fault -- but fail() sanitises every 500 down to "unexpected error"
            in production, so the admin was told nothing about what was holding
-           it. Name the table instead; this route is admin-guarded. */
-        if (err.code === '23503') {
-            return res.status(409).json({
-                message: `This branch still has linked records${err.table ? ` in "${err.table}"` : ''}, so it cannot be deleted. Remove or reassign those first, or set the branch inactive instead.`,
-            });
-        }
-        fail(res, err);
+           it. The service names the history it checks (sales, stock, norm
+           values...); failDelete names the table for any other foreign key.
+           This route is admin-guarded. */
+        failDelete(res, err, 'showroom');
     }
 };
 
@@ -350,14 +475,16 @@ export const bulkBranches = async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'File required.' });
         const rows = parseSheet(req.file.buffer, req.file.originalname);
-        const result = await branchSvc.bulkUpsertBranches(rows);
+        const result = await branchSvc.bulkUpsertBranches(rows, requestActor(req),
+            changeContext(req, 'POST /api/org/branches/bulk'));
         /* Bulk upload is the other way branches get created, so it needs
            the same full relink — not stock alone. */
         const relink = await relinkAllBranches()
             .catch((e) => { console.warn('[org] relink after bulk failed:', e.message); return null; });
         invalidateRoster();
+        bustAnalyticsCaches();
         ok(res, { ...result, total: rows.length, relink });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failOrg(res, err); }
 };
 
 const sendCsv = (res, filename, body) => {
@@ -407,44 +534,51 @@ export const listCategories = async (req, res) => {
 
 export const createCategory = async (req, res) => {
     try {
-        const r = await categorySvc.createCategory(req.body);
+        const r = await categorySvc.createCategory(req.body, requestActor(req), changeContext(req, 'POST /api/org/categories'));
         reLinkStock();           // relink stock rows whose CATEGORY matches the new category_name
+        bustAnalyticsCaches();
         ok(res, r);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'This category already exists in the selected main category.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
 export const updateCategory = async (req, res) => {
     try {
-        const row = await categorySvc.updateCategory(req.params.id, req.body);
+        const row = await categorySvc.updateCategory(req.params.id, req.body, requestActor(req),
+            changeContext(req, 'PUT /api/org/categories/:id'));
         if (!row) return res.status(404).json({ message: 'Category not found.' });
         reLinkStock();
+        bustAnalyticsCaches();
         ok(res, row);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'This category already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
 export const deleteCategory = async (req, res) => {
     try {
-        const okDel = await categorySvc.deleteCategory(req.params.id);
+        const okDel = await categorySvc.deleteCategory(req.params.id, requestActor(req),
+            changeContext(req, 'DELETE /api/org/categories/:id'));
         if (!okDel) return res.status(404).json({ message: 'Category not found.' });
         reLinkStock();
+        bustAnalyticsCaches();
         ok(res, { ok: true });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failDelete(res, err, 'category'); }
 };
 
 export const bulkCategories = async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'File required.' });
         const rows = parseSheet(req.file.buffer, req.file.originalname);
-        const result = await categorySvc.bulkUpsertCategories(rows);
+        const result = await categorySvc.bulkUpsertCategories(rows, requestActor(req),
+            changeContext(req, 'POST /api/org/categories/bulk'));
         reLinkStock();
+        bustAnalyticsCaches();
         ok(res, { ...result, total: rows.length });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failOrg(res, err); }
 };
 
 export const categoryTemplate = (_req, res) => {
@@ -505,10 +639,15 @@ const guardSuperAdminMutation = (req, res, body) => {
 export const createUser = async (req, res) => {
     try {
         if (!guardSuperAdminMutation(req, res, req.body)) return;
-        ok(res, await userSvc.createUser(req.body));
+        const context = changeContext(req, 'POST /api/org/users');
+        const row = ['admin', 'super_admin'].includes(req.body?.role)
+            ? await userSvc.createAdmin(req.body, requestActor(req), context)
+            : await userSvc.createUser(req.body, requestActor(req), context);
+        bustAnalyticsCaches();
+        ok(res, row);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A user with this email or emp code already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
@@ -518,12 +657,16 @@ export const updateUser = async (req, res) => {
         if (acct !== 'admin' && acct !== 'employee')
             return res.status(400).json({ message: 'Invalid account type.' });
         if (!guardSuperAdminMutation(req, res, req.body)) return;
-        const row = await userSvc.updateUser(acct, req.params.id, req.body);
+        const context = changeContext(req, 'PUT /api/org/users/:accountType/:id');
+        const row = acct === 'admin'
+            ? await userSvc.updateAdmin(requestActor(req), req.params.id, req.body, context)
+            : await userSvc.updateUser(acct, req.params.id, req.body, requestActor(req), context);
         if (!row) return res.status(404).json({ message: 'User not found.' });
+        bustAnalyticsCaches();
         ok(res, row);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A user with this email or emp code already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
@@ -532,19 +675,25 @@ export const deleteUser = async (req, res) => {
         const acct = req.params.accountType;
         if (acct !== 'admin' && acct !== 'employee')
             return res.status(400).json({ message: 'Invalid account type.' });
-        const okDel = await userSvc.deleteUser(acct, req.params.id);
+        const context = changeContext(req, 'DELETE /api/org/users/:accountType/:id');
+        const okDel = acct === 'admin'
+            ? await userSvc.deleteAdmin(requestActor(req), req.params.id, context)
+            : await userSvc.deleteUser(acct, req.params.id, requestActor(req), context);
         if (!okDel) return res.status(404).json({ message: 'User not found.' });
+        bustAnalyticsCaches();
         ok(res, { ok: true });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failDelete(res, err, 'user account'); }
 };
 
 export const bulkUsers = async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'File required.' });
         const rows = parseSheet(req.file.buffer, req.file.originalname);
-        const result = await userSvc.bulkInsertUsers(rows);
+        const result = await userSvc.bulkInsertUsers(rows, requestActor(req),
+            changeContext(req, 'POST /api/org/users/bulk'));
+        bustAnalyticsCaches();
         ok(res, { ...result, total: rows.length });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failOrg(res, err); }
 };
 
 export const userTemplate = (_req, res) => {
@@ -595,30 +744,36 @@ export const listAdmins = async (req, res) => {
 
 export const createAdmin = async (req, res) => {
     try {
-        ok(res, await userSvc.createAdmin(req.body));
+        const row = await userSvc.createAdmin(req.body, requestActor(req), changeContext(req, 'POST /api/org/admins'));
+        bustAnalyticsCaches();
+        ok(res, row);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'An account with this email already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
 export const updateAdmin = async (req, res) => {
     try {
-        const row = await userSvc.updateAdmin(req.user, req.params.id, req.body);
+        const row = await userSvc.updateAdmin(requestActor(req), req.params.id, req.body,
+            changeContext(req, 'PUT /api/org/admins/:id'));
         if (!row) return res.status(404).json({ message: 'Admin not found.' });
+        bustAnalyticsCaches();
         ok(res, row);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'An account with this email already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
 export const deleteAdmin = async (req, res) => {
     try {
-        const done = await userSvc.deleteAdmin(req.user, req.params.id);
+        const done = await userSvc.deleteAdmin(requestActor(req), req.params.id,
+            changeContext(req, 'DELETE /api/org/admins/:id'));
         if (!done) return res.status(404).json({ message: 'Admin not found.' });
+        bustAnalyticsCaches();
         ok(res, { ok: true });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failDelete(res, err, 'admin account'); }
 };
 
 export const exportAdmins = async (_req, res) => {
@@ -657,39 +812,47 @@ export const listStaff = async (req, res) => {
 
 export const createStaff = async (req, res) => {
     try {
-        ok(res, await staffSvc.createStaff(req.body));
+        const row = await staffSvc.createStaff(req.body, requestActor(req), changeContext(req, 'POST /api/org/staff'));
+        bustAnalyticsCaches();
+        ok(res, row);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A staff member with this employee code already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
 export const updateStaff = async (req, res) => {
     try {
-        const row = await staffSvc.updateStaff(req.params.id, req.body);
+        const row = await staffSvc.updateStaff(req.params.id, req.body, requestActor(req),
+            changeContext(req, 'PUT /api/org/staff/:id'));
         if (!row) return res.status(404).json({ message: 'Staff member not found.' });
+        bustAnalyticsCaches();
         ok(res, row);
     } catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A staff member with this employee code already exists.' });
-        fail(res, err);
+        failOrg(res, err);
     }
 };
 
 export const deleteStaff = async (req, res) => {
     try {
-        const okDel = await staffSvc.deleteStaff(req.params.id);
+        const okDel = await staffSvc.deleteStaff(req.params.id, requestActor(req),
+            changeContext(req, 'DELETE /api/org/staff/:id'));
         if (!okDel) return res.status(404).json({ message: 'Staff member not found.' });
+        bustAnalyticsCaches();
         ok(res, { ok: true });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failDelete(res, err, 'staff member'); }
 };
 
 export const bulkStaff = async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'File required.' });
         const rows = parseSheet(req.file.buffer, req.file.originalname);
-        const result = await staffSvc.bulkInsertStaff(rows);
+        const result = await staffSvc.bulkInsertStaff(rows, requestActor(req),
+            changeContext(req, 'POST /api/org/staff/bulk'));
+        bustAnalyticsCaches();
         ok(res, { ...result, total: rows.length });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failOrg(res, err); }
 };
 
 export const staffTemplate = (_req, res) => {
@@ -724,15 +887,21 @@ export const exportStaff = async (_req, res) => {
 // ═══════════════════════════════════════════════════════════════════════
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+const validActivityDate = (value) => YMD.test(value || '') && Number.isFinite(Date.parse(`${value}T00:00:00Z`))
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 export const getActivity = async (req, res) => {
     try {
         const { page, perPage, limit, offset } = operationalPagination(req.query);
-        const to = YMD.test(req.query.to || '') ? req.query.to : todayIST();
+        const to = req.query.to || todayIST();
+        if (!validActivityDate(to)) throw Object.assign(new Error('Choose a valid end date.'), { status: 400 });
         let from = req.query.from;
-        if (!YMD.test(from || '')) {
+        if (!from) {
             const d = new Date(`${to}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - 30);
             from = d.toISOString().slice(0, 10);
         }
+        if (!validActivityDate(from)) throw Object.assign(new Error('Choose a valid start date.'), { status: 400 });
+        if (from > to || to > todayIST()) throw Object.assign(new Error('Choose dates in order ending today or earlier in India.'), { status: 400 });
+        if (String(req.query.q || '').length > 100) throw Object.assign(new Error('Keep account search within 100 characters.'), { status: 400 });
         const status = req.query.status === 'never' ? 'never' : 'logged_in';
         const r = await userSvc.accountActivity({ status, from, to, q: req.query.q || '', limit, offset });
         ok(res, { ...paged(r.rows, r.total, { page, perPage }), counts: r.counts, range: { from, to } });
@@ -746,21 +915,23 @@ export const listNormProducts = async (req, res) => {
     try {
         const main = req.query.main_category || 'gold-plain';
         const norm_type = req.query.norm_type || 'product';
-        ok(res, { products: await normSvc.listProducts({ main_category: main, norm_type }) });
-    } catch (err) { fail(res, err); }
+        /* The viewer bounds the roster: norm totals and today's actuals cover
+           only the showrooms this account may see. */
+        ok(res, { products: await normSvc.listProducts({ main_category: main, norm_type, user: req.user }) });
+    } catch (err) { failNorm(res, err); }
 };
 
 export const createNormProduct = async (req, res) => {
-    try { ok(res, await normSvc.createProduct(req.body)); }
+    try { ok(res, await normSvc.createProduct(req.body || {}, req.user)); }
     catch (err) {
         if (err.code === '23505') return res.status(409).json({ message: 'A product with this name already exists in this category.' });
-        fail(res, err);
+        failNorm(res, err);
     }
 };
 
 export const bulkCreateNormProducts = async (req, res) => {
-    try { ok(res, await normSvc.bulkCreateProducts(req.body)); }
-    catch (err) { fail(res, err); }
+    try { ok(res, await normSvc.bulkCreateProducts(req.body || {}, req.user)); }
+    catch (err) { failNorm(res, err); }
 };
 
 export const listNormProductSuggestions = async (req, res) => {
@@ -773,66 +944,123 @@ export const listNormProductSuggestions = async (req, res) => {
 
 export const updateNormProduct = async (req, res) => {
     try {
-        const row = await normSvc.updateProduct(req.params.id, req.body);
+        const row = await normSvc.updateProduct(req.params.id, req.body || {}, req.user);
         if (!row) return res.status(404).json({ message: 'Product not found.' });
         ok(res, row);
-    } catch (err) { fail(res, err); }
+    } catch (err) {
+        if (err.code === '23505') return res.status(409).json({ code: 'NORM_PRODUCT_NAME_TAKEN', message: 'A product with this name already exists in this category.' });
+        failNorm(res, err);
+    }
 };
 
 export const deleteNormProduct = async (req, res) => {
     try {
-        const okDel = await normSvc.deleteProduct(req.params.id);
+        const okDel = await normSvc.deleteProduct(req.params.id, req.user, normDeleteOptions(req));
         if (!okDel) return res.status(404).json({ message: 'Product not found.' });
         ok(res, { ok: true });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failNorm(res, err); }
 };
 
 export const getNormGrid = async (req, res) => {
     try {
-        const grid = await normSvc.getProductGrid(req.params.id, req.query.date);
+        /* With the viewer the grid also carries the ordering position per cell
+           (capacity, lastModified) and increases awaiting approval, all pruned
+           to the viewer's showrooms below (W5-04, OQ-12). */
+        const grid = await normSvc.getProductGrid(req.params.id, req.query.date, req.user);
         if (!grid) return res.status(404).json({ message: 'Product not found.' });
         ok(res, filterNormGridToBranchScope(req.user, grid));
-    } catch (err) { fail(res, err); }
+    } catch (err) { failNorm(res, err); }
 };
 
 export const createNormSlab = async (req, res) => {
     try {
+        /* The route's product id wins over any product_id in the body. */
         ok(res, await normSvc.createSlab({
+            ...(req.body || {}),
             product_id: Number(req.params.productId),
-            ...req.body,
-        }));
-    } catch (err) { fail(res, err); }
+        }, req.user));
+    } catch (err) { failNorm(res, err); }
 };
 
 export const updateNormSlab = async (req, res) => {
     try {
-        const row = await normSvc.updateSlab(req.params.id, req.body);
+        const row = await normSvc.updateSlab(req.params.id, req.body || {}, req.user);
         if (!row) return res.status(404).json({ message: 'Slab not found.' });
         ok(res, row);
-    } catch (err) { fail(res, err); }
+    } catch (err) { failNorm(res, err); }
 };
 
 export const deleteNormSlab = async (req, res) => {
     try {
-        const okDel = await normSvc.deleteSlab(req.params.id);
+        const okDel = await normSvc.deleteSlab(req.params.id, req.user, normDeleteOptions(req));
         if (!okDel) return res.status(404).json({ message: 'Slab not found.' });
         ok(res, { ok: true });
-    } catch (err) { fail(res, err); }
+    } catch (err) { failNorm(res, err); }
 };
 
+/* GET /norms/slabs/:id/history — fixed-15 pages; branch filtering is in the service. */
+export const getNormSlabHistory = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
+        const { rows, total } = await normSvc.listSlabHistory(req.params.id, req.user, { limit, offset });
+        ok(res, paged(rows, total, { page, perPage }));
+    } catch (err) { failNorm(res, err); }
+};
+
+/* A branch manager's increases come back as pending proposals (OQ-12);
+   decreases in the same save apply at once. */
 export const saveNormValues = async (req, res) => {
     try {
-        const items = Array.isArray(req.body) ? req.body : req.body?.values;
-        assertNormBranchScope(req.user, items || []);
-        const r = await normSvc.upsertValues(items || []);
-        ok(res, r);
-    } catch (err) { fail(res, err); }
+        const items = normItems(req.body);
+        assertNormBranchScope(req.user, Array.isArray(items) ? items : []);
+        ok(res, await normSvc.upsertValues(items ?? [], req.user, { reason: normReason(req.body) }));
+    } catch (err) { failNorm(res, err); }
+};
+
+/* PUT /norms/products/:productId/slab-layout — the complete slab layout in one
+   gated transaction; 409 NORM_SLAB_REMAP_REQUIRED carries the commitment
+   remap preview, confirmed by sending remap.expected_fingerprint. */
+export const saveNormSlabLayout = async (req, res) => {
+    try {
+        const body = req.body || {};
+        ok(res, await normSvc.saveSlabLayout(req.params.productId, {
+            slabs: body.slabs, reason: body.reason, confirm_value_count: body.confirm_value_count, remap: body.remap,
+        }, req.user));
+    } catch (err) { failNorm(res, err); }
+};
+
+/* ─── Norm increase proposals (owner decision OQ-12) ─────────────────
+   GET is branch-filtered in the service with fixed-15 pages; approve needs an
+   admin or inventory account; reject is the same, or the proposing account
+   withdrawing its own proposal. Both need a reason. */
+export const listNormProposals = async (req, res) => {
+    try {
+        const { page, perPage, limit, offset } = operationalPagination(req.query);
+        const { rows, total, counts } = await normSvc.listNormProposals(req.user, {
+            status: req.query.status || 'pending',
+            branch_id: req.query.branch_id,
+            product_id: req.query.product_id,
+            main_category: req.query.main_category,
+            limit, offset,
+        });
+        ok(res, { ...paged(rows, total, { page, perPage }), counts });
+    } catch (err) { failNorm(res, err); }
+};
+
+export const approveNormProposal = async (req, res) => {
+    try { ok(res, await normSvc.approveNormProposal(req.params.id, req.user, { reason: req.body?.reason })); }
+    catch (err) { failNorm(res, err); }
+};
+
+export const rejectNormProposal = async (req, res) => {
+    try { ok(res, await normSvc.rejectNormProposal(req.params.id, req.user, { reason: req.body?.reason })); }
+    catch (err) { failNorm(res, err); }
 };
 
 // ─── Category-level norms (weight/carat per product × branch) ─────────
 export const getCategoryNormGrid = async (req, res) => {
     try {
-        const grid = await normSvc.getCategoryGrid(req.params.main, req.query.date, req.query.norm_type);
+        const grid = await normSvc.getCategoryGrid(req.params.main, req.query.date, req.query.norm_type, req.user);
         ok(res, filterNormGridToBranchScope(req.user, grid));
     } catch (err) { fail(res, err); }
 };
@@ -840,10 +1068,10 @@ export const getCategoryNormGrid = async (req, res) => {
 // ─── MFG-Type norms nested under a product ───────────────────────────
 export const getMfgTypeGrid = async (req, res) => {
     try {
-        const grid = await normSvc.getMfgTypeGrid(req.params.productId, req.query.date);
+        const grid = await normSvc.getMfgTypeGrid(req.params.productId, req.query.date, req.user);
         if (!grid) return res.status(404).json({ message: 'Product not found.' });
         ok(res, filterNormGridToBranchScope(req.user, grid));
-    } catch (err) { fail(res, err); }
+    } catch (err) { failNorm(res, err); }
 };
 
 export const listMfgTypeSuggestions = async (req, res) => {
@@ -854,16 +1082,22 @@ export const listMfgTypeSuggestions = async (req, res) => {
 export const saveMfgValues = async (req, res) => {
     try {
         const items = Array.isArray(req.body) ? req.body : req.body?.values;
+        if (!Array.isArray(items)) return res.status(422).json({ code: 'MFG_INVALID_CELLS', message: 'MFG values must be an array of edited cells.' });
         assertNormBranchScope(req.user, items || []);
-        ok(res, await normSvc.saveMfgValues(items || []));
-    } catch (err) { fail(res, err); }
+        ok(res, await normSvc.saveMfgValues(items || [], req.user, { reason: normReason(req.body) }));
+    } catch (err) {
+        if (String(err.code || '').startsWith('MFG_') && [403,409,422,428].includes(err.status)) {
+            return res.status(err.status).json({ message: err.message, code: err.code,
+                ...(err.code === 'MFG_NORM_CONFLICT' ? { current: err.current } : {}) });
+        }
+        failNorm(res, err);
+    }
 };
 
 export const saveCategoryNormValues = async (req, res) => {
     try {
-        const items = Array.isArray(req.body) ? req.body : req.body?.values;
-        assertNormBranchScope(req.user, items || []);
-        const r = await normSvc.saveCategoryValues(items || []);
-        ok(res, r);
-    } catch (err) { fail(res, err); }
+        const items = normItems(req.body);
+        assertNormBranchScope(req.user, Array.isArray(items) ? items : []);
+        ok(res, await normSvc.saveCategoryValues(items ?? [], req.user, { reason: normReason(req.body) }));
+    } catch (err) { failNorm(res, err); }
 };

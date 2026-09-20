@@ -1,0 +1,261 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    "eight widths for overview and category",
+    "shared overview/category tables with complete mobile card metrics",
+    "fixed-15 attached pagination and page navigation",
+    "showroom search/sort/reset plus mobile Escape focus return",
+    "loading/empty/error stable frames and retry",
+    "lazy tag disclosure opens its section and expands all source fields",
+    "unknown total share and empty dead results do not imply healthy coverage",
+    "exact age-total decimal carry survives through tooltip",
+    "unknown stock value remains explicit",
+    "missing and registered showrooms visible",
+    "shared date control changes scope",
+    "exact amount/weight CSV with coverage",
+    "same-count source mutation blocks export",
+    "cached refresh failure is visible without discarding rows",
+    "identical tags in different showrooms expand independently",
+    "age share keeps the weight/carat basis and unknown denominator"
+  ],
+  "canonicalDashboard": [
+    {
+      "width": 360,
+      "frames": [
+        134,
+        408,
+        408
+      ],
+      "filterDrawer": true,
+      "pagination": true,
+      "retry": true
+    },
+    {
+      "width": 390,
+      "frames": [
+        134,
+        408,
+        408
+      ],
+      "filterDrawer": true,
+      "pagination": true,
+      "retry": true
+    },
+    {
+      "width": 430,
+      "frames": [
+        134,
+        408,
+        408
+      ],
+      "filterDrawer": true,
+      "pagination": true,
+      "retry": true
+    },
+    {
+      "width": 768,
+      "frames": [
+        134,
+        371,
+        371
+      ],
+      "filterDrawer": false,
+      "pagination": true,
+      "retry": true
+    },
+    {
+      "width": 1024,
+      "frames": [
+        134,
+        371,
+        371
+      ],
+      "filterDrawer": false,
+      "pagination": true,
+      "retry": true
+    },
+    {
+      "width": 1280,
+      "frames": [
+        146,
+        399,
+        399
+      ],
+      "filterDrawer": false,
+      "pagination": true,
+      "retry": true
+    },
+    {
+      "width": 1440,
+      "frames": [
+        146,
+        399,
+        399
+      ],
+      "filterDrawer": false,
+      "pagination": true,
+      "retry": true
+    },
+    {
+      "width": 1920,
+      "frames": [
+        146,
+        399,
+        399
+      ],
+      "filterDrawer": false,
+      "pagination": true,
+      "retry": true
+    }
+  ],
+  "canonicalCategory": [
+    {
+      "width": 360,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        134,
+        134,
+        408,
+        408,
+        408,
+        408
+      ],
+      "retry": true
+    },
+    {
+      "width": 390,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        134,
+        134,
+        408,
+        408,
+        408,
+        408
+      ],
+      "retry": true
+    },
+    {
+      "width": 430,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        134,
+        134,
+        408,
+        408,
+        408,
+        408
+      ],
+      "retry": true
+    },
+    {
+      "width": 768,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        134,
+        134,
+        371,
+        371,
+        371,
+        371
+      ],
+      "retry": true
+    },
+    {
+      "width": 1024,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        134,
+        134,
+        371,
+        371,
+        371,
+        371
+      ],
+      "retry": true
+    },
+    {
+      "width": 1280,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        146,
+        146,
+        399,
+        399,
+        399,
+        399
+      ],
+      "retry": true
+    },
+    {
+      "width": 1440,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        146,
+        146,
+        399,
+        399,
+        399,
+        399
+      ],
+      "retry": true
+    },
+    {
+      "width": 1920,
+      "mobileMetrics": true,
+      "pagination": true,
+      "lazyTagDisclosure": true,
+      "sourceFieldExpansion": true,
+      "unknownShare": true,
+      "frames": [
+        146,
+        146,
+        399,
+        399,
+        399,
+        399
+      ],
+      "retry": true
+    }
+  ],
+  "errors": [],
+  "navigationRecoveries": []
+}

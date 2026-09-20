@@ -98,6 +98,7 @@ export const EntityFilterPopover = ({
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
     const anchorRef = useRef(null);
+    const triggerRef = useRef(null);
     const popoverRef = useRef(null);
     const searchRef = useRef(null);
     const activeCount = sections.reduce((sum, section) => (
@@ -126,8 +127,16 @@ export const EntityFilterPopover = ({
                 setOpen(false);
             }
         };
+        /* Escape closes only this popover. This listener is on document, so it
+           runs before useDialogFocus's window listener, which ignores a
+           defaultPrevented event: an enclosing drawer (e.g. 'Order filters')
+           stays open, and a second Escape closes it. Focus returns to the
+           Filters trigger. */
         const onKey = (event) => {
-            if (event.key === 'Escape') setOpen(false);
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            event.preventDefault();
+            setOpen(false);
+            triggerRef.current?.focus({ preventScroll: true });
         };
         document.addEventListener('mousedown', onDown);
         document.addEventListener('keydown', onKey);
@@ -144,6 +153,7 @@ export const EntityFilterPopover = ({
     return (
         <div className={['entity-filter', className].filter(Boolean).join(' ')} ref={anchorRef}>
             <button
+                ref={triggerRef}
                 type="button"
                 className={`entity-filter__trigger${activeCount > 0 ? ' is-active' : ''}`}
                 onClick={() => setOpen((current) => !current)}

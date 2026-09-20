@@ -1,0 +1,104 @@
+{
+  "fixtureOnly": true,
+  "status": "passed",
+  "sourceFiles": [
+    "OrgDashboard.jsx",
+    "RecentActivity.jsx",
+    "orgReportModel.js"
+  ],
+  "fullReportEvidence": "org-report-browser.json",
+  "dashboardColumns": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "compactStateEvidence": [
+    {
+      "width": 360,
+      "compactStates": {
+        "loading": [
+          {
+            "y": 534,
+            "height": 132
+          },
+          {
+            "y": 745,
+            "height": 132
+          }
+        ],
+        "error": [
+          {
+            "y": 534,
+            "height": 132
+          },
+          {
+            "y": 745,
+            "height": 132
+          }
+        ],
+        "empty": [
+          {
+            "y": 534,
+            "height": 132
+          },
+          {
+            "y": 745,
+            "height": 132
+          }
+        ]
+      }
+    },
+    {
+      "width": 1440,
+      "compactStates": {
+        "loading": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ],
+        "error": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ],
+        "empty": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ]
+      }
+    }
+  ],
+  "finalMobileCountSeparator": "passed",
+  "pageErrors": [],
+  "apiWrites": [],
+  "resolvedHarnessIssues": [
+    "A duplicate caption/title text selector was narrowed to its semantic title.",
+    "Final error-state timing now waits for the synthetic503 response before the UI assertion.",
+    "Capture timeout attempts did not change application behavior."
+  ],
+  "evidence": [
+    "org-dashboard-layout-browser.json",
+    "org-dashboard-final-browser.json"
+  ]
+}

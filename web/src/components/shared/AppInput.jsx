@@ -9,22 +9,25 @@ export const AppInput = forwardRef(({
     type = 'text',
     error,
     hint,
+    helper,
     prefix,
     suffix,
     className = '',
     inputClassName = '',
     disabled = false,
     required = false,
+    'aria-describedby': externalDescription,
     ...rest
 }, forwardedRef) => {
     const generatedId = useId();
     const inputId = id || generatedId;
-    const hintId = hint ? `${inputId}-hint` : undefined;
+    const helpText = hint ?? helper;
+    const hintId = helpText && !error ? `${inputId}-hint` : undefined;
     const errorId = error ? `${inputId}-error` : undefined;
     const [showPassword, setShowPassword] = useState(false);
     const isPassword = type === 'password';
     const resolvedType = isPassword && showPassword ? 'text' : type;
-    const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
+    const describedBy = [externalDescription, hintId, errorId].filter(Boolean).join(' ') || undefined;
 
     const handleChange = (event) => {
         onChange?.(event.target.value, event);
@@ -33,7 +36,7 @@ export const AppInput = forwardRef(({
     return (
         <div className={['app-field', error ? 'is-error' : '', disabled ? 'is-disabled' : '', className].filter(Boolean).join(' ')}>
             {label && (
-                <label className="app-field__label" htmlFor={inputId}>
+                <label className="app-field__label" htmlFor={inputId} title={typeof label === 'string' ? label : undefined}>
                     {label}
                     {required && <span aria-hidden> *</span>}
                 </label>
@@ -59,6 +62,7 @@ export const AppInput = forwardRef(({
                         className="app-input__action"
                         onClick={() => setShowPassword((current) => !current)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        aria-pressed={showPassword}
                         disabled={disabled}
                     >
                         {showPassword ? <IconEyeOff size={16} /> : <IconEye size={16} />}
@@ -67,7 +71,7 @@ export const AppInput = forwardRef(({
                     <span className="app-input__affix app-input__affix--end">{suffix}</span>
                 ) : null}
             </div>
-            {hint && !error && <p id={hintId} className="app-field__hint">{hint}</p>}
+            {helpText && !error && <p id={hintId} className="app-field__hint">{helpText}</p>}
             {error && <p id={errorId} className="app-field__error" role="alert">{error}</p>}
         </div>
     );

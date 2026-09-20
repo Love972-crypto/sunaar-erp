@@ -2,19 +2,28 @@
    Vendor Orders Dashboard — order analytics for both manager and vendor
    modes (detected via useAuth().user.role === 'vendor').
 
-   .vnx redesign: slim toolbar (vendor picker · rolling-window picker ·
-   date range · refresh · CSV) → clickable KpiCard status row → collapsible
-   SectionCards (daily activity, top vendors, categories, branches, top
-   products as a sov-style grid table). ALL data wiring, CSV builders and
-   role gates are unchanged.
+   W6-02 (UIB-25, UIB-26, UIB-27, UIB-10, RCPT-06, RCPT-23):
+     - shared AppFilterBar holds the labelled Vendor and Window dropdowns and
+       the From/To AppDatePickers, which refuse a reversed range and send no
+       request until it is fixed (no raw inputs, no inline widths);
+     - a first-load failure is an alert with a working Try again, never an
+       endless loader; the tiles and sections show skeletons while loading;
+     - every KPI tile drills to the orders list carrying the same status,
+       window and vendor, so the list shows what the tile counted;
+     - an Ageing matrix (staff) drills to the same list by age basis, bucket
+       and group, with the owner's overdue thresholds named;
+     - the orders export is one server XLSX for staff and vendors alike
+       (U253: the vendor's own list export), never a browser walk of every
+       page, and is guarded against a second click; the summary CSV carries
+       the SEC-19 report preamble.
 
    Date filter accepts an explicit range (from/to) OR a rolling preset
    (last 7 / 30 / 90 / 180 / 365 days). Range wins when both are set.
    Backend filters on o.created_at; the same range is applied to every
-   chart in this dashboard.
+   chart in this dashboard, to the drill-through and to the export.
    ─────────────────────────────────────────────────────────────────── */
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
@@ -22,37 +31,41 @@ import { vendorApi } from '../../api/vendor.api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, AppDropdown, AppPagination, BrandLoader, KpiCard, SectionCard,
+    AppButton, AppDataTable, AppDatePicker, AppDropdown, AppFilterBar,
+    AppPagination, KpiCard, MobileDataCard, SectionCard, SelectableKpi,
 } from '../../components/shared/index.js';
+import { useClientPager } from '../../components/shared/useClientPager.js';
 import {
     IconBox, IconCheck, IconClock, IconDownload, IconLayers,
-    IconRefresh, IconSend, IconShield, IconX,
+    IconRefresh, IconSend, IconShield, IconTruck,
 } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { compactN, fullN } from '../../utils/numberFormat.js';
-import { fetchAllPages } from '../../utils/csv.js';
+import { readBlobError } from '../../utils/workbookDownload.js';
+import { compactN, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { downloadCsv, toCsv, toReportMeta } from '../../utils/csv.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 import '../../styles/vendors-pages.css';
 
 /* Status tile config — each entry drives a clickable shared KpiCard.
    Accents follow the locked order-state tones: draft slate(violet),
-   sent amber, confirmed indigo, completed emerald, rejected rose,
-   cancelled slate(teal). */
+   sent amber, confirmed indigo, dispatched blue (in transit), completed
+   emerald, rejected rose, cancelled slate(teal). The completed and
+   dispatched hints match VendorOrdersList: completion is the vendor's
+   commercial close, not stock. */
 const STATUS_TILES = [
     { key: 'pending_approval',     label: 'Pending Approval', accent: 'violet', Icon: IconShield, hint: 'Showroom orders awaiting sign-off' },
     { key: 'rejected_by_approver', label: 'Not Approved',   accent: 'rose',    Icon: IconShield, hint: 'Refused by head office' },
     { key: 'draft_cart',           label: 'Draft Carts',    accent: 'teal',    Icon: IconBox,    hint: 'Being built — not sent yet' },
     { key: 'sent_to_vendor',       label: 'Sent · Pending', accent: 'amber',   Icon: IconSend,   hint: 'Waiting on vendor action' },
     { key: 'confirmed_by_vendor',  label: 'Confirmed',      accent: 'indigo',  Icon: IconCheck,  hint: 'Vendor in production' },
-    { key: 'completed',            label: 'Completed',      accent: 'emerald', Icon: IconLayers, hint: 'Fulfilled and closed' },
+    { key: 'dispatched',           label: 'Dispatched',     accent: 'blue',    Icon: IconTruck,  hint: 'In transit — pieces still committed' },
+    { key: 'completed',            label: 'Completed',      accent: 'emerald', Icon: IconLayers, hint: 'Vendor marked complete — receipt may be pending' },
     { key: 'rejected_by_vendor',   label: 'Rejected',       accent: 'rose',    Icon: IconShield, hint: 'Declined — reason on file' },
     { key: 'cancelled_by_manager', label: 'Cancelled',      accent: 'teal',    Icon: IconClock,  hint: 'Withdrawn by manager' },
 ];
 
-/* Vendor side never sees draft_cart (those exist only on the manager
-   side until "sent"). */
 /* The vendor sees nothing that happens before an order is sent — drafts and
    the whole approval step are internal. */
 const VENDOR_STATUS_TILES = STATUS_TILES.filter(
@@ -76,6 +89,40 @@ const DAILY_STATUS_COLUMNS = [
     { key: 'dropped',   label: 'Dropped', numeric: true },
 ];
 
+/* Ageing grid copy. The bucket keys come from the server (ORDER_AGEING_BUCKETS);
+   anything it adds later still renders, labelled by its own key. */
+const AGEING_GROUP_OPTIONS = [
+    { value: 'vendor', label: 'By vendor' },
+    { value: 'branch', label: 'By showroom' },
+];
+const BUCKET_LABELS = {
+    '0-7': '0–7 days',
+    '8-15': '8–15 days',
+    '16-30': '16–30 days',
+    '31-60': '31–60 days',
+    '61+': 'Over 60 days',
+    undated: 'No date recorded',
+};
+
+const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
+const todayYMD = () => IST_DAY.format(new Date());
+const shiftYMD = (ymd, deltaDays) => {
+    const [year, month, day] = String(ymd).split('-').map(Number);
+    const shifted = new Date(Date.UTC(year, month - 1, day) + (deltaDays * 86_400_000));
+    return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+};
+
+/* The window every read, drill-through and export shares. An explicit range
+   wins; otherwise the rolling preset becomes whole IST days ending today, so
+   the exported file covers exactly the window on screen. */
+const windowRange = ({ dateFrom, dateTo, days }) => {
+    if (dateFrom || dateTo) return { from: dateFrom || '', to: dateTo || '' };
+    const span = Number(days) || 0;
+    if (!span) return { from: '', to: '' };
+    const to = todayYMD();
+    return { from: shiftYMD(to, -(span - 1)), to };
+};
+
 const formatDailyStatusDay = (value) => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return value || '—';
@@ -86,15 +133,7 @@ const formatDailyStatusDay = (value) => {
     });
 };
 
-const escapeCsv = (v) => {
-    const s = v == null ? '' : String(v);
-    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-    return s;
-};
-
-const downloadCsv = (filename, rows) => {
-    const blob = new Blob([rows.map((r) => r.map(escapeCsv).join(',')).join('\r\n')],
-        { type: 'text/csv;charset=utf-8;' });
+const saveBlob = (blob, filename) => {
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
     a.href = url; a.download = filename;
@@ -102,21 +141,29 @@ const downloadCsv = (filename, rows) => {
     setTimeout(() => URL.revokeObjectURL(url), 100);
 };
 
+const loadFailure = (fallback) => (error) => { throw new Error(getApiErrorMessage(error, fallback)); };
+
 export const VendorOrdersDashboard = () => {
-    const navigate = useNavigate();
     const { user } = useAuth();
     const isVendor = user?.role === 'vendor';
 
     usePageHeaderSet({
         label: isVendor ? 'Vendor Portal' : 'Vendors',
         title: 'Orders Dashboard',
-        tag: 'Order pipeline, daily activity and top products for any window.',
+        tag: 'Order pipeline, ageing and top products for any window.',
     });
 
     const [vendorF, setVendorF] = useState('');
     const [days, setDays] = useState('30');
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo]     = useState('');
+    /* { field, message } — a reversed range is refused, so no request is sent
+       with it and the offending picker states why. */
+    const [rangeError, setRangeError] = useState(null);
+    const [exporting, setExporting] = useState(false);
+    const exportingRef = useRef(false);
+    const [ageingGroup, setAgeingGroup] = useState('vendor');
+    const [ageingStage, setAgeingStage] = useState('sent_to_vendor');
 
     /* Vendor dropdown only for managers (cached read). */
     const vendorsQ = useApiQuery(
@@ -137,16 +184,23 @@ export const VendorOrdersDashboard = () => {
             if (dateTo)   params.date_to   = dateTo;
             if (!dateFrom && !dateTo && days) params.days = days;
             if (!isVendor && vendorF) params.vendor_id = vendorF;
-            return isVendor ? vendorOrderApi.analyticsMine(params) : vendorOrderApi.analytics(params);
+            return (isVendor ? vendorOrderApi.analyticsMine(params) : vendorOrderApi.analytics(params))
+                .catch(loadFailure('Order analytics could not be loaded.'));
         },
-        { placeholderData: (prev) => prev },
+        { placeholderData: (prev) => prev, retry: false },
     );
     const data = analyticsQ.data;
     const busy = analyticsQ.isFetching;
     const load = () => analyticsQ.refetch();
 
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (analyticsQ.error) toast.error(analyticsQ.error); }, [analyticsQ.error]);
+    /* Ageing is a staff view: it spans vendors and showrooms, and the vendor
+       API has no ageing endpoint. */
+    const ageingQ = useApiQuery(
+        ['vendors', 'order-ageing', { group_by: ageingGroup, vendor_id: vendorF || null }],
+        () => vendorOrderApi.ageing({ group_by: ageingGroup, vendor_id: vendorF || undefined })
+            .catch(loadFailure('Order ageing could not be loaded.')),
+        { enabled: !isVendor, retry: false, placeholderData: (prev) => prev },
+    );
 
     const counts = data?.counts || {};
 
@@ -154,160 +208,239 @@ export const VendorOrdersDashboard = () => {
        window kick in. When user types in a date input, the preset is
        implicitly "Custom range". */
     const onPickPreset = (next) => {
-        setDays(next);
-        if (next) { setDateFrom(''); setDateTo(''); }
+        const value = next == null ? '' : String(next);
+        setDays(value);
+        if (value) { setDateFrom(''); setDateTo(''); setRangeError(null); }
     };
-    const onDateFrom = (v) => { setDateFrom(v); if (v || dateTo) setDays(''); };
-    const onDateTo   = (v) => { setDateTo(v);   if (v || dateFrom) setDays(''); };
-    const clearRange = () => { setDateFrom(''); setDateTo(''); setDays('30'); };
+    const onDateFrom = (v) => {
+        if (v && dateTo && v > dateTo) {
+            setRangeError({ field: 'from', message: `Start on or before ${prettyDate(dateTo)}.` });
+            return;
+        }
+        setRangeError(null);
+        setDateFrom(v);
+        if (v || dateTo) setDays('');
+    };
+    const onDateTo = (v) => {
+        if (v && dateFrom && v < dateFrom) {
+            setRangeError({ field: 'to', message: `End on or after ${prettyDate(dateFrom)}.` });
+            return;
+        }
+        setRangeError(null);
+        setDateTo(v);
+        if (v || dateFrom) setDays('');
+    };
+    const clearRange = () => { setDateFrom(''); setDateTo(''); setDays('30'); setRangeError(null); };
+    const resetFilters = () => { setVendorF(''); clearRange(); };
 
     const rangeLabel = useMemo(() => {
-        if (dateFrom || dateTo) return `${dateFrom || '…'} → ${dateTo || 'today'}`;
+        if (dateFrom || dateTo) return `${dateFrom ? prettyDate(dateFrom) : '…'} → ${dateTo ? prettyDate(dateTo) : 'today'}`;
         const d = Number(days) || 30;
         return `Last ${d} day${d === 1 ? '' : 's'}`;
     }, [dateFrom, dateTo, days]);
 
-    /* ─── CSV downloads ────────────────────────────────────────────── */
-    const downloadOrdersCsv = async () => {
-        try {
-            const params = {};
-            if (dateFrom) params.date_from = dateFrom;
-            if (dateTo)   params.date_to   = dateTo;
-            if (!isVendor && vendorF) params.vendor_id = vendorF;
-            const all = await fetchAllPages(
-                async (pageArgs) => {
-                    const response = isVendor
-                        ? await vendorOrderApi.listMine(pageArgs)
-                        : await vendorOrderApi.list(pageArgs);
-                    return {
-                        rows: response.data || [],
-                        pagination: response.pagination,
-                    };
-                },
-                params,
-                { perPage: PAGINATION_PAGE_SIZE },
-            );
-            const rows = [
-                ['Order #','Vendor','Branch','Status','Items','Created','Sent','Confirmed','Completed','Cancelled','Rejected'],
-                ...(all.rows.map((r) => [
-                    r.order_no,
-                    r.vendor_name,
-                    [r.branch_code, r.branch_name].filter(Boolean).join(' - '),
-                    r.status_display || r.status,
-                    r.item_count,
-                    r.created_at,
-                    r.sent_at      || '',
-                    r.confirmed_at || '',
-                    r.completed_at || '',
-                    r.cancelled_at || '',
-                    r.rejected_at  || '',
-                ])),
-            ];
-            downloadCsv(`vendor-orders-${new Date().toISOString().slice(0,10)}.csv`, rows);
-            toast.success(`Downloaded ${all.rows.length} orders.`);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Download failed.'));
-        }
-    };
-
-    const downloadSummaryCsv = () => {
-        if (!data) return;
-        const tiles = isVendor ? VENDOR_STATUS_TILES : STATUS_TILES;
-        const lines = [
-            ['Range', rangeLabel],
-            [],
-            ['Section','Key','Value'],
-            ...tiles.map((t) => ['Status', t.label, counts[t.key] || 0]),
-            [],
-            ...(isVendor ? [] : [
-                ['Top Vendors','Vendor','Orders','Items'],
-                ...(data.by_vendor || []).map((v) => ['Top Vendors', v.vendor_name, v.orders, v.items]),
-                [],
-            ]),
-            ['Categories','Category','Line Items','Pieces'],
-            ...(data.by_category || []).map((c) => ['Categories', c.category_display, c.line_items, c.pieces]),
-            [],
-            ['Branches','Branch','Orders'],
-            ...(data.by_branch || []).map((b) =>
-                ['Branches', [b.branch_code, b.branch_name].filter(Boolean).join(' - ') || '(no branch)', b.orders]),
-            [],
-            ['Daily Trend','Day','Orders','Sent','Confirmed','Completed','Dropped'],
-            ...(data.daily || []).map((d) => ['Daily', d.day, d.orders, d.sent, d.confirmed, d.completed, d.dropped]),
-        ];
-        downloadCsv(`vendor-orders-summary-${new Date().toISOString().slice(0,10)}.csv`, lines);
-    };
+    const range = useMemo(() => windowRange({ dateFrom, dateTo, days }), [dateFrom, dateTo, days]);
+    const vendorName = useMemo(
+        () => vendors.find((v) => String(v.id) === vendorF)?.vendor_name || (vendorF ? `#${vendorF}` : ''),
+        [vendors, vendorF],
+    );
 
     const tiles = isVendor ? VENDOR_STATUS_TILES : STATUS_TILES;
     const ordersListPath = isVendor ? '/vendor/orders' : '/vendors/orders';
 
+    /* Drill-through carries the tile's own status AND the window and vendor
+       the tile was counted under, so the list shows exactly those orders. */
+    const drillTo = (status) => {
+        const params = new URLSearchParams();
+        params.set('status', status);
+        if (range.from) params.set('from', range.from);
+        if (range.to)   params.set('to', range.to);
+        if (!isVendor && vendorF) params.set('vendor_id', vendorF);
+        return `${ordersListPath}?${params.toString()}`;
+    };
+
+    /* ─── Exports ──────────────────────────────────────────────────── */
+
+    /* One server XLSX for everyone (one request, the full window, a Report
+       info sheet first). Staff get the receipt and outstanding columns; the
+       vendor's own export (U253) forces its own orders and leaves out every
+       staff-only column. The single-flight guard stops a second click. */
+    const exportOrders = async () => {
+        if (exportingRef.current) return;
+        exportingRef.current = true;
+        setExporting(true);
+        const toastId = toast.loading('Preparing the order export…');
+        try {
+            const params = {};
+            if (range.from) params.date_from = range.from;
+            if (range.to)   params.date_to   = range.to;
+            if (!isVendor && vendorF) params.vendor_id = vendorF;
+            const blob = await (isVendor ? vendorOrderApi.exportMineList(params) : vendorOrderApi.exportList(params));
+            saveBlob(blob, `${isVendor ? 'my-orders' : 'vendor-orders'}-${todayYMD()}.xlsx`);
+            toast.success(`Order export downloaded · ${rangeLabel}.`, { id: toastId });
+        } catch (err) {
+            /* GAP-11: a refused blob export carries its reason INSIDE the
+               downloaded body, so without decoding it the screen showed a
+               status fallback ("That request was not valid. Check the
+               fields…") instead of the server's own "The export is limited
+               to N orders. Narrow the filters and export again." */
+            toast.error(getApiErrorMessage(await readBlobError(err), 'Download failed.'), { id: toastId });
+        } finally {
+            exportingRef.current = false;
+            setExporting(false);
+        }
+    };
+
+    /* The summary is several tables in one file: the SEC-19 preamble once,
+       then each table after a blank line, its first column naming the
+       section. Counts are the dashboard's own figures; a value the server did
+       not send stays blank, never 0. */
+    const downloadSummaryCsv = () => {
+        if (!data) return;
+        const section = (name) => ({ key: 'section', label: 'Section', format: () => name });
+        const tables = [
+            {
+                name: 'Status',
+                rows: tiles.map((tile) => ({ status: tile.label, orders: counts[tile.key] })),
+                columns: [section('Status'), { key: 'status', label: 'Status' }, { key: 'orders', label: 'Orders' }],
+            },
+            ...(isVendor ? [] : [{
+                name: 'Top vendors',
+                rows: data.by_vendor || [],
+                columns: [section('Top vendors'), { key: 'vendor_name', label: 'Vendor' },
+                    { key: 'orders', label: 'Orders' }, { key: 'items', label: 'Items' }],
+            }]),
+            {
+                name: 'Categories',
+                rows: data.by_category || [],
+                columns: [section('Categories'), { key: 'category_display', label: 'Category' },
+                    { key: 'line_items', label: 'Line Items' }, { key: 'pieces', label: 'Pieces' }],
+            },
+            ...(isVendor ? [] : [{
+                name: 'Branches',
+                rows: data.by_branch || [],
+                columns: [section('Branches'), { key: 'branch_code', label: 'Branch Code', text: true },
+                    { key: 'branch_name', label: 'Branch', format: (value, row) => value || (row.branch_code ? '' : 'No branch recorded') },
+                    { key: 'orders', label: 'Orders' }],
+            }]),
+            {
+                name: 'Daily trend',
+                rows: data.daily || [],
+                columns: [section('Daily trend'), { key: 'day', label: 'Day' }, { key: 'orders', label: 'Created' },
+                    { key: 'sent', label: 'Sent' }, { key: 'confirmed', label: 'Confirmed' },
+                    { key: 'completed', label: 'Completed' }, { key: 'dropped', label: 'Dropped' }],
+            },
+        ];
+        const preamble = toReportMeta({
+            report: 'Vendor orders summary',
+            scope: isVendor ? 'Your own orders, as sent to you' : 'Every vendor order your access allows',
+            filters: [
+                ...(isVendor ? [] : [['Vendor', vendorF ? vendorName : 'All vendors']]),
+                ['Window', rangeLabel],
+            ],
+            dateBasis: 'Order created date (IST)',
+            generatedAt: new Date(),
+            coverage: 'The figures on the Orders Dashboard for this window when the file was made.',
+            notes: tables.map((table) => [`Rows: ${table.name}`, String(table.rows.length)]),
+        });
+        const csv = [preamble, ...tables.flatMap((table) => ['', toCsv(table.rows, table.columns)])].join('\n');
+        downloadCsv(`vendor-orders-summary-${todayYMD()}.csv`, csv);
+        toast.success('Summary downloaded.');
+    };
+
+    const activeFilters = [
+        !isVendor && vendorF ? { key: 'vendor', label: `Vendor: ${vendorName}`, onRemove: () => setVendorF('') } : null,
+        (dateFrom || dateTo) ? { key: 'range', label: `Range: ${rangeLabel}`, onRemove: clearRange } : null,
+    ].filter(Boolean);
+
+    const firstLoadFailed = Boolean(analyticsQ.error) && !data;
+
     return (
         <div className="page vnx">
-            {/* ── Toolbar — one slim row: filters · dates · refresh · CSV ── */}
-            <div className="vnx-toolbar" role="group" aria-label="Analytics filters">
-                <div className="vnx-toolbar__group">
-                    {!isVendor && (
-                        <div style={{ minWidth: 190 }}>
-                            <AppDropdown
-                                value={vendorF}
-                                onChange={setVendorF}
-                                options={[{ value: '', label: 'All vendors' },
-                                          ...vendors.map((v) => ({ value: String(v.id), label: v.vendor_name }))]}
-                                allowClear={false}
-                                placeholder="All vendors"
-                            />
-                        </div>
-                    )}
-                    <div style={{ minWidth: 150 }}>
-                        <AppDropdown
-                            value={days}
-                            onChange={onPickPreset}
-                            options={WINDOW_PRESETS}
-                            allowClear={false}
-                        />
-                    </div>
-                    <div className="vnx-toolbar__group" role="group" aria-label="Date range">
-                        <input type="date" value={dateFrom} onChange={(e) => onDateFrom(e.target.value)}
-                               aria-label="From date" className="vnx-date" />
-                        <span className="vnx-toolbar__arrow" aria-hidden>→</span>
-                        <input type="date" value={dateTo} onChange={(e) => onDateTo(e.target.value)}
-                               aria-label="To date" className="vnx-date" />
-                        {(dateFrom || dateTo) && (
-                            <button type="button" onClick={clearRange} className="vnx-iconbtn"
-                                    aria-label="Clear date range" title="Clear range">
-                                <IconX size={12} />
-                            </button>
-                        )}
-                    </div>
-                </div>
-                <div className="vnx-toolbar__end">
-                    <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
-                               onClick={downloadSummaryCsv} disabled={!data}>
-                        Summary CSV
-                    </AppButton>
-                    <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
-                               onClick={downloadOrdersCsv}>
-                        Orders CSV
-                    </AppButton>
-                    <button
-                        type="button"
-                        className={`vnx-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={load}
-                        disabled={busy}
-                        aria-label="Refresh"
-                        title="Refresh"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                </div>
-            </div>
+            <AppFilterBar
+                activeFilters={activeFilters}
+                onReset={resetFilters}
+                mobileTitle="Analytics filters"
+                actions={(
+                    <>
+                        <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
+                                   onClick={downloadSummaryCsv} disabled={!data}>
+                            Summary CSV
+                        </AppButton>
+                        <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
+                                   loading={exporting} onClick={exportOrders}>
+                            Orders XLSX
+                        </AppButton>
+                        <AppButton variant="secondary" size="sm" icon={<IconRefresh size={14} />}
+                                   loading={busy} onClick={load}>
+                            Refresh
+                        </AppButton>
+                    </>
+                )}
+            >
+                {!isVendor && (
+                    <AppDropdown
+                        label="Vendor"
+                        value={vendorF}
+                        onChange={(value) => setVendorF(value == null ? '' : String(value))}
+                        options={[{ value: '', label: 'All vendors' },
+                                  ...vendors.map((v) => ({ value: String(v.id), label: v.vendor_name }))]}
+                        allowClear={false}
+                        loading={vendorsQ.loading}
+                        placeholder="All vendors"
+                    />
+                )}
+                <AppDropdown
+                    label="Window"
+                    searchable={false}
+                    value={days}
+                    onChange={onPickPreset}
+                    options={WINDOW_PRESETS}
+                    allowClear={false}
+                    placeholder="Custom range"
+                />
+                <AppDatePicker
+                    label="From"
+                    value={dateFrom}
+                    max={dateTo || todayYMD()}
+                    onChange={onDateFrom}
+                    error={rangeError?.field === 'from' ? rangeError.message : undefined}
+                />
+                <AppDatePicker
+                    label="To"
+                    value={dateTo}
+                    min={dateFrom || undefined}
+                    max={todayYMD()}
+                    onChange={onDateTo}
+                    error={rangeError?.field === 'to' ? rangeError.message : undefined}
+                />
+            </AppFilterBar>
 
-            {/* ONE Brand loader, gated on data EXISTENCE — the tiles/charts
-               below would otherwise show 0 KPIs and false empty states on
-               the first paint (RULEBOOK §5). */}
-            {!data ? (
-                <BrandLoader label="Loading orders analytics…" className="vnx-pageloader" />
+            {/* A failed first load is an alert with a working retry — never an
+                endless loader (UIB-25). It is the shared SectionCard's own error
+                state, not a copy of its markup, so the page cannot drift away
+                from the component. Stale data keeps showing with a notice when
+                only the refresh failed. */}
+            {firstLoadFailed ? (
+                <SectionCard
+                    id="vnx-analytics-error"
+                    title="Order analytics"
+                    sub={rangeLabel}
+                    error={analyticsQ.error}
+                    errorTitle="Could not load order analytics"
+                    onRetry={load}
+                    retrying={busy}
+                />
             ) : (
             <>
+            {analyticsQ.backgroundError && (
+                <div className="vnx-meta" role="status">
+                    <span>Refresh failed · showing the last loaded figures for <strong>{rangeLabel}</strong></span>
+                    <AppButton variant="ghost" size="sm" icon={<IconRefresh size={13} />} loading={busy} onClick={load}>
+                        Try again
+                    </AppButton>
+                </div>
+            )}
             <div className="vnx-meta" aria-live="polite">
                 <span>Showing <strong>{rangeLabel}</strong></span>
                 {data?.total != null && (
@@ -315,17 +448,27 @@ export const VendorOrdersDashboard = () => {
                 )}
             </div>
 
-            {/* Status tiles — shared KpiCard, clickable for drill-through. */}
+            {/* Status tiles — shared KpiCard, each a drill-through link that
+                carries the window and vendor it was counted under. */}
             <div className="vnx-kpis">
                 {tiles.map((t) => {
+                    if (!data) {
+                        return (
+                            <KpiCard
+                                key={t.key}
+                                accent={t.accent}
+                                icon={<t.Icon size={16} />}
+                                label={t.label}
+                                loading
+                            />
+                        );
+                    }
                     const v = Number(counts[t.key] || 0);
                     return (
-                        <button
+                        <SelectableKpi
                             key={t.key}
-                            type="button"
-                            className="vnx-kpibtn"
-                            onClick={() => navigate(`${ordersListPath}?status=${t.key}`)}
-                            aria-label={`${t.label}: ${v} orders. Open the filtered orders list.`}
+                            to={drillTo(t.key)}
+                            aria-label={`${t.label}: ${v} orders in ${rangeLabel}. Open the filtered orders list.`}
                         >
                             <KpiCard
                                 accent={t.accent}
@@ -335,17 +478,29 @@ export const VendorOrdersDashboard = () => {
                                 title={fullN(v)}
                                 sub={t.hint}
                             />
-                        </button>
+                        </SelectableKpi>
                     );
                 })}
             </div>
 
             {/* ── Daily activity ── */}
-            <DailyStatusSection rows={data?.daily || []} />
+            <DailyStatusSection rows={data?.daily || []} loading={!data} />
+
+            {/* ── Ageing (staff) ── */}
+            {!isVendor && (
+                <AgeingSection
+                    query={ageingQ}
+                    group={ageingGroup}
+                    onGroup={setAgeingGroup}
+                    stageKey={ageingStage}
+                    onStage={setAgeingStage}
+                    ordersListPath={ordersListPath}
+                />
+            )}
 
             {/* ── Contribution lists ── */}
             {!isVendor && (
-                <SectionCard id="vnx-top-vendors" title="Top Vendors" sub="by orders in window">
+                <SectionCard id="vnx-top-vendors" title="Top Vendors" sub="by orders in window" loading={!data}>
                     <BarList
                         rows={(data?.by_vendor || []).map((v) => ({
                             label: v.vendor_name, value: v.orders, sub: `${fullN(v.items)} items` }))}
@@ -354,7 +509,7 @@ export const VendorOrdersDashboard = () => {
                 </SectionCard>
             )}
 
-            <SectionCard id="vnx-by-category" title="By Category" sub="pieces ordered per category">
+            <SectionCard id="vnx-by-category" title="By Category" sub="pieces ordered per category" loading={!data}>
                 <BarList
                     rows={(data?.by_category || []).map((c) => ({
                         label: c.category_display, value: c.pieces || 0,
@@ -364,7 +519,7 @@ export const VendorOrdersDashboard = () => {
             </SectionCard>
 
             {!isVendor && (
-                <SectionCard id="vnx-by-branch" title="By Branch" sub="orders raised per showroom">
+                <SectionCard id="vnx-by-branch" title="By Branch" sub="orders raised per showroom" loading={!data}>
                     <BarList
                         rows={(data?.by_branch || []).map((b) => ({
                             label: [b.branch_code, b.branch_name].filter(Boolean).join(' - ') || '(no branch)',
@@ -378,7 +533,8 @@ export const VendorOrdersDashboard = () => {
             <SectionCard
                 id="vnx-top-products"
                 title="Top Products"
-                sub={`${(data?.top_products || []).length} products · by order frequency`}
+                sub={data ? `${(data.top_products || []).length} products · by order frequency` : 'by order frequency'}
+                loading={!data}
             >
                 <TopProductsTable rows={data?.top_products || []} />
             </SectionCard>
@@ -390,7 +546,211 @@ export const VendorOrdersDashboard = () => {
 
 /* ─── Subviews ─────────────────────────────────────────────────────── */
 
-const DailyStatusSection = ({ rows }) => {
+/* Ageing matrix (RCPT-06). Rows are vendors or showrooms, columns the server's
+   own day buckets. Every count links to the orders list, which reads the
+   drill's status, age basis, age range, undated column, vendor and showroom
+   from the URL (U253), so the list returns exactly the orders counted. */
+const AgeingSection = ({ query, group, onGroup, stageKey, onStage, ordersListPath }) => {
+    const ageing = query.data;
+    const stages = ageing?.stages || [];
+    const stage = stages.find((item) => item.key === stageKey) || stages[0] || null;
+    const buckets = ageing?.buckets || [];
+    const groups = useMemo(() => ageing?.groups || [], [ageing]);
+    const pager = useClientPager(groups, { searchKeys: ['name', 'code'] });
+
+    const groupName = (row) => (group === 'branch'
+        ? (row.code ? `${row.code}${row.name ? ` · ${row.name}` : ''}` : (row.name || 'No showroom recorded'))
+        : (row.name || 'Vendor not recorded'));
+
+    const linkFor = (drillParams) => {
+        const params = new URLSearchParams();
+        for (const [key, value] of Object.entries(drillParams)) {
+            if (value !== null && value !== undefined && value !== '') params.set(key, String(value));
+        }
+        return `${ordersListPath}?${params.toString()}`;
+    };
+
+    /* The server states the drill for each stage, bucket and group. A group
+       row with no filter of its own ("No showroom recorded") cannot be
+       expressed as a list filter at all, so it never links — it would open
+       every group's orders. The totals row carries the vendor or showroom
+       filter the matrix itself was read under. */
+    const paramsFor = (row, base, extra = {}) => {
+        if (!base) return null;
+        const groupFilter = row.isTotal ? (ageing?.filters || {}) : row.filter;
+        if (!groupFilter) return null;
+        return { ...base, ...extra, ...groupFilter };
+    };
+
+    const cellOf = (row, bucketKey) => {
+        const stageRow = stage ? row.stages?.[stage.key] : null;
+        if (!stageRow) return null;
+        return bucketKey ? stageRow.buckets?.[bucketKey] : stageRow.total;
+    };
+
+    const cellNode = (row, bucket) => {
+        const cell = cellOf(row, bucket?.key);
+        if (!cell) return 'Not available';
+        const orders = Number(cell.orders || 0);
+        const pieces = cell.pcs == null ? 'pieces not recorded' : `${fullN(cell.pcs)} pcs`;
+        const label = bucket ? (BUCKET_LABELS[bucket.key] || bucket.key) : 'total';
+        if (!orders) return <span title={`No orders · ${pieces}`}>0</span>;
+        const reading = `${fullN(orders)} orders · ${pieces}`;
+        const params = paramsFor(row, stage?.drill, bucket ? bucket.drill : {});
+        if (!params) return <span title={`${reading} · no showroom or vendor recorded, so no list link`}>{fullN(orders)}</span>;
+        return (
+            <Link
+                to={linkFor(params)}
+                title={reading}
+                aria-label={`${groupName(row)}, ${stage?.label || 'stage'}, ${label}: ${fullN(orders)} orders, ${pieces}. Open the filtered orders list.`}
+            >
+                {fullN(orders)}
+            </Link>
+        );
+    };
+
+    const overdueNode = (row) => {
+        if (!stage || !stage.overdue_drill) return <span title="No owner threshold for this stage">—</span>;
+        const cell = cellOf(row, null);
+        if (!cell) return 'Not available';
+        const value = Number(cell.overdue || 0);
+        if (!value) return <span title={`Nothing past ${stage.sla_days} days`}>0</span>;
+        const reading = `${fullN(value)} orders past ${stage.sla_days} days`;
+        const params = paramsFor(row, stage.overdue_drill);
+        if (!params) return <span title={`${reading} · no showroom or vendor recorded, so no list link`}>{fullN(value)}</span>;
+        return (
+            <Link
+                to={linkFor(params)}
+                aria-label={`${groupName(row)}, ${stage.label}, overdue past ${stage.sla_days} days: ${fullN(value)} orders. Open the filtered orders list.`}
+            >
+                {fullN(value)}
+            </Link>
+        );
+    };
+
+    const columns = [
+        {
+            key: 'group',
+            header: group === 'branch' ? 'Showroom' : 'Vendor',
+            render: (row) => (row.isTotal ? <strong>{row.name}</strong> : groupName(row)),
+        },
+        ...buckets.map((bucket) => ({
+            key: bucket.key,
+            header: BUCKET_LABELS[bucket.key] || bucket.key,
+            align: 'right',
+            render: (row) => cellNode(row, bucket),
+        })),
+        { key: 'total', header: 'Total', align: 'right', render: (row) => cellNode(row, null) },
+        { key: 'overdue', header: 'Overdue', align: 'right', render: overdueNode },
+    ];
+
+    /* GAP-09 — the phone card for this table, derived from `columns` above so
+       it can never drift as the owner's buckets change. The shared fallback
+       kept only the first two columns plus indexes 2-5, which on a nine-column
+       ageing table silently dropped "No date recorded", "Total" and
+       "Overdue" — the two figures that say which vendor to chase — and left
+       the first bucket unlabelled in the meta slot. So: every column after the
+       group is a LABELLED field, Total and Overdue lead, and the meta slot
+       stays unset. The renderers are the desktop ones untouched, so an em dash
+       for a stage with no SLA and "Not available" for a missing cell read
+       exactly as they do on a desktop, and never as zero. */
+    const AGEING_LEAD_KEYS = ['total', 'overdue'];
+    const ageingCardColumns = [
+        ...columns.slice(1).filter((column) => AGEING_LEAD_KEYS.includes(column.key)),
+        ...columns.slice(1).filter((column) => !AGEING_LEAD_KEYS.includes(column.key)),
+    ];
+
+    const totalsRow = ageing
+        ? { id: '__totals__', isTotal: true, filter: null, name: group === 'branch' ? 'All showrooms' : 'All vendors', stages: ageing.totals?.stages || {} }
+        : null;
+    const rows = ageing ? [...pager.pageRows, ...(totalsRow ? [totalsRow] : [])] : [];
+    const sla = ageing?.sla_days || {};
+
+    return (
+        <SectionCard
+            id="vnx-ageing"
+            title="Ageing"
+            sub={ageing && stage ? `${stage.label} · as of ${prettyDate(ageing.as_of_date_ist)} IST` : 'orders and receipts by age'}
+            loading={query.loading && !query.error}
+            error={query.error}
+            onRetry={() => query.refetch()}
+            retrying={query.isFetching}
+            backgroundError={query.backgroundError}
+            updatedAt={query.updatedAt}
+        >
+            <AppFilterBar mobileTitle="Ageing view">
+                <AppDropdown
+                    label="Group by"
+                    searchable={false}
+                    value={group}
+                    onChange={(value) => onGroup(value === 'branch' ? 'branch' : 'vendor')}
+                    options={AGEING_GROUP_OPTIONS}
+                    allowClear={false}
+                />
+                <AppDropdown
+                    label="Stage"
+                    searchable={false}
+                    value={stage?.key || ''}
+                    onChange={(value) => onStage(value == null ? '' : String(value))}
+                    options={stages.map((item) => ({ value: item.key, label: item.label }))}
+                    allowClear={false}
+                    placeholder="Choose a stage"
+                    loading={query.loading}
+                />
+            </AppFilterBar>
+
+            <AppDataTable
+                caption={`Order ageing ${group === 'branch' ? 'by showroom' : 'by vendor'}`}
+                columns={columns}
+                rows={rows}
+                getRowId={(row) => (row.isTotal ? '__totals__' : `${group}-${row.id ?? 'none'}`)}
+                density="compact"
+                mobileCard={(row) => (
+                    <MobileDataCard
+                        title={columns[0].render(row)}
+                        fields={ageingCardColumns.map((column) => ({
+                            key: column.key,
+                            label: column.header,
+                            value: column.render(row),
+                        }))}
+                    />
+                )}
+                emptyTitle="Nothing is ageing here"
+                emptyMessage="No order or receipt is waiting at this stage."
+                pagination={{
+                    page: pager.page,
+                    pageCount: pager.pages,
+                    totalRecords: pager.filteredTotal,
+                    onChange: pager.setPage,
+                    ariaLabel: 'Ageing pagination',
+                }}
+            />
+
+            {ageing && stage && (
+                <div className="vnx-meta">
+                    <span>
+                        {stage.counts === 'orders_with_receipts'
+                            ? 'Counts orders holding such a receipt; pieces are received pieces.'
+                            : 'Counts orders; pieces are pieces still outstanding.'}
+                    </span>
+                    <span>
+                        Each count opens the orders list filtered to exactly these orders: the stage, the age
+                        range or undated column, and the vendor or showroom. A row with no showroom recorded has
+                        no list filter, so its counts are figures.
+                    </span>
+                    <span>
+                        Overdue: vendor confirms within {sla.confirm_after_send} days of sending, delivers within{' '}
+                        {sla.deliver_after_confirm} days of confirmation, receipts are verified within{' '}
+                        {sla.verify_after_arrival} days of arrival.
+                    </span>
+                    <span>Scope: {ageing.scope}</span>
+                </div>
+            )}
+        </SectionCard>
+    );
+};
+
+const DailyStatusSection = ({ rows, loading = false }) => {
     const [page, setPage] = useState(1);
     const pageCount = Math.ceil(rows.length / PAGINATION_PAGE_SIZE);
     const safePage = Math.min(page, Math.max(1, pageCount));
@@ -412,8 +772,9 @@ const DailyStatusSection = ({ rows }) => {
         <SectionCard
             id="vnx-daily"
             title="Daily Activity"
-            sub={`${rows.length} days · order status counts`}
-            footer={rows.length > 0 ? (
+            sub={loading ? 'order status counts' : `${rows.length} days · order status counts`}
+            loading={loading}
+            footer={!loading && rows.length > 0 ? (
                 <AppPagination
                     page={safePage}
                     pageCount={pageCount}

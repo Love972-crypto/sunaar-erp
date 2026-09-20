@@ -1,0 +1,126 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "backfillPreviewBeforeWrite": "pass",
+      "backfillConfirmCounts": "pass",
+      "backfillConflict": "pass"
+    },
+    {
+      "backfillRangeCap": "pass",
+      "backfillServerRefusal": "pass",
+      "backfillDiscardCopy": "pass"
+    },
+    {
+      "needsReviewFlag": "pass",
+      "occasionTaskOnRegister": "pass"
+    },
+    {
+      "misOverdueSplit": "pass",
+      "misOccasionRowCallsOnly": "pass"
+    },
+    {
+      "celebrationHistory": "pass",
+      "remarkAppends": "pass",
+      "restrictedNoTel": "pass",
+      "drawerDirtyGuard": "pass"
+    },
+    {
+      "scheme info notice background-color": "rgb(238, 243, 248)"
+    },
+    {
+      "scheme info notice border-left-color": "rgb(211, 223, 235)"
+    },
+    {
+      "schemeInfoNoticePearl": "pass"
+    },
+    {
+      "scheme call form background-color": "rgb(255, 255, 255)"
+    },
+    {
+      "scheme call form border-top-color": "rgb(227, 229, 232)"
+    },
+    {
+      "schemeCallFormPearl": "pass"
+    },
+    {
+      "schemeLeaveGuard": "pass"
+    },
+    {
+      "schemeTwoStep": "pass",
+      "schemeDoNotContactReason": "pass",
+      "schemeRestrictedNoCall": "pass",
+      "schemeCarriedCallback": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "writes": [
+    {
+      "endpoint": "/crm/follow-ups/thank-you/backfill",
+      "body": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "requestKey": "08ebb323-3aa4-45a1-908c-dad3f7d50f30",
+        "expectedCandidateCount": 3
+      }
+    },
+    {
+      "endpoint": "/crm/follow-ups/thank-you/backfill",
+      "body": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "requestKey": "3dcdfbe5-0d02-495e-a565-a057790bf5d1",
+        "expectedCandidateCount": 2
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-01",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-01",
+        "call_status": "no_answer",
+        "celebrated": false,
+        "notes": "Wished on the second call; will visit Sunday"
+      }
+    },
+    {
+      "endpoint": "/crm/scheme-calling/41/calls",
+      "body": {
+        "status": "switched_off",
+        "callResult": "switched_off",
+        "customerOutcome": null,
+        "expectedLatestEventId": null,
+        "requestKey": "5c263158-88a8-419f-ae88-ba84c3e1d585"
+      }
+    },
+    {
+      "endpoint": "/crm/scheme-calling/41/calls",
+      "body": {
+        "status": "do_not_contact",
+        "callResult": "connected",
+        "customerOutcome": "do_not_contact",
+        "remark": "Asked us to stop calling",
+        "expectedLatestEventId": 101,
+        "requestKey": "20fb8559-9ecc-4bad-b32a-7dcef8e15104"
+      }
+    }
+  ],
+  "unexpectedWrites": [],
+  "blockedExternal": [],
+  "liveEvents": {
+    "tickets": 9,
+    "streams": 18
+  }
+}

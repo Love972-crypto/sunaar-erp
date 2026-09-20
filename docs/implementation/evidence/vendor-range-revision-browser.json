@@ -1,0 +1,559 @@
+{
+  "fixtureOnly": true,
+  "rangeOnly": true,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "compositions": [
+    {
+      "name": "catalog",
+      "width": 360,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 25,
+          "y": 85,
+          "width": 310,
+          "height": 44,
+          "right": 335,
+          "bottom": 129
+        },
+        {
+          "name": "app-input-shell",
+          "x": 25,
+          "y": 212.015625,
+          "width": 117.921875,
+          "height": 44,
+          "right": 142.921875,
+          "bottom": 256.015625
+        },
+        {
+          "name": "app-input-shell",
+          "x": 165.0625,
+          "y": 212.015625,
+          "width": 117.9375,
+          "height": 44,
+          "right": 283,
+          "bottom": 256.015625
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 291,
+          "y": 212.015625,
+          "width": 44,
+          "height": 44,
+          "right": 335,
+          "bottom": 256.015625
+        },
+        {
+          "name": "Filters",
+          "x": 25,
+          "y": 264.015625,
+          "width": 310,
+          "height": 44,
+          "right": 335,
+          "bottom": 308.015625
+        }
+      ],
+      "frame": {
+        "x": 12,
+        "y": 72,
+        "right": 348,
+        "bottom": 321.015625,
+        "width": 336,
+        "height": 249.015625
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 390,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 85,
+          "width": 332,
+          "height": 44,
+          "right": 361,
+          "bottom": 129
+        },
+        {
+          "name": "app-input-shell",
+          "x": 29,
+          "y": 212.09375,
+          "width": 128.90625,
+          "height": 44,
+          "right": 157.90625,
+          "bottom": 256.09375
+        },
+        {
+          "name": "app-input-shell",
+          "x": 180.078125,
+          "y": 212.09375,
+          "width": 128.921875,
+          "height": 44,
+          "right": 309,
+          "bottom": 256.09375
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 317,
+          "y": 212.09375,
+          "width": 44,
+          "height": 44,
+          "right": 361,
+          "bottom": 256.09375
+        },
+        {
+          "name": "Filters",
+          "x": 29,
+          "y": 264.09375,
+          "width": 332,
+          "height": 44,
+          "right": 361,
+          "bottom": 308.09375
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 72,
+        "right": 374,
+        "bottom": 321.09375,
+        "width": 358,
+        "height": 249.09375
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 430,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 85,
+          "width": 372,
+          "height": 44,
+          "right": 401,
+          "bottom": 129
+        },
+        {
+          "name": "app-input-shell",
+          "x": 29,
+          "y": 212.203125,
+          "width": 148.890625,
+          "height": 44,
+          "right": 177.890625,
+          "bottom": 256.203125
+        },
+        {
+          "name": "app-input-shell",
+          "x": 200.109375,
+          "y": 212.203125,
+          "width": 148.890625,
+          "height": 44,
+          "right": 349,
+          "bottom": 256.203125
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 357,
+          "y": 212.203125,
+          "width": 44,
+          "height": 44,
+          "right": 401,
+          "bottom": 256.203125
+        },
+        {
+          "name": "Filters",
+          "x": 29,
+          "y": 264.203125,
+          "width": 372,
+          "height": 44,
+          "right": 401,
+          "bottom": 308.203125
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 72,
+        "right": 414,
+        "bottom": 321.203125,
+        "width": 398,
+        "height": 249.203125
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 768,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 93,
+          "width": 694,
+          "height": 44,
+          "right": 731,
+          "bottom": 137
+        },
+        {
+          "name": "app-input-shell",
+          "x": 430.3125,
+          "y": 149,
+          "width": 66,
+          "height": 44,
+          "right": 496.3125,
+          "bottom": 193
+        },
+        {
+          "name": "app-input-shell",
+          "x": 518.9375,
+          "y": 149,
+          "width": 66,
+          "height": 44,
+          "right": 584.9375,
+          "bottom": 193
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 592.9375,
+          "y": 149,
+          "width": 44,
+          "height": 44,
+          "right": 636.9375,
+          "bottom": 193
+        },
+        {
+          "name": "Filters",
+          "x": 644.9375,
+          "y": 149,
+          "width": 86.0625,
+          "height": 44,
+          "right": 731,
+          "bottom": 193
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 80,
+        "right": 748,
+        "bottom": 206,
+        "width": 728,
+        "height": 126
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1024,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 93,
+          "width": 378.125,
+          "height": 44,
+          "right": 415.125,
+          "bottom": 137
+        },
+        {
+          "name": "app-input-shell",
+          "x": 685.71875,
+          "y": 93,
+          "width": 66,
+          "height": 44,
+          "right": 751.71875,
+          "bottom": 137
+        },
+        {
+          "name": "app-input-shell",
+          "x": 774.4375,
+          "y": 93,
+          "width": 66,
+          "height": 44,
+          "right": 840.4375,
+          "bottom": 137
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 848.4375,
+          "y": 93,
+          "width": 44,
+          "height": 44,
+          "right": 892.4375,
+          "bottom": 137
+        },
+        {
+          "name": "Filters",
+          "x": 900.4375,
+          "y": 93,
+          "width": 86.5625,
+          "height": 44,
+          "right": 987,
+          "bottom": 137
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 80,
+        "right": 1004,
+        "bottom": 150,
+        "width": 984,
+        "height": 70
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1280,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 281,
+          "y": 99,
+          "width": 378.125,
+          "height": 44,
+          "right": 659.125,
+          "bottom": 143
+        },
+        {
+          "name": "app-input-shell",
+          "x": 929.71875,
+          "y": 99,
+          "width": 66,
+          "height": 44,
+          "right": 995.71875,
+          "bottom": 143
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1018.4375,
+          "y": 99,
+          "width": 66,
+          "height": 44,
+          "right": 1084.4375,
+          "bottom": 143
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 1092.4375,
+          "y": 99,
+          "width": 44,
+          "height": 44,
+          "right": 1136.4375,
+          "bottom": 143
+        },
+        {
+          "name": "Filters",
+          "x": 1144.4375,
+          "y": 99,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1231,
+          "bottom": 143
+        }
+      ],
+      "frame": {
+        "x": 264,
+        "y": 84,
+        "right": 1248,
+        "bottom": 158,
+        "width": 984,
+        "height": 74
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1440,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 103,
+          "width": 522.125,
+          "height": 44,
+          "right": 811.125,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1081.71875,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1147.71875,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1170.4375,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1236.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 1244.4375,
+          "y": 103,
+          "width": 44,
+          "height": 44,
+          "right": 1288.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Filters",
+          "x": 1296.4375,
+          "y": 103,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1383,
+          "bottom": 147
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 88,
+        "right": 1400,
+        "bottom": 162,
+        "width": 1128,
+        "height": 74
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1920,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 103,
+          "width": 1002.125,
+          "height": 44,
+          "right": 1291.125,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1561.71875,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1627.71875,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1650.4375,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1716.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 1724.4375,
+          "y": 103,
+          "width": 44,
+          "height": 44,
+          "right": 1768.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Filters",
+          "x": 1776.4375,
+          "y": 103,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1863,
+          "bottom": 147
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 88,
+        "right": 1880,
+        "bottom": 162,
+        "width": 1608,
+        "height": 74
+      }
+    }
+  ],
+  "checks": [
+    "catalog range revision at eight widths",
+    "44px control shells and action heights",
+    "aligned baselines without overlap or body overflow",
+    "range inputs fit their group and keep stable clear position",
+    "settled bounds never cross units",
+    "same-unit range preserved",
+    "rapid unit round-trip cannot revive old bounds",
+    "fresh current-unit input works",
+    "search clear restores focus",
+    "filter popup fits viewport"
+  ],
+  "rangeChecks": [
+    {
+      "width": 360,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 52,
+      "freshInput": "passed"
+    },
+    {
+      "width": 390,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 134,
+      "freshInput": "passed"
+    },
+    {
+      "width": 430,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 128,
+      "freshInput": "passed"
+    },
+    {
+      "width": 768,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 160,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1024,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 153,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1280,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 181,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1440,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 154,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1920,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 136,
+      "freshInput": "passed"
+    }
+  ],
+  "errors": []
+}

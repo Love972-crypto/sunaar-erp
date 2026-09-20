@@ -1,0 +1,1823 @@
+{
+  "fixtureOnly": true,
+  "rangeOnly": false,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "compositions": [
+    {
+      "name": "vendors",
+      "width": 360,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 25,
+          "y": 85,
+          "width": 310,
+          "height": 44,
+          "right": 335,
+          "bottom": 129
+        },
+        {
+          "name": "Filters",
+          "x": 25,
+          "y": 137,
+          "width": 136.125,
+          "height": 44,
+          "right": 161.125,
+          "bottom": 181
+        },
+        {
+          "name": "Export Excel",
+          "x": 169.125,
+          "y": 137,
+          "width": 165.875,
+          "height": 44,
+          "right": 335,
+          "bottom": 181
+        },
+        {
+          "name": "Add Vendor",
+          "x": 25,
+          "y": 189,
+          "width": 310,
+          "height": 44,
+          "right": 335,
+          "bottom": 233
+        }
+      ],
+      "frame": {
+        "x": 12,
+        "y": 72,
+        "right": 348,
+        "bottom": 246,
+        "width": 336,
+        "height": 174
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 360,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 25,
+          "y": 85,
+          "width": 310,
+          "height": 44,
+          "right": 335,
+          "bottom": 129
+        },
+        {
+          "name": "app-input-shell",
+          "x": 25,
+          "y": 212.015625,
+          "width": 117.921875,
+          "height": 44,
+          "right": 142.921875,
+          "bottom": 256.015625
+        },
+        {
+          "name": "app-input-shell",
+          "x": 165.0625,
+          "y": 212.015625,
+          "width": 117.9375,
+          "height": 44,
+          "right": 283,
+          "bottom": 256.015625
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 291,
+          "y": 212.015625,
+          "width": 44,
+          "height": 44,
+          "right": 335,
+          "bottom": 256.015625
+        },
+        {
+          "name": "Filters",
+          "x": 25,
+          "y": 264.015625,
+          "width": 310,
+          "height": 44,
+          "right": 335,
+          "bottom": 308.015625
+        }
+      ],
+      "frame": {
+        "x": 12,
+        "y": 72,
+        "right": 348,
+        "bottom": 321.015625,
+        "width": 336,
+        "height": 249.015625
+      }
+    },
+    {
+      "name": "orders",
+      "width": 360,
+      "controls": [
+        {
+          "name": "Order filters",
+          "x": 12,
+          "y": 686.40625,
+          "width": 336,
+          "height": 44,
+          "right": 348,
+          "bottom": 730.40625
+        },
+        {
+          "name": "Reload",
+          "x": 12,
+          "y": 742.40625,
+          "width": 336,
+          "height": 44,
+          "right": 348,
+          "bottom": 786.40625
+        }
+      ],
+      "frame": {
+        "x": 12,
+        "y": 686.40625,
+        "right": 348,
+        "bottom": 786.40625,
+        "width": 336,
+        "height": 100
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 360,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 25,
+          "y": 518.828125,
+          "width": 310,
+          "height": 44,
+          "right": 335,
+          "bottom": 562.828125
+        },
+        {
+          "name": "More filters",
+          "x": 25,
+          "y": 570.828125,
+          "width": 151.234375,
+          "height": 44,
+          "right": 176.234375,
+          "bottom": 614.828125
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 184.234375,
+          "y": 570.828125,
+          "width": 150.765625,
+          "height": 44,
+          "right": 335,
+          "bottom": 614.828125
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 25,
+          "y": 622.828125,
+          "width": 150.265625,
+          "height": 44,
+          "right": 175.265625,
+          "bottom": 666.828125
+        },
+        {
+          "name": "Add Product",
+          "x": 183.265625,
+          "y": 622.828125,
+          "width": 151.734375,
+          "height": 44,
+          "right": 335,
+          "bottom": 666.828125
+        }
+      ],
+      "frame": {
+        "x": 12,
+        "y": 505.828125,
+        "right": 348,
+        "bottom": 679.828125,
+        "width": 336,
+        "height": 174
+      }
+    },
+    {
+      "name": "vendors",
+      "width": 390,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 85,
+          "width": 332,
+          "height": 44,
+          "right": 361,
+          "bottom": 129
+        },
+        {
+          "name": "Filters",
+          "x": 29,
+          "y": 137,
+          "width": 86.796875,
+          "height": 44,
+          "right": 115.796875,
+          "bottom": 181
+        },
+        {
+          "name": "Export Excel",
+          "x": 123.796875,
+          "y": 137,
+          "width": 116.375,
+          "height": 44,
+          "right": 240.171875,
+          "bottom": 181
+        },
+        {
+          "name": "Add Vendor",
+          "x": 248.171875,
+          "y": 137,
+          "width": 112.828125,
+          "height": 44,
+          "right": 361,
+          "bottom": 181
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 72,
+        "right": 374,
+        "bottom": 194,
+        "width": 358,
+        "height": 122
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 390,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 85,
+          "width": 332,
+          "height": 44,
+          "right": 361,
+          "bottom": 129
+        },
+        {
+          "name": "app-input-shell",
+          "x": 29,
+          "y": 212.09375,
+          "width": 128.90625,
+          "height": 44,
+          "right": 157.90625,
+          "bottom": 256.09375
+        },
+        {
+          "name": "app-input-shell",
+          "x": 180.078125,
+          "y": 212.09375,
+          "width": 128.921875,
+          "height": 44,
+          "right": 309,
+          "bottom": 256.09375
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 317,
+          "y": 212.09375,
+          "width": 44,
+          "height": 44,
+          "right": 361,
+          "bottom": 256.09375
+        },
+        {
+          "name": "Filters",
+          "x": 29,
+          "y": 264.09375,
+          "width": 332,
+          "height": 44,
+          "right": 361,
+          "bottom": 308.09375
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 72,
+        "right": 374,
+        "bottom": 321.09375,
+        "width": 358,
+        "height": 249.09375
+      }
+    },
+    {
+      "name": "orders",
+      "width": 390,
+      "controls": [
+        {
+          "name": "Order filters",
+          "x": 16,
+          "y": 692.59375,
+          "width": 358,
+          "height": 44,
+          "right": 374,
+          "bottom": 736.59375
+        },
+        {
+          "name": "Reload",
+          "x": 16,
+          "y": 748.59375,
+          "width": 358,
+          "height": 44,
+          "right": 374,
+          "bottom": 792.59375
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 692.59375,
+        "right": 374,
+        "bottom": 792.59375,
+        "width": 358,
+        "height": 100
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 390,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 508.828125,
+          "width": 332,
+          "height": 44,
+          "right": 361,
+          "bottom": 552.828125
+        },
+        {
+          "name": "More filters",
+          "x": 29,
+          "y": 560.828125,
+          "width": 162.390625,
+          "height": 44,
+          "right": 191.390625,
+          "bottom": 604.828125
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 199.390625,
+          "y": 560.828125,
+          "width": 161.609375,
+          "height": 44,
+          "right": 361,
+          "bottom": 604.828125
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 29,
+          "y": 612.828125,
+          "width": 161.265625,
+          "height": 44,
+          "right": 190.265625,
+          "bottom": 656.828125
+        },
+        {
+          "name": "Add Product",
+          "x": 198.265625,
+          "y": 612.828125,
+          "width": 162.734375,
+          "height": 44,
+          "right": 361,
+          "bottom": 656.828125
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 495.828125,
+        "right": 374,
+        "bottom": 669.828125,
+        "width": 358,
+        "height": 174
+      }
+    },
+    {
+      "name": "vendors",
+      "width": 430,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 85,
+          "width": 372,
+          "height": 44,
+          "right": 401,
+          "bottom": 129
+        },
+        {
+          "name": "Filters",
+          "x": 29,
+          "y": 137,
+          "width": 100.3125,
+          "height": 44,
+          "right": 129.3125,
+          "bottom": 181
+        },
+        {
+          "name": "Export Excel",
+          "x": 137.3125,
+          "y": 137,
+          "width": 129.609375,
+          "height": 44,
+          "right": 266.921875,
+          "bottom": 181
+        },
+        {
+          "name": "Add Vendor",
+          "x": 274.921875,
+          "y": 137,
+          "width": 126.078125,
+          "height": 44,
+          "right": 401,
+          "bottom": 181
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 72,
+        "right": 414,
+        "bottom": 194,
+        "width": 398,
+        "height": 122
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 430,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 85,
+          "width": 372,
+          "height": 44,
+          "right": 401,
+          "bottom": 129
+        },
+        {
+          "name": "app-input-shell",
+          "x": 29,
+          "y": 212.203125,
+          "width": 148.890625,
+          "height": 44,
+          "right": 177.890625,
+          "bottom": 256.203125
+        },
+        {
+          "name": "app-input-shell",
+          "x": 200.109375,
+          "y": 212.203125,
+          "width": 148.890625,
+          "height": 44,
+          "right": 349,
+          "bottom": 256.203125
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 357,
+          "y": 212.203125,
+          "width": 44,
+          "height": 44,
+          "right": 401,
+          "bottom": 256.203125
+        },
+        {
+          "name": "Filters",
+          "x": 29,
+          "y": 264.203125,
+          "width": 372,
+          "height": 44,
+          "right": 401,
+          "bottom": 308.203125
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 72,
+        "right": 414,
+        "bottom": 321.203125,
+        "width": 398,
+        "height": 249.203125
+      }
+    },
+    {
+      "name": "orders",
+      "width": 430,
+      "controls": [
+        {
+          "name": "Order filters",
+          "x": 16,
+          "y": 684.6875,
+          "width": 398,
+          "height": 44,
+          "right": 414,
+          "bottom": 728.6875
+        },
+        {
+          "name": "Reload",
+          "x": 16,
+          "y": 740.6875,
+          "width": 398,
+          "height": 44,
+          "right": 414,
+          "bottom": 784.6875
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 684.6875,
+        "right": 414,
+        "bottom": 784.6875,
+        "width": 398,
+        "height": 100
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 430,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 29,
+          "y": 516.9375,
+          "width": 372,
+          "height": 44,
+          "right": 401,
+          "bottom": 560.9375
+        },
+        {
+          "name": "More filters",
+          "x": 29,
+          "y": 568.9375,
+          "width": 119.546875,
+          "height": 44,
+          "right": 148.546875,
+          "bottom": 612.9375
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 156.546875,
+          "y": 568.9375,
+          "width": 118.234375,
+          "height": 44,
+          "right": 274.78125,
+          "bottom": 612.9375
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 282.78125,
+          "y": 568.9375,
+          "width": 118.21875,
+          "height": 44,
+          "right": 401,
+          "bottom": 612.9375
+        },
+        {
+          "name": "Add Product",
+          "x": 29,
+          "y": 620.9375,
+          "width": 372,
+          "height": 44,
+          "right": 401,
+          "bottom": 664.9375
+        }
+      ],
+      "frame": {
+        "x": 16,
+        "y": 503.9375,
+        "right": 414,
+        "bottom": 677.9375,
+        "width": 398,
+        "height": 174
+      }
+    },
+    {
+      "name": "vendors",
+      "width": 768,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 93,
+          "width": 357.46875,
+          "height": 44,
+          "right": 394.46875,
+          "bottom": 137
+        },
+        {
+          "name": "Filters",
+          "x": 406.46875,
+          "y": 93,
+          "width": 86.0625,
+          "height": 44,
+          "right": 492.53125,
+          "bottom": 137
+        },
+        {
+          "name": "Export Excel",
+          "x": 500.53125,
+          "y": 93,
+          "width": 113,
+          "height": 44,
+          "right": 613.53125,
+          "bottom": 137
+        },
+        {
+          "name": "Add Vendor",
+          "x": 621.53125,
+          "y": 93,
+          "width": 109.46875,
+          "height": 44,
+          "right": 731,
+          "bottom": 137
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 80,
+        "right": 748,
+        "bottom": 150,
+        "width": 728,
+        "height": 70
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 768,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 93,
+          "width": 694,
+          "height": 44,
+          "right": 731,
+          "bottom": 137
+        },
+        {
+          "name": "app-input-shell",
+          "x": 430.3125,
+          "y": 149,
+          "width": 66,
+          "height": 44,
+          "right": 496.3125,
+          "bottom": 193
+        },
+        {
+          "name": "app-input-shell",
+          "x": 518.9375,
+          "y": 149,
+          "width": 66,
+          "height": 44,
+          "right": 584.9375,
+          "bottom": 193
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 592.9375,
+          "y": 149,
+          "width": 44,
+          "height": 44,
+          "right": 636.9375,
+          "bottom": 193
+        },
+        {
+          "name": "Filters",
+          "x": 644.9375,
+          "y": 149,
+          "width": 86.0625,
+          "height": 44,
+          "right": 731,
+          "bottom": 193
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 80,
+        "right": 748,
+        "bottom": 206,
+        "width": 728,
+        "height": 126
+      }
+    },
+    {
+      "name": "orders",
+      "width": 768,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 20,
+          "y": 567.9375,
+          "width": 167.515625,
+          "height": 44,
+          "right": 187.515625,
+          "bottom": 611.9375
+        },
+        {
+          "name": "From: -",
+          "x": 199.515625,
+          "y": 567.9375,
+          "width": 167.515625,
+          "height": 44,
+          "right": 367.03125,
+          "bottom": 611.9375
+        },
+        {
+          "name": "To: -",
+          "x": 379.03125,
+          "y": 567.9375,
+          "width": 167.515625,
+          "height": 44,
+          "right": 546.546875,
+          "bottom": 611.9375
+        },
+        {
+          "name": "Filters",
+          "x": 558.546875,
+          "y": 567.9375,
+          "width": 86.0625,
+          "height": 44,
+          "right": 644.609375,
+          "bottom": 611.9375
+        },
+        {
+          "name": "Reload",
+          "x": 660.609375,
+          "y": 567.9375,
+          "width": 87.390625,
+          "height": 44,
+          "right": 748,
+          "bottom": 611.9375
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 544.75,
+        "right": 748,
+        "bottom": 611.9375,
+        "width": 728,
+        "height": 67.1875
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 768,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 390.21875,
+          "width": 694,
+          "height": 44,
+          "right": 731,
+          "bottom": 434.21875
+        },
+        {
+          "name": "More filters",
+          "x": 248.8125,
+          "y": 446.21875,
+          "width": 118.390625,
+          "height": 44,
+          "right": 367.203125,
+          "bottom": 490.21875
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 375.203125,
+          "y": 446.21875,
+          "width": 112.78125,
+          "height": 44,
+          "right": 487.984375,
+          "bottom": 490.21875
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 495.984375,
+          "y": 446.21875,
+          "width": 112.78125,
+          "height": 44,
+          "right": 608.765625,
+          "bottom": 490.21875
+        },
+        {
+          "name": "Add Product",
+          "x": 616.765625,
+          "y": 446.21875,
+          "width": 114.234375,
+          "height": 44,
+          "right": 731,
+          "bottom": 490.21875
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 377.21875,
+        "right": 748,
+        "bottom": 503.21875,
+        "width": 728,
+        "height": 126
+      }
+    },
+    {
+      "name": "vendors",
+      "width": 1024,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 93,
+          "width": 612.96875,
+          "height": 44,
+          "right": 649.96875,
+          "bottom": 137
+        },
+        {
+          "name": "Filters",
+          "x": 661.96875,
+          "y": 93,
+          "width": 86.5625,
+          "height": 44,
+          "right": 748.53125,
+          "bottom": 137
+        },
+        {
+          "name": "Export Excel",
+          "x": 756.53125,
+          "y": 93,
+          "width": 113,
+          "height": 44,
+          "right": 869.53125,
+          "bottom": 137
+        },
+        {
+          "name": "Add Vendor",
+          "x": 877.53125,
+          "y": 93,
+          "width": 109.46875,
+          "height": 44,
+          "right": 987,
+          "bottom": 137
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 80,
+        "right": 1004,
+        "bottom": 150,
+        "width": 984,
+        "height": 70
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1024,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 93,
+          "width": 378.125,
+          "height": 44,
+          "right": 415.125,
+          "bottom": 137
+        },
+        {
+          "name": "app-input-shell",
+          "x": 685.71875,
+          "y": 93,
+          "width": 66,
+          "height": 44,
+          "right": 751.71875,
+          "bottom": 137
+        },
+        {
+          "name": "app-input-shell",
+          "x": 774.4375,
+          "y": 93,
+          "width": 66,
+          "height": 44,
+          "right": 840.4375,
+          "bottom": 137
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 848.4375,
+          "y": 93,
+          "width": 44,
+          "height": 44,
+          "right": 892.4375,
+          "bottom": 137
+        },
+        {
+          "name": "Filters",
+          "x": 900.4375,
+          "y": 93,
+          "width": 86.5625,
+          "height": 44,
+          "right": 987,
+          "bottom": 137
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 80,
+        "right": 1004,
+        "bottom": 150,
+        "width": 984,
+        "height": 70
+      }
+    },
+    {
+      "name": "orders",
+      "width": 1024,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 20,
+          "y": 427.765625,
+          "width": 252.671875,
+          "height": 44,
+          "right": 272.671875,
+          "bottom": 471.765625
+        },
+        {
+          "name": "From: -",
+          "x": 284.671875,
+          "y": 427.765625,
+          "width": 252.6875,
+          "height": 44,
+          "right": 537.359375,
+          "bottom": 471.765625
+        },
+        {
+          "name": "To: -",
+          "x": 549.359375,
+          "y": 427.765625,
+          "width": 252.6875,
+          "height": 44,
+          "right": 802.046875,
+          "bottom": 471.765625
+        },
+        {
+          "name": "Filters",
+          "x": 814.046875,
+          "y": 427.765625,
+          "width": 86.5625,
+          "height": 44,
+          "right": 900.609375,
+          "bottom": 471.765625
+        },
+        {
+          "name": "Reload",
+          "x": 916.609375,
+          "y": 427.765625,
+          "width": 87.390625,
+          "height": 44,
+          "right": 1004,
+          "bottom": 471.765625
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 404.578125,
+        "right": 1004,
+        "bottom": 471.765625,
+        "width": 984,
+        "height": 67.1875
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 1024,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 37,
+          "y": 397.890625,
+          "width": 454.90625,
+          "height": 44,
+          "right": 491.90625,
+          "bottom": 441.890625
+        },
+        {
+          "name": "More filters",
+          "x": 503.90625,
+          "y": 397.890625,
+          "width": 119.296875,
+          "height": 44,
+          "right": 623.203125,
+          "bottom": 441.890625
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 631.203125,
+          "y": 397.890625,
+          "width": 112.78125,
+          "height": 44,
+          "right": 743.984375,
+          "bottom": 441.890625
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 751.984375,
+          "y": 397.890625,
+          "width": 112.78125,
+          "height": 44,
+          "right": 864.765625,
+          "bottom": 441.890625
+        },
+        {
+          "name": "Add Product",
+          "x": 872.765625,
+          "y": 397.890625,
+          "width": 114.234375,
+          "height": 44,
+          "right": 987,
+          "bottom": 441.890625
+        }
+      ],
+      "frame": {
+        "x": 20,
+        "y": 384.890625,
+        "right": 1004,
+        "bottom": 454.890625,
+        "width": 984,
+        "height": 70
+      }
+    },
+    {
+      "name": "vendors",
+      "width": 1280,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 281,
+          "y": 97,
+          "width": 612.96875,
+          "height": 44,
+          "right": 893.96875,
+          "bottom": 141
+        },
+        {
+          "name": "Filters",
+          "x": 905.96875,
+          "y": 97,
+          "width": 86.5625,
+          "height": 44,
+          "right": 992.53125,
+          "bottom": 141
+        },
+        {
+          "name": "Export Excel",
+          "x": 1000.53125,
+          "y": 97,
+          "width": 113,
+          "height": 44,
+          "right": 1113.53125,
+          "bottom": 141
+        },
+        {
+          "name": "Add Vendor",
+          "x": 1121.53125,
+          "y": 97,
+          "width": 109.46875,
+          "height": 44,
+          "right": 1231,
+          "bottom": 141
+        }
+      ],
+      "frame": {
+        "x": 264,
+        "y": 84,
+        "right": 1248,
+        "bottom": 154,
+        "width": 984,
+        "height": 70
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1280,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 281,
+          "y": 99,
+          "width": 378.125,
+          "height": 44,
+          "right": 659.125,
+          "bottom": 143
+        },
+        {
+          "name": "app-input-shell",
+          "x": 929.71875,
+          "y": 99,
+          "width": 66,
+          "height": 44,
+          "right": 995.71875,
+          "bottom": 143
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1018.4375,
+          "y": 99,
+          "width": 66,
+          "height": 44,
+          "right": 1084.4375,
+          "bottom": 143
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 1092.4375,
+          "y": 99,
+          "width": 44,
+          "height": 44,
+          "right": 1136.4375,
+          "bottom": 143
+        },
+        {
+          "name": "Filters",
+          "x": 1144.4375,
+          "y": 99,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1231,
+          "bottom": 143
+        }
+      ],
+      "frame": {
+        "x": 264,
+        "y": 84,
+        "right": 1248,
+        "bottom": 158,
+        "width": 984,
+        "height": 74
+      }
+    },
+    {
+      "name": "orders",
+      "width": 1280,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 264,
+          "y": 448.90625,
+          "width": 252.671875,
+          "height": 44,
+          "right": 516.671875,
+          "bottom": 492.90625
+        },
+        {
+          "name": "From: -",
+          "x": 528.671875,
+          "y": 448.90625,
+          "width": 252.6875,
+          "height": 44,
+          "right": 781.359375,
+          "bottom": 492.90625
+        },
+        {
+          "name": "To: -",
+          "x": 793.359375,
+          "y": 448.90625,
+          "width": 252.6875,
+          "height": 44,
+          "right": 1046.046875,
+          "bottom": 492.90625
+        },
+        {
+          "name": "Filters",
+          "x": 1058.046875,
+          "y": 448.90625,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1144.609375,
+          "bottom": 492.90625
+        },
+        {
+          "name": "Reload",
+          "x": 1160.609375,
+          "y": 448.90625,
+          "width": 87.390625,
+          "height": 44,
+          "right": 1248,
+          "bottom": 492.90625
+        }
+      ],
+      "frame": {
+        "x": 264,
+        "y": 425.71875,
+        "right": 1248,
+        "bottom": 492.90625,
+        "width": 984,
+        "height": 67.1875
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 1280,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 281,
+          "y": 419.03125,
+          "width": 454.90625,
+          "height": 44,
+          "right": 735.90625,
+          "bottom": 463.03125
+        },
+        {
+          "name": "More filters",
+          "x": 747.90625,
+          "y": 419.03125,
+          "width": 119.296875,
+          "height": 44,
+          "right": 867.203125,
+          "bottom": 463.03125
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 875.203125,
+          "y": 419.03125,
+          "width": 112.78125,
+          "height": 44,
+          "right": 987.984375,
+          "bottom": 463.03125
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 995.984375,
+          "y": 419.03125,
+          "width": 112.78125,
+          "height": 44,
+          "right": 1108.765625,
+          "bottom": 463.03125
+        },
+        {
+          "name": "Add Product",
+          "x": 1116.765625,
+          "y": 419.03125,
+          "width": 114.234375,
+          "height": 44,
+          "right": 1231,
+          "bottom": 463.03125
+        }
+      ],
+      "frame": {
+        "x": 264,
+        "y": 406.03125,
+        "right": 1248,
+        "bottom": 476.03125,
+        "width": 984,
+        "height": 70
+      }
+    },
+    {
+      "name": "vendors",
+      "width": 1440,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 101,
+          "width": 756.96875,
+          "height": 44,
+          "right": 1045.96875,
+          "bottom": 145
+        },
+        {
+          "name": "Filters",
+          "x": 1057.96875,
+          "y": 101,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1144.53125,
+          "bottom": 145
+        },
+        {
+          "name": "Export Excel",
+          "x": 1152.53125,
+          "y": 101,
+          "width": 113,
+          "height": 44,
+          "right": 1265.53125,
+          "bottom": 145
+        },
+        {
+          "name": "Add Vendor",
+          "x": 1273.53125,
+          "y": 101,
+          "width": 109.46875,
+          "height": 44,
+          "right": 1383,
+          "bottom": 145
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 88,
+        "right": 1400,
+        "bottom": 158,
+        "width": 1128,
+        "height": 70
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1440,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 103,
+          "width": 522.125,
+          "height": 44,
+          "right": 811.125,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1081.71875,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1147.71875,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1170.4375,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1236.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 1244.4375,
+          "y": 103,
+          "width": 44,
+          "height": 44,
+          "right": 1288.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Filters",
+          "x": 1296.4375,
+          "y": 103,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1383,
+          "bottom": 147
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 88,
+        "right": 1400,
+        "bottom": 162,
+        "width": 1128,
+        "height": 74
+      }
+    },
+    {
+      "name": "orders",
+      "width": 1440,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 272,
+          "y": 452.90625,
+          "width": 300.671875,
+          "height": 44,
+          "right": 572.671875,
+          "bottom": 496.90625
+        },
+        {
+          "name": "From: -",
+          "x": 584.671875,
+          "y": 452.90625,
+          "width": 300.6875,
+          "height": 44,
+          "right": 885.359375,
+          "bottom": 496.90625
+        },
+        {
+          "name": "To: -",
+          "x": 897.359375,
+          "y": 452.90625,
+          "width": 300.6875,
+          "height": 44,
+          "right": 1198.046875,
+          "bottom": 496.90625
+        },
+        {
+          "name": "Filters",
+          "x": 1210.046875,
+          "y": 452.90625,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1296.609375,
+          "bottom": 496.90625
+        },
+        {
+          "name": "Reload",
+          "x": 1312.609375,
+          "y": 452.90625,
+          "width": 87.390625,
+          "height": 44,
+          "right": 1400,
+          "bottom": 496.90625
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 429.71875,
+        "right": 1400,
+        "bottom": 496.90625,
+        "width": 1128,
+        "height": 67.1875
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 1440,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 423.03125,
+          "width": 598.90625,
+          "height": 44,
+          "right": 887.90625,
+          "bottom": 467.03125
+        },
+        {
+          "name": "More filters",
+          "x": 899.90625,
+          "y": 423.03125,
+          "width": 119.296875,
+          "height": 44,
+          "right": 1019.203125,
+          "bottom": 467.03125
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 1027.203125,
+          "y": 423.03125,
+          "width": 112.78125,
+          "height": 44,
+          "right": 1139.984375,
+          "bottom": 467.03125
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 1147.984375,
+          "y": 423.03125,
+          "width": 112.78125,
+          "height": 44,
+          "right": 1260.765625,
+          "bottom": 467.03125
+        },
+        {
+          "name": "Add Product",
+          "x": 1268.765625,
+          "y": 423.03125,
+          "width": 114.234375,
+          "height": 44,
+          "right": 1383,
+          "bottom": 467.03125
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 410.03125,
+        "right": 1400,
+        "bottom": 480.03125,
+        "width": 1128,
+        "height": 70
+      }
+    },
+    {
+      "name": "vendors",
+      "width": 1920,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 101,
+          "width": 1236.96875,
+          "height": 44,
+          "right": 1525.96875,
+          "bottom": 145
+        },
+        {
+          "name": "Filters",
+          "x": 1537.96875,
+          "y": 101,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1624.53125,
+          "bottom": 145
+        },
+        {
+          "name": "Export Excel",
+          "x": 1632.53125,
+          "y": 101,
+          "width": 113,
+          "height": 44,
+          "right": 1745.53125,
+          "bottom": 145
+        },
+        {
+          "name": "Add Vendor",
+          "x": 1753.53125,
+          "y": 101,
+          "width": 109.46875,
+          "height": 44,
+          "right": 1863,
+          "bottom": 145
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 88,
+        "right": 1880,
+        "bottom": 158,
+        "width": 1608,
+        "height": 70
+      }
+    },
+    {
+      "name": "catalog",
+      "width": 1920,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 103,
+          "width": 1002.125,
+          "height": 44,
+          "right": 1291.125,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1561.71875,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1627.71875,
+          "bottom": 147
+        },
+        {
+          "name": "app-input-shell",
+          "x": 1650.4375,
+          "y": 103,
+          "width": 66,
+          "height": 44,
+          "right": 1716.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Clear the net weight range",
+          "x": 1724.4375,
+          "y": 103,
+          "width": 44,
+          "height": 44,
+          "right": 1768.4375,
+          "bottom": 147
+        },
+        {
+          "name": "Filters",
+          "x": 1776.4375,
+          "y": 103,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1863,
+          "bottom": 147
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 88,
+        "right": 1880,
+        "bottom": 162,
+        "width": 1608,
+        "height": 74
+      }
+    },
+    {
+      "name": "orders",
+      "width": 1920,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 272,
+          "y": 452.90625,
+          "width": 460.671875,
+          "height": 44,
+          "right": 732.671875,
+          "bottom": 496.90625
+        },
+        {
+          "name": "From: -",
+          "x": 744.671875,
+          "y": 452.90625,
+          "width": 460.6875,
+          "height": 44,
+          "right": 1205.359375,
+          "bottom": 496.90625
+        },
+        {
+          "name": "To: -",
+          "x": 1217.359375,
+          "y": 452.90625,
+          "width": 460.6875,
+          "height": 44,
+          "right": 1678.046875,
+          "bottom": 496.90625
+        },
+        {
+          "name": "Filters",
+          "x": 1690.046875,
+          "y": 452.90625,
+          "width": 86.5625,
+          "height": 44,
+          "right": 1776.609375,
+          "bottom": 496.90625
+        },
+        {
+          "name": "Reload",
+          "x": 1792.609375,
+          "y": 452.90625,
+          "width": 87.390625,
+          "height": 44,
+          "right": 1880,
+          "bottom": 496.90625
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 429.71875,
+        "right": 1880,
+        "bottom": 496.90625,
+        "width": 1608,
+        "height": 67.1875
+      }
+    },
+    {
+      "name": "my-products",
+      "width": 1920,
+      "controls": [
+        {
+          "name": "app-searchbar",
+          "x": 289,
+          "y": 263.015625,
+          "width": 1078.90625,
+          "height": 44,
+          "right": 1367.90625,
+          "bottom": 307.015625
+        },
+        {
+          "name": "More filters",
+          "x": 1379.90625,
+          "y": 263.015625,
+          "width": 119.296875,
+          "height": 44,
+          "right": 1499.203125,
+          "bottom": 307.015625
+        },
+        {
+          "name": "Bulk Upload",
+          "x": 1507.203125,
+          "y": 263.015625,
+          "width": 112.78125,
+          "height": 44,
+          "right": 1619.984375,
+          "bottom": 307.015625
+        },
+        {
+          "name": "Bulk Photos",
+          "x": 1627.984375,
+          "y": 263.015625,
+          "width": 112.78125,
+          "height": 44,
+          "right": 1740.765625,
+          "bottom": 307.015625
+        },
+        {
+          "name": "Add Product",
+          "x": 1748.765625,
+          "y": 263.015625,
+          "width": 114.234375,
+          "height": 44,
+          "right": 1863,
+          "bottom": 307.015625
+        }
+      ],
+      "frame": {
+        "x": 272,
+        "y": 250.015625,
+        "right": 1880,
+        "bottom": 320.015625,
+        "width": 1608,
+        "height": 70
+      }
+    }
+  ],
+  "checks": [
+    "four real vendor toolbar compositions at eight widths (orders on the shared AppFilterBar: one aligned row from 768px, drawer below)",
+    "44px control shells and action heights",
+    "aligned baselines without overlap or body overflow",
+    "range inputs fit their group and keep stable clear position",
+    "settled bounds never cross units",
+    "same-unit range preserved",
+    "rapid unit round-trip cannot revive old bounds",
+    "fresh current-unit input works",
+    "search clear restores focus",
+    "filter popup fits viewport",
+    "busy export preserves button geometry"
+  ],
+  "rangeChecks": [
+    {
+      "width": 360,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 60,
+      "freshInput": "passed"
+    },
+    {
+      "width": 390,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 59,
+      "freshInput": "passed"
+    },
+    {
+      "width": 430,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 71,
+      "freshInput": "passed"
+    },
+    {
+      "width": 768,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 57,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1024,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 59,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1280,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 76,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1440,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 60,
+      "freshInput": "passed"
+    },
+    {
+      "width": 1920,
+      "settledCaratToGrams": "passed",
+      "sameUnitPreserved": "passed",
+      "rapidRoundTripMs": 68,
+      "freshInput": "passed"
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,265 @@
+{
+  "fixtureOnly": true,
+  "method": "One fixture Vite session (port 5426); the page stylesheet web/src/styles/stock-pages.css was swapped per run (original, U099-only, U099+U233) so every other file was identical across runs. Pages /stock/dashboard and /stock/gold-plain with synthetic stubs (stock-reporting fixture data), widths 360/768/1440, light and data-theme=dark; full-page screenshots compared pixel by pixel (RGB).",
+  "U099_originalVsTokenGeometry": {
+    "category-dark-1440.png": {
+      "size": [
+        1440,
+        4801
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "category-dark-360.png": {
+      "size": [
+        360,
+        10830
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "category-dark-768.png": {
+      "size": [
+        768,
+        4785
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "category-light-1440.png": {
+      "size": [
+        1440,
+        4801
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "category-light-360.png": {
+      "size": [
+        360,
+        10830
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "category-light-768.png": {
+      "size": [
+        768,
+        4785
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "dashboard-dark-1440.png": {
+      "size": [
+        1440,
+        2225
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "dashboard-dark-360.png": {
+      "size": [
+        360,
+        6563
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "dashboard-dark-768.png": {
+      "size": [
+        768,
+        2185
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "dashboard-light-1440.png": {
+      "size": [
+        1440,
+        2225
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "dashboard-light-360.png": {
+      "size": [
+        360,
+        6563
+      ],
+      "identical": true,
+      "diffBox": null
+    },
+    "dashboard-light-768.png": {
+      "size": [
+        768,
+        2185
+      ],
+      "identical": true,
+      "diffBox": null
+    }
+  },
+  "U233_tokenGeometryVsAgeRamp": {
+    "category-dark-1440.png": {
+      "size": [
+        1440,
+        4801
+      ],
+      "identical": false,
+      "diffBox": [
+        304,
+        599,
+        1107,
+        2990
+      ]
+    },
+    "category-dark-360.png": {
+      "size": [
+        360,
+        10830
+      ],
+      "identical": false,
+      "diffBox": [
+        55,
+        1089,
+        267,
+        8379
+      ]
+    },
+    "category-dark-768.png": {
+      "size": [
+        768,
+        4785
+      ],
+      "identical": false,
+      "diffBox": [
+        48,
+        705,
+        732,
+        3061
+      ]
+    },
+    "category-light-1440.png": {
+      "size": [
+        1440,
+        4801
+      ],
+      "identical": false,
+      "diffBox": [
+        304,
+        599,
+        1107,
+        2990
+      ]
+    },
+    "category-light-360.png": {
+      "size": [
+        360,
+        10830
+      ],
+      "identical": false,
+      "diffBox": [
+        55,
+        1089,
+        267,
+        8379
+      ]
+    },
+    "category-light-768.png": {
+      "size": [
+        768,
+        4785
+      ],
+      "identical": false,
+      "diffBox": [
+        48,
+        705,
+        732,
+        3061
+      ]
+    },
+    "dashboard-dark-1440.png": {
+      "size": [
+        1440,
+        2225
+      ],
+      "identical": false,
+      "diffBox": [
+        17,
+        7,
+        1405,
+        2204
+      ]
+    },
+    "dashboard-dark-360.png": {
+      "size": [
+        360,
+        6563
+      ],
+      "identical": false,
+      "diffBox": [
+        33,
+        837,
+        249,
+        1957
+      ]
+    },
+    "dashboard-dark-768.png": {
+      "size": [
+        768,
+        2185
+      ],
+      "identical": false,
+      "diffBox": [
+        140,
+        517,
+        719,
+        718
+      ]
+    },
+    "dashboard-light-1440.png": {
+      "size": [
+        1440,
+        2225
+      ],
+      "identical": false,
+      "diffBox": [
+        397,
+        543,
+        1247,
+        746
+      ]
+    },
+    "dashboard-light-360.png": {
+      "size": [
+        360,
+        6563
+      ],
+      "identical": false,
+      "diffBox": [
+        33,
+        837,
+        249,
+        1957
+      ]
+    },
+    "dashboard-light-768.png": {
+      "size": [
+        768,
+        2185
+      ],
+      "identical": false,
+      "diffBox": [
+        140,
+        517,
+        719,
+        718
+      ]
+    }
+  },
+  "notes": [
+    "U099: all 12 pairs identical = zero visual change.",
+    "U233: differences are confined to the age swatches (Category Age Profile, age buckets, legends). dashboard-dark-1440 of the U233 run was retaken later in the same Vite session after a navigation timeout and also picked up unrelated concurrent edits, so its diff box is larger.",
+    "Owner review crops: stock-age-ramp-u233-{dashboard,category}-{light,dark}-{360,1440}.png"
+  ]
+}

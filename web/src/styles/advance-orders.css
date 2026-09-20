@@ -51,10 +51,14 @@
     gap: var(--space-2);
 }
 
-.aox-queue-tabs .app-button.is-active {
-    border-color: var(--color-primary-border);
-    background: var(--color-primary-soft);
-    color: var(--color-primary);
+/* D-tokens-6 (OQ-18): gold means a primary action, the active sidebar item and
+   focus — never "this segment is selected". The chosen queue is the canvas's
+   filled segment (.qt.on): ink fill, inverse label. */
+.aox-queue-tabs .app-button.is-active,
+.aox-queue-tabs .app-button.is-active:not(:disabled):hover {
+    border-color: var(--color-text);
+    background: var(--color-text);
+    color: var(--color-text-inverse);
 }
 
 .aox-queue-count,
@@ -72,7 +76,13 @@
     font-variant-numeric: tabular-nums;
 }
 
-.aox-queue-tabs .is-active .aox-queue-count,
+/* On the ink-filled queue tab the count sits on the card surface, so it keeps
+   the ink text colour rather than inheriting the button's inverse label. */
+.aox-queue-tabs .is-active .aox-queue-count {
+    background: var(--color-surface);
+    color: var(--color-text);
+}
+
 .aox-attention-row .is-active .aox-attention-count {
     background: var(--color-surface);
     color: currentColor;
@@ -97,6 +107,12 @@
     font-size: var(--fs-caption);
 }
 
+/* An unknown count renders '—', never 0; while loading it is quieter. */
+.aox-queue-count[aria-busy="true"],
+.aox-attention-count[aria-busy="true"] {
+    color: var(--color-text-faint);
+}
+
 .aox-vendor-actions,
 .aox-region-status {
     display: flex;
@@ -112,8 +128,10 @@
 
 .aox-filter-bar {
     position: sticky;
-    top: var(--space-0);
-    z-index: var(--layer-sticky);
+    /* Pins just below the fixed shell topbar and stays beneath it, so a
+       stuck bar never covers the page title or Sign out. */
+    top: var(--shell-topbar-h);
+    z-index: var(--z-page-sticky);
     padding: var(--space-3);
     border: var(--app-border-width) solid var(--color-border);
     border-radius: var(--r-card);
@@ -179,10 +197,12 @@
     padding-inline: var(--space-2);
 }
 
-.aox-source-toggle .app-button.is-active {
-    border-color: var(--color-primary-border);
-    background: var(--color-primary-soft);
-    color: var(--color-primary);
+/* D-tokens-6: the chosen source is a filled segment in ink, not gold. */
+.aox-source-toggle .app-button.is-active,
+.aox-source-toggle .app-button.is-active:not(:disabled):hover {
+    border-color: var(--color-text);
+    background: var(--color-text);
+    color: var(--color-text-inverse);
 }
 
 .aox-command-region {
@@ -193,13 +213,40 @@
 
 .aox-result-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3);
+    gap: var(--space-2) var(--space-3);
     min-height: var(--space-6);
     color: var(--color-text-muted);
     font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
+}
+
+/* Freshness is provenance: when the view was fetched and when the source
+   sync last covered it. */
+.aox-freshness {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-1) var(--space-3);
+    min-width: var(--space-0);
+    color: var(--color-provenance);
+}
+
+.aox-refresh-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: var(--app-border-width) solid var(--color-warning);
+    border-radius: var(--r-card);
+    background: var(--color-warning-soft);
+    color: var(--color-text-strong);
+    font-size: var(--fs-caption);
 }
 
 .aox-region-heading,
@@ -253,21 +300,45 @@
     background: currentColor;
 }
 
-.aox-command-table .app-data-table__table {
-    width: max-content;
-    min-width: max(100%, var(--table-min-wide));
+/* Eight prioritised stacks (five on the vendor queue) fit the desktop width,
+   so the table keeps AppDataTable's width: 100% and only lowers its floor.
+   Stacked text wraps to
+   at most two lines (the full value is in its title) instead of the old
+   max-content, nowrap table that pushed the Open action off-screen. The
+   mobile card keeps its single-line stacks. stickyActions still pins Open if
+   a narrow desktop ever scrolls. */
+.aox-queue-table {
+    --aox-stack-max: calc(var(--touch-target) * 5);
 }
 
-.aox-command-table .app-data-table__table th,
-.aox-command-table .app-data-table__table td {
-    white-space: nowrap;
+.aox-queue-table .app-data-table__table {
+    min-width: var(--table-min);
 }
 
-.aox-table-value {
-    display: block;
-    max-width: var(--container-readable);
-    overflow: hidden;
-    text-overflow: ellipsis;
+.aox-queue-table .app-data-table__table .aox-product-cell,
+.aox-queue-table .app-data-table__table .aox-stack-cell {
+    max-width: var(--aox-stack-max);
+}
+
+.aox-queue-table .app-data-table__table .aox-product-cell strong,
+.aox-queue-table .app-data-table__table .aox-product-cell small,
+.aox-queue-table .app-data-table__table .aox-stack-cell strong,
+.aox-queue-table .app-data-table__table .aox-stack-cell span:not(.aox-email-state),
+.aox-queue-table .app-data-table__table .aox-stack-cell small {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.aox-queue-table .app-data-table__table .aox-send-sla,
+.aox-queue-table .app-data-table__table .aox-next-action {
+    white-space: normal;
+}
+
+/* A date never breaks at its hyphens. */
+.aox-queue-table .app-data-table__table .aox-order-cell small {
     white-space: nowrap;
 }
 
@@ -484,7 +555,6 @@
     gap: var(--section-gap);
 }
 
-.aox-drawer-loading,
 .aox-drawer-error {
     min-height: calc(var(--control-h) * 6);
     align-items: center;
@@ -658,9 +728,10 @@
     width: var(--space-3);
     height: var(--space-3);
     margin-block-start: var(--space-1);
-    border: var(--space-1) solid var(--color-primary-soft);
+    /* Order history is provenance (ice), not an action. */
+    border: var(--space-1) solid var(--color-provenance-soft);
     border-radius: var(--r-pill);
-    background: var(--color-primary);
+    background: var(--color-provenance);
 }
 
 .aox-timeline li > div {
@@ -695,9 +766,10 @@
     min-height: calc(var(--control-h) * 6);
 }
 
-.aox-vendor-table .app-data-table__table {
-    min-width: max(100%, var(--table-min));
-}
+/* The vendor queue (VendorAdvanceOrders) also carries .aox-queue-table: the
+   staff queue's prioritised stacks (two-line clamps, width 100% over a
+   --table-min floor) plus stickyActions, so Review order stays in view
+   without a sideways scroll. */
 
 .aox-reminder {
     display: flex;
@@ -714,8 +786,9 @@
     width: var(--control-height-sm);
     height: var(--control-height-sm);
     border-radius: var(--r-control);
-    background: var(--color-primary-soft);
-    color: var(--color-primary);
+    /* The reminder asks the vendor to act: action gold. */
+    background: var(--color-accent-soft);
+    color: var(--color-accent-active);
 }
 
 .aox-reminder__copy {
@@ -790,13 +863,10 @@
     .aox-attention-row {
         margin-inline: calc(var(--space-4) * -1);
         padding-inline: var(--space-4);
-        scrollbar-width: none;
+        scrollbar-width: thin;
+        scrollbar-color: inherit;
     }
 
-    .aox-queue-tabs::-webkit-scrollbar,
-    .aox-attention-row::-webkit-scrollbar {
-        display: none;
-    }
 
     .aox-queue-tabs .app-button,
     .aox-attention-row .app-button {
@@ -878,6 +948,27 @@
         width: 100%;
         min-height: var(--touch-target);
     }
+}
+
+/* Ageing with vendors (U252): the card is a grid item of the page, so it may
+   shrink below its table's width (the table scrolls inside it instead). */
+.aox-command-page > .sov-card {
+    min-width: var(--space-0);
+}
+
+/* The SLA note and the past-SLA figure. */
+.aox-ageing-note {
+    margin: var(--space-0) var(--space-0) var(--space-3);
+    color: var(--color-text-muted);
+    font-size: var(--fs-sm);
+}
+
+.aox-ageing-overdue {
+    color: var(--color-danger);
+}
+
+.aox-ageing-muted {
+    color: var(--color-text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

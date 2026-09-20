@@ -10,6 +10,7 @@ import {
 import { pool } from '../src/config/db.js';
 import {
     detectAndQueueMissing,
+    listHealQueue,
     processHealQueue,
     prunePreActivityQueueRows,
 } from '../src/services/crmHealing.service.js';
@@ -404,9 +405,19 @@ test('CRM healer respects branch first activity and never reopens terminal queue
         const result = await detectAndQueueMissing();
         assert.deepEqual(result, { queued: 0 });
         assert.deepEqual(captured.params, [12, 3, 2, 5]);
+        // ROSTER (W2-10): the active roster decides which showrooms exist,
+        // and the floor is the later of the opening and first-activity month.
         assert.match(
             captured.sql,
-            /DATE_TRUNC\('month', MIN\(created_date\)\)::date AS first_active_month/,
+            /FROM core\.v_active_branches v\s+WHERE v\.is_active = TRUE\s+AND v\.active_since IS NOT NULL/,
+        );
+        assert.match(
+            captured.sql,
+            /GREATEST\(\s*DATE_TRUNC\('month', v\.active_since\)::date,\s*\(SELECT DATE_TRUNC\('month', MIN\(s\.created_date\)\)::date[\s\S]+?\) AS first_active_month/,
+        );
+        assert.match(
+            captured.sql,
+            /EXISTS \(SELECT 1 FROM crm\.branch_day_sync s\s+WHERE s\.branch_id = v\.id[\s\S]+?AND s\.customer_count > 0\)/,
         );
         assert.match(
             captured.sql,
@@ -456,7 +467,7 @@ test('CRM healer reads queue marker dates as SQL text to avoid IST month rollbac
             if (/UPDATE crm\.branch_heal_queue q[\s\S]+FROM \(/.test(sql)) {
                 return { rows: [], rowCount: 0 };
             }
-            if (/FROM crm\.branch_heal_queue[\s\S]+next_attempt_at <= NOW\(\)/.test(sql)) {
+            if (/FROM crm\.branch_heal_queue q\s+JOIN core\.v_active_branches v ON v\.id = q\.branch_id AND v\.is_active = TRUE[\s\S]+q\.next_attempt_at <= NOW\(\)/.test(sql)) {
                 return { rows: [], rowCount: 0 };
             }
             throw new Error(`Unexpected CRM heal query: ${sql}`);
@@ -475,8 +486,83 @@ test('CRM healer reads queue marker dates as SQL text to avoid IST month rollbac
             /next_attempt_at <= NOW\(\)/.test(sql));
         assert.match(
             dueCall.sql,
-            /TO_CHAR\(created_date, 'YYYY-MM-DD'\) AS created_date/,
+            /TO_CHAR\(q\.created_date, 'YYYY-MM-DD'\) AS created_date/,
         );
+    } finally {
+        pool.query = originalQuery;
+    }
+});
+
+test('CRM healer never queues, works or lists a closed or registered-not-trading showroom', async () => {
+    // Roster fixture: the production view exposes is_active without filtering on it.
+    const roster = [
+        { id: 1, code: 'CHK', is_active: true, active_since: '2022-03-31' },
+        { id: 8, code: 'N18', is_active: true, active_since: '2026-08-15' },
+        { id: 9, code: 'NEW', is_active: true, active_since: null },
+        { id: 12, code: 'OLD', is_active: false, active_since: '2021-01-01' },
+    ];
+    const byId = new Map(roster.map((row) => [row.id, row]));
+    const nextMonth = (date) => {
+        const [year, month] = date.split('-').map(Number);
+        return month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`;
+    };
+    // Apply only the roster predicates the statement itself states.
+    const admitted = (sql, row, monthStart = null) => {
+        if (/\b[vb]\.is_active = TRUE\b/.test(sql) && row.is_active !== true) return false;
+        if (/\b[vb]\.active_since IS NOT NULL\b/.test(sql) && row.active_since === null) return false;
+        if (monthStart && /\b[vb]\.active_since < \(q\.created_date \+ INTERVAL '1 month'\)/.test(sql)
+            && !(row.active_since !== null && row.active_since < nextMonth(monthStart))) return false;
+        return true;
+    };
+    const cell = (branchId, createdDate, status = 'pending') => ({
+        created_date: createdDate, branch_id: branchId, branch_code: byId.get(branchId).code,
+        status, attempt_count: 0,
+    });
+    // Due cells for showrooms that must never be worked: closed, registered,
+    // and N18 for the month before it opened. Plus two eligible, settled cells
+    // (never due, so no source pull can start) that the list must still show.
+    const queue = [
+        cell(12, '2026-08-01'), cell(9, '2026-08-01'), cell(8, '2026-07-01'),
+        cell(12, '2026-07-01', 'stuck'),
+        cell(1, '2026-08-01', 'stuck'), cell(8, '2026-08-01', 'healed'),
+    ];
+
+    const originalQuery = pool.query;
+    const calls = [];
+    try {
+        pool.query = async (sql, params = []) => {
+            calls.push({ sql, params });
+            if (/INSERT INTO crm\.branch_heal_queue/.test(sql)) {
+                assert.match(sql, /FROM core\.v_active_branches v/);
+                const rows = roster.filter((row) => admitted(sql, row))
+                    .map((row) => ({ created_date: '2026-08-01', branch_id: row.id }));
+                return { rows, rowCount: rows.length };
+            }
+            if (/DELETE FROM crm\.branch_heal_queue q/.test(sql)) return { rows: [], rowCount: 0 };
+            if (/UPDATE crm\.branch_heal_queue q[\s\S]+FROM \(/.test(sql)) return { rows: [], rowCount: 0 };
+            if (/FROM crm\.branch_heal_queue q\b/.test(sql)) {
+                const due = /next_attempt_at <= NOW\(\)/.test(sql);
+                const rows = queue
+                    .filter((row) => !due || row.status === 'pending')
+                    .filter((row) => /JOIN core\.v_active_branches/.test(sql) && admitted(sql, byId.get(row.branch_id), row.created_date));
+                return { rows, rowCount: rows.length };
+            }
+            if (/FROM crm\.branch_day_sync\s+WHERE branch_id = \$1/.test(sql)) throw new Error('A cell was worked (a source pull ran).');
+            throw new Error(`Unexpected CRM heal query: ${sql}`);
+        };
+
+        assert.deepEqual(await detectAndQueueMissing(), { queued: 2 }, 'only CHK and N18 are live candidates');
+
+        const worked = await processHealQueue();
+        assert.equal(worked.attempts, 0, 'no closed, registered or not-yet-opened month is worked');
+        assert.ok(!calls.some(({ sql }) => /UPDATE crm\.branch_heal_queue\s+SET/.test(sql)), 'no queue row is escalated or rescheduled');
+
+        const listed = await listHealQueue({ status: 'all' });
+        assert.deepEqual(listed.map((row) => [row.branch_code, row.created_date, row.status]),
+            [['CHK', '2026-08-01', 'stuck'], ['N18', '2026-08-01', 'healed']]);
+        const stuck = await listHealQueue({ status: 'stuck' });
+        assert.match(calls.at(-1).sql, /AND q\.status = 'stuck'/);
+        assert.ok(stuck.length > 0 && stuck.every((row) => row.branch_id !== 12), 'a closed showroom is never shown as stuck');
     } finally {
         pool.query = originalQuery;
     }

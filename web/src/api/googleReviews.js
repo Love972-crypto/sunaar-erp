@@ -26,7 +26,15 @@ export const googleReviewsApi = {
         api.get(`/google-reviews/rso-options${buildQS({ branchId })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
-    assignRso: (id, empCode) =>
-        api.patch(`/google-reviews/${id}/rso`, { empCode },
+    /* The viewer's active showroom roster for the filter (W5-07): every
+       showroom in scope, with or without reviews in the window. */
+    showroomOptions: () =>
+        api.get('/google-reviews/showroom-options', { timeout: 60_000 }).then(r => r.data),
+
+    /* A reason travels only when one is given, so a first mapping sends
+       exactly { empCode }. Changing or clearing an existing mapping needs
+       one (W9-01: 3-500 characters, else 422 REASON_REQUIRED). */
+    assignRso: (id, empCode, reason) =>
+        api.patch(`/google-reviews/${id}/rso`, reason ? { empCode, reason } : { empCode },
                   { timeout: 60_000 }).then(r => r.data),
 };

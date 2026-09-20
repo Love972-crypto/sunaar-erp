@@ -1,0 +1,30 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920,
+    "coverage-360",
+    "coverage-1440"
+  ],
+  "checks": [
+    "uncovered N18 reads No data at branch, MFG and slab level with no negative diff (360)",
+    "a showroom with no norm set shows Not set / Norm not set, never 0 with a positive diff (360, 1440)",
+    "slab gap warning, monitoring notice and unconfigured MFG names are shown (360, 1440)",
+    "an unconfigured stock name opens a create prompt and never loads a grid (360, 1440)",
+    "blank cannot silently save zero; explicit0 succeeds",
+    "malformed acknowledgement preserves cells",
+    "dirty tab/reload cancellation preserves cells",
+    "CAS conflict compares current and draft; close freezes fields; explicit keep does not auto-save; saved values can replace draft",
+    "same-principal /me refresh preserves pending scope",
+    "pending save freezes inputs and tab changes",
+    "route remount retains pending payload and prevents duplicate write",
+    "eight widths without page overflow"
+  ],
+  "errors": []
+}

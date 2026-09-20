@@ -1,0 +1,217 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    "unknown availability stays blank and explicit",
+    "invalid whole count focuses shared field",
+    "zero stock persists",
+    "only committed imported IDs are submitted",
+    "partial import preserves original row errors for review",
+    "result cannot be resubmitted without a new preview",
+    "no body overflow at eight widths",
+    "vendor single draft delete uses ConfirmDialog and closes after the server confirms",
+    "select all drafts in this tab spans pages (server-resolved ids)",
+    "bulk draft confirmation names drafts and the selected rows that are kept",
+    "bulk draft result shows every skipped reason",
+    "card checkbox hit box is at least 44px at 1280 and 390",
+    "sort change sends sort to the server and resets to page 1; no client re-sort",
+    "a focused Reject plus \"a\" does not approve",
+    "photo preview is the shared PhotoLightbox with focus trap, Escape and focus return",
+    "bulk reject is busy, sent once, and closes only on success with the reason kept after failure",
+    "skip-mode staff delete previews VO-1 as a blocker and shows a result panel",
+    "toolbar and KPI/list skeletons render during the first load",
+    "KPI tiles come from the server summary; missing pieces render as a dash",
+    "a queue load failure shows a single inline error",
+    "approval queue photos: signed links direct, expired / unsigned / public-404 recover through the bearer route, denied shows a placeholder, lightbox loads",
+    "staff catalog drawer gallery and lightbox load signed photos",
+    "vendor drawer gallery renders through SafeProductImg and its lightbox loads a signed photo"
+  ],
+  "errors": [],
+  "photoRequests": [
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/44",
+      "signed": false,
+      "auth": true,
+      "status": 200
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/41?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 200
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/42?exp=1789808400&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 404
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/43?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 404
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/photos/45",
+      "signed": false,
+      "auth": false,
+      "status": 200
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/photos/42",
+      "signed": false,
+      "auth": false,
+      "status": 404
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/42",
+      "signed": false,
+      "auth": true,
+      "status": 200
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/43",
+      "signed": false,
+      "auth": true,
+      "status": 404
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/42",
+      "signed": false,
+      "auth": true,
+      "status": 200
+    },
+    {
+      "section": "queue",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/44?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 200
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/44",
+      "signed": false,
+      "auth": true,
+      "status": 200
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/41?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 200
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/42?exp=1789808400&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 404
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/43?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 404
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/photos/45",
+      "signed": false,
+      "auth": false,
+      "status": 200
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/photos/42",
+      "signed": false,
+      "auth": false,
+      "status": 404
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/42",
+      "signed": false,
+      "auth": true,
+      "status": 200
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/43",
+      "signed": false,
+      "auth": true,
+      "status": 404
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/42",
+      "signed": false,
+      "auth": true,
+      "status": 200
+    },
+    {
+      "section": "catalog",
+      "account": "admin",
+      "url": "/api/vendors/products/photos/44?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 200
+    },
+    {
+      "section": "vendor",
+      "account": "vendor",
+      "url": "/api/vendor/products/photos/51?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 200
+    },
+    {
+      "section": "vendor",
+      "account": "vendor",
+      "url": "/api/vendor/products/photos/52?exp=1789830000&sig=…",
+      "signed": true,
+      "auth": false,
+      "status": 200
+    }
+  ]
+}

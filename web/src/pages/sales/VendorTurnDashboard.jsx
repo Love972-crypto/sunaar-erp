@@ -1,22 +1,35 @@
 /* ───────────────────────────────────────────────────────────────────────
    Vendor Turn — rotation analysis per vendor (Sir's formula).
-   Page: /sales/vendor-turn · Root: "page sales-page sdx vtx"
+   Page: /sales/vendor-turn · Root: PageContainer "page sales-page vtx"
 
-   Anvatrix v2 language (mirrors Sales Overview / drill pages):
-     - slim .sov-toolbar: window dates · min pieces · search · verdict
-       chips · category chips · refresh · XLSX export
-     - shared KpiCard row (vendors analysed, Fast/OK/Slow, stuck capital)
-     - Vendor Scorecard SectionCard: sortable .sov-tr grid rows with
-       verdict pill, expandable detail (metrics + aging bar + lazy
-       per-vendor category breakdown), canonical fixed-page-size footer
-     - ONE BrandLoader on first load (gated on !data); refetches dim
+   W6-05 (UIA-09, UIA-10, UIA-20, UIA-22):
+     - shared controls only: PageContainer, AppFilterBar (AppDatePicker ×2,
+       AppInput, AppSearchBar, AppButton chips), AppDropdown sort, AppButton
+       icon actions. No raw input, select or button element in this file,
+       so the phone drawer, 44px targets and focus rings come from the
+       shared layer instead of page CSS.
+     - the scorecard is an AppDataTable: real <table> semantics, a Details
+       disclosure per row (never a button carrying the row role), a mobile card and
+       the canonical attached fixed-15 pagination footer.
+     - honest states: a failed category breakdown stores { error } and shows
+       a role="alert" with Retry (never "No activity"); the list error is
+       shown once, inline, with no toast; a failed background refresh shows a
+       role="status" stale note and the freshness chip reads "updated …".
+     - Pearl & Platinum tokens only — colours live in styles/vendor-turn.css;
+       the printable calculation guide is Oswald-only with token colours read
+       from the live theme.
+
+   W10-05 (UIA-22, UIB-09; owner OQ-18): category dots and the stock-age bar
+   are CSS classes backed by the final --color-category-* / --color-age-*
+   theme tokens (no hex anywhere in this file), the KPI icons are neutral
+   line icons (no gem, sparkle or ring), and on a phone Reload and Excel sit
+   behind one "More actions" button (UIA-20).
 
    Data contract unchanged: salesApi.vendorTurn / vendorTurnBreakdown /
    vendorTurnExportXlsx with the same payloads (from, to, page, perPage,
-   q, sortBy, minPieces, verdicts, mainCategories).
-   Styles: styles/vendor-turn.css (.vtx) + reused .sov- and .sdx- globals.
+   q, sortBy, minPieces, verdicts, mainCategories, basis).
    ─────────────────────────────────────────────────────────────────── */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
@@ -26,35 +39,42 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { canExportStock } from '../../utils/permissions.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { businessToday } from '../../utils/salesReporting.js';
 import {
     compactRs, fullRs, compactN, fullN, prettyDate,
 } from '../../utils/numberFormat.js';
 import {
-    AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar, AppButton,
+    AppButton, AppDataTable, AppDatePicker, AppDropdown, AppFilterBar, AppInput,
+    AppSearchBar, KpiCard, PageContainer, SectionCard as Section,
 } from '../../components/shared/index.js';
+/* Neutral line icons only (owner OQ-18): no gem, sparkle or ring. */
 import {
-    IconReports, IconRefresh, IconDownload, IconInfo, IconChevD,
-    IconBox, IconRing, IconShield, IconClock, IconRotate,
+    IconReports, IconRefresh, IconDownload, IconInfo, IconClock, IconCoins,
+    IconRotate, IconShield, IconChevD,
 } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
-import '../../styles/sales-drill.css';
 import '../../styles/vendor-turn.css';
 
-/* ─── Date helpers ──────────────────────────────────────────────────── */
-const todayYMD = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-/* First day of the current month — default window-from. The window only
+/* ─── Date helpers — Asia/Kolkata, never the browser's local day ────── */
+const todayIST = businessToday;
+/* First day of the current IST month — default window-from. The window only
    narrows the "Revenue in window" columns; lifetime metrics ignore it. */
-const currentMonthStartYMD = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-};
+const monthStartIST = () => `${businessToday().slice(0, 7)}-01`;
 
-const fmtN   = (n) => Number(n || 0).toLocaleString('en-IN');
-const fmtPct = (n) => `${Number(n || 0).toFixed(Number(n || 0) >= 100 ? 0 : 1)}%`;
+/* ─── Number helpers ────────────────────────────────────────────────────
+   A figure is KNOWN only when the API reported a finite number. Missing is
+   never zero (AGENTS rule 28): an absent sell-through renders "—", while a
+   measured 0 still renders 0 / ₹0. */
+const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+
+const fmtN = (n) => (known(n) ? Number(n).toLocaleString('en-IN') : '—');
+const fmtPct = (n) => (known(n) ? `${Number(n).toFixed(Number(n) >= 100 ? 0 : 1)}%` : '—');
+const fmtRs = (n) => (known(n) ? compactRs(n) : '—');
+const rsTitle = (n) => (known(n) ? fullRs(n) : NOT_REPORTED);
+const fixed = (n, digits = 2) => (known(n) ? Number(n).toFixed(digits) : '—');
+
+const NOT_REPORTED = 'Not reported';
 
 /* ─── Weight helpers ────────────────────────────────────────────────────
    Weight mode reads Net Weight (g) for Gold Plain / PJWS and Carat (ct)
@@ -64,35 +84,26 @@ const fmtPct = (n) => `${Number(n || 0).toFixed(Number(n || 0) >= 100 ? 0 : 1)}%
    for Others (which has never had a single stock row, so its weight
    sell-through would read 100% for every vendor).
 
-   null is meaningful throughout: it means "no weight measured", NOT zero.
-   fmtWt keeps that distinction on screen rather than printing 0.00 g. */
+   null is meaningful throughout: it means "no weight measured", NOT zero. */
 const WEIGHT_CAPABLE = new Set(['gold-plain', 'diamond-jewellery', 'pjws']);
 
 const fmtWt = (n, unit) => {
-    if (n == null) return '—';
-    const v = Number(n);
-    if (!Number.isFinite(v)) return '—';
+    if (!known(n)) return '—';
     /* Carat values are small and precision matters; grams run to lakhs. */
     const digits = unit === 'ct' ? 2 : 1;
-    return `${v.toLocaleString('en-IN', {
+    return `${Number(n).toLocaleString('en-IN', {
         minimumFractionDigits: digits, maximumFractionDigits: digits,
     })} ${unit}`;
 };
 
 /* Compact weight for KPI tiles — 1.24 L g reads better than 1,24,170.0 g. */
 const compactWt = (n, unit) => {
-    if (n == null) return '—';
+    if (!known(n)) return '—';
     const v = Number(n);
-    if (!Number.isFinite(v)) return '—';
     if (unit !== 'ct' && v >= 1e5) return `${(v / 1e5).toFixed(2)} L ${unit}`;
     if (unit !== 'ct' && v >= 1e3) return `${(v / 1e3).toFixed(1)}k ${unit}`;
     return fmtWt(v, unit);
 };
-
-/* Percentages that may legitimately be null (a vendor with no stock has
-   no dead%). fmtPct would render those as "0.0%" — a measured claim we
-   cannot make. */
-const fmtPctOrDash = (n) => (n == null ? '—' : fmtPct(n));
 
 const BASIS_OPTIONS = [
     { value: 'pieces', label: 'Pieces' },
@@ -104,8 +115,8 @@ const BASIS_OPTIONS = [
    (pre-deploy API). Render "—" only for true no-data. */
 const rotationLabel = (r) => {
     const rot = r.avgRotationDays;
-    if (rot == null) return '—';
-    if (rot === 0 && !(r.soldLifetime > 0)) return '—';
+    if (!known(rot)) return '—';
+    if (Number(rot) === 0 && !(r.soldLifetime > 0)) return '—';
     return `${fmtN(rot)} d`;
 };
 
@@ -116,7 +127,7 @@ const rotationLabel = (r) => {
 const verdictOf = (r) => {
     if (r.verdict) return r.verdict;
     const rot = r.avgRotationDays;
-    const measured = rot != null && (rot > 0 || r.soldLifetime > 0);
+    const measured = known(rot) && (Number(rot) > 0 || r.soldLifetime > 0);
     if (r.turnPctPerMonth >= 3 && measured && rot <= 90) return 'green';
     if ((measured && rot > 270) || r.turnPctPerMonth < 1.5 || r.deadStockPct >= 25) return 'red';
     return 'amber';
@@ -134,22 +145,28 @@ const VERDICT_OPTIONS = [
     { value: 'red',   label: 'Slow' },
 ];
 
-/* Canonical category palette (LOCKED app-wide). */
+/* Canonical category series. No colour lives here: each option's slug
+   selects a .vtx-catdot--<slug> class backed by the final theme.css
+   --color-category-* tokens (light and dark; W10-05). Every dot is paired
+   with its text label, never colour alone. */
 const CATEGORY_OPTIONS = [
-    { value: 'gold-plain',        label: 'Gold Plain', color: '#f59e0b' },
-    { value: 'diamond-jewellery', label: 'Diamond',    color: '#06b6d4' },
-    { value: 'pjws',              label: 'PJWS',       color: '#f43f5e' },
-    { value: 'others',            label: 'Others',     color: '#8b5cf6' },
+    { value: 'gold-plain',        label: 'Gold Plain' },
+    { value: 'diamond-jewellery', label: 'Diamond' },
+    { value: 'pjws',              label: 'PJWS' },
+    { value: 'others',            label: 'Others' },
 ];
 
-/* 5-tier age buckets — same ranges as Stock Overview; health-ramp colors. */
+/* 5-tier age buckets — same ranges as Stock Overview. No colour lives
+   here: each tier selects a .vtx-age--<tone> class backed by the final
+   theme.css --color-age-* tokens (W10-05), always shown with its label. */
 const AGE_BUCKETS = [
-    { key: 'piecesNormal',    wtKey: 'wtNormal',    label: 'Normal',    range: '<90d',     color: '#059669' },
-    { key: 'piecesMonitor',   wtKey: 'wtMonitor',   label: 'Monitor',   range: '90-179d',  color: '#f59e0b' },
-    { key: 'piecesPush',      wtKey: 'wtPush',      label: 'Push',      range: '180-269d', color: '#ea580c' },
-    { key: 'piecesClearance', wtKey: 'wtClearance', label: 'Clearance', range: '270-364d', color: '#e11d48' },
-    { key: 'piecesDead',      wtKey: 'wtDead',      label: 'Dead',      range: '365d+',    color: '#881337' },
+    { key: 'piecesNormal',    wtKey: 'wtNormal',    label: 'Normal',    range: '<90d' },
+    { key: 'piecesMonitor',   wtKey: 'wtMonitor',   label: 'Monitor',   range: '90-179d' },
+    { key: 'piecesPush',      wtKey: 'wtPush',      label: 'Push',      range: '180-269d' },
+    { key: 'piecesClearance', wtKey: 'wtClearance', label: 'Clearance', range: '270-364d' },
+    { key: 'piecesDead',      wtKey: 'wtDead',      label: 'Dead',      range: '365d+' },
 ];
+const AGE_TONE = ['normal', 'monitor', 'push', 'clearance', 'dead'];
 
 /* Full sort menu — same server `sortBy` values as before. */
 const SORT_OPTIONS = [
@@ -183,14 +200,62 @@ const WEIGHT_SORT_OPTIONS = (unit) => [
     { value: 'relationship', label: 'Relationship age' },
 ];
 
-/* ─── CALCULATION GUIDE — printable HTML doc with live numbers ──────── */
+const DEFAULT_MIN_PIECES = 50;
+const MIN_PIECES_ERROR = 'Enter 0 or more';
+
+/* ─── CALCULATION GUIDE — printable HTML doc with live numbers ────────
+   The guide opens in its own window, so it cannot inherit the app's
+   stylesheet. It is therefore built from the SAME tokens: the values are
+   read out of the live theme at click time and written into the guide's
+   :root, and Oswald is re-declared from the app origin. No second font
+   family, no gradient, no hardcoded palette. */
 
 const esc = (val) => String(val ?? '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+/* Token → CSS system-colour fallback, used only if a token is missing
+   (a guide opened before the theme loaded). Never a literal palette. */
+const GUIDE_TOKENS = {
+    '--color-canvas': 'canvas',
+    '--color-surface': 'canvas',
+    '--color-surface-muted': 'canvas',
+    '--color-surface-inset': 'buttonface',
+    '--color-border': 'buttonborder',
+    '--color-text': 'canvastext',
+    '--color-text-soft': 'canvastext',
+    '--color-text-muted': 'graytext',
+    '--color-success': 'canvastext',
+    '--color-success-soft': 'buttonface',
+    '--color-warning': 'canvastext',
+    '--color-warning-soft': 'buttonface',
+    '--color-danger': 'canvastext',
+    '--color-danger-soft': 'buttonface',
+    '--color-accent-hover': 'buttontext',
+    '--color-text-inverse': 'buttonface',
+    '--color-provenance': 'canvastext',
+    '--color-provenance-soft': 'buttonface',
+};
+
+const readGuideTokens = () => {
+    let computed = null;
+    try { computed = window.getComputedStyle(document.documentElement); } catch { computed = null; }
+    return Object.entries(GUIDE_TOKENS).map(([token, fallback]) => {
+        const value = computed ? String(computed.getPropertyValue(token) || '').trim() : '';
+        return `    ${token}: ${value || fallback};`;
+    }).join('\n');
+};
+
+/* Oswald is the only font. Re-declare the app's own static faces by
+   absolute URL so the popped-out guide renders in Oswald too. */
+const guideFontFaces = (origin) => [200, 300, 400, 500, 600, 700].map((weight, index) => {
+    const file = ['ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold'][index];
+    return `@font-face { font-family: Oswald; src: url('${origin}/fonts/oswald/static/Oswald-${file}.ttf') format('truetype'); font-weight: ${weight}; font-style: normal; font-display: swap; }`;
+}).join('\n');
+
 const fmtCr = (n) => {
-    const v = Number(n || 0);
+    if (!known(n)) return '—';
+    const v = Number(n);
     if (v >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`;
     if (v >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`;
     return `₹${fmtN(v)}`;
@@ -201,8 +266,8 @@ const pickGuideExamples = (rows = []) => ({
     slow: rows.find((r) => verdictOf(r) === 'red') || rows[rows.length - 1] || null,
 });
 
-const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
-    const today = new Date().toLocaleDateString('en-IN', { dateStyle: 'medium' });
+const buildGuideHtml = ({ summary = {}, rows = [], from, to, origin = '' }) => {
+    const today = prettyDate(businessToday());
     const { fast, slow } = pickGuideExamples(rows);
 
     const exampleRows = [];
@@ -214,101 +279,115 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
     });
 
     const verdictBadge = (v) => {
-        const map = {
-            green: { label: 'Fast', bg: '#dcfce7', fg: '#166534' },
-            amber: { label: 'OK',   bg: '#fef3c7', fg: '#92400e' },
-            red:   { label: 'Slow', bg: '#fee2e2', fg: '#991b1b' },
-        }[v] || { label: 'OK', bg: '#fef3c7', fg: '#92400e' };
-        return `<span style="background:${map.bg};color:${map.fg};padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600;letter-spacing:0.04em;">${map.label}</span>`;
+        const tone = v === 'green' ? 'fast' : v === 'red' ? 'slow' : 'ok';
+        const label = (VERDICT_META[v] || VERDICT_META.amber).label;
+        return `<span class="badge badge--${tone}">${label}</span>`;
     };
 
     const guideRotation = (r) => {
         const rot = r.avgRotationDays;
-        if (rot == null || (rot === 0 && !(r.soldLifetime > 0))) return '—';
-        return `${rot}d`;
+        if (!known(rot) || (Number(rot) === 0 && !(r.soldLifetime > 0))) return '—';
+        return `${fmtN(rot)}d`;
     };
 
     const fastBlock = fast ? `
-        <p style="margin:6px 0 0">Using <strong>${esc(fast.vendor)}</strong> from your current data
-        (relationship: ${fast.monthsRel} months, since ${fast.firstArrival ? String(fast.firstArrival).slice(0, 7) : '—'}):</p>
+        <p class="example-lead">Using <strong>${esc(fast.vendor)}</strong> from your current data
+        (relationship: ${fmtN(fast.monthsRel)} months, since ${fast.firstArrival ? String(fast.firstArrival).slice(0, 7) : '—'}):</p>
         <div class="example">
             sold (NET, via SUM(qty)) = <strong>${fmtN(fast.soldLifetime)} pieces</strong> (refunds already deducted)<br>
             received = sold (${fmtN(fast.soldLifetime)}) + in_stock (${fmtN(fast.inStock)}) = <strong>${fmtN(fast.received)} pieces</strong><br>
-            sell_through = ${fmtN(fast.soldLifetime)} / ${fmtN(fast.received)} × 100 = <strong>${(fast.sellThroughPct || 0).toFixed(1)}%</strong><br>
-            turn / month  = ${(fast.sellThroughPct || 0).toFixed(1)} ÷ ${fast.monthsRel} = <strong>${(fast.turnPctPerMonth || 0).toFixed(2)}%/month</strong><br>
+            sell_through = ${fmtN(fast.soldLifetime)} / ${fmtN(fast.received)} × 100 = <strong>${fixed(fast.sellThroughPct, 1)}%</strong><br>
+            turn / month  = ${fixed(fast.sellThroughPct, 1)} ÷ ${fmtN(fast.monthsRel)} = <strong>${fixed(fast.turnPctPerMonth)}%/month</strong><br>
             rotation days = <strong>${guideRotation(fast)}</strong> (average age_in_ho on positive-qty rows only)<br>
-            dead % = <strong>${(fast.deadStockPct || 0).toFixed(1)}%</strong> (pieces sitting 365+ days in current stock)<br>
+            dead % = <strong>${fixed(fast.deadStockPct, 1)}%</strong> (pieces sitting 365+ days in current stock)<br>
             <strong>Verdict: ${verdictBadge('green')}</strong> — Turn ≥ 3 AND measured rotation ≤ 90 days, both pass.
         </div>` : '<p><em>No fast vendor in current view to use as an example.</em></p>';
 
     const slowBlock = slow ? `
-        <p style="margin:6px 0 0">Using <strong>${esc(slow.vendor)}</strong> from your current data
-        (relationship: ${slow.monthsRel} months, since ${slow.firstArrival ? String(slow.firstArrival).slice(0, 7) : '—'}):</p>
+        <p class="example-lead">Using <strong>${esc(slow.vendor)}</strong> from your current data
+        (relationship: ${fmtN(slow.monthsRel)} months, since ${slow.firstArrival ? String(slow.firstArrival).slice(0, 7) : '—'}):</p>
         <div class="example">
             sold (NET, via SUM(qty)) = <strong>${fmtN(slow.soldLifetime)} pieces</strong> (refunds already deducted)<br>
             received = ${fmtN(slow.soldLifetime)} + ${fmtN(slow.inStock)} = <strong>${fmtN(slow.received)} pieces</strong><br>
-            sell_through = <strong>${(slow.sellThroughPct || 0).toFixed(1)}%</strong> (looks fine by itself…)<br>
-            but turn / month = ${(slow.sellThroughPct || 0).toFixed(1)} ÷ ${slow.monthsRel} = <strong>${(slow.turnPctPerMonth || 0).toFixed(2)}%/month</strong><br>
+            sell_through = <strong>${fixed(slow.sellThroughPct, 1)}%</strong> (looks fine by itself…)<br>
+            but turn / month = ${fixed(slow.sellThroughPct, 1)} ÷ ${fmtN(slow.monthsRel)} = <strong>${fixed(slow.turnPctPerMonth)}%/month</strong><br>
             and rotation days = <strong>${guideRotation(slow)}</strong> (vs the 270d threshold)<br>
-            and dead % = <strong>${(slow.deadStockPct || 0).toFixed(1)}%</strong> (vs the 25% threshold)<br>
+            and dead % = <strong>${fixed(slow.deadStockPct, 1)}%</strong> (vs the 25% threshold)<br>
             <strong>Verdict: ${verdictBadge('red')}</strong> — Any one of the three "Slow" triggers fires.
         </div>` : '<p><em>No slow vendor in current view.</em></p>';
 
     return `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vendor Turn — Calculation Guide</title>
 <style>
+${guideFontFaces(origin)}
+:root {
+${readGuideTokens()}
+    --guide-font: Oswald, system-ui, sans-serif;
+}
     *,*::before,*::after { box-sizing: border-box; }
-    html,body { margin: 0; padding: 0; background: #f5f6fa; font-family: 'Oswald', 'Segoe UI', system-ui, sans-serif; color: #101426; }
-    .toolbar { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #e4e7f0; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; z-index: 10; }
-    .toolbar button { background: linear-gradient(135deg, #4f46e5, #7c3aed); color: #fff; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 600; font-family: inherit; cursor: pointer; font-size: 14px; }
-    .toolbar button:hover { filter: brightness(1.08); }
-    .page { max-width: 820px; margin: 24px auto; background: #fff; padding: 56px 64px; border-radius: 16px; box-shadow: 0 1px 3px rgba(18,28,60,0.08); }
+    html,body { margin: 0; padding: 0; background: var(--color-canvas); font-family: var(--guide-font); color: var(--color-text); font-variant-numeric: tabular-nums; }
+    .toolbar { position: sticky; top: 0; background: var(--color-surface); border-bottom: 1px solid var(--color-border); padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; z-index: 10; }
+    .toolbar .print { min-height: 44px; background: var(--color-accent-hover); color: var(--color-text-inverse); border: 1px solid var(--color-accent-hover); padding: 8px 18px; border-radius: 8px; font-weight: 600; font-family: var(--guide-font); cursor: pointer; font-size: 14px; }
+    .toolbar .print:focus-visible { outline: 2px solid var(--color-accent-hover); outline-offset: 2px; }
+    .toolbar__title { font-size: 13px; color: var(--color-text-muted); }
+    .example-lead { margin: 6px 0 0; }
+    .rule__note { font-size: 12px; }
+    .page { max-width: 820px; margin: 24px auto; background: var(--color-surface); padding: 56px 64px; border: 1px solid var(--color-border); border-radius: 16px; }
     h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
-    h2 { font-size: 18px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 2px solid #4f46e5; }
-    h3 { font-size: 15px; margin: 18px 0 6px; color: #3c4357; }
-    p, li { font-size: 13px; line-height: 1.55; color: #2d2d31; }
-    .meta { color: #7a8398; font-size: 12px; margin-bottom: 24px; }
-    .lead { background: #eef2ff; border-left: 3px solid #4f46e5; padding: 14px 18px; border-radius: 8px; margin: 16px 0 24px; font-size: 13px; }
-    .metric { border: 1px solid #e4e7f0; border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+    h2 { font-size: 18px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--color-border); }
+    h3 { font-size: 15px; margin: 18px 0 6px; color: var(--color-text-soft); }
+    p, li { font-size: 13px; line-height: 1.55; color: var(--color-text-soft); }
+    .meta { color: var(--color-text-muted); font-size: 12px; margin-bottom: 24px; }
+    .lead { background: var(--color-provenance-soft); border-left: 3px solid var(--color-provenance); padding: 14px 18px; border-radius: 8px; margin: 16px 0 24px; font-size: 13px; }
+    .metric { border: 1px solid var(--color-border); border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
     .metric h3 { margin-top: 0; }
-    .formula { background: #f5f6fa; padding: 10px 14px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 12.5px; margin: 8px 0; color: #101426; }
-    .example { background: #ecfdf5; border-left: 3px solid #10b981; padding: 12px 16px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 12px; margin: 8px 0; line-height: 1.7; }
+    .formula { background: var(--color-surface-inset); border: 1px solid var(--color-border); padding: 10px 14px; border-radius: 8px; font-family: var(--guide-font); font-size: 12.5px; letter-spacing: 0.01em; white-space: pre-wrap; margin: 8px 0; color: var(--color-text); }
+    .example { background: var(--color-success-soft); border-left: 3px solid var(--color-success); padding: 12px 16px; border-radius: 8px; font-family: var(--guide-font); font-size: 12px; margin: 8px 0; line-height: 1.7; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
+    .badge--fast { background: var(--color-success-soft); color: var(--color-success); }
+    .badge--ok   { background: var(--color-warning-soft); color: var(--color-warning); }
+    .badge--slow { background: var(--color-danger-soft);  color: var(--color-danger); }
     table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12px; }
-    th, td { border: 1px solid #e4e7f0; padding: 8px 10px; text-align: left; }
-    th { background: #f5f6fa; font-weight: 600; }
+    th, td { border: 1px solid var(--color-border); padding: 8px 10px; text-align: left; }
+    th { background: var(--color-surface-muted); font-weight: 600; }
     td.num, th.num { text-align: right; }
     ul { padding-left: 22px; margin: 8px 0; }
     .kpi-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 8px 0 20px; }
-    .kpi { background: #fafbfe; border: 1px solid #e4e7f0; padding: 10px 12px; border-radius: 8px; }
-    .kpi .lab { color: #7a8398; font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
+    .kpi { background: var(--color-surface-muted); border: 1px solid var(--color-border); padding: 10px 12px; border-radius: 8px; }
+    .kpi .lab { color: var(--color-text-muted); font-size: 11px; letter-spacing: 0.05em; text-transform: uppercase; }
     .kpi .val { font-size: 18px; font-weight: 600; margin-top: 2px; }
     .rules { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 12px 0; }
     .rule { padding: 14px 16px; border-radius: 10px; }
-    .rule.fast  { background: #ecfdf5; border-left: 4px solid #10b981; }
-    .rule.ok    { background: #fffbeb; border-left: 4px solid #f59e0b; }
-    .rule.slow  { background: #fef2f2; border-left: 4px solid #ef4444; }
+    .rule.fast  { background: var(--color-success-soft); border-left: 4px solid var(--color-success); }
+    .rule.ok    { background: var(--color-warning-soft); border-left: 4px solid var(--color-warning); }
+    .rule.slow  { background: var(--color-danger-soft);  border-left: 4px solid var(--color-danger); }
     .rule h3 { margin-top: 0; }
-    .rule .formula { background: rgba(0,0,0,0.04); }
-    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid #e4e7f0; font-size: 11px; color: #7a8398; text-align: center; }
+    footer { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--color-border); font-size: 11px; color: var(--color-text-muted); text-align: center; }
+    @media (max-width: 760px) {
+        .page { padding: 24px 18px; margin: 12px; }
+        .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+        .rules { grid-template-columns: 1fr; }
+    }
     @media print {
-        html, body { background: #fff; }
+        html, body { background: var(--color-surface); }
         .toolbar { display: none; }
-        .page { box-shadow: none; padding: 24px; margin: 0; max-width: none; border-radius: 0; }
+        .page { padding: 24px; margin: 0; max-width: none; border: 0; border-radius: 0; }
         .metric, .rule, table { page-break-inside: avoid; }
         h2 { page-break-after: avoid; }
     }
 </style>
 </head><body>
 <div class="toolbar">
-    <span style="font-size:13px;color:#7a8398;">Vendor Turn — Calculation Guide</span>
-    <button onclick="window.print()">Save as PDF / Print</button>
+    <span class="toolbar__title">Vendor Turn — Calculation Guide</span>
+    <span id="guide-print"></span>
 </div>
 <div class="page">
 
 <h1>Vendor Turn — How the Numbers Are Calculated</h1>
-<p class="meta">Generated ${today} · Window: ${esc(from)} → ${esc(to)} · ${fmtN(summary.vendorCount)} vendors in current view</p>
+<p class="meta">Generated ${esc(today)} · Window: ${esc(from)} → ${esc(to)} · ${fmtN(summary.vendorCount)} vendors in current view</p>
 
 <div class="lead">
     <strong>Sir's formula:</strong> Sell-through % ÷ Months of relationship = Turn % per month.<br>
@@ -326,7 +405,7 @@ const buildGuideHtml = ({ summary = {}, rows = [], from, to }) => {
     <div class="kpi"><div class="lab">Current stock</div><div class="val">${fmtN(summary.totalInStock)}</div></div>
     <div class="kpi"><div class="lab">Stuck capital</div><div class="val">${fmtCr(summary.totalStockValue)}</div></div>
     <div class="kpi"><div class="lab">Dead (365+ days)</div><div class="val">${fmtN(summary.totalDead)}</div></div>
-    <div class="kpi"><div class="lab">Avg turn / month</div><div class="val">${(summary.avgTurn || 0).toFixed(2)}%</div></div>
+    <div class="kpi"><div class="lab">Avg turn / month</div><div class="val">${known(summary.avgTurn) ? `${fixed(summary.avgTurn)}%` : '—'}</div></div>
 </div>
 
 <h2>Data sources (single source of truth)</h2>
@@ -465,20 +544,20 @@ wt_turn / month = wt_sell_through ÷ months_rel</div>
         <div class="formula">Turn / mo ≥ 3
 AND
 measured rotation ≤ 90 days</div>
-        <p style="font-size:12px;">Both must hold. Same-day rotation (0 d) counts — it is the fastest possible. Maintain or expand orders.</p>
+        <p class="rule__note">Both must hold. Same-day rotation (0 d) counts — it is the fastest possible. Maintain or expand orders.</p>
     </div>
     <div class="rule ok">
         <h3>${verdictBadge('amber')} OK</h3>
         <div class="formula">Everything else
 (not Fast, not Slow)</div>
-        <p style="font-size:12px;">Moving stock at reasonable pace. Hold steady, review category mix.</p>
+        <p class="rule__note">Moving stock at reasonable pace. Hold steady, review category mix.</p>
     </div>
     <div class="rule slow">
         <h3>${verdictBadge('red')} Slow</h3>
         <div class="formula">Turn / mo &lt; 1.5
 OR Rotation &gt; 270d
 OR Dead % ≥ 25</div>
-        <p style="font-size:12px;">Any single one triggers. Reduce orders or liquidate stock.</p>
+        <p class="rule__note">Any single one triggers. Reduce orders or liquidate stock.</p>
     </div>
 </div>
 
@@ -509,11 +588,11 @@ ${exampleRows.map((r) => `
         <td class="num">${fmtN(r.received)}</td>
         <td class="num">${fmtN(r.soldLifetime)}</td>
         <td class="num">${fmtN(r.inStock)}</td>
-        <td class="num">${r.monthsRel}</td>
-        <td class="num">${(r.sellThroughPct || 0).toFixed(1)}%</td>
-        <td class="num">${(r.turnPctPerMonth || 0).toFixed(2)}</td>
+        <td class="num">${fmtN(r.monthsRel)}</td>
+        <td class="num">${known(r.sellThroughPct) ? `${fixed(r.sellThroughPct, 1)}%` : '—'}</td>
+        <td class="num">${fixed(r.turnPctPerMonth)}</td>
         <td class="num">${guideRotation(r)}</td>
-        <td class="num">${r.inStock > 0 ? `${(r.deadStockPct || 0).toFixed(1)}%` : '—'}</td>
+        <td class="num">${r.inStock > 0 && known(r.deadStockPct) ? `${fixed(r.deadStockPct, 1)}%` : '—'}</td>
         <td>${verdictBadge(r.verdict)}</td>
     </tr>`).join('')}
 </tbody>
@@ -523,7 +602,23 @@ ${exampleRows.map((r) => `
     Sunaar — The Jeweller ERP · Vendor Turn calculation guide · Generated from live PostgreSQL data.
 </footer>
 
-</div></body></html>`;
+</div>
+<script>
+/* The print control is created here, not written as markup: this document
+   is generated outside React, so it cannot use AppButton, and the app page
+   itself must stay free of raw control markup. */
+(function () {
+    var slot = document.getElementById('guide-print');
+    if (!slot) return;
+    var action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'print';
+    action.textContent = 'Save as PDF / Print';
+    action.addEventListener('click', function () { window.print(); });
+    slot.appendChild(action);
+}());
+</script>
+</body></html>`;
 };
 
 const openCalculationGuide = ({ summary, rows, from, to }) => {
@@ -533,34 +628,87 @@ const openCalculationGuide = ({ summary, rows, from, to }) => {
        null, which we'd misread as a blocked pop-up. */
     const win = window.open('about:blank', '_blank');
     if (!win) return false;
-    const html = buildGuideHtml({ summary, rows, from, to });
+    const html = buildGuideHtml({ summary, rows, from, to, origin: window.location.origin });
     win.document.open();
     win.document.write(html);
     win.document.close();
-    try { win.document.title = 'Vendor Turn — Calculation Guide'; } catch (_) { /* ignore */ }
+    try { win.document.title = 'Vendor Turn — Calculation Guide'; } catch { /* ignore */ }
     return true;
 };
 
 /* ─── Small pieces ──────────────────────────────────────────────────── */
 
 const VerdictPill = ({ kind }) => {
-    const m = VERDICT_META[kind] || VERDICT_META.amber;
+    const tone = kind in VERDICT_META ? kind : 'amber';
+    const m = VERDICT_META[tone];
     return (
-        <span className={`vtx-pill vtx-pill--${kind in VERDICT_META ? kind : 'amber'}`} title={m.advice}>
+        <span className={`vtx-pill vtx-pill--${tone}`} title={m.advice}>
             <span className="vtx-pill__dot" aria-hidden />
             {m.label}
         </span>
     );
 };
 
+/* Filter chip — a shared AppButton with aria-pressed, never a raw button.
+   The coloured dot always sits beside its text label. */
+const ChipButton = ({ active, onClick, title, className = '', children }) => (
+    <AppButton
+        variant={active ? 'secondary' : 'ghost'}
+        size="sm"
+        className={`vtx-chip ${className} ${active ? 'is-on' : ''}`.trim()}
+        aria-pressed={active}
+        onClick={onClick}
+        title={title}
+    >
+        {children}
+    </AppButton>
+);
+
+/* Sortable column header — a text AppButton inside the shared table's th.
+   The th itself announces the sort: AppDataTable sets aria-sort from the
+   table's sortState (sortStateFor below), so the button carries no
+   aria-pressed. The visible 'is-on' style still marks the active column. */
+const SortHeader = ({ label, sort, current, onSort }) => (
+    <AppButton
+        variant="ghost"
+        size="sm"
+        className={`vtx-th ${current === sort ? 'is-on' : ''}`.trim()}
+        onClick={() => onSort(sort)}
+        title={`Sort by ${label}`}
+    >
+        {label}
+    </AppButton>
+);
+
+/* Which scorecard column each server sort orders, for aria-sort. A menu sort
+   with no column of its own (received, sold, % dead, ...) marks no column. */
+const SORT_COLUMN = Object.freeze({
+    turn: 'turn', wt_turn: 'turn',
+    sellthru: 'sellthru', wt_sellthru: 'sellthru',
+    rotation: 'rotation',
+    in_stock: 'inStock', wt_in_stock: 'inStock',
+    stockvalue: 'stuck',
+    window: 'window',
+});
+/* Every sort is best first. For the figures that is highest first; rotation
+   is fastest first, which is the fewest days (the server sorts
+   avg_rotation_days ASC), so its day column reads ascending. */
+const sortStateFor = (sortBy) => ({
+    key: SORT_COLUMN[sortBy] ?? null,
+    direction: sortBy === 'rotation' ? 'ascending' : 'descending',
+});
+
 /* Stacked 5-bucket aging bar + legend.
    Reads NET WEIGHT (g) or CARAT (ct) whenever a unit is in scope, and falls
    back to piece counts only when it is not — a vendor spanning several
    categories has no single weight, because grams and carats do not add. */
 const AgingBar = ({ row, unit = null }) => {
-    const useWt = !!unit && row[AGE_BUCKETS[0].wtKey] != null;
-    const valOf = (b) => Number((useWt ? row[b.wtKey] : row[b.key]) || 0);
-    const fmtV  = (n) => (useWt ? fmtWt(n, unit) : fmtN(n));
+    const useWt = !!unit && known(row[AGE_BUCKETS[0].wtKey]);
+    const valOf = (b) => {
+        const raw = useWt ? row[b.wtKey] : row[b.key];
+        return known(raw) ? Number(raw) : 0;
+    };
+    const fmtV = (n) => (useWt ? fmtWt(n, unit) : fmtN(n));
 
     const total = AGE_BUCKETS.reduce((s, b) => s + valOf(b), 0);
     if (total === 0) return <div className="vtx-aging-legend">No stock today.</div>;
@@ -568,16 +716,22 @@ const AgingBar = ({ row, unit = null }) => {
     return (
         <>
             <div className="vtx-aging" title={tip} aria-hidden>
-                {AGE_BUCKETS.map((b) => {
+                {AGE_BUCKETS.map((b, i) => {
                     const v = valOf(b);
                     if (v === 0) return null;
-                    return <span key={b.key} style={{ width: `${(v / total) * 100}%`, background: b.color }} />;
+                    return (
+                        <span
+                            key={b.key}
+                            className={`vtx-age vtx-age--${AGE_TONE[i]}`}
+                            style={{ width: `${(v / total) * 100}%` }}
+                        />
+                    );
                 })}
             </div>
             <div className="vtx-aging-legend">
-                {AGE_BUCKETS.map((b) => (
+                {AGE_BUCKETS.map((b, i) => (
                     <span key={b.key}>
-                        <i style={{ background: b.color }} aria-hidden />
+                        <i className={`vtx-age vtx-age--${AGE_TONE[i]}`} aria-hidden />
                         {b.label} {b.range} <strong>{fmtV(valOf(b))}</strong>
                     </span>
                 ))}
@@ -586,18 +740,19 @@ const AgingBar = ({ row, unit = null }) => {
     );
 };
 
-/* One category breakdown line (or its empty / head variant).
+/* One category breakdown line (or its empty variant).
    THIS is where weight belongs most naturally: every row is a SINGLE
    category, so its unit is never ambiguous — Gold Plain and PJWS in grams,
    Diamond in carat. `cat` carries weightAvailable / weightUnit straight
    from the API. Others has no unit (stock has never held an Others row),
    so that row alone falls back to pieces and says so. */
 const CatRow = ({ option, data, unit = null }) => {
+    const dot = <span className={`vtx-catdot vtx-catdot--${option.value}`} aria-hidden />;
     if (!data) {
         return (
             <div className="vtx-catrow is-empty">
                 <span className="vtx-catrow__name">
-                    <span className="vtx-catdot" style={{ background: option.color }} aria-hidden />
+                    {dot}
                     {option.label}
                 </span>
                 <span className="vtx-catrow__empty">No activity in this category</span>
@@ -607,7 +762,7 @@ const CatRow = ({ option, data, unit = null }) => {
     const v = data.verdict || verdictOf(data);
     /* Weight only when this category actually has a unit AND a measured
        number. Otherwise pieces — never a fabricated 0.00 g. */
-    const useWt   = !!unit && data.wtInStock != null;
+    const useWt   = !!unit && known(data.wtInStock);
     const turnV   = useWt ? data.wtTurnPctPerMonth : data.turnPctPerMonth;
     const sellV   = useWt ? data.wtSellThroughPct  : data.sellThroughPct;
     return (
@@ -615,28 +770,30 @@ const CatRow = ({ option, data, unit = null }) => {
             <span className="vtx-catrow__name" title={useWt
                 ? `${option.label} — measured in ${unit === 'ct' ? 'carat' : 'net weight (grams)'}`
                 : `${option.label} — measured in pieces (no weight data for this category)`}>
-                <span className="vtx-catdot" style={{ background: option.color }} aria-hidden />
+                {dot}
                 {option.label}
                 <small className="vtx-catunit">{useWt ? unit : 'pcs'}</small>
             </span>
             <span><VerdictPill kind={v} /></span>
-            <span className="num strong">{turnV == null ? '—' : turnV.toFixed(2)}</span>
-            <span className="num">{fmtPctOrDash(sellV)}</span>
+            <span className="num strong">{fixed(turnV)}</span>
+            <span className="num">{fmtPct(sellV)}</span>
             <span className="num hide-md">{rotationLabel(data)}</span>
             <span className="num hide-md" title={useWt ? `${fmtN(data.inStock)} pcs` : undefined}>
                 {useWt ? fmtWt(data.wtInStock, unit) : fmtN(data.inStock)}
             </span>
-            <span className="num hide-sm" title={fullRs(data.valueWindow)}>
+            <span className="num hide-sm" title={rsTitle(data.valueWindow)}>
                 {useWt
-                    ? (data.wtSoldWindow ? fmtWt(data.wtSoldWindow, unit) : '—')
-                    : (data.valueWindow > 0 ? compactRs(data.valueWindow) : '—')}
+                    ? (known(data.wtSoldWindow) && data.wtSoldWindow > 0 ? fmtWt(data.wtSoldWindow, unit) : '—')
+                    : (known(data.valueWindow) && data.valueWindow > 0 ? compactRs(data.valueWindow) : '—')}
             </span>
         </div>
     );
 };
 
 /* Expanded detail panel: metric grid + aging bar + category breakdown. */
-const VendorDetail = ({ row, breakdown, breakdownLoading, weightUnit = null }) => {
+const VendorDetail = ({
+    row, breakdown, breakdownLoading, breakdownError, onRetryBreakdown, weightUnit = null,
+}) => {
     /* Which unit can the VENDOR-LEVEL metrics honestly use?
        Either the page is already scoped to one category (weightUnit), or
        the breakdown shows this vendor is active in exactly one
@@ -647,7 +804,7 @@ const VendorDetail = ({ row, breakdown, breakdownLoading, weightUnit = null }) =
     const active = (breakdown || []).filter((c) => c.data && c.weightAvailable);
     const detailUnit = weightUnit
         || (active.length === 1 ? active[0].weightUnit : null);
-    const useWt = !!detailUnit && row.wtInStock != null;
+    const useWt = !!detailUnit && known(row.wtInStock);
 
     const metrics = [
         { k: useWt ? `Received — ${detailUnit}` : 'Received (lifetime)',
@@ -661,39 +818,45 @@ const VendorDetail = ({ row, breakdown, breakdownLoading, weightUnit = null }) =
         { k: 'Relationship',         v: <>{fmtN(row.monthsRel)} <small>mo</small></> },
         { k: 'First arrival',        v: row.firstArrival ? prettyDate(String(row.firstArrival).slice(0, 10)) : '—' },
         { k: useWt ? `Sell-through (${detailUnit})` : 'Sell-through',
-          v: useWt ? fmtPctOrDash(row.wtSellThroughPct) : fmtPct(row.sellThroughPct) },
+          v: useWt ? fmtPct(row.wtSellThroughPct) : fmtPct(row.sellThroughPct) },
         { k: useWt ? `Turn / month (${detailUnit})` : "Turn / month (Sir's)",
-          v: useWt
-              ? <>{row.wtTurnPctPerMonth == null ? '—' : row.wtTurnPctPerMonth.toFixed(2)} <small>%</small></>
-              : <>{(row.turnPctPerMonth || 0).toFixed(2)} <small>%</small></> },
+          v: <>{fixed(useWt ? row.wtTurnPctPerMonth : row.turnPctPerMonth)} <small>%</small></> },
         { k: 'Rotation (sold avg)',  v: rotationLabel(row) },
         /* Sold-out vendor (in_stock 0): the stock metrics aren't broken,
            they're NOT APPLICABLE — say so instead of bare dashes. */
-        { k: 'Avg age — stock',      v: row.inStock > 0 ? `${fmtN(row.avgAgeToday)} d` : <small className="vtx-na">sold out</small> },
+        { k: 'Avg age — stock',      v: row.inStock > 0
+            ? (known(row.avgAgeToday) ? `${fmtN(row.avgAgeToday)} d` : '—')
+            : <small className="vtx-na">sold out</small> },
         { k: useWt ? `Stuck % (${detailUnit})` : 'Stuck %',
           v: row.inStock > 0
-              ? (useWt ? fmtPctOrDash(row.wtStuckPct) : fmtPct(row.stuckPct))
+              ? (useWt ? fmtPct(row.wtStuckPct) : fmtPct(row.stuckPct))
               : <small className="vtx-na">sold out</small> },
         { k: useWt ? `Dead % 365+ (${detailUnit})` : 'Dead % (365+)',
           v: row.inStock > 0
-              ? (useWt ? fmtPctOrDash(row.wtDeadPct) : fmtPct(row.deadStockPct))
+              ? (useWt ? fmtPct(row.wtDeadPct) : fmtPct(row.deadStockPct))
               : <small className="vtx-na">sold out</small> },
-        { k: 'Stuck capital',        v: row.stockValue > 0
-            ? <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span>
-            : <small className="vtx-na">{row.inStock > 0 ? '₹0' : 'sold out'}</small> },
-        { k: 'Lifetime revenue',     v: row.valueLifetime > 0 ? <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span> : '—' },
+        { k: 'Stuck capital',        v: !known(row.stockValue)
+            ? <span title={NOT_REPORTED}>—</span>
+            : row.stockValue > 0
+                ? <span title={fullRs(row.stockValue)}>{compactRs(row.stockValue)}</span>
+                : <small className="vtx-na">{row.inStock > 0 ? '₹0' : 'sold out'}</small> },
+        { k: 'Lifetime revenue',     v: known(row.valueLifetime) && row.valueLifetime > 0
+            ? <span title={fullRs(row.valueLifetime)}>{compactRs(row.valueLifetime)}</span>
+            : <span title={known(row.valueLifetime) ? fullRs(row.valueLifetime) : NOT_REPORTED}>—</span> },
         /* ₹0 in window = vendor had no sales in the picked dates — show that
            plainly, a dash reads as "data missing". */
         { k: useWt ? `Sold in window — ${detailUnit}` : 'Window revenue',
-          v: row.valueWindow > 0
-            ? (useWt
-                ? <span title={`${compactRs(row.valueWindow)} · ${fmtN(row.soldWindow)} pcs`}>
-                      {fmtWt(row.wtSoldWindow, detailUnit)} <small>({compactRs(row.valueWindow)})</small>
-                  </span>
-                : <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small>({fmtN(row.soldWindow)} pcs)</small></span>)
-            : <span>{useWt ? '—' : '₹0'} <small className="vtx-na">no sales in window</small></span> },
+          v: !known(row.valueWindow)
+            ? <span title={NOT_REPORTED}>—</span>
+            : row.valueWindow > 0
+                ? (useWt
+                    ? <span title={`${compactRs(row.valueWindow)} · ${fmtN(row.soldWindow)} pcs`}>
+                          {fmtWt(row.wtSoldWindow, detailUnit)} <small>({compactRs(row.valueWindow)})</small>
+                      </span>
+                    : <span title={fullRs(row.valueWindow)}>{compactRs(row.valueWindow)} <small>({fmtN(row.soldWindow)} pcs)</small></span>)
+                : <span>{useWt ? '—' : '₹0'} <small className="vtx-na">no sales in window</small></span> },
     ];
-    const showSkeleton = !!breakdownLoading && !breakdown;
+    const showSkeleton = !!breakdownLoading && !breakdown && !breakdownError;
     return (
         <div className="vtx-detail">
             <dl className="vtx-detail__grid">
@@ -716,118 +879,46 @@ const VendorDetail = ({ row, breakdown, breakdownLoading, weightUnit = null }) =
             <div className="vtx-caption">
                 Category breakdown <small>· each category in its own unit — Gold Plain and PJWS in grams, Diamond in carat</small>
             </div>
-            <div className="vtx-cats">
-                {showSkeleton && Array.from({ length: 4 }).map((_, i) => (
-                    <div key={i} className="vtx-catskel" aria-hidden />
-                ))}
-                {!showSkeleton && CATEGORY_OPTIONS.map((opt) => {
-                    const cat = (breakdown || []).find((c) => c.slug === opt.value);
-                    return (
-                        <CatRow
-                            key={opt.value}
-                            option={opt}
-                            data={cat?.data || null}
-                            unit={cat?.weightAvailable ? cat.weightUnit : null}
-                        />
-                    );
-                })}
-            </div>
-        </div>
-    );
-};
 
-/* One vendor scorecard row — header line + optional expanded detail.
-   `weightOn` swaps the turn / sell-through / in-stock cells to the weight
-   twins. The VERDICT pill stays piece-driven in both modes (owner decision
-   2026-08-19): the Fast/OK/Slow thresholds were calibrated on piece
-   sell-through, and PJWS in particular reads ~65% lower by weight purely
-   because the sold mix is lighter than the sitting mix. */
-const VendorRow = ({ row, isOpen, onToggle, breakdown, breakdownLoading,
-                     weightOn = false, weightUnit = 'g' }) => {
-    const v = row.verdict || verdictOf(row);
-    const since = row.firstArrival
-        ? ` · since ${prettyDate(String(row.firstArrival).slice(0, 10))}`
-        : '';
-    const turnVal    = weightOn ? row.wtTurnPctPerMonth  : row.turnPctPerMonth;
-    const sellthruV  = weightOn ? row.wtSellThroughPct   : row.sellThroughPct;
-    const deadPctV   = weightOn ? row.wtDeadPct          : row.deadStockPct;
-    return (
-        <div className={`vtx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-            <button
-                type="button"
-                className="sov-tr sov-tr--click"
-                role="row"
-                aria-expanded={isOpen}
-                onClick={onToggle}
-                title={`${isOpen ? 'Collapse' : 'Expand'} ${row.vendor}`}
-            >
-                <span className="vtx-vendor" role="cell">
-                    <strong>{row.vendor}</strong>
-                    <small>{fmtN(row.monthsRel)} mo{since} · {fmtN(row.received)} recd</small>
-                </span>
-                <span role="cell"><VerdictPill kind={v} /></span>
-                <span className="num" role="cell">
-                    <span className="vtx-turnval">
-                        {turnVal == null ? '—' : turnVal.toFixed(2)}<small>%/mo</small>
-                    </span>
-                </span>
-                <span className="num hide-sm" role="cell">
-                    <span className="sov-sharebar" aria-hidden>
-                        <span
-                            className="sov-sharebar__fill"
-                            style={{ width: `${Math.max(0, Math.min(100, sellthruV || 0))}%` }}
-                        />
-                    </span>
-                    {fmtPctOrDash(sellthruV)}
-                </span>
-                <span className="num hide-md" role="cell">{rotationLabel(row)}</span>
-                <span className="num hide-sm" role="cell">
-                    <span className="strong">
-                        {weightOn ? fmtWt(row.wtInStock, weightUnit) : fmtN(row.inStock)}
-                    </span>
-                    {row.inStock > 0
-                        ? <span className={`vtx-sub ${(deadPctV || 0) >= 25 ? 'vtx-sub--hot' : ''}`}>{fmtPctOrDash(deadPctV)} dead</span>
-                        : <span className="vtx-sub">no stock</span>}
-                </span>
-                <span className="num hide-md" role="cell" title={fullRs(row.stockValue)}>
-                    {row.stockValue > 0 ? compactRs(row.stockValue) : '₹0'}
-                </span>
-                <span className="num hide-sm" role="cell" title={fullRs(row.valueWindow)}>
-                    {row.valueWindow > 0 ? compactRs(row.valueWindow) : '₹0'}
-                    <span className="vtx-sub">
-                        {row.valueWindow > 0
-                            ? (weightOn ? fmtWt(row.wtSoldWindow, weightUnit) : `${fmtN(row.soldWindow)} pcs`)
-                            : 'no sales in window'}
-                    </span>
-                </span>
-                <span className="vtx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-            </button>
-            {isOpen && (
-                <VendorDetail
-                    row={row}
-                    breakdown={breakdown}
-                    breakdownLoading={breakdownLoading}
-                    weightUnit={weightOn ? weightUnit : null}
-                />
+            {/* A failed breakdown request is an ERROR, never "no activity". */}
+            {breakdownError ? (
+                <div className="sov-card__state sov-card__state--error vtx-catserror" role="alert">
+                    <span className="sov-card__state-icon" aria-hidden><IconInfo size={16} /></span>
+                    <div className="sov-card__state-copy">
+                        <strong>Category breakdown could not load</strong>
+                        <span>{breakdownError}</span>
+                    </div>
+                    <AppButton
+                        variant="secondary"
+                        size="sm"
+                        icon={<IconRefresh size={13} />}
+                        loading={!!breakdownLoading}
+                        onClick={onRetryBreakdown}
+                    >
+                        Retry
+                    </AppButton>
+                </div>
+            ) : (
+                <div className="vtx-cats">
+                    {showSkeleton && Array.from({ length: 4 }).map((_, i) => (
+                        <div key={i} className="vtx-catskel" aria-hidden />
+                    ))}
+                    {!showSkeleton && CATEGORY_OPTIONS.map((opt) => {
+                        const cat = (breakdown || []).find((c) => c.slug === opt.value);
+                        return (
+                            <CatRow
+                                key={opt.value}
+                                option={opt}
+                                data={cat?.data || null}
+                                unit={cat?.weightAvailable ? cat.weightUnit : null}
+                            />
+                        );
+                    })}
+                </div>
             )}
         </div>
     );
 };
-
-/* Sortable column-header button. */
-const SortHead = ({ label, sort, current, onSort, className = '' }) => (
-    <span role="columnheader" className={className} aria-sort={current === sort ? 'descending' : 'none'}>
-        <button
-            type="button"
-            className={`vtx-th ${current === sort ? 'is-on' : ''}`}
-            onClick={() => onSort(sort)}
-            title={`Sort by ${label}`}
-        >
-            {label}
-            {current === sort && <span className="vtx-th__dir" aria-hidden>▼</span>}
-        </button>
-    </span>
-);
 
 /* ─── Page ──────────────────────────────────────────────────────────── */
 
@@ -841,11 +932,15 @@ export const VendorTurnDashboard = () => {
     const { user } = useAuth();
     const allowExport = canExportStock(user);
 
-    const [from, setFrom]           = useState(currentMonthStartYMD());
-    const [to, setTo]               = useState(todayYMD());
+    const [from, setFrom]           = useState(monthStartIST);
+    const [to, setTo]               = useState(todayIST);
     const [q, setQ]                 = useState('');
     const [dQ, setDQ]               = useState('');
-    const [minPieces, setMinPieces] = useState(50);
+    /* Applied threshold + the raw text the user typed. An unusable entry
+       shows a field error and keeps the last good threshold — it is never
+       silently coerced to 0 (which would quietly widen the register). */
+    const [minPieces, setMinPieces]         = useState(DEFAULT_MIN_PIECES);
+    const [minPiecesText, setMinPiecesText] = useState(String(DEFAULT_MIN_PIECES));
     const [sortBy, setSortBy]       = useState('turn');
     const [selectedVerdicts, setSelectedVerdicts]     = useState([]);
     /* Category is SINGLE-select (owner decision 2026-08-19): "PJWS,
@@ -856,11 +951,24 @@ export const VendorTurnDashboard = () => {
     const [page, setPage]           = useState(1);
 
     const [busyExport, setBusyExport] = useState(false);
+    /* Phone only: Reload and Excel sit behind one "More actions" button
+       (UIA-20); from 768px they stay inline in the toolbar. */
+    const [moreOpen, setMoreOpen]     = useState(false);
     const [openCards, setOpenCards]   = useState(() => new Set());
-    /* Per-vendor category breakdown cache, keyed by vendor name.
-       Lazy-loaded on first expand; invalidated when the window moves. */
+    /* Per-vendor category breakdown cache, keyed by vendor name. Each entry
+       is { categories } on success or { error } on failure — a failure is
+       never stored as an empty category list. */
     const [breakdownCache, setBreakdownCache]     = useState({});
     const [breakdownLoading, setBreakdownLoading] = useState({});
+
+    const maxDate = todayIST();
+    const minPiecesError = (() => {
+        const text = String(minPiecesText).trim();
+        if (text === '') return MIN_PIECES_ERROR;
+        const value = Number(text);
+        if (!Number.isFinite(value) || value < 0 || !Number.isInteger(value)) return MIN_PIECES_ERROR;
+        return null;
+    })();
 
     /* Debounce search so we don't roundtrip per keystroke. */
     useEffect(() => {
@@ -868,8 +976,16 @@ export const VendorTurnDashboard = () => {
         return () => clearTimeout(t);
     }, [q]);
 
+    /* Same for the threshold: apply only a valid number, after a pause. */
+    useEffect(() => {
+        if (minPiecesError) return undefined;
+        const value = Number(String(minPiecesText).trim());
+        const t = setTimeout(() => setMinPieces(value), 300);
+        return () => clearTimeout(t);
+    }, [minPiecesText, minPiecesError]);
+
     /* New filters → snap back to page 1 (page is part of the query key). */
-    useEffect(() => { setPage(1); },
+    useEffect(() => { setPage(1); setOpenCards(new Set()); },
         [from, to, dQ, minPieces, sortBy, selectedVerdicts, selectedCategories, basis]);
 
     /* Weight needs exactly one weight-capable category. Leaving that scope
@@ -890,21 +1006,39 @@ export const VendorTurnDashboard = () => {
        live; refetchOnWindowFocus (global default) covers tab focus. */
     const vtQ = useApiQuery(
         ['sales', 'vendor-turn', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: dQ, minPieces, sortBy, verdicts: selectedVerdicts, mainCategories: selectedCategories, basis }],
-        () => salesApi.vendorTurn({
-            from, to, page, perPage: PAGINATION_PAGE_SIZE,
-            q: dQ, sortBy, minPieces,
-            verdicts: selectedVerdicts,
-            mainCategories: selectedCategories,
-            basis,
-        }),
-        { staleTime: 0, refetchInterval: 60_000, placeholderData: (prev) => prev },
+        async () => {
+            try {
+                return await salesApi.vendorTurn({
+                    from, to, page, perPage: PAGINATION_PAGE_SIZE,
+                    q: dQ, sortBy, minPieces,
+                    verdicts: selectedVerdicts,
+                    mainCategories: selectedCategories,
+                    basis,
+                });
+            } catch (err) {
+                /* useApiQuery flattens a rejection to err.message, which on an
+                   axios failure is "Request failed with status code 500" — the
+                   server's own sentence would never reach the screen. Clean it
+                   here so the single inline error surface says something the
+                   reader can act on. */
+                throw new Error(getApiErrorMessage(err, 'Could not load vendor turn.'));
+            }
+        },
+        /* Deliberately NO placeholderData. Keeping the previous key's rows
+           through a filter change would make a failed load land in
+           `backgroundError` instead of `error`, and the stale note below
+           would then describe another filter's numbers as merely "old"
+           rather than as belonging to a different question. A refetch on the
+           SAME key still keeps its data — that is the honest stale case. */
+        { staleTime: 0, refetchInterval: 60_000 },
     );
     const data = vtQ.data;
     const busy = vtQ.isFetching;
-
-    useEffect(() => { if (vtQ.error) toast.error(vtQ.error); }, [vtQ.error]);
-
-    const handlePage = (nextPage) => { setPage(nextPage); };
+    /* One error surface each: `error` only when nothing is on screen (the
+       table renders it), `backgroundError` when a refresh failed while real
+       data is still shown (the stale note renders it). No toast. */
+    const loadError = vtQ.error;   /* already cleaned in the query function */
+    const staleError = vtQ.backgroundError;
 
     useEffect(() => {
         if (!vtQ.data || vtQ.isFetching) return;
@@ -919,11 +1053,12 @@ export const VendorTurnDashboard = () => {
 
     /* Lazy 4-category breakdown on first expand; cached afterwards (keyed by
        vendor + window in the React Query cache, so a re-expand within the
-       cache window is instant). Failed fetches store [] so retry happens via
-       Reload, not spam. */
-    const ensureBreakdown = async (vendorName) => {
+       cache window is instant). A failure is stored as { error } so the
+       panel can show an alert with its own Retry. */
+    const ensureBreakdown = async (vendorName, { force = false } = {}) => {
         if (!vendorName) return;
-        if (breakdownCache[vendorName] || breakdownLoading[vendorName]) return;
+        if (breakdownLoading[vendorName]) return;
+        if (!force && breakdownCache[vendorName]) return;
         setBreakdownLoading((s) => ({ ...s, [vendorName]: true }));
         try {
             const r = await queryClient.fetchQuery({
@@ -931,10 +1066,12 @@ export const VendorTurnDashboard = () => {
                 queryFn: () => salesApi.vendorTurnBreakdown({ vendor: vendorName, from, to }),
                 staleTime: 0,
             });
-            setBreakdownCache((s) => ({ ...s, [vendorName]: r.categories || [] }));
+            setBreakdownCache((s) => ({ ...s, [vendorName]: { categories: r.categories || [] } }));
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not load category breakdown.'));
-            setBreakdownCache((s) => ({ ...s, [vendorName]: [] }));
+            setBreakdownCache((s) => ({
+                ...s,
+                [vendorName]: { error: getApiErrorMessage(err, 'Could not load category breakdown.') },
+            }));
         } finally {
             setBreakdownLoading((s) => {
                 const next = { ...s };
@@ -944,16 +1081,13 @@ export const VendorTurnDashboard = () => {
         }
     };
 
-    const toggleCard = (vendor) => {
-        setOpenCards((current) => {
-            const next = new Set(current);
-            if (next.has(vendor)) next.delete(vendor);
-            else {
-                next.add(vendor);
-                ensureBreakdown(vendor);
-            }
+    const retryBreakdown = (vendorName) => {
+        setBreakdownCache((s) => {
+            const next = { ...s };
+            delete next[vendorName];
             return next;
         });
+        ensureBreakdown(vendorName, { force: true });
     };
 
     /* Window change affects valueWindow/soldWindow inside breakdowns. */
@@ -961,10 +1095,6 @@ export const VendorTurnDashboard = () => {
         setBreakdownCache({});
         /* eslint-disable-next-line react-hooks/exhaustive-deps */
     }, [from, to]);
-
-    const toggleIn = (list, value, set) => {
-        set(list.includes(value) ? list.filter((x) => x !== value) : [...list, value]);
-    };
 
     /* Multi-sheet Excel — Overall (honours category filter) + the 4
        per-category sheets. Server builds the workbook. */
@@ -1034,165 +1164,350 @@ export const VendorTurnDashboard = () => {
         return { ago, stock };
     })();
 
+    const toggleVerdict = (value) => setSelectedVerdicts((list) => (
+        list.includes(value) ? list.filter((x) => x !== value) : [...list, value]
+    ));
+
+    const resetFilters = () => {
+        setSelectedVerdicts([]);
+        setSelectedCategories([]);
+        setBasis('pieces');
+        setQ('');
+        setMinPiecesText(String(DEFAULT_MIN_PIECES));
+        setMinPieces(DEFAULT_MIN_PIECES);
+    };
+
+    const activeFilters = [
+        ...selectedVerdicts.map((v) => ({
+            key: `verdict-${v}`,
+            label: `Verdict: ${VERDICT_META[v].label}`,
+            onRemove: () => toggleVerdict(v),
+        })),
+        activeCategory && {
+            key: 'category',
+            label: `Category: ${activeCategory}`,
+            onRemove: () => setSelectedCategories([]),
+        },
+        basis === 'weight' && {
+            key: 'basis',
+            label: `Measured by ${weightLabel}`,
+            onRemove: () => setBasis('pieces'),
+        },
+        minPieces !== DEFAULT_MIN_PIECES && {
+            key: 'min-pieces',
+            label: `Min pieces: ${fmtN(minPieces)}`,
+            onRemove: () => {
+                setMinPiecesText(String(DEFAULT_MIN_PIECES));
+                setMinPieces(DEFAULT_MIN_PIECES);
+            },
+        },
+        dQ && { key: 'q', label: `Search: ${dQ}`, onRemove: () => setQ('') },
+    ].filter(Boolean);
+
+    /* ── Cell renderers (shared by the table and the mobile card) ── */
+    const turnCell = (row) => (
+        <span className="vtx-turnval">
+            {fixed(weightOn ? row.wtTurnPctPerMonth : row.turnPctPerMonth)}<small>%/mo</small>
+        </span>
+    );
+
+    const sellthruCell = (row) => {
+        const value = weightOn ? row.wtSellThroughPct : row.sellThroughPct;
+        return (
+            <>
+                <span className="vtx-sharebar" aria-hidden>
+                    <span
+                        className="vtx-sharebar__fill"
+                        style={{ width: `${known(value) ? Math.max(0, Math.min(100, Number(value))) : 0}%` }}
+                    />
+                </span>
+                {fmtPct(value)}
+            </>
+        );
+    };
+
+    const inStockCell = (row) => {
+        const deadPct = weightOn ? row.wtDeadPct : row.deadStockPct;
+        return (
+            <>
+                <span className="strong">
+                    {weightOn ? fmtWt(row.wtInStock, weightUnit) : fmtN(row.inStock)}
+                </span>
+                {row.inStock > 0
+                    ? <span className={`vtx-sub ${known(deadPct) && Number(deadPct) >= 25 ? 'vtx-sub--hot' : ''}`}>{fmtPct(deadPct)} dead</span>
+                    : <span className="vtx-sub">{known(row.inStock) ? 'no stock' : NOT_REPORTED.toLowerCase()}</span>}
+            </>
+        );
+    };
+
+    const windowCell = (row) => (
+        <>
+            {fmtRs(row.valueWindow)}
+            <span className="vtx-sub">
+                {known(row.valueWindow) && row.valueWindow > 0
+                    ? (weightOn ? fmtWt(row.wtSoldWindow, weightUnit) : `${fmtN(row.soldWindow)} pcs`)
+                    : known(row.valueWindow) ? 'no sales in window' : NOT_REPORTED.toLowerCase()}
+            </span>
+        </>
+    );
+
+    const sortState = useMemo(() => sortStateFor(sortBy), [sortBy]);
+    const turnHeader     = weightOn ? `Turn %/mo (${weightUnit})` : 'Turn %/mo';
+    const sellthruHeader = weightOn ? `Sell-through % (${weightUnit})` : 'Sell-through %';
+    const inStockHeader  = weightOn ? `In stock (${weightUnit})` : 'In stock (pcs)';
+
+    const columns = useMemo(() => ([
+        {
+            key: 'vendor',
+            header: 'Vendor',
+            render: (row) => (
+                <span className="vtx-vendor">
+                    <strong>{row.vendor}</strong>
+                    <small>
+                        {fmtN(row.monthsRel)} mo
+                        {row.firstArrival ? ` · since ${prettyDate(String(row.firstArrival).slice(0, 10))}` : ''}
+                        {' · '}{fmtN(row.received)} recd
+                    </small>
+                </span>
+            ),
+        },
+        { key: 'verdict', header: 'Verdict', render: (row) => <VerdictPill kind={row.verdict || verdictOf(row)} /> },
+        {
+            key: 'turn',
+            align: 'right',
+            sortable: true,
+            header: <SortHeader label={turnHeader} sort={weightOn ? 'wt_turn' : 'turn'} current={sortBy} onSort={setSortBy} />,
+            render: turnCell,
+        },
+        {
+            key: 'sellthru',
+            align: 'right',
+            sortable: true,
+            header: <SortHeader label={sellthruHeader} sort={weightOn ? 'wt_sellthru' : 'sellthru'} current={sortBy} onSort={setSortBy} />,
+            render: sellthruCell,
+        },
+        {
+            key: 'rotation',
+            align: 'right',
+            sortable: true,
+            header: <SortHeader label="Rotation (days)" sort="rotation" current={sortBy} onSort={setSortBy} />,
+            render: (row) => rotationLabel(row),
+        },
+        {
+            key: 'inStock',
+            align: 'right',
+            sortable: true,
+            header: <SortHeader label={inStockHeader} sort={weightOn ? 'wt_in_stock' : 'in_stock'} current={sortBy} onSort={setSortBy} />,
+            render: inStockCell,
+        },
+        {
+            key: 'stuck',
+            align: 'right',
+            sortable: true,
+            header: <SortHeader label="Stuck (₹)" sort="stockvalue" current={sortBy} onSort={setSortBy} />,
+            render: (row) => <span title={rsTitle(row.stockValue)}>{fmtRs(row.stockValue)}</span>,
+        },
+        {
+            key: 'window',
+            align: 'right',
+            sortable: true,
+            header: <SortHeader label="Window (₹)" sort="window" current={sortBy} onSort={setSortBy} />,
+            render: windowCell,
+        },
+        /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    ]), [weightOn, weightUnit, sortBy, turnHeader, sellthruHeader, inStockHeader]);
+
     return (
-        <div className="page sales-page sdx vtx">
+        <PageContainer as="div" className="page sales-page vtx">
 
-            {/* ── Toolbar: window · min pieces · search · chips · actions ── */}
-            <div className="sov-toolbar" role="group" aria-label="Vendor turn filters">
-                <label className="vtx-fld" title="Window only narrows the Revenue-in-window columns — lifetime turn metrics ignore it">
-                    <span className="vtx-fld__lab">Window from</span>
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="Window from"
-                    />
-                </label>
-                <label className="vtx-fld">
-                    <span className="vtx-fld__lab">Window to</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from} max={todayYMD()}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="Window to"
-                    />
-                </label>
-                <label className="vtx-fld" title="Hides low-volume vendors below this lifetime-pieces threshold (noise filter)">
-                    <span className="vtx-fld__lab">Min pieces</span>
-                    <input
-                        type="number" className="sov-date vtx-num" min="0" step="10"
-                        value={minPieces}
-                        onChange={(e) => setMinPieces(Math.max(0, Number(e.target.value) || 0))}
-                        aria-label="Minimum lifetime pieces"
-                    />
-                </label>
-                <label className="vtx-fld">
-                    <span className="vtx-fld__lab">Vendor</span>
-                    <AppSearchBar
-                        value={q}
-                        onChange={setQ}
-                        placeholder="Search vendor…"
-                        ariaLabel="Search vendor"
-                    />
-                </label>
+            {/* ── Filters — window · min pieces · search · verdict and
+                category chips. Drawer + 44px targets on phones come from
+                AppFilterBar / AppButton. ── */}
+            <AppFilterBar
+                mobileTitle="Vendor turn filters"
+                activeFilters={activeFilters}
+                activeCount={activeFilters.length}
+                onReset={resetFilters}
+                actions={(
+                    <>
+                        {freshness && (
+                            <span
+                                className="vtx-freshness"
+                                title="Sales are read live from PostgreSQL; stock is the latest nightly snapshot."
+                            >
+                                <IconClock size={12} aria-hidden />
+                                updated {freshness.ago}{freshness.stock ? ` · stock ${freshness.stock}` : ''}
+                            </span>
+                        )}
+                        {/* Secondary actions: inline from 768px; on a phone
+                            they collapse behind one "More actions" button and
+                            open as a two-column row of full-width buttons. */}
+                        <div className="vtx-more">
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                className="vtx-more__toggle"
+                                iconRight={<IconChevD size={14} />}
+                                aria-expanded={moreOpen}
+                                onClick={() => setMoreOpen((open) => !open)}
+                            >
+                                More actions
+                            </AppButton>
+                            <div className={`vtx-more__group${moreOpen ? '' : ' is-collapsed'}`}>
+                                <AppButton
+                                    variant="secondary"
+                                    size="sm"
+                                    className="vtx-iconbtn"
+                                    icon={<IconRefresh size={15} />}
+                                    onClick={() => vtQ.refetch()}
+                                    loading={busy}
+                                    aria-label="Reload data"
+                                    title="Reload data"
+                                >
+                                    <span className="vtx-more__label" aria-hidden>Reload</span>
+                                </AppButton>
+                                {allowExport && (
+                                    <AppButton
+                                        variant="primary"
+                                        size="sm"
+                                        icon={<IconDownload size={13} />}
+                                        loading={busyExport}
+                                        onClick={exportXlsx}
+                                        disabled={!data?.total}
+                                        title="Download Excel — multi-sheet workbook: Overall + Diamond + Gold Plain + PJWS + Others"
+                                    >
+                                        Excel
+                                    </AppButton>
+                                )}
+                            </div>
+                        </div>
+                    </>
+                )}
+            >
+                <AppDatePicker
+                    label="Window from"
+                    value={from}
+                    max={to < maxDate ? to : maxDate}
+                    onChange={(value) => value && setFrom(value)}
+                    hint="Window narrows only the Revenue-in-window columns"
+                />
+                <AppDatePicker
+                    label="Window to"
+                    value={to}
+                    min={from}
+                    max={maxDate}
+                    onChange={(value) => value && setTo(value)}
+                />
+                <AppInput
+                    label="Min pieces"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="10"
+                    value={minPiecesText}
+                    onChange={setMinPiecesText}
+                    error={minPiecesError}
+                    hint="Hides vendors below this lifetime-piece count"
+                    className="vtx-num"
+                />
+                <AppSearchBar
+                    label="Vendor"
+                    value={q}
+                    onChange={setQ}
+                    placeholder="Search vendor…"
+                    ariaLabel="Search vendor"
+                />
 
-                <div className="sov-toolbar__end">
-                    {freshness && (
-                        <span className="sov-toolbar__sync" title="Sales are read live from PostgreSQL; stock is the latest nightly snapshot.">
-                            live {freshness.ago}{freshness.stock ? ` · stock ${freshness.stock}` : ''}
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => vtQ.refetch()}
-                        disabled={busy}
-                        aria-label="Reload data"
-                        title="Reload data"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                    {allowExport && (
-                        <AppButton
-                            variant="primary"
-                            size="sm"
-                            icon={<IconDownload size={13} />}
-                            loading={busyExport}
-                            onClick={exportXlsx}
-                            disabled={!data?.total}
-                            title="Download Excel — multi-sheet workbook: Overall + Diamond + Gold Plain + PJWS + Others"
-                        >
-                            Excel
-                        </AppButton>
-                    )}
-                </div>
-
-                {/* second line: verdict + category filter chips */}
-                <div className="vtx-chips" role="group" aria-label="Verdict and category filters">
+                <div className="vtx-chips" role="group" aria-label="Verdict filter">
+                    <span className="vtx-chips__lab">Verdict</span>
                     {VERDICT_OPTIONS.map((o) => {
                         const on = selectedVerdicts.includes(o.value);
                         const count = o.value === 'green' ? s.countGreen
                             : o.value === 'amber' ? s.countAmber : s.countRed;
                         return (
-                            <button
+                            <ChipButton
                                 key={o.value}
-                                type="button"
-                                className={`sov-chip vtx-von-${o.value} ${on ? 'is-on' : ''}`}
-                                aria-pressed={on}
-                                onClick={() => toggleIn(selectedVerdicts, o.value, setSelectedVerdicts)}
+                                active={on}
+                                className={`vtx-chip--${o.value}`}
+                                onClick={() => toggleVerdict(o.value)}
                                 title={`${VERDICT_META[o.value].label} — ${VERDICT_META[o.value].advice}`}
                             >
                                 <span className={`vtx-chipdot vtx-chipdot--${o.value}`} aria-hidden />
                                 {o.label}
                                 {data ? <span className="vtx-chipcount">{fmtN(count)}</span> : null}
-                            </button>
+                            </ChipButton>
                         );
                     })}
-                    <span className="vtx-chips__sep" aria-hidden />
-                    {/* Category is single-select so each of Gold Plain /
-                        Diamond / PJWS can be read on its own, and so the
-                        weight view can never be asked to add grams to
-                        carats. "All" clears the scope back to every
-                        category (pieces only). */}
-                    <span role="radiogroup" aria-label="Category scope" className="vtx-chipgroup">
-                        <button
-                            type="button"
-                            role="radio"
-                            className={`sov-chip ${selectedCategories.length === 0 ? 'is-on' : ''}`}
-                            aria-checked={selectedCategories.length === 0}
-                            onClick={() => setSelectedCategories([])}
-                            title="All categories — pieces only (grams and carats cannot be combined)"
-                        >
-                            All
-                        </button>
-                        {CATEGORY_OPTIONS.map((o) => {
-                            const on = selectedCategories[0] === o.value;
-                            return (
-                                <button
-                                    key={o.value}
-                                    type="button"
-                                    role="radio"
-                                    className={`sov-chip ${on ? 'is-on' : ''}`}
-                                    aria-checked={on}
-                                    onClick={() => setSelectedCategories(on ? [] : [o.value])}
-                                    title={`Show only ${o.label}`}
-                                >
-                                    <span className="vtx-chipdot" style={{ background: on ? '#fff' : o.color }} aria-hidden />
-                                    {o.label}
-                                </button>
-                            );
-                        })}
-                    </span>
-
-                    {/* Basis switch — only meaningful inside a single
-                        weight-capable category, so it appears only there
-                        rather than sitting permanently disabled. */}
-                    {weightEligible && (
-                        <>
-                            <span className="vtx-chips__sep" aria-hidden />
-                            <span role="radiogroup" aria-label="Measure turn by" className="vtx-chipgroup">
-                                {BASIS_OPTIONS.map((o) => (
-                                    <button
-                                        key={o.value}
-                                        type="button"
-                                        role="radio"
-                                        className={`sov-chip ${basis === o.value ? 'is-on' : ''}`}
-                                        aria-checked={basis === o.value}
-                                        onClick={() => setBasis(o.value)}
-                                        title={o.value === 'weight'
-                                            ? (weightUnit === 'ct'
-                                                ? 'Measure turn by Carat instead of piece count'
-                                                : 'Measure turn by Net Weight (grams) instead of piece count')
-                                            : 'Measure turn by piece count'}
-                                    >
-                                        {o.label}
-                                        {o.value === 'weight' && weightUnit
-                                            ? <span className="vtx-chipcount">{weightUnit}</span> : null}
-                                    </button>
-                                ))}
-                            </span>
-                        </>
-                    )}
                 </div>
-            </div>
+
+                {/* Category is single-select so each of Gold Plain / Diamond /
+                    PJWS can be read on its own, and so the weight view can
+                    never be asked to add grams to carats. */}
+                <div className="vtx-chips" role="group" aria-label="Category scope">
+                    <span className="vtx-chips__lab">Category</span>
+                    <ChipButton
+                        active={selectedCategories.length === 0}
+                        onClick={() => setSelectedCategories([])}
+                        title="All categories — pieces only (grams and carats cannot be combined)"
+                    >
+                        All
+                    </ChipButton>
+                    {CATEGORY_OPTIONS.map((o) => {
+                        const on = selectedCategories[0] === o.value;
+                        return (
+                            <ChipButton
+                                key={o.value}
+                                active={on}
+                                onClick={() => setSelectedCategories(on ? [] : [o.value])}
+                                title={`Show only ${o.label}`}
+                            >
+                                <span className={`vtx-chipdot vtx-catdot--${o.value}`} aria-hidden />
+                                {o.label}
+                            </ChipButton>
+                        );
+                    })}
+                </div>
+
+                {/* Basis switch — only meaningful inside a single
+                    weight-capable category, so it appears only there rather
+                    than sitting permanently disabled. */}
+                {weightEligible && (
+                    <div className="vtx-chips" role="group" aria-label="Measure turn by">
+                        <span className="vtx-chips__lab">Measure by</span>
+                        {BASIS_OPTIONS.map((o) => (
+                            <ChipButton
+                                key={o.value}
+                                active={basis === o.value}
+                                onClick={() => setBasis(o.value)}
+                                title={o.value === 'weight'
+                                    ? (weightUnit === 'ct'
+                                        ? 'Measure turn by Carat instead of piece count'
+                                        : 'Measure turn by Net Weight (grams) instead of piece count')
+                                    : 'Measure turn by piece count'}
+                            >
+                                {o.label}
+                                {o.value === 'weight' && weightUnit
+                                    ? <span className="vtx-chipcount">{weightUnit}</span> : null}
+                            </ChipButton>
+                        ))}
+                    </div>
+                )}
+            </AppFilterBar>
+
+            {/* A failed background refresh must never hide behind a growing
+                "updated" age — say so, and offer the retry here. */}
+            {staleError && data && (
+                <div className="sov-card__stale vtx-stale" role="status">
+                    <span>
+                        {freshness
+                            ? `Refresh failed · showing data from ${freshness.ago}`
+                            : 'Refresh failed · showing the last loaded data'}
+                    </span>
+                    <AppButton variant="ghost" size="sm" icon={<IconRefresh size={13} />} loading={busy} onClick={() => vtQ.refetch()}>
+                        Retry
+                    </AppButton>
+                </div>
+            )}
 
             {/* Snapshot coverage — a showroom missing from today's stock
                 snapshot silently shrinks every sell-through denominator on
@@ -1204,69 +1519,71 @@ export const VendorTurnDashboard = () => {
                         <strong>Stock snapshot is incomplete.</strong>{' '}
                         {coverage.coveredShowrooms} of {coverage.eligibleShowrooms} showrooms captured
                         {freshness?.stock ? ` on ${freshness.stock}` : ''} — missing{' '}
-                        <strong>{coverage.missingShowrooms.map((m) => m.code).join(', ')}</strong>.
+                        <strong>{(coverage.missingShowrooms || []).map((m) => m.code).join(', ')}</strong>.
                         Their stock is not in the In-stock, Stuck or Sell-through numbers below,
                         so turn reads higher than it really is for vendors supplying them.
                     </span>
                 </div>
             )}
 
-            {/* KPI values render only after real data exists. */}
-            {data && (
-            <>
             {/* ── KPI row — existing response fields only ── */}
-            <div className="sov-kpis">
+            <div className="kpi-strip vtx-kpis">
                 <KpiCard
-                    accent="indigo"
+                    accent="neutral"
+                    loading={!data && busy}
                     icon={<IconReports size={16} />}
                     label={activeCategory ? `Vendors — ${activeCategory}` : 'Vendors analysed'}
-                    value={fmtN(s.vendorCount)}
+                    value={known(s.vendorCount) ? fmtN(s.vendorCount) : null}
                     title={`Vendors with at least ${fmtN(data?.minPieces ?? minPieces)} lifetime pieces${activeCategory ? ` in ${activeCategory}` : ''} in the current filters`}
                     sub={weightOn
                         ? `${compactWt(s.totalWtReceived, weightUnit)} received · ${compactWt(s.totalWtSold, weightUnit)} sold lifetime`
-                        : `${compactN(s.totalReceived)} received · ${compactN(s.totalSold)} sold lifetime`}
+                        : `${known(s.totalReceived) ? compactN(s.totalReceived) : '—'} received · ${known(s.totalSold) ? compactN(s.totalSold) : '—'} sold lifetime`}
                 />
                 <KpiCard
-                    accent="emerald"
+                    accent="success"
+                    loading={!data && busy}
                     icon={<IconRotate size={16} />}
                     label="Fast vendors"
-                    value={fmtN(s.countGreen)}
+                    value={known(s.countGreen) ? fmtN(s.countGreen) : null}
                     title="Turn ≥ 3%/month AND measured rotation ≤ 90 days"
                     sub="Turn ≥ 3 · rotation ≤ 90d"
                 />
                 <KpiCard
-                    accent="amber"
+                    accent="warning"
+                    loading={!data && busy}
                     icon={<IconClock size={16} />}
                     label="OK vendors"
-                    value={fmtN(s.countAmber)}
+                    value={known(s.countAmber) ? fmtN(s.countAmber) : null}
                     title="Between the Fast and Slow thresholds"
-                    sub={weightOn && s.avgWtTurn != null
-                        ? `Avg turn ${Number(s.avgWtTurn).toFixed(2)}%/mo by ${weightUnit} (100+ pcs)`
-                        : `Avg turn ${Number(s.avgTurn || 0).toFixed(2)}%/mo (100+ pcs)`}
+                    sub={weightOn && known(s.avgWtTurn)
+                        ? `Avg turn ${fixed(s.avgWtTurn)}%/mo by ${weightUnit} (100+ pcs)`
+                        : `Avg turn ${fixed(s.avgTurn)}%/mo (100+ pcs)`}
                 />
                 <KpiCard
-                    accent="rose"
+                    accent="danger"
+                    loading={!data && busy}
                     icon={<IconShield size={16} />}
                     label="Slow vendors"
-                    value={fmtN(s.countRed)}
+                    value={known(s.countRed) ? fmtN(s.countRed) : null}
                     title="Turn < 1.5%/month OR rotation > 270 days OR dead ≥ 25%"
                     sub="Turn < 1.5 · rot > 270d · dead ≥ 25%"
                 />
                 <KpiCard
-                    accent="violet"
-                    icon={<IconRing size={16} />}
+                    accent="neutral"
+                    loading={!data && busy}
+                    icon={<IconCoins size={16} />}
                     label={weightOn ? `Sitting stock (${weightLabel})` : 'Stuck capital (stock today)'}
-                    value={weightOn ? compactWt(s.totalWtInStock, weightUnit) : compactRs(s.totalStockValue)}
+                    value={weightOn
+                        ? (known(s.totalWtInStock) ? compactWt(s.totalWtInStock, weightUnit) : null)
+                        : (known(s.totalStockValue) ? compactRs(s.totalStockValue) : null)}
                     title={weightOn
-                        ? `${fmtWt(s.totalWtInStock, weightUnit)} sitting · ${fullRs(s.totalStockValue)} capital`
-                        : fullRs(s.totalStockValue)}
+                        ? `${fmtWt(s.totalWtInStock, weightUnit)} sitting · ${rsTitle(s.totalStockValue)} capital`
+                        : rsTitle(s.totalStockValue)}
                     sub={weightOn
-                        ? `${compactRs(s.totalStockValue)} capital · ${compactWt(s.totalWtDead, weightUnit)} dead (365+)`
-                        : `${compactN(s.totalInStock)} pcs · ${fullN(s.totalDead)} dead (365+) · ${fullN(s.totalClearance)} clearance`}
+                        ? `${fmtRs(s.totalStockValue)} capital · ${compactWt(s.totalWtDead, weightUnit)} dead (365+)`
+                        : `${known(s.totalInStock) ? compactN(s.totalInStock) : '—'} pcs · ${fmtN(s.totalDead)} dead (365+) · ${fmtN(s.totalClearance)} clearance`}
                 />
             </div>
-            </>
-            )}
 
             {/* ── Vendor scorecard ── */}
             <Section
@@ -1278,21 +1595,21 @@ export const VendorTurnDashboard = () => {
                       + ` · window ${rangeLabel}`
                     : 'Vendor rotation register'}
                 right={(
-                    <div className="sdx-tools">
-                        <select
-                            className="sov-date"
+                    <div className="vtx-tools">
+                        <AppDropdown
+                            label="Sort by"
                             value={sortBy}
-                            onChange={(e) => setSortBy(e.target.value)}
-                            aria-label="Sort vendors by"
-                            title="Sort vendors"
-                        >
-                            {sortOptions.map((o) => (
-                                <option key={o.value} value={o.value}>{o.label}</option>
-                            ))}
-                        </select>
-                        <button
-                            type="button"
-                            className="sov-iconbtn"
+                            onChange={(value) => value && setSortBy(value)}
+                            options={sortOptions}
+                            searchable={false}
+                            allowClear={false}
+                            className="vtx-sort"
+                        />
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            className="vtx-iconbtn"
+                            icon={<IconInfo size={15} />}
                             onClick={() => {
                                 const opened = openCalculationGuide({ summary: s, rows, from, to });
                                 if (!opened) toast.error('Pop-up blocked. Allow pop-ups for this site to view the guide.');
@@ -1300,50 +1617,20 @@ export const VendorTurnDashboard = () => {
                             disabled={!data?.total}
                             aria-label="Calculation guide"
                             title="Calculation Guide — printable explanation with your live data"
-                        >
-                            <IconInfo size={15} />
-                        </button>
+                        />
                     </div>
-                )}
-                footer={(
-                    <AppPagination
-                        page={data ? data.page : page}
-                        pageCount={data ? data.pages : 0}
-                        totalRecords={data ? data.total : 0}
-                        onChange={(nextPage) => {
-                            setOpenCards(new Set());
-                            handlePage(nextPage);
-                        }}
-                        loading={busy}
-                        ariaControls="vtx-scorecard-region"
-                        ariaLabel="Vendor turn pagination"
-                    />
                 )}
             >
-                <div id="vtx-scorecard-region" aria-busy={busy || undefined}>
-                {!data && busy && (
-                    <BrandLoader label="Loading vendor turn…" className="vtx-pageloader" />
-                )}
-                {!data && vtQ.error && (
-                    <div className="sov-empty" role="alert">
-                        <p>{getApiErrorMessage(vtQ.error, 'Could not load vendor turn.')}</p>
-                        <AppButton variant="secondary" size="sm" loading={busy} onClick={() => vtQ.refetch()}>
-                            Try again
-                        </AppButton>
+                {data && (
+                    <div className="vtx-meta">
+                        <span><strong>{fmtN(data.total)}</strong> vendors</span>
+                        {dQ && <span>matching “{dQ}”</span>}
+                        <span>min <strong>{fmtN(data?.minPieces ?? minPieces)}</strong> pieces</span>
+                        <span>showing <strong>{fmtN(rows.length)}</strong> on this page</span>
+                        {freshness?.stock && <span>stock snapshot <strong>{freshness.stock}</strong></span>}
+                        {weightOn && <span>measured in <strong>{weightLabel} ({weightUnit})</strong></span>}
                     </div>
                 )}
-                {data && (
-                <>
-                <div className="sdx-meta" style={{ marginBottom: 8 }}>
-                    <span><strong>{fmtN(data.total)}</strong> vendors</span>
-                    {dQ && <span>matching “{dQ}”</span>}
-                    <span>min <strong>{fmtN(data?.minPieces ?? minPieces)}</strong> pieces</span>
-                    <span>showing <strong>{fmtN(rows.length)}</strong> on this page</span>
-                    {freshness?.stock && <span>stock snapshot <strong>{freshness.stock}</strong></span>}
-                    {weightOn && (
-                        <span>measured in <strong>{weightLabel} ({weightUnit})</strong></span>
-                    )}
-                </div>
 
                 {/* Weight asked for, weight refused — explain, don't just
                     quietly show piece numbers under a "Weight" chip. */}
@@ -1368,58 +1655,66 @@ export const VendorTurnDashboard = () => {
                     </div>
                 )}
 
-                {rows.length === 0 ? (
-                    <div className="sov-empty">
-                        No vendors match these filters. Try loosening the search or lowering min pieces.
-                    </div>
-                ) : (
-                    <div className={`vtx-table ${busy ? 'is-busy' : ''}`} role="table" aria-label="Vendor turn scorecard">
-                        {/* Weight mode RELABELS the existing columns rather
-                            than adding new ones — the grid template is
-                            defined per breakpoint in vendor-turn.css, so a
-                            column count change would need retesting at all
-                            seven widths for no extra information. */}
-                        <div className="sov-tr sov-tr--head" role="row">
-                            <span role="columnheader">Vendor</span>
-                            <span role="columnheader">Verdict</span>
-                            <SortHead
-                                label={weightOn ? `Turn %/mo (${weightUnit})` : 'Turn %/mo'}
-                                sort={weightOn ? 'wt_turn' : 'turn'}
-                                current={sortBy} onSort={setSortBy} className="num" />
-                            <SortHead
-                                label={weightOn ? `Sell-through (${weightUnit})` : 'Sell-through'}
-                                sort={weightOn ? 'wt_sellthru' : 'sellthru'}
-                                current={sortBy} onSort={setSortBy} className="num hide-sm" />
-                            <SortHead label="Rotation" sort="rotation" current={sortBy} onSort={setSortBy} className="num hide-md" />
-                            <SortHead
-                                label={weightOn ? `In stock (${weightUnit})` : 'In stock'}
-                                sort={weightOn ? 'wt_in_stock' : 'in_stock'}
-                                current={sortBy} onSort={setSortBy} className="num hide-sm" />
-                            <SortHead label="Stuck ₹" sort="stockvalue" current={sortBy} onSort={setSortBy} className="num hide-md" />
-                            <SortHead label="Window ₹" sort="window" current={sortBy} onSort={setSortBy} className="num hide-sm" />
-                            <span role="columnheader" aria-hidden />
-                        </div>
-
-                        {rows.map((row) => (
-                            <VendorRow
-                                key={row.vendor}
+                <AppDataTable
+                    className="vtx-table"
+                    caption="Vendor turn scorecard"
+                    columns={columns}
+                    rows={rows}
+                    sortState={sortState}
+                    getRowId={(row) => row.vendor}
+                    loading={!data && busy}
+                    refreshing={!!data && busy}
+                    error={loadError}
+                    onRetry={() => vtQ.refetch()}
+                    retryLabel="Try again"
+                    emptyTitle="No vendors match these filters"
+                    emptyMessage="Try loosening the search or lowering min pieces."
+                    minRows={5}
+                    expanded={openCards}
+                    onExpandedChange={(next, meta) => {
+                        setOpenCards(next);
+                        if (meta?.expanded) ensureBreakdown(meta.row.vendor);
+                    }}
+                    /* AppDataTable composes "Show/Hide <label>" and names the
+                       panel "<label> details", so the label stops at the row. */
+                    expandLabel={(row) => `${row.vendor} turn`}
+                    renderExpandedRow={(row) => {
+                        const entry = breakdownCache[row.vendor];
+                        return (
+                            <VendorDetail
                                 row={row}
-                                isOpen={openCards.has(row.vendor)}
-                                onToggle={() => toggleCard(row.vendor)}
-                                breakdown={breakdownCache[row.vendor]}
+                                breakdown={entry?.categories}
+                                breakdownError={entry?.error}
                                 breakdownLoading={breakdownLoading[row.vendor]}
-                                weightOn={weightOn}
-                                weightUnit={weightUnit}
+                                onRetryBreakdown={() => retryBreakdown(row.vendor)}
+                                weightUnit={weightOn ? weightUnit : null}
                             />
-                        ))}
-                    </div>
-                )}
-
-                </>
-                )}
-                </div>
+                        );
+                    }}
+                    mobileCard={(row) => ({
+                        title: row.vendor,
+                        meta: <VerdictPill kind={row.verdict || verdictOf(row)} />,
+                        fields: [
+                            { key: 'turn', label: turnHeader, value: turnCell(row) },
+                            { key: 'inStock', label: inStockHeader, value: inStockCell(row) },
+                            { key: 'stuck', label: 'Stuck (₹)', value: fmtRs(row.stockValue) },
+                            { key: 'window', label: 'Window (₹)', value: windowCell(row) },
+                        ],
+                    })}
+                    pagination={{
+                        page: data ? data.page : page,
+                        pageCount: data ? data.pages : 0,
+                        totalRecords: data ? data.total : 0,
+                        onChange: (nextPage) => {
+                            setOpenCards(new Set());
+                            setPage(nextPage);
+                        },
+                        loading: busy,
+                        ariaLabel: 'Vendor turn pagination',
+                    }}
+                />
             </Section>
-        </div>
+        </PageContainer>
     );
 };
 

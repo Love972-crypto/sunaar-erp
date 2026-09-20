@@ -1,0 +1,41 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "role": "super_admin",
+      "width": 360,
+      "dashboardOpens": "pass",
+      "drillThroughs": "shown",
+      "sidebar": "not checked (drawer)"
+    },
+    {
+      "role": "super_admin",
+      "width": 1440,
+      "dashboardOpens": "pass",
+      "drillThroughs": "shown",
+      "sidebar": "pass"
+    },
+    {
+      "role": "admin",
+      "width": 360,
+      "dashboardOpens": "pass",
+      "drillThroughs": "hidden",
+      "sidebar": "not checked (drawer)"
+    },
+    {
+      "role": "admin",
+      "width": 1440,
+      "dashboardOpens": "pass",
+      "drillThroughs": "hidden",
+      "sidebar": "pass"
+    },
+    {
+      "role": "admin",
+      "drillPagesRefused": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "unexpectedWrites": [],
+  "blockedExternal": [],
+  "dashboardReads": 4
+}

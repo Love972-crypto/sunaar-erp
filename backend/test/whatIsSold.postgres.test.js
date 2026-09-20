@@ -1,14 +1,27 @@
 import crypto from 'node:crypto';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { pool } from '../src/config/db.js';
+import { readFile } from 'node:fs/promises';
+import { pool as applicationPool } from '../src/config/db.js';
 import {
     buildWhatIsSoldMetadataQuery,
     buildWhatIsSoldRowsQuery,
+    previewWhatIsSoldCapacity,
+    sendWhatIsSoldToVendors,
 } from '../src/services/whatIsSold.service.js';
+import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
+/* Loopback only, sunaar_what_is_sold_test_* only, and still empty when the
+ * suite starts. The refused-send check records its capacity rejection through
+ * the application pool, so DB_* must name the same disposable database. */
+const disposable = await requireDisposableUrl(
+    'WHAT_IS_SOLD_TEST_URL',
+    /^sunaar_what_is_sold_test_[a-z0-9_]+$/,
+    { appPool: applicationPool },
+);
 after(async () => {
-    await pool.end().catch(() => {});
+    await disposable.close().catch(() => {});
+    await applicationPool.end().catch(() => {});
 });
 
 const addDaysYmd = (value, days) => {
@@ -16,6 +29,12 @@ const addDaysYmd = (value, days) => {
     const date = new Date(Date.UTC(year, month - 1, day) + days * 86_400_000);
     return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 };
+
+const istDay = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
+
+const baseTableCount = async (client) => (await client.query(
+    "SELECT COUNT(*)::int AS count FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type='BASE TABLE'",
+)).rows[0].count;
 
 const ensureActionTableForTransaction = async (client) => {
     const exists = await client.query(`SELECT to_regclass('sales.replenishment_action_log') AS table_name`);
@@ -95,42 +114,43 @@ const ensureVendorOrderColumnsForTransaction = (client) => client.query(`
         ADD COLUMN IF NOT EXISTS vendor_instructions TEXT
 `);
 
-test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclusive age bounds', async (t) => {
-    let client;
-    try {
-        client = await pool.connect();
-    } catch (err) {
-        t.skip(`PostgreSQL unavailable (${err.code || err.message})`);
-        return;
-    }
+test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclusive age bounds', {
+    skip: disposable.skip,
+}, async (t) => {
+    const client = await disposable.pool.connect();
 
     let began = false;
-    let syntheticPrefix = null;
     try {
+        if (await baseTableCount(client)) { t.skip('Fixture database is not empty; no data was changed.'); return; }
         await client.query('BEGIN');
         began = true;
+        await client.query(`CREATE SCHEMA core;CREATE SCHEMA sales;CREATE SCHEMA vendors;
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,location TEXT,is_active BOOLEAN,active_since DATE);
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE TABLE sales.transactions(id BIGSERIAL,sale_date DATE,code TEXT,invno TEXT,tagid TEXT,qty NUMERIC,_main_category TEXT,
+                cat TEXT,vendorname TEXT,vendortagno TEXT,gw NUMERIC,nw NUMERIC,dmdwt NUMERIC,age INTEGER,age_in_ho INTEGER,
+                _branch_id INTEGER,synced_at TIMESTAMPTZ DEFAULT NOW()) PARTITION BY RANGE(sale_date);
+            CREATE TABLE sales.transactions_fixture PARTITION OF sales.transactions FOR VALUES FROM ('2026-09-01') TO ('2026-10-01');
+            CREATE TABLE vendors.accounts(id SERIAL PRIMARY KEY,vendor_name TEXT,contact_person TEXT,email TEXT,mobile TEXT,password_hash TEXT,is_active BOOLEAN);
+            CREATE TABLE vendors.orders(id SERIAL PRIMARY KEY,order_no TEXT,status TEXT,vendor_instructions TEXT,
+                manager_remarks TEXT,vendor_remarks TEXT,sent_at TIMESTAMPTZ,confirmed_at TIMESTAMPTZ,
+                rejected_at TIMESTAMPTZ,cancelled_at TIMESTAMPTZ,completed_at TIMESTAMPTZ,
+                dispatched_at TIMESTAMPTZ,dispatch_reference TEXT,
+                -- the production CHECK (vendors-schema.sql): a dispatched order records both
+                CONSTRAINT vendors_orders_dispatch_recorded_check
+                    CHECK ((dispatch_reference IS NULL OR BTRIM(dispatch_reference) <> '')
+                       AND (status <> 'dispatched' OR (dispatched_at IS NOT NULL AND dispatch_reference IS NOT NULL))));
+        `);
         await ensureActionTableForTransaction(client);
         await ensureVendorMappingTableForTransaction(client);
         await ensureVendorOrderColumnsForTransaction(client);
 
-        /* Pick a month that already has a sales partition. Any day within
-         * that month routes to the same partition, while unique tags/vendor
-         * keep the synthetic rows isolated from real data. */
-        const monthResult = await client.query(`
-            SELECT date_trunc('month', MAX(sale_date))::date::text AS month_start
-              FROM sales.transactions
-        `);
-        const monthStart = monthResult.rows[0]?.month_start;
-        if (!monthStart) {
-            t.skip('sales.transactions has no partition-backed rows to select a rollback test month.');
-            return;
-        }
+        const monthStart = '2026-09-01'; // Owned synthetic partition only.
 
         const d0 = addDaysYmd(monthStart, 5);
         const d1 = addDaysYmd(monthStart, 6);
         const d2 = addDaysYmd(monthStart, 7);
         const prefix = `WIS_${crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
-        syntheticPrefix = prefix;
         const branch = `${prefix}_BR`;
         const vendor = `${prefix}_VENDOR`;
         const tag = (suffix) => `${prefix}_${suffix}`;
@@ -186,6 +206,8 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
 
             saleRow('DUP', d0, 1, 'diamond-jewellery', 10, 10, 'DUP_A', tag('dup')),
             saleRow('DUP', d0, 1, 'diamond-jewellery', 10, 10, 'DUP_B', tag('DUP')),
+
+            saleRow('DISPATCHED', d0, 1, 'pjws', 10, 10, 'DSP'),
         ];
 
         const insertColumns = [
@@ -241,6 +263,30 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
             tag('NET_ZERO'), vendor, `${prefix}_VT_NET_ZERO`,
         ]);
 
+        /* Owner decision (seventh batch): a replacement order the vendor has
+         * dispatched is in transit. It must read 'dispatched', never fall
+         * through to 'blocked'. */
+        const dispatchedOrder = await client.query(`
+            INSERT INTO vendors.orders (order_no, status, sent_at, confirmed_at, dispatched_at, dispatch_reference)
+            VALUES ($1, 'dispatched', NOW() - INTERVAL '3 days', NOW() - INTERVAL '2 days', NOW() - INTERVAL '1 day', 'AWB-W5-02')
+            RETURNING id
+        `, [`${prefix}_VO_DSP`]);
+        await client.query(`
+            INSERT INTO sales.replenishment_action_log
+                (batch_id, source_sale_date, source_branch_code,
+                 source_invoice_no, source_tag_id, normalized_tag_id, category,
+                 product_name, showroom_name, vendor_name, vendor_tag_id,
+                 gross_weight, net_weight, diamond_carat, age, age_in_ho,
+                 action_status, actor_role, is_current, vendor_order_id, vendor_order_no)
+            VALUES ($1, $2, $3, $4, $5, $6, 'pjws',
+                    'PJWS DISPATCHED', $3, $7, $8,
+                    12.5, 11.25, 0, 10, 10, 'ordered', 'test', TRUE, $9, $10)
+        `, [
+            crypto.randomUUID(), d0, branch, `${prefix}_DSP`, tag('DISPATCHED'),
+            tag('DISPATCHED'), vendor, `${prefix}_VT_DISPATCHED`,
+            dispatchedOrder.rows[0].id, `${prefix}_VO_DSP`,
+        ]);
+
         const filters = {
             from: d0,
             to: d2,
@@ -259,8 +305,9 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
 
         assert.deepEqual(new Set(normalizedTags), new Set([
             tag('D0'), tag('D90'), tag('P0'), tag('P120'), tag('RESALE'), tag('DUP'), tag('NET_ZERO'),
+            tag('DISPATCHED'),
         ]));
-        assert.equal(result.rows.length, 7);
+        assert.equal(result.rows.length, 8);
         assert.equal(normalizedTags.filter((value) => value === tag('DUP')).length, 1);
         assert.equal(normalizedTags.includes(tag('SALE_RETURN')), false);
         const sameDayReturn = result.rows.find((row) => row.tag_id.toUpperCase() === tag('NET_ZERO'));
@@ -292,25 +339,232 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
         assert.equal(reopened.ready_to_send, false);
         assert.equal(reopened.block_reason_code, 'VENDOR_NOT_MAPPED');
 
+        const dispatched = result.rows.find((row) => row.tag_id.toUpperCase() === tag('DISPATCHED'));
+        assert.equal(dispatched.portal_order_status, 'dispatched');
+        assert.equal(dispatched.queue_status, 'dispatched', 'a dispatched replacement order is in transit, not blocked');
+        assert.equal(dispatched.attention, false, 'dispatched is not an attention case');
+        assert.equal(dispatched.portal_dispatch_reference, 'AWB-W5-02');
+        assert.ok(dispatched.portal_dispatched_at);
+
+        const dispatchedOnly = buildWhatIsSoldRowsQuery({ ...filters, status: 'dispatched' }, { paginate: false });
+        const dispatchedRows = await client.query(dispatchedOnly.text, dispatchedOnly.params);
+        assert.deepEqual(dispatchedRows.rows.map((row) => row.tag_id.toUpperCase()), [tag('DISPATCHED')]);
+
         const metadataQuery = buildWhatIsSoldMetadataQuery(filters);
         const metadata = await client.query(metadataQuery.text, metadataQuery.params);
-        assert.equal(metadata.rows[0].eligible_count, 6,
+        assert.equal(metadata.rows[0].eligible_count, 7,
             'the returned-after-order snapshot remains visible but is no longer currently eligible');
-        assert.equal(metadata.rows[0].filtered_count, 7);
+        assert.equal(metadata.rows[0].filtered_count, 8);
+        assert.equal(metadata.rows[0].dispatched_count, 1);
+        assert.equal(metadata.rows[0].blocked_count, result.rows.filter((row) => row.queue_status === 'blocked').length,
+            'the dispatched order is not counted as blocked');
         assert.ok(Array.isArray(metadata.rows[0].portal_vendors));
     } finally {
-        if (client) {
-            if (began) await client.query('ROLLBACK').catch(() => {});
-            if (syntheticPrefix) {
-                const residue = await client.query(`
-                    SELECT COUNT(*)::int AS count
-                      FROM sales.transactions
-                     WHERE tagid LIKE $1
-                       AND code = $2
-                `, [`${syntheticPrefix}_%`, `${syntheticPrefix}_BR`]);
-                assert.equal(residue.rows[0].count, 0, 'rollback must remove every synthetic sales row');
-            }
-            client.release();
+        if (began) await client.query('ROLLBACK').catch(() => {});
+        if (began) {
+            assert.equal(await baseTableCount(client), 0, 'rollback must remove the owned fixture schema and every synthetic row');
+        }
+        client.release();
+    }
+});
+
+/* W4-06. A committed fixture: the preview and the send open their own
+ * connections, so they cannot see an uncommitted one. Every owned schema is
+ * dropped afterwards and the database must be empty again. */
+const OWNED_SCHEMAS = ['core', 'sales', 'vendors', 'inventory', 'audit'];
+
+test('PostgreSQL capacity preview names an unmapped piece, sums one scope across vendors and persists nothing; a refused send is audited', {
+    skip: disposable.skip,
+    timeout: 90_000,
+}, async () => {
+    const db = disposable.pool;
+    assert.equal(await baseTableCount(db), 0, 'the preview fixture needs an empty database');
+    let created = false;
+    try {
+        created = true;
+        await db.query(`CREATE SCHEMA core; CREATE SCHEMA sales; CREATE SCHEMA vendors; CREATE SCHEMA inventory; CREATE SCHEMA audit;
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, location TEXT, is_active BOOLEAN, active_since DATE);
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY, name TEXT, main_category TEXT, norm_type TEXT, is_active BOOLEAN);
+            CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY, product_id INTEGER, min_weight NUMERIC(12,3), max_weight NUMERIC(12,3));
+            CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY, slab_id INTEGER, branch_id INTEGER, norm_pcs INTEGER, UNIQUE(slab_id, branch_id));
+            CREATE TABLE inventory.stock_snapshots(id BIGSERIAL PRIMARY KEY, snapshot_date DATE, _tag_id TEXT, _branch_id INTEGER, _main_category TEXT, "Product" TEXT, "NW" TEXT, "Carat" TEXT);
+            CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT, is_active BOOLEAN, main_categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[]);
+            CREATE TABLE vendors.products(id INTEGER PRIMARY KEY, vendor_id INTEGER);
+            CREATE TABLE vendors.orders(id SERIAL PRIMARY KEY, order_no TEXT UNIQUE, vendor_id INTEGER, branch_id INTEGER,
+                order_type TEXT NOT NULL DEFAULT 'catalog', source_batch_id UUID, status TEXT, submitted_at TIMESTAMPTZ,
+                vendor_instructions TEXT, manager_remarks TEXT, vendor_remarks TEXT, created_by_type TEXT, created_by_id INTEGER,
+                sent_at TIMESTAMPTZ, confirmed_at TIMESTAMPTZ, rejected_at TIMESTAMPTZ, cancelled_at TIMESTAMPTZ, completed_at TIMESTAMPTZ,
+                dispatched_at TIMESTAMPTZ, dispatch_reference TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+            CREATE TABLE vendors.order_items(id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES vendors.orders(id), product_id INTEGER,
+                source_line_key TEXT, quantity INTEGER, snapshot_name TEXT, snapshot_vendor_tag_id TEXT, snapshot_master_category TEXT,
+                snapshot_gross_weight NUMERIC(12,3), snapshot_net_weight NUMERIC(12,3), snapshot_diamond_carat NUMERIC(12,3),
+                snapshot_primary_photo TEXT, added_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+            CREATE TABLE vendors.order_status_history(id BIGSERIAL PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES vendors.orders(id),
+                from_status TEXT, to_status TEXT NOT NULL, actor_type TEXT NOT NULL, actor_id INTEGER, actor_name TEXT, remarks TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+            CREATE TABLE vendors.source_vendor_mappings(id BIGSERIAL PRIMARY KEY, source_system TEXT NOT NULL, raw_vendor_name TEXT NOT NULL,
+                normalized_vendor_name TEXT NOT NULL, vendor_id INTEGER NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                UNIQUE(source_system, normalized_vendor_name));
+            CREATE TABLE sales.transactions(id BIGSERIAL PRIMARY KEY, sale_date DATE, code TEXT, invno TEXT, tagid TEXT, qty NUMERIC,
+                _main_category TEXT, cat TEXT, vendorname TEXT, vendortagno TEXT, gw NUMERIC, nw NUMERIC, dmdwt NUMERIC,
+                age INTEGER, age_in_ho INTEGER, _branch_id INTEGER, synced_at TIMESTAMPTZ DEFAULT NOW());
+            CREATE TABLE sales.sync_log(id BIGSERIAL PRIMARY KEY, month_key TEXT, target_date DATE, sync_kind TEXT, source TEXT,
+                status TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ);
+            CREATE TABLE sales.replenishment_action_log(id BIGSERIAL PRIMARY KEY, batch_id UUID, source_sale_date DATE, source_branch_id INTEGER,
+                source_branch_code TEXT, source_invoice_no TEXT, source_tag_id TEXT, normalized_tag_id TEXT, category TEXT, product_name TEXT,
+                showroom_name TEXT, vendor_name TEXT, vendor_tag_id TEXT, gross_weight NUMERIC, net_weight NUMERIC, diamond_carat NUMERIC,
+                age INTEGER, age_in_ho INTEGER, action_status TEXT, order_reference TEXT, skip_reason TEXT, note TEXT,
+                portal_vendor_id INTEGER, portal_vendor_name TEXT, vendor_order_id INTEGER, vendor_order_no TEXT, portal_sent_at TIMESTAMPTZ,
+                vendor_instructions TEXT, actor_account_type TEXT, actor_id TEXT, actor_name TEXT, actor_role TEXT,
+                acted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), is_current BOOLEAN);`);
+        // The approved capacity tables, gates and triggers, exactly as migrated.
+        await db.query(await readFile(new URL('../db/migrations/2026_09_13_order_capacity.sql', import.meta.url), 'utf8'));
+
+        const yesterday = addDaysYmd(istDay(new Date()), -1);
+        const asOf = new Date(Date.now() - 5000);
+        const snapshotDate = istDay(asOf);
+        await db.query(`INSERT INTO core.branches VALUES (1, 'W06', 'W4-06 Fixture Showroom', 'Fixture', TRUE, '2020-01-01');
+            INSERT INTO vendors.accounts(id, vendor_name, is_active) VALUES (7, 'W06 Portal Vendor A', TRUE), (8, 'W06 Portal Vendor B', TRUE);
+            INSERT INTO vendors.source_vendor_mappings(source_system, raw_vendor_name, normalized_vendor_name, vendor_id)
+                VALUES ('sales.transactions', 'W06 Source A', 'W06 SOURCE A', 7), ('sales.transactions', 'W06 Source B', 'W06 SOURCE B', 8);
+            INSERT INTO inventory.stock_norm_products VALUES (11, 'BANGLE', 'pjws', 'product', TRUE);
+            INSERT INTO inventory.stock_norm_slabs VALUES (12, 11, 0, 50);
+            INSERT INTO inventory.stock_norm_values(slab_id, branch_id, norm_pcs) VALUES (12, 1, 10);
+            INSERT INTO inventory.vendor_product_norm_mappings(vendor_id, replacement_product_code, norm_product_id, reviewed_by_type, reviewed_by_id, review_reason)
+                VALUES (7, 'W06-A1', 11, 'admin', 1, 'Isolated fixture'), (7, 'W06-A2', 11, 'admin', 1, 'Isolated fixture'),
+                       (8, 'W06-B1', 11, 'admin', 1, 'Isolated fixture');`);
+        // Seven stock tags in the scope. Stock rows go in before the proof: a stock insert invalidates proof.
+        await db.query(`INSERT INTO inventory.stock_snapshots(snapshot_date, _tag_id, _branch_id, _main_category, "Product", "NW")
+            SELECT $1::date, 'W06-STOCK-' || n, 1, 'pjws', 'BANGLE', '10' FROM generate_series(1, 7) n`, [snapshotDate]);
+        await db.query(`INSERT INTO inventory.order_capacity_scopes(id, branch_id, norm_product_id, norm_slab_id, measurement_basis, min_weight, max_weight,
+                upper_inclusive, stock_product_column, stock_product_value, stock_measurement_column, stock_category_value,
+                reviewed_by_type, reviewed_by_id, review_reason, stock_state, stock_pcs, stock_snapshot_date, stock_as_of, stock_valid_until,
+                stock_source_reference, stock_snapshot_fingerprint)
+            VALUES (10, 1, 11, 12, 'net_weight_g', 0, 50, TRUE, 'Product', 'BANGLE', 'NW', 'pjws', 'admin', 1, 'Isolated fixture',
+                'complete', 7, $1::date, $2, $3, 'w4-06-isolated-proof', 'w4-06-fixture')`,
+        [snapshotDate, asOf.toISOString(), new Date(Date.now() + 3_600_000).toISOString()]);
+        // One incoming piece is already committed to the scope: allowance = 10 - 7 - 1 = 2.
+        await db.query(`INSERT INTO vendors.orders(id, order_no, vendor_id, branch_id, order_type, status, sent_at)
+                VALUES (1, 'W06-EXISTING', 7, 1, 'catalog', 'sent_to_vendor', NOW());
+            INSERT INTO vendors.order_items(id, order_id, source_line_key, quantity, snapshot_name, snapshot_vendor_tag_id,
+                snapshot_master_category, snapshot_gross_weight, snapshot_net_weight)
+                VALUES (1, 1, 'W06-EXISTING-LINE', 1, 'BANGLE', 'W06-A1', 'pjws', 12, 10);
+            INSERT INTO inventory.order_commitments(order_id, order_line_id, scope_id, mapping_id, committed_pcs, baseline_stock_tag_ids,
+                baseline_source_reference, baseline_snapshot_fingerprint)
+                VALUES (1, 1, 10, (SELECT id FROM inventory.vendor_product_norm_mappings WHERE replacement_product_code = 'W06-A1'), 1,
+                    ARRAY[]::text[], 'w4-06-isolated-proof', 'w4-06-fixture');
+            SELECT setval(pg_get_serial_sequence('vendors.orders', 'id'), 1);
+            SELECT setval(pg_get_serial_sequence('vendors.order_items', 'id'), 1);`);
+
+        const pieces = [
+            { tagId: 'W06-TAG-A1', vendorName: 'W06 Source A', code: 'W06-A1', portalVendorId: 7 },
+            { tagId: 'W06-TAG-A2', vendorName: 'W06 Source A', code: 'W06-A2', portalVendorId: 7 },
+            { tagId: 'W06-TAG-B1', vendorName: 'W06 Source B', code: 'W06-B1', portalVendorId: 8 },
+            { tagId: 'W06-TAG-B2', vendorName: 'W06 Source B', code: 'W06-B2-UNMAPPED', portalVendorId: 8 },
+        ];
+        for (const piece of pieces) {
+            await db.query(`INSERT INTO sales.transactions(sale_date, code, invno, tagid, qty, _main_category, cat, vendorname, vendortagno,
+                    gw, nw, dmdwt, age, age_in_ho, _branch_id)
+                VALUES ($1::date, 'W06', $2, $3, 1, 'pjws', 'BANGLE', $4, $5, 12, 10, 0, 10, 10, 1)`,
+            [yesterday, `INV-${piece.tagId}`, piece.tagId, piece.vendorName, piece.code]);
+        }
+        await db.query(`INSERT INTO sales.sync_log(month_key, target_date, sync_kind, source, status, started_at, finished_at)
+            VALUES ($1, $2::date, 'month', 'midnight-cron', 'success', NOW(), NOW())`, [yesterday.slice(0, 7), yesterday]);
+
+        const item = (piece) => ({
+            saleDate: yesterday, branchCode: 'W06', invoiceNo: `INV-${piece.tagId}`, tagId: piece.tagId,
+            expectedPortalVendorId: piece.portalVendorId,
+        });
+        const actor = { account_type: 'admin', sub: 1, role: 'super_admin', full_name: 'W4-06 Fixture' };
+        const onFixture = { ensureSchema: async () => {}, connect: () => db.connect() };
+        const persisted = async () => (await db.query(`SELECT
+                (SELECT COUNT(*)::int FROM vendors.orders) AS orders,
+                (SELECT COUNT(*)::int FROM vendors.order_items) AS order_items,
+                (SELECT COUNT(*)::int FROM vendors.order_status_history) AS history,
+                (SELECT COUNT(*)::int FROM vendors.order_requests) AS requests,
+                (SELECT COUNT(*)::int FROM inventory.order_commitments) AS commitments,
+                (SELECT COALESCE(SUM(committed_pcs - cancelled_pcs - reflected_pcs), 0)::int FROM inventory.order_commitments) AS outstanding_pcs,
+                (SELECT COUNT(*)::int FROM audit.stock_order_events) AS audit_events,
+                (SELECT COUNT(*)::int FROM sales.replenishment_action_log) AS actions`)).rows[0];
+        const sequences = async () => (await db.query(`SELECT
+                (SELECT last_value FROM vendors.orders_id_seq)::int AS orders,
+                (SELECT last_value FROM vendors.order_items_id_seq)::int AS order_items`)).rows[0];
+
+        const before = await persisted();
+        const sequencesBefore = await sequences();
+        const preview = await previewWhatIsSoldCapacity({ items: pieces.map(item) }, actor, onFixture);
+        const byTag = new Map(preview.items.map((entry) => [entry.tagId, entry]));
+        assert.equal(preview.ready, false);
+        assert.deepEqual(preview.summary, { pieces: 4, ready: 0, blocked: 4 });
+
+        const unmapped = byTag.get('W06-TAG-B2');
+        assert.deepEqual(
+            [unmapped.saleDate, unmapped.branchCode, unmapped.invoiceNo, unmapped.code],
+            [yesterday, 'W06', 'INV-W06-TAG-B2', 'PRODUCT_MAPPING_MISSING'],
+            'the unmapped piece is named with its sale, showroom, invoice and exact code',
+        );
+        assert.deepEqual([unmapped.norm, unmapped.stock, unmapped.commitments, unmapped.requested, unmapped.allowance],
+            [null, null, null, null, null]);
+        for (const tag of ['W06-TAG-A1', 'W06-TAG-A2', 'W06-TAG-B1']) {
+            const entry = byTag.get(tag);
+            assert.equal(entry.code, 'NORM_CAP_EXCEEDED', JSON.stringify(entry));
+            assert.deepEqual([entry.norm, entry.stock, entry.commitments, entry.requested, entry.allowance], [10, 7, 1, 3, 2],
+                `${tag}: requested sums the scope's pieces across vendor groups A and B`);
+        }
+        assert.deepEqual(await persisted(), before, 'the preview persisted nothing');
+        assert.deepEqual(await sequences(), sequencesBefore, 'the preview never inserted, so no order or line id was consumed');
+        const openTransactions = await db.query(`SELECT COUNT(*)::int AS count FROM pg_stat_activity
+            WHERE datname = current_database() AND state LIKE 'idle in transaction%'`);
+        assert.equal(openTransactions.rows[0].count, 0, 'the preview transaction was closed');
+
+        // With norm 20 the same three mapped pieces fit (allowance 12), still summed.
+        await db.query('UPDATE inventory.stock_norm_values SET norm_pcs = 20 WHERE slab_id = 12 AND branch_id = 1');
+        const roomy = await previewWhatIsSoldCapacity({ items: pieces.slice(0, 3).map(item) }, actor, onFixture);
+        assert.equal(roomy.ready, true, JSON.stringify(roomy.items));
+        assert.deepEqual(roomy.items.map((entry) => [entry.tagId, entry.requested, entry.allowance]),
+            [['W06-TAG-A1', 3, 12], ['W06-TAG-A2', 3, 12], ['W06-TAG-B1', 3, 12]]);
+        await db.query('UPDATE inventory.stock_norm_values SET norm_pcs = 10 WHERE slab_id = 12 AND branch_id = 1');
+        assert.deepEqual(await persisted(), before);
+
+        /* The real send: vendor A's order commits inside the batch, then vendor
+         * B's unmapped piece refuses it. Everything rolls back; the refusal names
+         * the piece and is written to the capacity audit without an order id. */
+        let refusal;
+        await assert.rejects(
+            () => sendWhatIsSoldToVendors({
+                items: pieces.map(item),
+                vendorInstructions: 'W4-06 fixture send',
+                requestKey: 'w4-06-fixture-send-1',
+            }, actor, onFixture),
+            (error) => { refusal = error; return true; },
+        );
+        assert.equal(refusal.status, 409, refusal.stack);
+        assert.equal(refusal.code, 'PRODUCT_MAPPING_MISSING');
+        assert.deepEqual(refusal.details.items, [{
+            saleDate: yesterday, branchCode: 'W06', invoiceNo: 'INV-W06-TAG-B2', tagId: 'W06-TAG-B2',
+            code: 'PRODUCT_MAPPING_MISSING', message: refusal.message,
+        }]);
+        const afterSend = await persisted();
+        assert.deepEqual({ ...afterSend, audit_events: before.audit_events }, before, 'no order, line, commitment, request or action survived');
+        assert.equal(afterSend.audit_events, before.audit_events + 1);
+        const audit = await db.query(`SELECT event_type, actor_type, actor_id, order_id, reason, after_state
+            FROM audit.stock_order_events ORDER BY id DESC LIMIT 1`);
+        assert.equal(audit.rows[0].event_type, 'order_capacity_rejected');
+        assert.equal(audit.rows[0].order_id, null);
+        assert.equal(audit.rows[0].reason, 'PRODUCT_MAPPING_MISSING');
+        assert.deepEqual([audit.rows[0].actor_type, audit.rows[0].actor_id], ['admin', 1]);
+        assert.deepEqual(audit.rows[0].after_state.items.map((entry) => entry.tagId), ['W06-TAG-B2']);
+    } finally {
+        if (created) {
+            await db.query(`DROP SCHEMA IF EXISTS ${OWNED_SCHEMAS.join(', ')} CASCADE`);
+            const residue = await db.query(`SELECT
+                (SELECT COUNT(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\\_%') AS relations,
+                (SELECT COUNT(*)::int FROM pg_namespace n
+                  WHERE n.nspname NOT IN ('public','information_schema') AND n.nspname NOT LIKE 'pg\\_%') AS schemas`);
+            assert.deepEqual(residue.rows[0], { relations: 0, schemas: 0 }, 'cleanup removed every owned schema, table, view and function');
         }
     }
 });

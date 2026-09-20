@@ -4,7 +4,7 @@
   "description": "Heritage ERP for jewellery houses.",
   "start_url": "/login",
   "display": "standalone",
-  "background_color": "#0B0908",
-  "theme_color": "#C9A961",
+  "background_color": "#f7f7f5",
+  "theme_color": "#f7f7f5",
   "orientation": "portrait"
 }

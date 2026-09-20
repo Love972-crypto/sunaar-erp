@@ -1,0 +1,12 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    1440
+  ],
+  "checks": [
+    "clean product capture and MFG caption/unknown states 360",
+    "clean product capture and MFG caption/unknown states 1440"
+  ],
+  "errors": []
+}

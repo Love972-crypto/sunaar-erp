@@ -81,7 +81,9 @@ let branchesLoadedAt = 0;
 const HELPER_TTL_MS = 5 * 60 * 1000;
 const loadBranches = async (force = false) => {
     if (!force && branchesLoadedAt && (Date.now() - branchesLoadedAt) < HELPER_TTL_MS) return;
-    const br = await pool.query(`SELECT id, code FROM branches`);
+    /* HISTORICAL (W2-10): code-to-id resolution for ingested order-detail
+       rows; a closed showroom's late rows must still resolve, so no is_active. */
+    const br = await pool.query(`SELECT id, code FROM core.branches`);
     const bm = new Map();
     for (const r of br.rows) if (r.code) bm.set(String(r.code).toUpperCase(), r.id);
     branchByCode = bm;

@@ -15,12 +15,61 @@
        so the frontend ledger page can render without further glue.
      - Branch totals AND category breakdown are rolled up server-side
        so the UI doesn't have to re-summarise across 30-50 branches.
+     - Every core.branches join below is HISTORICAL: it resolves the code
+       and name of a showroom that already has ledger rows or events for
+       the date, so it deliberately has no is_active filter.
+     - Roster coverage (W5-08 / U096): getLedger and exportLedgerXlsx also
+       read the live roster through rosterFor() (branchRoster.service.js,
+       active showrooms only: is_active = TRUE) and compare it with the
+       showrooms that have ledger rows for the date (coverageFor). A roster
+       showroom open on the date with no rows is reported in
+       coverage.missingShowrooms, listed in branch_options with
+       no_data: true and shown in the register as "No data for this date",
+       never as zeros. A showroom that opens after the date is not expected.
+       Closed showrooms are not expected either, but their historical rows
+       for the date are still shown and named.
+
+   Movement taxonomy (RCPT-24, UNIFIED §20). One row per ledger_date ×
+   branch × main_category satisfies
+
+     close = open + verified_inward + unverified_arrival + customer_return
+                  + transfer_in − sale − transfer_out − unexplained_out
+
+   | Movement            | Sign | Source                                                   |
+   |---------------------|------|----------------------------------------------------------|
+   | open                |  =   | snap(D)                                                  |
+   | verified_inward     |  +   | arrival events on D whose tag has a reflected receipt    |
+   |                     |      | reconciliation (inventory.stock_receipt_reconciliations) |
+   | unverified_arrival  |  +   | new_arrival_pcs − verified_inward; below zero means the  |
+   |                     |      | receipts claim more than the snapshot saw (a conflict)   |
+   | customer_return     |  +   | sales qty −1 on D                                        |
+   | transfer_in         |  +   | tag here on D+1, at another showroom on D                |
+   | sale                |  −   | sales qty 1 matched to a tag held here on D              |
+   | transfer_out        |  −   | tag at another showroom on D+1, held here on D           |
+   | unexplained_out     |  −   | unknown_out_pcs: gone with no sale, return or transfer;  |
+   |                     |      | the adjustment candidate (there is no adjustment type)   |
+   | close               |  =   | snap(D+1)                                                |
+
+   verified_inward + unverified_arrival = new_arrival_pcs, so the split
+   never double-counts an arrival. same_day_churn and orphan_sale are
+   anomalies outside the identity. A reconciliation's snapshot_date is
+   the proof date, which can be days after the arrival, so verification
+   matches the normalised tag (UPPER(BTRIM)), never snapshot_date = D.
+   The proof is time-bound to the arrival (reflectedProofSql): proven in a
+   snapshot after the arrival date, with no later arrival of the tag
+   before that snapshot, at the arrival's showroom when the evidence names
+   one. An old reconciliation therefore never verifies a re-arrival.
+   Receipt verification is unknown (null), never zero, while the
+   reconciliation table does not exist or cannot be read.
    ─────────────────────────────────────────────────────────────────── */
 
 import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { runLedgerNow } from '../cron/ledgerDaily.js';
+import { coverageFor, rosterFor } from '../services/branchRoster.service.js';
 import { operationalPagination } from '../utils/pagination.js';
+import { sendError } from '../utils/httpError.js';
+import { appendReportInfoSheet, exportId, formatIstDateTime } from '../utils/exportMeta.js';
 
 /* The 4 canonical main_category slugs match the CHECK constraint on
  * analytics.daily_stock_ledger.main_category — kept in lock-step with
@@ -37,6 +86,7 @@ const toFloat = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? n : 0;
 };
+const round3 = (n) => Math.round(n * 1000) / 1000;
 
 /* Empty zero-stuffed row for a category that didn't appear in the
  * ledger for a given branch.  Keeps the frontend tidy — all four
@@ -69,6 +119,236 @@ const emptyCategoryRow = (cat) => ({
     orphan_sale_pcs:        0,
     recon_status:           'OK',
 });
+
+/* ─── Receipt verification (RCPT-24) ───────────────────────────────────
+ * The approved 2026-09-13 receipt migration is not applied everywhere yet,
+ * so every read checks first that the table exists AND that this role may
+ * read it. Either gap makes the verified/unverified split unknown instead
+ * of failing the whole ledger. The catalog lookup (not to_regclass) never
+ * raises when the role lacks USAGE on the inventory schema. */
+const cellKey = (branchId, category) => `${branchId}|${category}`;
+
+const PERMISSION_DENIED = '42501';
+const isPermissionDenied = (err) => err?.code === PERMISSION_DENIED;
+const VERIFICATION_UNAVAILABLE = () => ({ available: false, cells: new Map() });
+
+const receiptVerificationAvailable = async () => {
+    const { rows } = await pool.query(
+        `SELECT EXISTS (
+             SELECT 1
+               FROM pg_catalog.pg_class c
+               JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'inventory'
+                AND c.relname = 'stock_receipt_reconciliations'
+                AND has_schema_privilege(n.oid, 'USAGE')
+                AND has_table_privilege(c.oid, 'SELECT')
+         ) AS available`,
+    );
+    return rows[0]?.available === true;
+};
+
+/* The reflected reconciliation x that proves one arrival event (alias ev,
+ * which needs _tag_id, event_date and to_branch_id). Shared by the ledger
+ * split, both drills and the export so they can never disagree.
+ *   - Same tag identity (UPPER(BTRIM)); only state 'reflected' counts, so a
+ *     reversed reconciliation never verifies anything.
+ *   - Proven in a snapshot AFTER the arrival date. An arrival dated E means
+ *     the tag was in no showroom's snap(E) and is in snap(E+1)
+ *     (ledgerStorage.service.js), so snap(E+1) is the earliest proof. A
+ *     proof dated E or earlier belongs to an earlier stay of the tag: a
+ *     piece back from repair or a vendor exchange, or a showroom missing
+ *     from snap(E) whose tags re-appear as "arrivals".
+ *   - No later arrival of the same tag before the proof snapshot, so a
+ *     proof verifies only the latest arrival it follows. Ledger tags are
+ *     stored UPPER + TRIM (2026_05_28_analytics_ledger.sql), so this probe
+ *     compares _tag_id directly and can use idx_tme_tag_date_desc.
+ *   - Found at the arrival's showroom when the evidence names one. The text
+ *     comparison cannot raise on a malformed value; evidence without a
+ *     branch_id is matched on tag and date alone. */
+const reflectedProofSql = (ev) => `x.state = 'reflected'
+                   AND UPPER(BTRIM(x.stock_tag_id)) = UPPER(BTRIM(${ev}._tag_id))
+                   AND x.snapshot_date > ${ev}.event_date
+                   AND (x.stock_evidence->>'branch_id' IS NULL
+                        OR x.stock_evidence->>'branch_id' = ${ev}.to_branch_id::text)
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM analytics.tag_movement_events later
+                        WHERE later._tag_id = ${ev}._tag_id
+                          AND later.event_type = 'arrival'
+                          AND later.event_date > ${ev}.event_date
+                          AND later.event_date < x.snapshot_date
+                   )`;
+
+/* Arrival events on the date that a reflected reconciliation proves
+ * (reflectedProofSql), grouped once per branch × category (no per-row
+ * lookup). A tag that arrived twice in the same cell counts once. */
+const loadVerifiedInward = async ({ date, branchFilter, mainCategoryFilter }) => {
+    if (!(await receiptVerificationAvailable())) {
+        return VERIFICATION_UNAVAILABLE();
+    }
+    const params = [date];
+    let extra = '';
+    if (branchFilter) {
+        params.push(branchFilter);
+        extra += ` AND e.to_branch_id = $${params.length}`;
+    }
+    if (mainCategoryFilter) {
+        params.push(mainCategoryFilter);
+        extra += ` AND e.main_category = $${params.length}`;
+    }
+    let rows;
+    try {
+        ({ rows } = await pool.query(
+            `WITH arrivals AS (
+                 SELECT DISTINCT ON (e.to_branch_id, e.main_category, UPPER(BTRIM(e._tag_id)))
+                        e._tag_id,
+                        e.event_date,
+                        e.to_branch_id,
+                        e.main_category,
+                        e.net_weight
+                   FROM analytics.tag_movement_events e
+                  WHERE e.event_date = $1
+                    AND e.event_type = 'arrival'${extra}
+                  ORDER BY e.to_branch_id, e.main_category, UPPER(BTRIM(e._tag_id)), e.id
+             )
+             SELECT a.to_branch_id                         AS branch_id,
+                    a.main_category,
+                    COUNT(*)::int                          AS pcs,
+                    COALESCE(SUM(a.net_weight), 0)::float  AS weight
+               FROM arrivals a
+              WHERE EXISTS (
+                    SELECT 1
+                      FROM inventory.stock_receipt_reconciliations x
+                     WHERE ${reflectedProofSql('a')}
+              )
+              GROUP BY a.to_branch_id, a.main_category`,
+            params,
+        ));
+    } catch (err) {
+        /* A privilege revoked after the check: unknown, not a failed ledger. */
+        if (isPermissionDenied(err)) return VERIFICATION_UNAVAILABLE();
+        throw err;
+    }
+    const cells = new Map();
+    for (const r of rows) {
+        cells.set(cellKey(r.branch_id, r.main_category), {
+            pcs: toInt(r.pcs),
+            weight: toFloat(r.weight),
+        });
+    }
+    return { available: true, cells };
+};
+
+/* Adds the verified/unverified split to one category row. */
+const applyVerification = (row, branchId, verification) => {
+    if (!verification.available) {
+        return {
+            ...row,
+            verified_inward_pcs:           null,
+            verified_inward_weight:        null,
+            unverified_arrival_pcs:        null,
+            unverified_arrival_weight:     null,
+            arrival_verification_conflict: null,
+        };
+    }
+    const cell = verification.cells.get(cellKey(branchId, row.main_category)) || { pcs: 0, weight: 0 };
+    const unverifiedPcs = toInt(row.new_arrival_pcs) - cell.pcs;
+    return {
+        ...row,
+        verified_inward_pcs:           cell.pcs,
+        verified_inward_weight:        round3(cell.weight),
+        unverified_arrival_pcs:        unverifiedPcs,
+        unverified_arrival_weight:     round3(toFloat(row.new_arrival_weight) - cell.weight),
+        arrival_verification_conflict: unverifiedPcs < 0,
+    };
+};
+
+const sumVerification = (rows, available) => {
+    if (!available) {
+        return {
+            verified_inward_pcs:       null,
+            verified_inward_weight:    null,
+            unverified_arrival_pcs:    null,
+            unverified_arrival_weight: null,
+        };
+    }
+    const out = {
+        verified_inward_pcs:       0,
+        verified_inward_weight:    0,
+        unverified_arrival_pcs:    0,
+        unverified_arrival_weight: 0,
+    };
+    for (const r of rows) {
+        out.verified_inward_pcs       += toInt(r.verified_inward_pcs);
+        out.verified_inward_weight    += toFloat(r.verified_inward_weight);
+        out.unverified_arrival_pcs    += toInt(r.unverified_arrival_pcs);
+        out.unverified_arrival_weight += toFloat(r.unverified_arrival_weight);
+    }
+    out.verified_inward_weight = round3(out.verified_inward_weight);
+    out.unverified_arrival_weight = round3(out.unverified_arrival_weight);
+    return out;
+};
+
+const RECEIPT_VERIFICATION_BASIS =
+    'Verified inward = arrival events whose tag has a reflected receipt reconciliation; unverified = arrivals − verified.';
+
+/* ─── Roster coverage (W5-08 / U096) ────────────────────────────────────
+ * Which showrooms the ledger build covered for a date. The build is per
+ * showroom, so a showroom counts as built when it has any ledger row for
+ * the date, whatever the category filter. */
+const BUILT_BRANCHES_SQL = `
+    SELECT built._branch_id,
+           COALESCE(b.code, '—') AS branch_code,
+           COALESCE(b.name, '')  AS branch_name
+      FROM (SELECT DISTINCT d._branch_id FROM analytics.daily_stock_ledger d WHERE d.ledger_date = $1) built
+      -- HISTORICAL: names showrooms that already have ledger rows for this date; no is_active filter.
+      LEFT JOIN core.branches b ON b.id = built._branch_id
+     WHERE built._branch_id IS NOT NULL
+     ORDER BY COALESCE(b.code, '—')`;
+
+/* Every showroom with ledger rows for the date. An unfiltered ledger read
+ * already holds all of them, so only a filtered read queries again. */
+const loadBuiltBranches = async ({ date, filtered, ledgerRows }) => {
+    if (!filtered) {
+        const seen = new Map();
+        for (const r of ledgerRows) {
+            if (r._branch_id === null || r._branch_id === undefined || seen.has(Number(r._branch_id))) continue;
+            seen.set(Number(r._branch_id), { _branch_id: r._branch_id, branch_code: r.branch_code, branch_name: r.branch_name });
+        }
+        return [...seen.values()];
+    }
+    const { rows } = await pool.query(BUILT_BRANCHES_SQL, [date]);
+    return rows;
+};
+
+const COVERAGE_BASIS =
+    'Expected: active showrooms (is_active) open on this date. Covered: those with ledger rows for the date. '
+    + 'A showroom that opens later is not expected.';
+
+const byCode = (a, b) => String(a.branch_code ?? '').localeCompare(String(b.branch_code ?? ''));
+
+/* coverage       the date's build against the roster, narrowed to the
+ *                showroom filter when there is one. missingShowrooms carry
+ *                their roster code and name.
+ * branchOptions  every showroom with ledger rows for the date (historical,
+ *                closed ones included) plus every expected roster showroom
+ *                without rows (no_data: true), whatever the filters, so the
+ *                Showroom dropdown never shrinks to the selection. */
+const ledgerCoverage = ({ roster, built, date, branchFilter }) => {
+    const builtIds = new Set(built.map((b) => Number(b._branch_id)));
+    /* coverageFor now carries the roster name itself (CLEANUP-R1-G4-FU6); this
+       only normalises the id to a number for the response contract. */
+    const named = (list) => list.map((m) => ({ id: Number(m.id), code: m.code, name: m.name ?? null }));
+    const scoped = branchFilter ? roster.filter((b) => Number(b.id) === branchFilter) : roster;
+    const envelope = coverageFor(scoped, builtIds, date);
+    const coverage = { ...envelope, missingShowrooms: named(envelope.missingShowrooms), basis: COVERAGE_BASIS };
+    const everyMissing = named(coverageFor(roster, builtIds, date).missingShowrooms);
+    const branchOptions = [
+        ...built.map((b) => ({ _branch_id: b._branch_id, branch_code: b.branch_code, branch_name: b.branch_name, no_data: false })),
+        ...everyMissing.map((m) => ({ _branch_id: m.id, branch_code: m.code, branch_name: m.name || '', no_data: true })),
+    ].sort(byCode);
+    return { coverage, branchOptions };
+};
 
 /* ═════════════════════════════════════════════════════════════════════
    GET /api/stock/daily-ledger?date=YYYY-MM-DD[&branchId=][&mainCategory=]
@@ -129,18 +409,68 @@ export const getLedger = async (req, res) => {
                     l.recon_pcs_delta,  l.recon_weight_delta, l.recon_status,
                     l.computed_at
                FROM analytics.daily_stock_ledger l
+          -- HISTORICAL: names showrooms that already have ledger rows for this date; no is_active filter.
           LEFT JOIN core.branches b ON b.id = l._branch_id
                ${where}
               ORDER BY COALESCE(b.code, '—'), l.main_category`,
             params,
         );
 
+        const filtered = Boolean(branchFilter || mainCategoryFilter);
         if (ledgerRes.rowCount === 0) {
-            return res.status(404).json({
-                error: 'Ledger not yet computed for this date',
+            /* A showroom or category filter can empty the slice of a date
+             * that is built. Say which, so the page never tells the user the
+             * whole date is unbuilt when only the filter matched nothing.
+             * On a built date the body also carries the roster coverage, so
+             * a roster showroom the build missed reads "No data for this
+             * date" instead of an empty filter. An unfiltered empty date is
+             * simply unbuilt and needs no second query. */
+            const built = filtered ? await loadBuiltBranches({ date, filtered, ledgerRows: [] }) : [];
+            const ledgerBuilt = built.length > 0;
+            const body = {
+                error: ledgerBuilt
+                    ? 'No ledger rows match the showroom or category filter for this date'
+                    : 'Ledger not yet computed for this date',
                 date,
-            });
+                ledger_built: ledgerBuilt,
+                filters: {
+                    branchId:     branchFilter,
+                    mainCategory: mainCategoryFilter,
+                },
+            };
+            if (ledgerBuilt) {
+                const { coverage, branchOptions } = ledgerCoverage({ roster: await rosterFor(req.user), built, date, branchFilter });
+                body.coverage = coverage;
+                body.branch_options = branchOptions;
+            }
+            return res.status(404).json(body);
         }
+
+        /* ─── Recon failures, anomalies and receipt verification ─────── */
+        const reconFailParams = [date];
+        let reconFailWhere = `WHERE ledger_date = $1`;
+        if (branchFilter) {
+            reconFailParams.push(branchFilter);
+            reconFailWhere += ` AND _branch_id = $${reconFailParams.length}`;
+        }
+        if (mainCategoryFilter) {
+            reconFailParams.push(mainCategoryFilter);
+            reconFailWhere += ` AND main_category = $${reconFailParams.length}`;
+        }
+        const [reconFailRes, anomalies, verification, roster, built] = await Promise.all([
+            pool.query(
+                `SELECT COUNT(*)::int AS n
+                   FROM analytics.ledger_recon_failures
+                   ${reconFailWhere}`,
+                reconFailParams,
+            ),
+            loadAnomalies({ date, branchFilter, mainCategoryFilter }),
+            loadVerifiedInward({ date, branchFilter, mainCategoryFilter }),
+            rosterFor(req.user),
+            loadBuiltBranches({ date, filtered, ledgerRows: ledgerRes.rows }),
+        ]);
+        const reconFailures = toInt(reconFailRes.rows[0]?.n);
+        const { coverage, branchOptions } = ledgerCoverage({ roster, built, date, branchFilter });
 
         /* ─── Roll up branches[].categories[] + per-branch totals ────── */
         const byBranch = new Map();           // branch_id → branch summary
@@ -250,63 +580,72 @@ export const getLedger = async (req, res) => {
         /* Shape branches[] — flatten Maps, fill missing cats with zeros so
          * the UI always has all 4 slugs (unless mainCategory was filtered). */
         const branches = [];
+        const shownCells = new Set();
         for (const entry of byBranch.values()) {
-            const cats = mainCategoryFilter
-                ? [entry.categories.get(mainCategoryFilter)
-                    || emptyCategoryRow(mainCategoryFilter)]
-                : CANONICAL_CATS.map((c) =>
-                    entry.categories.get(c) || emptyCategoryRow(c));
+            const slugs = mainCategoryFilter ? [mainCategoryFilter] : CANONICAL_CATS;
+            const cats = slugs.map((c) => applyVerification(
+                entry.categories.get(c) || emptyCategoryRow(c),
+                entry._branch_id,
+                verification,
+            ));
+            for (const c of cats) shownCells.add(cellKey(entry._branch_id, c.main_category));
 
             branches.push({
                 _branch_id:   entry._branch_id,
                 branch_code:  entry.branch_code,
                 branch_name:  entry.branch_name,
                 ...entry.totals,
+                ...sumVerification(cats, verification.available),
                 recon_status: entry.recon_status,
                 categories:   cats,
             });
         }
         branches.sort((a, b) => String(a.branch_code).localeCompare(String(b.branch_code)));
 
+        /* A negative unverified figure means more reflected receipts than
+         * snapshot arrivals in that cell. Verified arrivals in a cell with no
+         * ledger row are the same conflict, just with nowhere to show. */
+        let verificationConflicts = null;
+        if (verification.available) {
+            verificationConflicts = 0;
+            for (const branch of branches) {
+                for (const c of branch.categories) {
+                    if (c.arrival_verification_conflict) verificationConflicts += 1;
+                }
+            }
+            for (const key of verification.cells.keys()) {
+                if (!shownCells.has(key)) verificationConflicts += 1;
+            }
+        }
+        anomalies.recon_failures_count = reconFailures;
+        anomalies.arrival_verification_conflicts = verificationConflicts;
+
         /* The branch register is fixed at 15 records per response. Keep the
          * complete aggregate above so totals/anomalies remain scoped only by
-         * date/branch/category, never by the register search or page. */
-        const branchOptions = branches.map((branch) => ({
-            _branch_id: branch._branch_id,
-            branch_code: branch.branch_code,
-            branch_name: branch.branch_name,
-        }));
+         * date/branch/category, never by the register search or page.
+         * The register also lists each expected roster showroom the build
+         * missed (coverage.missingShowrooms) as a no_data entry with no
+         * figures at all, sorted in by code, so it pages and searches like
+         * any other showroom and is never read as zeros. branch_total stays
+         * the count of showrooms WITH ledger rows. branch_options (from
+         * ledgerCoverage) lists the date's built showrooms plus the missing
+         * roster showrooms, whatever the filters. */
+        const register = [
+            ...branches,
+            ...coverage.missingShowrooms.map((m) => ({
+                _branch_id:  m.id,
+                branch_code: m.code,
+                branch_name: m.name || '',
+                no_data:     true,
+                categories:  [],
+            })),
+        ].sort(byCode);
         const branchNeedle = String(req.query.q || '').trim().toLowerCase();
         const matchingBranches = branchNeedle
-            ? branches.filter((branch) => `${branch.branch_code || ''} ${branch.branch_name || ''}`.toLowerCase().includes(branchNeedle))
-            : branches;
+            ? register.filter((branch) => `${branch.branch_code || ''} ${branch.branch_name || ''}`.toLowerCase().includes(branchNeedle))
+            : register;
         const branchTotal = matchingBranches.length;
         const pagedBranches = matchingBranches.slice(offset, offset + perPage);
-
-        /* ─── Recon failures count for the date ──────────────────────── */
-        const reconFailParams = [date];
-        let reconFailWhere = `WHERE ledger_date = $1`;
-        if (branchFilter) {
-            reconFailParams.push(branchFilter);
-            reconFailWhere += ` AND _branch_id = $${reconFailParams.length}`;
-        }
-        if (mainCategoryFilter) {
-            reconFailParams.push(mainCategoryFilter);
-            reconFailWhere += ` AND main_category = $${reconFailParams.length}`;
-        }
-        const reconFailRes = await pool.query(
-            `SELECT COUNT(*)::int AS n
-               FROM analytics.ledger_recon_failures
-               ${reconFailWhere}`,
-            reconFailParams,
-        );
-        const reconFailures = toInt(reconFailRes.rows[0]?.n);
-
-        /* ─── Anomaly drill-down (top 20 per type) ──────────────────── */
-        const anomalies = await loadAnomalies({
-            date, branchFilter, mainCategoryFilter,
-        });
-        anomalies.recon_failures_count = reconFailures;
 
         return res.json({
             date,
@@ -315,19 +654,29 @@ export const getLedger = async (req, res) => {
             total: branchTotal,
             pages: Math.max(1, Math.ceil(branchTotal / perPage)),
             branch_total: branches.length,
+            filters: {
+                branchId:     branchFilter,
+                mainCategory: mainCategoryFilter,
+                q:            branchNeedle || null,
+            },
             totals: {
                 ...grandTotals,
+                ...sumVerification(branches.flatMap((branch) => branch.categories), verification.available),
                 recon_status:          grandWorst,
                 recon_failures_count:  reconFailures,
             },
+            receipt_verification: {
+                available: verification.available,
+                basis:     RECEIPT_VERIFICATION_BASIS,
+            },
             branches: pagedBranches,
             branch_options: branchOptions,
+            coverage,
             anomalies,
             computed_at: computedAt,
         });
     } catch (err) {
-        console.error('ledger getLedger error:', err);
-        res.status(500).json({ message: 'Could not load ledger.', detail: err.message });
+        sendError(res, err, 'Could not load ledger.', 'ledger getLedger error:');
     }
 };
 
@@ -373,6 +722,7 @@ const loadAnomalies = async ({ date, branchFilter, mainCategoryFilter }) => {
                     e.confidence,
                     e.notes
                FROM analytics.tag_movement_events e
+          -- HISTORICAL: names the showroom on a past movement event; no is_active filter.
           LEFT JOIN core.branches b
                  ON b.id = COALESCE(e.from_branch_id, e.to_branch_id)
               WHERE e.event_date = $1
@@ -443,7 +793,17 @@ const loadAnomalies = async ({ date, branchFilter, mainCategoryFilter }) => {
 /* ═════════════════════════════════════════════════════════════════════
    GET /api/stock/daily-ledger/events
        ?date=YYYY-MM-DD&eventType=&branchId=&mainCategory=&limit=
+
+   eventType (alias: type) is a tag_movement_events.event_type, or one of
+   the receipt-verification drills:
+     verified_inward     arrival events whose tag has a reflected
+                         reconciliation; each row names its receipt
+     unverified_arrival  arrival events with no reflected reconciliation
+   The drills answer { available: false, rows: [] } while the
+   reconciliation table does not exist, so "unknown" never reads as none.
    ═════════════════════════════════════════════════════════════════════ */
+const VERIFICATION_DRILLS = new Set(['verified_inward', 'unverified_arrival']);
+
 export const getLedgerEvents = async (req, res) => {
     try {
         const date = String(req.query.date || '').trim();
@@ -451,7 +811,7 @@ export const getLedgerEvents = async (req, res) => {
             return res.status(400).json({ message: 'date (YYYY-MM-DD) required.' });
         }
 
-        const eventType = String(req.query.eventType || '').trim();
+        const eventType = String(req.query.eventType || req.query.type || '').trim();
         const branchId = Number(req.query.branchId);
         const branchFilter = Number.isFinite(branchId) && branchId > 0 ? branchId : null;
         const mainCategoryRaw = String(req.query.mainCategory || '').trim().toLowerCase();
@@ -461,6 +821,83 @@ export const getLedgerEvents = async (req, res) => {
 
         const limitRaw = Number(req.query.limit) || 100;
         const limit = Math.min(Math.max(1, limitRaw), 500);
+
+        if (VERIFICATION_DRILLS.has(eventType)) {
+            const envelope = {
+                date,
+                eventType,
+                branchId:     branchFilter,
+                mainCategory: mainCategoryFilter,
+                limit,
+                basis:        RECEIPT_VERIFICATION_BASIS,
+            };
+            if (!(await receiptVerificationAvailable())) {
+                return res.json({ ...envelope, available: false, rowCount: 0, rows: [] });
+            }
+            const drillParams = [date];
+            let drillWhere = `WHERE e.event_date = $1 AND e.event_type = 'arrival'`;
+            if (branchFilter) {
+                drillParams.push(branchFilter);
+                drillWhere += ` AND e.to_branch_id = $${drillParams.length}`;
+            }
+            if (mainCategoryFilter) {
+                drillParams.push(mainCategoryFilter);
+                drillWhere += ` AND e.main_category = $${drillParams.length}`;
+            }
+            drillParams.push(limit);
+            const verified = eventType === 'verified_inward';
+            let rows;
+            try {
+                ({ rows } = await pool.query(
+                `SELECT DISTINCT ON (UPPER(BTRIM(e._tag_id)), e.to_branch_id, e.main_category)
+                        e.id,
+                        e.event_date::text                    AS event_date,
+                        e._tag_id,
+                        e.event_type,
+                        e.to_branch_id,
+                        COALESCE(bt.code, '')                 AS to_branch_code,
+                        COALESCE(bt.name, '')                 AS to_branch_name,
+                        e.main_category,
+                        COALESCE(e.net_weight, 0)::float      AS net_weight,
+                        COALESCE(e.carat, 0)::float           AS carat,
+                        COALESCE(e.value, 0)::float           AS value,
+                        e.source,
+                        e.confidence,
+                        e.detected_at,
+                        ${verified
+                            ? `x.source_reference         AS receipt_reference,
+                        x.snapshot_date::text      AS proof_snapshot_date,
+                        x.reconciled_at`
+                            : `NULL::text               AS receipt_reference,
+                        NULL::text               AS proof_snapshot_date,
+                        NULL::timestamptz        AS reconciled_at`}
+                   FROM analytics.tag_movement_events e
+                   ${verified
+                       ? `JOIN inventory.stock_receipt_reconciliations x
+                     ON ${reflectedProofSql('e')}`
+                       : ''}
+              -- HISTORICAL: names the receiving showroom on a past arrival; no is_active filter.
+              LEFT JOIN core.branches bt ON bt.id = e.to_branch_id
+                   ${drillWhere}
+                   ${verified
+                       ? ''
+                       : `AND NOT EXISTS (
+                             SELECT 1
+                               FROM inventory.stock_receipt_reconciliations x
+                              WHERE ${reflectedProofSql('e')}
+                         )`}
+                  ORDER BY UPPER(BTRIM(e._tag_id)), e.to_branch_id, e.main_category, e.id
+                  LIMIT $${drillParams.length}`,
+                drillParams,
+                ));
+            } catch (err) {
+                if (isPermissionDenied(err)) {
+                    return res.json({ ...envelope, available: false, rowCount: 0, rows: [] });
+                }
+                throw err;
+            }
+            return res.json({ ...envelope, available: true, rowCount: rows.length, rows });
+        }
 
         const params = [date];
         let where = `WHERE e.event_date = $1`;
@@ -498,6 +935,7 @@ export const getLedgerEvents = async (req, res) => {
                     e.notes,
                     e.detected_at
                FROM analytics.tag_movement_events e
+          -- HISTORICAL: both joins name showrooms on past movement events; no is_active filter.
           LEFT JOIN core.branches bf ON bf.id = e.from_branch_id
           LEFT JOIN core.branches bt ON bt.id = e.to_branch_id
                ${where}
@@ -516,8 +954,7 @@ export const getLedgerEvents = async (req, res) => {
             rows,
         });
     } catch (err) {
-        console.error('ledger getLedgerEvents error:', err);
-        res.status(500).json({ message: 'Could not load events.', detail: err.message });
+        sendError(res, err, 'Could not load events.', 'ledger getLedgerEvents error:');
     }
 };
 
@@ -572,8 +1009,7 @@ export const postAnomalyReview = async (req, res) => {
             review:  rows[0],
         });
     } catch (err) {
-        console.error('ledger postAnomalyReview error:', err);
-        res.status(500).json({ message: 'Could not save review.', detail: err.message });
+        sendError(res, err, 'Could not save review.', 'ledger postAnomalyReview error:');
     }
 };
 
@@ -591,8 +1027,7 @@ export const postRunNow = async (req, res) => {
             note:    'Watch pm2 logs (sunaar-erp-api) for [ledger-daily] entries.',
         });
     } catch (err) {
-        console.error('ledger postRunNow error:', err);
-        res.status(500).json({ message: 'Could not trigger build.', detail: err.message });
+        sendError(res, err, 'Could not trigger build.', 'ledger postRunNow error:');
     }
 };
 
@@ -602,7 +1037,12 @@ export const postRunNow = async (req, res) => {
        &branchId=N          (optional — single branch)
        &mainCategory=slug   (optional — filter Overall + per-cat sheets)
 
-   Produces a 7-sheet workbook per docs/DAILY_STOCK_LEDGER_RULEBOOK.md §6.6:
+   The page sends the same date, branchId and mainCategory it is showing,
+   so the workbook matches the screen (UNIFIED §21).
+
+   Produces the 7 sheets of docs/DAILY_STOCK_LEDGER_RULEBOOK.md §6.6, after
+   a first 'Report info' sheet (SEC-19: date, showroom and category filters,
+   IST generation time, ledger computed-at, coverage and access scope):
      1. Overall                — branch × category matrix + TOTAL row
      2. Gold-Plain only        — same column set, filtered
      3. Diamond-Jewellery only — NetWt column replaced by Carat
@@ -645,6 +1085,15 @@ const RECON_SYMBOL = {
 };
 const reconLabel = (status) => RECON_SYMBOL[status] || String(status || '');
 
+/* Category names for the export's Report info sheet. Antique and PJWS are
+ * one category (owner definition). */
+const LEDGER_CATEGORY_LABELS = {
+    'gold-plain':        'Gold Plain',
+    'diamond-jewellery': 'Diamond Jewellery',
+    'pjws':              'Antique / PJWS',
+    'others':            'Others',
+};
+
 /* Coerce SQL NUMERIC strings to plain JS numbers so XLSX renders them
  * as numeric cells (not text). NULL/undefined become 0 so SUM works
  * in-sheet for empty columns. */
@@ -655,6 +1104,7 @@ const numOrZero = (v) => {
 
 export const exportLedgerXlsx = async (req, res) => {
     try {
+        const generatedAt = new Date();
         const dateRaw = String(req.query.date || '').trim();
         const date    = isYmd(dateRaw) ? dateRaw : todayIstYmd();
 
@@ -703,8 +1153,10 @@ export const exportLedgerXlsx = async (req, res) => {
                    l.close_pcs,
                    l.close_net_weight,
                    l.close_carat,
-                   l.recon_status
+                   l.recon_status,
+                   l.computed_at
               FROM analytics.daily_stock_ledger l
+         -- HISTORICAL: names showrooms that already have ledger rows for this date; no is_active filter.
          LEFT JOIN core.branches b ON b.id = l._branch_id
               ${where}
              ORDER BY COALESCE(b.code, '—'), l.main_category
@@ -739,32 +1191,44 @@ export const exportLedgerXlsx = async (req, res) => {
                    e.confidence,
                    e.detected_at
               FROM analytics.tag_movement_events e
+         -- HISTORICAL: both joins name showrooms on past movement events; no is_active filter.
          LEFT JOIN core.branches bf ON bf.id = e.from_branch_id
          LEFT JOIN core.branches bt ON bt.id = e.to_branch_id
               ${evWhere}
              ORDER BY e.event_type, e._tag_id
         `;
 
-        const [ledgerRes, eventRes] = await Promise.all([
+        /* Roster coverage as on screen: the date's built showrooms against
+         * the active roster (W5-08 / U096). A filtered export reads the full
+         * built set for the date separately. */
+        const filtered = Boolean(branchFilter || mainCategoryFilter);
+        const [ledgerRes, eventRes, verification, roster] = await Promise.all([
             pool.query(ledgerSql, params),
             pool.query(eventSql,  evParams),
+            loadVerifiedInward({ date, branchFilter, mainCategoryFilter }),
+            rosterFor(req.user),
         ]);
 
         const ledgerRows = ledgerRes.rows || [];
         const eventRows  = eventRes.rows  || [];
+        const built = await loadBuiltBranches({ date, filtered, ledgerRows });
+        const { coverage } = ledgerCoverage({ roster, built, date, branchFilter });
 
         /* ─── Build workbook ──────────────────────────────────────── */
         const workbook = XLSX.utils.book_new();
 
         /* Sheets 1-5 share most columns; Diamond swaps NetWt for Carat
          * (rulebook §6.6 #3). Keeping the rest identical means a user
-         * can A/B sheets side-by-side without re-mapping columns. */
+         * can A/B sheets side-by-side without re-mapping columns.
+         * Verified Inward + Unverified Arrivals split +Arrivals; both stay
+         * blank (not 0) while receipt verification is unavailable. */
         const rollupHeaders = (useCarat) => [
             'Branch Code', 'Branch Name', 'Main Category',
             'Open Pcs',          useCarat ? 'Open Carat'         : 'Open Net Wt',
-            '+Arrivals',         '+Transfer In',
+            '+Arrivals',         'Verified Inward',  'Unverified Arrivals',
+            '+Transfer In',
             '+Returns',          '-Sales',
-            '-Transfer Out',     '-Unknown Out',
+            '-Transfer Out',     '-Unexplained Out (adjustment candidate)',
             'Same-day Churn',
             'Close Pcs',         useCarat ? 'Close Carat'        : 'Close Net Wt',
             'Recon Status',
@@ -775,41 +1239,51 @@ export const exportLedgerXlsx = async (req, res) => {
         const rollupCols = [
             { wch: 12 }, { wch: 26 }, { wch: 20 },
             { wch: 10 }, { wch: 14 },
-            { wch: 12 }, { wch: 14 },
+            { wch: 12 }, { wch: 16 }, { wch: 20 },
+            { wch: 14 },
             { wch: 12 }, { wch: 10 },
-            { wch: 14 }, { wch: 14 },
+            { wch: 14 }, { wch: 36 },
             { wch: 16 },
             { wch: 11 }, { wch: 14 },
             { wch: 14 },
         ];
 
-        const rollupRowFor = (r, useCarat) => [
-            r.branch_code || '',
-            r.branch_name || '',
-            r.main_category || '',
-            numOrZero(r.open_pcs),
-            useCarat ? numOrZero(r.open_carat)        : numOrZero(r.open_net_weight),
-            numOrZero(r.new_arrival_pcs),
-            numOrZero(r.transfer_in_pcs),
-            numOrZero(r.customer_return_pcs),
-            numOrZero(r.sale_pcs),
-            numOrZero(r.transfer_out_pcs),
-            numOrZero(r.unknown_out_pcs),
-            numOrZero(r.same_day_churn_pcs),
-            numOrZero(r.close_pcs),
-            useCarat ? numOrZero(r.close_carat)       : numOrZero(r.close_net_weight),
-            reconLabel(r.recon_status),
-        ];
+        const VERIFIED_IDX = 6;
+        const UNVERIFIED_IDX = 7;
+        const rollupRowFor = (r, useCarat) => {
+            const cell = verification.cells.get(cellKey(r._branch_id, r.main_category)) || { pcs: 0 };
+            return [
+                r.branch_code || '',
+                r.branch_name || '',
+                r.main_category || '',
+                numOrZero(r.open_pcs),
+                useCarat ? numOrZero(r.open_carat)        : numOrZero(r.open_net_weight),
+                numOrZero(r.new_arrival_pcs),
+                verification.available ? cell.pcs : '',
+                verification.available ? numOrZero(r.new_arrival_pcs) - cell.pcs : '',
+                numOrZero(r.transfer_in_pcs),
+                numOrZero(r.customer_return_pcs),
+                numOrZero(r.sale_pcs),
+                numOrZero(r.transfer_out_pcs),
+                numOrZero(r.unknown_out_pcs),
+                numOrZero(r.same_day_churn_pcs),
+                numOrZero(r.close_pcs),
+                useCarat ? numOrZero(r.close_carat)       : numOrZero(r.close_net_weight),
+                reconLabel(r.recon_status),
+            ];
+        };
 
         /* TOTAL footer — sums every numeric column across the slice.
          * recon_status doesn't aggregate, so the cell stays blank. */
-        const SUM_IDX = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+        const ROW_WIDTH = 17;
+        const SUM_IDX = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
         const buildTotalRow = (rows) => {
-            const totals = SUM_IDX.map((idx) =>
-                rows.reduce((acc, row) => acc + numOrZero(row[idx]), 0));
-            const out = new Array(15).fill('');
+            const out = new Array(ROW_WIDTH).fill('');
             out[0] = 'TOTAL';
-            SUM_IDX.forEach((idx, i) => { out[idx] = totals[i]; });
+            for (const idx of SUM_IDX) {
+                if (!verification.available && (idx === VERIFIED_IDX || idx === UNVERIFIED_IDX)) continue;
+                out[idx] = rows.reduce((acc, row) => acc + numOrZero(row[idx]), 0);
+            }
             return out;
         };
 
@@ -821,6 +1295,9 @@ export const exportLedgerXlsx = async (req, res) => {
                 aoa.push(buildTotalRow(rows));
             } else {
                 aoa.push([`No ledger rows for this slice on ${date}.`]);
+            }
+            if (!verification.available) {
+                aoa.push(['Receipt verification unavailable: Verified Inward and Unverified Arrivals are blank, not zero.']);
             }
             const ws = XLSX.utils.aoa_to_sheet(aoa);
             ws['!cols'] = rollupCols;
@@ -867,7 +1344,7 @@ export const exportLedgerXlsx = async (req, res) => {
         };
 
         const eventRowFor = (e) => [
-            e._tag_id || '',
+            exportId(e._tag_id),
             e.event_type || '',
             branchLabel(e.from_branch_code, e.from_branch_name),
             branchLabel(e.to_branch_code,   e.to_branch_name),
@@ -904,9 +1381,56 @@ export const exportLedgerXlsx = async (req, res) => {
         anomalyWs['!cols'] = eventCols;
         XLSX.utils.book_append_sheet(workbook, anomalyWs, 'Anomalies');
 
+        /* ─── Report info (first sheet) ──────────────────────────────
+         * The filters in words, the ledger's own computed-at time as the
+         * as-of, and what the slice does and does not cover. */
+        let computedAt = null;
+        for (const r of ledgerRows) {
+            const at = r.computed_at ? new Date(r.computed_at) : null;
+            if (at && !Number.isNaN(at.getTime()) && (!computedAt || at > computedAt)) computedAt = at;
+        }
+        const ledgerBranchIds = new Set(ledgerRows.map((r) => Number(r._branch_id)));
+        const selectedRow = branchFilter ? ledgerRows.find((r) => Number(r._branch_id) === branchFilter) : null;
+        const showroomLabel = !branchFilter ? 'All showrooms with ledger rows'
+            : selectedRow ? `${branchLabel(selectedRow.branch_code, selectedRow.branch_name)} (ID ${branchFilter})`
+                : `Showroom ID ${branchFilter} (no ledger rows for this date)`;
+        appendReportInfoSheet(workbook, {
+            title: 'Daily Stock Movement Ledger',
+            generatedAt,
+            scopeLabel: 'All showrooms (Super Admin only)',
+            dateBasis: `Ledger date ${date}: open is the stock snapshot of ${date}, close is the next day's snapshot, `
+                + `and movement events are those detected for ${date}.`,
+            asOf: [['Ledger computed at', computedAt
+                ? formatIstDateTime(computedAt)
+                : 'Not available: no ledger rows in this slice']],
+            filters: [
+                ['Date', !dateRaw ? `${date} (default: today in IST)`
+                    : dateRaw !== date ? `${date} (the requested date was not YYYY-MM-DD; today in IST was used)` : date],
+                ['Showroom', showroomLabel],
+                ['Main category', mainCategoryFilter ? (LEDGER_CATEGORY_LABELS[mainCategoryFilter] || mainCategoryFilter) : 'All categories'],
+            ],
+            coverage: [
+                ['Coverage', `${ledgerBranchIds.size} showrooms have ledger rows for ${date} in this slice. `
+                    + `Built for ${coverage.coveredShowrooms} of ${coverage.eligibleShowrooms} expected showrooms`
+                    + `${branchFilter ? ' (the selected showroom)' : ''}: ${COVERAGE_BASIS}`],
+                ['Missing showrooms', coverage.missingShowrooms.length
+                    ? `${coverage.missingShowrooms.map((m) => branchLabel(m.code, m.name)).join(', ')}: no ledger rows for ${date}. `
+                        + 'They are not in any sheet; their figures are unknown, not zero.'
+                    : `None: every expected showroom has ledger rows for ${date}.`],
+                ['Receipt verification', verification.available
+                    ? 'Available: Verified Inward and Unverified Arrivals come from reflected receipt reconciliations.'
+                    : 'Unavailable: Verified Inward and Unverified Arrivals are blank, not zero.'],
+            ],
+            details: [['Ledger rows', ledgerRows.length], ['Movement events', eventRows.length]],
+        });
+
         /* ─── Serialize + ship ───────────────────────────────────── */
         const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-        const filename = `stock-ledger-${date}.xlsx`;
+        const scope = [
+            branchFilter ? `branch-${branchFilter}` : '',
+            mainCategoryFilter || '',
+        ].filter(Boolean).join('-');
+        const filename = `stock-ledger-${date}${scope ? `-${scope}` : ''}.xlsx`;
 
         res.setHeader('Content-Type',
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -914,7 +1438,6 @@ export const exportLedgerXlsx = async (req, res) => {
         res.setHeader('Content-Length', buffer.length);
         return res.end(buffer);
     } catch (err) {
-        console.error('ledger exportLedgerXlsx error:', err);
-        res.status(500).json({ message: 'Could not export ledger.', detail: err.message });
+        sendError(res, err, 'Could not export ledger.', 'ledger exportLedgerXlsx error:');
     }
 };

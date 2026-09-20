@@ -1,0 +1,1487 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "actionTargets": [
+        {
+          "name": "Edit Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Deactivate Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Delete Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Show Fixture admin 2 details",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 360,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "actionTargets": [
+        {
+          "name": "Edit Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Deactivate Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Delete Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Show Fixture admin 2 details",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "actionTargets": [
+        {
+          "name": "Edit Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Deactivate Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Delete Fixture admin 2",
+          "height": 44
+        },
+        {
+          "name": "Show Fixture admin 2 details",
+          "height": 44
+        }
+      ]
+    },
+    {
+      "width": 430,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "fixed15": "pass",
+      "unknownStatusAndIST": "pass",
+      "identityBasedSelfGuards": "pass",
+      "sameEmailOtherAccountAllowed": "pass",
+      "roleFilterPopup": "pass",
+      "emptyNamePointerAndFirstInvalid": "pass",
+      "dirtyDiscard": "pass",
+      "overflow": "none"
+    },
+    {
+      "clearPreservesOtherDrafts": "pass",
+      "filteredAndFull16Csv": "pass",
+      "csvEscaping": "pass",
+      "failedSecondPageNoPartial": "pass",
+      "cachedRefreshRetry": "pass"
+    },
+    {
+      "unknownStatusOmittedOnSave": "pass",
+      "duplicateEmailRecovery": "pass",
+      "lastActiveStatusAndDelete409": "pass",
+      "permission403Retained": "pass",
+      "reviewedRolePayload": "pass"
+    },
+    {
+      "staleEditAndStatusReview": "pass",
+      "missingRowBlocksSave": "pass",
+      "pendingCreateBackForwardFailureRetry": "pass",
+      "credentialsNotCachedOrRestored": "pass",
+      "successClearsRestoredForm": "pass"
+    },
+    {
+      "width": 360,
+      "stableStates": {
+        "loading": {
+          "x": 30,
+          "y": 289,
+          "width": 300,
+          "height": 308
+        },
+        "error": {
+          "x": 30,
+          "y": 289,
+          "width": 300,
+          "height": 308
+        },
+        "empty": {
+          "x": 30,
+          "y": 289,
+          "width": 300,
+          "height": 308
+        }
+      }
+    },
+    {
+      "width": 1440,
+      "stableStates": {
+        "loading": {
+          "x": 276,
+          "y": 227.1875,
+          "width": 1120,
+          "height": 336
+        },
+        "error": {
+          "x": 276,
+          "y": 227.1875,
+          "width": 1120,
+          "height": 336
+        },
+        "empty": {
+          "x": 276,
+          "y": 227.1875,
+          "width": 1120,
+          "height": 336
+        }
+      }
+    },
+    {
+      "ordinaryAdminBlockedBeforeDirectoryFetch": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "mutations": [
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/admins/101",
+      "payload": {
+        "full_name": "Reviewed unknown status",
+        "email": "fixture1@example.invalid",
+        "role": "admin"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/admins/101",
+      "payload": {
+        "full_name": "Reviewed unknown status",
+        "email": "fixture1@example.invalid",
+        "role": "admin"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/admins/102",
+      "payload": {
+        "full_name": "Fixture admin 2",
+        "email": "fixture2@example.invalid",
+        "role": "super_admin",
+        "is_active": false
+      }
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/org/admins/102",
+      "payload": null
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/admins/103",
+      "payload": {
+        "full_name": "Fixture admin 3",
+        "email": "operator@example.invalid",
+        "role": "admin",
+        "is_active": false
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/admins/103",
+      "payload": {
+        "full_name": "Fixture admin 3",
+        "email": "operator@example.invalid",
+        "role": "admin",
+        "is_active": false
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/admins",
+      "payload": {
+        "full_name": "Navigation admin",
+        "email": "navigation-admin@example.invalid",
+        "role": "admin",
+        "is_active": true,
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/admins",
+      "payload": {
+        "full_name": "Navigation admin",
+        "email": "navigation-admin@example.invalid",
+        "role": "admin",
+        "is_active": true,
+        "password": "[synthetic credential redacted]"
+      }
+    }
+  ],
+  "blockedExternal": [],
+  "apiRequests": [
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/admins/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins/102",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/admins/102",
+      "method": "DELETE"
+    },
+    {
+      "endpoint": "/api/org/admins/103",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/admins/103",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/admins",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    }
+  ]
+}

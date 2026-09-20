@@ -1,0 +1,43 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    {
+      "screen": "order-exceptions",
+      "width": 360,
+      "fits": true
+    },
+    {
+      "screen": "order-exceptions",
+      "width": 1440,
+      "fits": true
+    },
+    {
+      "screen": "orders-dashboard",
+      "width": 360,
+      "fits": true
+    },
+    {
+      "screen": "orders-dashboard",
+      "width": 1440,
+      "fits": true
+    }
+  ],
+  "flows": [
+    "Exception queue renders the loading skeletons, rows, the empty frame and the error frame with a working Try again at 360 and 1440, with no horizontal overflow.",
+    "The type filter reaches the URL and the queue; the summary shares the showroom, vendor and age filters but never the type, so all ten type cards survive a type selection; the type is chosen and cleared on its count card (aria-pressed), and an unconfigured type is disabled with its reason.",
+    "The exception export is single-flight, marks its button busy and carries the screen filters.",
+    "The queue shows an empty frame with no rows and an error frame whose Try again reloads the rows.",
+    "Owner deadlines: server labels and notes for every type, row and type overdue figures, overdue styling from row.sla, and the Overdue (owner deadline) view sending overdue=true to both reads and living in the URL, at 360 and 1440.",
+    "A live order.cancellation_requested or order.cancellation_declined event refreshes both the summary and the queue.",
+    "A branch manager sees the queue read-only: their own action stays, head-office actions are stated as text, not dead controls.",
+    "An analytics 500 on first load shows an alert with a working Try again at 360 and 1440; the retry renders the tiles.",
+    "The Rejected tile drills to the orders list with its status and the same 30-day window."
+  ],
+  "failures": [],
+  "unexpectedWrites": [],
+  "overdueChipRendered": 1,
+  "liveEventsPushed": [
+    "order.cancellation_requested",
+    "order.cancellation_declined"
+  ]
+}

@@ -15,6 +15,7 @@
 
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { withEntityChangeTx, writeEntityChangeTx } from './entityChange.service.js';
 
 const todayIST = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -85,6 +86,9 @@ export const overview = async ({ user, from, to } = {}) => {
          GROUP BY r.rating
          ORDER BY r.rating DESC`;
 
+    /* HISTORICAL: labels the showrooms that received reviews in the window,
+       a since-closed showroom's past reviews included. The showroom filter
+       reads the roster instead (showroomOptions below). */
     const byShowroomSql = `
         SELECT b.id AS branch_id, b.code AS showroom_code,
                COALESCE(b.name, b.location) AS showroom_name,
@@ -180,6 +184,7 @@ export const list = async ({
                        WHERE ${whereSql}`;
 
     const offset = (Math.max(1, page) - 1) * perPage;
+    // HISTORICAL: resolves each review's showroom label, closed showrooms included.
     const rowsSql = `
         SELECT r.id, r.review_ts, r.branch_id, b.code AS showroom_code,
                COALESCE(b.name, b.location) AS showroom_name,
@@ -251,6 +256,9 @@ export const unassigned = async ({ user } = {}) => {
     if (bs.sql) { where.push(bs.sql.replace(/^AND /, '')); params.push(...bs.params); }
     const whereSql = where.join(' AND ');
 
+    /* HISTORICAL: counts stored reviews still waiting for an RSO, labelled by
+       the showroom that received them (a closed showroom's backlog stays
+       visible until it is mapped). */
     const [byShop, byName, tot] = await Promise.all([
         pool.query(`SELECT r.branch_id, b.code AS showroom_code, COUNT(*)::int AS cnt
                       FROM google_reviews.reviews r JOIN core.branches b ON b.id = r.branch_id
@@ -264,14 +272,89 @@ export const unassigned = async ({ user } = {}) => {
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
+   3c) SHOWROOM OPTIONS — the register's showroom filter (W5-07, AGENTS rule 26).
+       ROSTER: every active showroom the viewer may filter by, from
+       core.v_active_branches with an explicit is_active = TRUE (production's
+       view has no filter of its own). A showroom with no review in the
+       chosen window is still listed; the overview's byShowroom (a fact
+       aggregate) is not a roster.
+         super_admin / admin              → every active showroom
+         branch_manager / manager /
+         floor_manager                    → their own branch_ids
+         user (RSO)                       → their own branch_ids plus every
+                                            showroom holding a review mapped
+                                            to them (reviewScope scopes an RSO
+                                            by emp code, so a transferred
+                                            RSO's older reviews stay reachable)
+         no usable scope                  → none
+   ═══════════════════════════════════════════════════════════════════════ */
+export const showroomOptions = async ({ user } = {}) => {
+    if (!user) return { showrooms: [] };
+    const admin = ['super_admin', 'admin'].includes(user.role);
+    const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0) : [];
+    if (user.role === 'user') {
+        const emp = parseInt(String(user.emp_code ?? '').replace(/\D/g, ''), 10);
+        if (!Number.isFinite(emp)) return { showrooms: [] };   // same rule as reviewScope: no emp code, no reviews
+        const { rows } = await pool.query(
+            `SELECT id AS branch_id, code AS showroom_code, COALESCE(name, code) AS showroom_name
+               FROM core.v_active_branches
+              WHERE is_active = TRUE
+                AND (id = ANY($1::int[])
+                     OR id IN (SELECT r.branch_id FROM google_reviews.reviews r WHERE r.rso_emp_code = $2))
+              ORDER BY code, id`,
+            [ids, emp]);
+        return { showrooms: rows };
+    }
+    if (!admin && !ids.length) return { showrooms: [] };
+    const { rows } = await pool.query(
+        `SELECT id AS branch_id, code AS showroom_code, COALESCE(name, code) AS showroom_name
+           FROM core.v_active_branches
+          WHERE is_active = TRUE ${admin ? '' : 'AND id = ANY($1::int[])'}
+          ORDER BY code, id`,
+        admin ? [] : [ids]);
+    return { showrooms: rows };
+};
+
+/* ═══════════════════════════════════════════════════════════════════════
    4) ASSIGN RSO — map a review to a real employee (emp-code).
       Permission: admin/super_admin unlimited; branch_manager/manager may set
       it ONCE per review, within their own branch (rso_manager_locked flips
       true on their edit). The canonical name resolves live at read time, so
       we only persist the code + a small audit trail.
       empCode '' / null clears the mapping (admins only).
+
+      Change history (W9-01, SEC-09; owner decision OQ-04): the review row is
+      locked FOR UPDATE, then updated, and one audit.entity_change_events row
+      (entity 'google_review_assignment', id = review id) keeps the mapping
+      before and after, the signed-in account and the reason, all in one
+      transaction. Changing or clearing an EXISTING mapping is a reassignment
+      and needs a reason (3-500 characters, else 422 REASON_REQUIRED); the
+      first mapping of an unassigned review may carry one. Saving the mapping
+      the review already has changes nothing and writes nothing.
    ═══════════════════════════════════════════════════════════════════════ */
-export const assignRso = async ({ user, id, empCode } = {}) => {
+export const REASSIGN_REASON_MIN = 3;
+export const REASSIGN_REASON_MAX = 500;
+
+const reasonFailure = (message, code) => Object.assign(new Error(message), { status: 422, code });
+/** The reason's shape (text, at most 500 characters) is checked before any
+ *  database work; whether it is required is known once the review is read. */
+const reasonText = (value) => {
+    if (value === undefined || value === null) return '';
+    if (typeof value !== 'string') throw reasonFailure('The reason must be text.', 'REASON_INVALID');
+    const text = value.trim();
+    if (text.length > REASSIGN_REASON_MAX) throw reasonFailure(`Keep the reason within ${REASSIGN_REASON_MAX} characters.`, 'REASON_TOO_LONG');
+    return text;
+};
+
+/** The mapping as audited. */
+const assignmentState = (row) => ({
+    review_id: Number(row.id),
+    branch_id: row.branch_id,
+    rso_emp_code: row.rso_emp_code ?? null,
+    rso_manager_locked: row.rso_manager_locked === true,
+});
+
+export const assignRso = async ({ user, id, empCode, reason, sourceRef = null } = {}) => {
     const role = user?.role;
     const admin = ['super_admin', 'admin'].includes(role);
     const isManager = ['branch_manager', 'manager', 'floor_manager'].includes(role);
@@ -279,56 +362,84 @@ export const assignRso = async ({ user, id, empCode } = {}) => {
 
     const reviewId = parseInt(String(id).replace(/\D/g, ''), 10);
     if (!Number.isFinite(reviewId)) { const e = new Error('Bad review id.'); e.status = 400; throw e; }
-
-    const { rows: rev } = await pool.query(
-        'SELECT id, branch_id, rso_manager_locked FROM google_reviews.reviews WHERE id = $1', [reviewId]);
-    if (!rev.length) { const e = new Error('Review not found.'); e.status = 404; throw e; }
-    const review = rev[0];
-
-    if (!admin) {
-        const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
-        if (!ids.includes(review.branch_id)) {
-            const e = new Error('You can only edit reviews for your own showroom.'); e.status = 403; throw e;
-        }
-        if (review.rso_manager_locked) {
-            const e = new Error('This review was already updated once. Ask an admin to change it.'); e.status = 403; throw e;
-        }
-    }
+    const why = reasonText(reason);
 
     const clear = empCode === null || empCode === undefined || String(empCode).trim() === '';
-    let emp = null, empName = null;
+    let emp = null;
     if (!clear) {
         emp = parseInt(String(empCode).replace(/\D/g, ''), 10);
         if (!Number.isFinite(emp)) { const e = new Error('Pick a valid RSO.'); e.status = 400; throw e; }
-        const { rows: er } = await pool.query(
-            'SELECT full_name, branch_id FROM hr.employees WHERE emp_code = $1', [String(emp)]);
-        if (!er.length) { const e = new Error('Unknown RSO code.'); e.status = 400; throw e; }
-        empName = er[0].full_name;
-        if (!admin && er[0].branch_id !== review.branch_id) {
-            const e = new Error('That RSO is not in this showroom.'); e.status = 400; throw e;
-        }
     } else if (!admin) {
         const e = new Error('Only an admin can clear an assignment.'); e.status = 403; throw e;
     }
 
-    const who = String(user?.email || user?.sub || user?.id || role || 'unknown');
-    const lock = isManager ? true : null;   // managers consume their one turn; admins never flip it
-    const { rows } = await pool.query(
-        `UPDATE google_reviews.reviews
-            SET rso_emp_code       = $2,
-                rso_assigned_by    = $3,
-                rso_assigned_at    = NOW(),
-                rso_manager_locked = COALESCE($4, rso_manager_locked)
-          WHERE id = $1
-        RETURNING id, rso_emp_code, rso_manager_locked, rso_assigned_at`,
-        [reviewId, clear ? null : emp, who, lock]);
+    return withEntityChangeTx(async (client) => {
+        const { rows: rev } = await client.query(
+            `SELECT id, branch_id, rso_emp_code, rso_manager_locked, rso_assigned_at
+               FROM google_reviews.reviews WHERE id = $1 FOR UPDATE`, [reviewId]);
+        if (!rev.length) { const e = new Error('Review not found.'); e.status = 404; throw e; }
+        const review = rev[0];
 
-    return {
-        ok: true,
-        id: reviewId,
-        rso_emp_code: rows[0].rso_emp_code,
-        rso_name: clear ? null : empName,
-        rso_manager_locked: rows[0].rso_manager_locked,
-        rso_assigned_at: rows[0].rso_assigned_at,
-    };
+        if (!admin) {
+            const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
+            if (!ids.includes(review.branch_id)) {
+                const e = new Error('You can only edit reviews for your own showroom.'); e.status = 403; throw e;
+            }
+            if (review.rso_manager_locked) {
+                const e = new Error('This review was already updated once. Ask an admin to change it.'); e.status = 403; throw e;
+            }
+        }
+
+        const current = review.rso_emp_code == null ? null : Number(review.rso_emp_code);
+        if (current !== null && why.length < REASSIGN_REASON_MIN) {
+            throw reasonFailure(`Give a reason for changing this review's RSO (at least ${REASSIGN_REASON_MIN} characters).`, 'REASON_REQUIRED');
+        }
+
+        let empName = null;
+        if (!clear) {
+            const { rows: er } = await client.query(
+                'SELECT full_name, branch_id FROM hr.employees WHERE emp_code = $1', [String(emp)]);
+            if (!er.length) { const e = new Error('Unknown RSO code.'); e.status = 400; throw e; }
+            empName = er[0].full_name;
+            if (!admin && er[0].branch_id !== review.branch_id) {
+                const e = new Error('That RSO is not in this showroom.'); e.status = 400; throw e;
+            }
+        }
+
+        // The mapping it already has: nothing changes, no manager turn is used, no event.
+        if ((clear ? null : emp) === current) {
+            return {
+                ok: true, id: reviewId, rso_emp_code: review.rso_emp_code ?? null, rso_name: clear ? null : empName,
+                rso_manager_locked: review.rso_manager_locked === true, rso_assigned_at: review.rso_assigned_at ?? null,
+                unchanged: true,
+            };
+        }
+
+        const who = String(user?.email || user?.sub || user?.id || role || 'unknown');
+        const lock = isManager ? true : null;   // managers consume their one turn; admins never flip it
+        const { rows } = await client.query(
+            `UPDATE google_reviews.reviews
+                SET rso_emp_code       = $2,
+                    rso_assigned_by    = $3,
+                    rso_assigned_at    = NOW(),
+                    rso_manager_locked = COALESCE($4, rso_manager_locked)
+              WHERE id = $1
+            RETURNING id, branch_id, rso_emp_code, rso_manager_locked, rso_assigned_at`,
+            [reviewId, clear ? null : emp, who, lock]);
+
+        await writeEntityChangeTx(client, {
+            entityType: 'google_review_assignment', entityId: reviewId, action: 'update', actor: user,
+            before: assignmentState(review), after: assignmentState(rows[0]),
+            reason: why || null, sourceRef,
+        });
+
+        return {
+            ok: true,
+            id: reviewId,
+            rso_emp_code: rows[0].rso_emp_code,
+            rso_name: clear ? null : empName,
+            rso_manager_locked: rows[0].rso_manager_locked,
+            rso_assigned_at: rows[0].rso_assigned_at,
+        };
+    });
 };

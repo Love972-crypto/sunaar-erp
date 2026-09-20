@@ -1,163 +1,156 @@
-/* ───────────────────────────────────────────────────────────────────────
-   KpiCard styles — colorful + premium. Structural colours come from the
-   existing theme tokens (so light/dark both work); the vibrant ACCENT set
-   is the new design language. One card, used everywhere.
-   ─────────────────────────────────────────────────────────────────────── */
-
+/* One quiet metric surface.
+   Pearl & Platinum (14-Sep-2026): accents are semantic. neutral is the
+   default platinum ink chip for totals, counts and averages; success,
+   warning, danger and info are state colours for KPIs that ARE a state.
+   KpiCard resolves the legacy accent names to these classes (violet/indigo
+   → neutral, emerald/teal → success, blue/cyan → info, amber → warning,
+   rose → danger). The legacy class names stay listed beside their semantic
+   class so any raw markup still using them renders identically. */
 .kpi {
-    --kpi-accent: #7c3aed;
-    --kpi-accent-2: #a78bfa;
-    --kpi-tint: rgba(124, 58, 237, 0.07);
-
+    --kpi-accent: var(--color-text-muted);
+    --kpi-tint: var(--color-surface-inset);
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 0.55rem;
-    min-height: 8.25rem;
-    padding: 1.2rem 1.25rem 1.3rem;
-    border-radius: 1rem;
-    background:
-        linear-gradient(180deg, var(--kpi-tint), transparent 78%),
-        var(--color-surface, #fff);
-    border: 1px solid var(--color-border, rgba(17, 24, 39, 0.08));
-    box-shadow:
-        0 1px 2px rgba(16, 24, 40, 0.05),
-        0 14px 30px -18px rgba(16, 24, 40, 0.22);
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: calc(var(--space-24) + var(--space-4));
+    padding: var(--card-pad-sm);
+    border-radius: var(--r-card);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    box-shadow: var(--shadow-card);
     overflow: hidden;
     isolation: isolate;
-    transition:
-        transform 0.22s cubic-bezier(0.2, 0, 0, 1),
-        box-shadow 0.22s cubic-bezier(0.2, 0, 0, 1);
 }
-
-.kpi:hover {
-    transform: translateY(-3px);
-    box-shadow:
-        0 1px 2px rgba(16, 24, 40, 0.06),
-        0 26px 46px -20px rgba(16, 24, 40, 0.32);
-}
-
-.kpi__bar {
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 4px;
-    background: linear-gradient(90deg, var(--kpi-accent), var(--kpi-accent-2));
-}
-
-.kpi__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    margin-top: 0.15rem;
-}
-
-.kpi__label {
-    font-family: var(--font, inherit);
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--color-text-muted, #6b7280);
-    min-width: 0;
-    overflow-wrap: anywhere;
-}
-
-.kpi__icon {
-    display: grid;
-    place-items: center;
-    width: 2.3rem;
-    height: 2.3rem;
-    flex: 0 0 auto;
-    border-radius: 0.7rem;
-    color: #fff;
-    background: linear-gradient(135deg, var(--kpi-accent), var(--kpi-accent-2));
-    box-shadow: 0 8px 16px -8px var(--kpi-accent);
-}
-.kpi__icon svg { width: 1.15rem; height: 1.15rem; }
-
-.kpi__value {
-    font-family: var(--font, inherit);
-    font-size: var(--fs-xl);
-    font-weight: 800;
-    line-height: 1.04;
-    letter-spacing: -0.01em;
-    color: var(--color-text-strong, #0f172a);
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-}
-
-.kpi__foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem 0.6rem;
-    margin-top: auto;
-}
-
-.kpi__sub {
-    font-size: var(--fs-xs);
-    line-height: 1.3;
-    color: var(--color-text-muted, #6b7280);
-    overflow-wrap: anywhere;
-}
-
-/* ── Growth pills ── */
-.kpi-delta {
+.kpi__bar { display: none; }
+.kpi__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+/* The optional right-hand state slot KpiCard renders (`status`): it always sits
+   at the end of the head row and never widens the card. Generic since
+   DESIGN-R2-G1-FU8; dashboard.css only adds what the .dbx cards need on top. */
+.kpi__status {
     display: inline-flex;
-    align-items: center;
-    gap: 0.22rem;
-    padding: 0.13rem 0.5rem;
-    border-radius: 999px;
-    font-size: var(--fs-2xs);
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline-start: auto;
 }
-.kpi-delta__arrow { font-size: 0.66em; line-height: 1; }
-.kpi-delta--up   { color: #047857; background: rgba(5, 150, 105, 0.13); }
-.kpi-delta--down { color: #be123c; background: rgba(225, 29, 72, 0.13); }
-.kpi-delta--flat { color: var(--color-text-muted, #6b7280); background: rgba(107, 114, 128, 0.13); }
-
-/* ── Accent palette (the colourful design language) ── */
-.kpi--violet  { --kpi-accent: #7c3aed; --kpi-accent-2: #a78bfa; --kpi-tint: rgba(124, 58, 237, 0.08); }
-.kpi--emerald { --kpi-accent: #059669; --kpi-accent-2: #34d399; --kpi-tint: rgba(5, 150, 105, 0.08); }
-.kpi--blue    { --kpi-accent: #2563eb; --kpi-accent-2: #60a5fa; --kpi-tint: rgba(37, 99, 235, 0.08); }
-.kpi--amber   { --kpi-accent: #d97706; --kpi-accent-2: #fbbf24; --kpi-tint: rgba(217, 119, 6, 0.09); }
-.kpi--rose    { --kpi-accent: #e11d48; --kpi-accent-2: #fb7185; --kpi-tint: rgba(225, 29, 72, 0.08); }
-.kpi--teal    { --kpi-accent: #0d9488; --kpi-accent-2: #2dd4bf; --kpi-tint: rgba(13, 148, 136, 0.08); }
-.kpi--indigo  { --kpi-accent: #4f46e5; --kpi-accent-2: #818cf8; --kpi-tint: rgba(79, 70, 229, 0.08); }
-.kpi--cyan    { --kpi-accent: #0891b2; --kpi-accent-2: #22d3ee; --kpi-tint: rgba(8, 145, 178, 0.08); }
-
-/* ── Grid wrapper for KPI strips ── */
-.kpi-strip {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-    gap: 1rem;
+.kpi__label {
+    font-family: var(--font); font-size: var(--fs-caption); font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--color-text-muted);
+    min-width: 0; overflow-wrap: anywhere;
 }
-
-/* Skeleton state */
+.kpi__icon {
+    display: grid; place-items: center; width: var(--space-8); height: var(--space-8); flex: 0 0 auto;
+    border-radius: var(--r-control); color: var(--kpi-accent); background: var(--kpi-tint);
+}
+.kpi__icon svg { width: var(--space-4); height: var(--space-4); }
+.kpi__value {
+    font-family: var(--font); font-size: var(--fs-kpi); font-weight: var(--font-weight-heading);
+    line-height: var(--line-height-tight); letter-spacing: var(--ls-normal); color: var(--color-text);
+    font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+/* A headline that is NOT a figure but the reason there is none ("No data",
+   "No observed sales", "Not available"): quiet muted body text, never the
+   35px bold figure style (KpiCard `missing`, design canvas .na,
+   D-Main-Dashboard-mobile-39-9). The selector is deliberately (0,3,0) so it
+   outranks the value modifiers below whatever their order: `.kpi--compact
+   .kpi__value` sets its own font-size and `.kpi--value-danger/-muted` their own
+   colour, and a card can carry a modifier AND a missing headline (Customer 360
+   passes kpi--compact ten times). */
+.kpi .kpi__value.kpi__value--missing {
+    font-size: var(--fs-md);
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
+    /* A reason is words, so it wraps between words. Only a figure keeps
+       `anywhere` above, which no long grouped number may overflow. Without
+       this, "Unavailable" broke mid-word in a 360px KPI (CLEANUP-R2-G3-FU3). */
+    overflow-wrap: break-word;
+}
+.kpi__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: auto; }
+.kpi__sub { font-size: var(--fs-caption); line-height: var(--line-height-body); color: var(--color-text-muted); overflow-wrap: anywhere; }
+/* DESIGN-R4-G3-FU1 (OQ-18): a sub that states scope, an as-of time or a source
+   is provenance, so it wears the same ice tone SectionCard's sub does. An
+   ordering or a rule stays muted. */
+.kpi__sub--provenance { color: var(--color-provenance); }
+.kpi-delta {
+    display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2);
+    border-radius: var(--r-control); font-size: var(--fs-caption); font-weight: var(--font-weight-label);
+    font-variant-numeric: tabular-nums; white-space: normal; max-width: 100%; min-width: 0; overflow-wrap: anywhere;
+}
+.kpi-delta[title] { cursor: help; }
+.kpi-delta__arrow { font-size: var(--fs-2xs); line-height: var(--line-height-ui); }
+.kpi-delta--up { color: var(--color-success); background: var(--color-success-soft); }
+.kpi-delta--down { color: var(--color-danger); background: var(--color-danger-soft); }
+.kpi-delta--flat { color: var(--color-text-muted); background: var(--color-surface-inset); }
+.kpi--neutral, .kpi--violet, .kpi--indigo { --kpi-accent: var(--color-text-muted); --kpi-tint: var(--color-surface-inset); }
+.kpi--success, .kpi--emerald, .kpi--teal { --kpi-accent: var(--color-success); --kpi-tint: var(--color-success-soft); }
+.kpi--info, .kpi--blue, .kpi--cyan { --kpi-accent: var(--color-info); --kpi-tint: var(--color-info-soft); }
+.kpi--warning, .kpi--amber { --kpi-accent: var(--color-warning); --kpi-tint: var(--color-warning-soft); }
+.kpi--danger, .kpi--rose { --kpi-accent: var(--color-danger); --kpi-tint: var(--color-danger-soft); }
+/* Value modifiers, passed through KpiCard's className
+   (D-Customer-360-profile-web-4): compact keeps dates and full rupee amounts
+   on one line in a four-up strip; value-danger marks a figure that is itself
+   a problem (overdue work); value-muted marks a value that is not a figure
+   ("Unavailable"). */
+.kpi--compact .kpi__value { font-size: var(--fs-2xl); }
+.kpi--value-danger .kpi__value { color: var(--color-danger); }
+.kpi--value-muted .kpi__value { color: var(--color-text-muted); }
+.kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr)); gap: var(--grid-gap); }
+/* KpiCard loading: the label and icon stay; the value and sub-line are
+   placeholders sized in em of their own type scale, so a loading card keeps
+   the height of a loaded one and the strip never jumps when data arrives. */
 .kpi.is-loading { pointer-events: none; }
 .kpi__sk {
-    border-radius: 0.5rem;
-    background: linear-gradient(90deg,
-        var(--color-surface-inset, #eef2f0) 25%,
-        var(--color-canvas-subtle, #f6f8f7) 37%,
-        var(--color-surface-inset, #eef2f0) 63%);
-    background-size: 960px 100%;
-    animation: kpi-sk 1.4s linear infinite;
+    display: block; max-width: 100%;
+    border-radius: var(--r-control); background: var(--color-surface-inset);
+    animation: kpi-sk var(--duration-slow) var(--ease-standard) infinite alternate;
 }
-@keyframes kpi-sk { 0% { background-position: -480px 0; } 100% { background-position: 480px 0; } }
+.kpi__sk--label { width: 45%; height: 1em; font-size: var(--fs-caption); }
+.kpi__sk--value { width: 60%; height: calc(1em * var(--line-height-tight)); }
+.kpi__sk--sub { width: 40%; height: 1.25em; font-size: var(--fs-caption); }
+@keyframes kpi-sk { to { background: var(--color-canvas-subtle); } }
+@media (max-width: 767px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); } }
+@media (max-width: 359px) { .kpi-strip { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .kpi__sk { animation: none; } }
 
-@media (max-width: 767px) {
-    .kpi { min-height: 7rem; padding: 1rem 1.05rem 1.1rem; }
-    /* R3-008: standardise KPI strips to 2-up on phones (the canonical Home
-       dashboard pattern) so the grid stays dense and decision content isn't
-       pushed below the fold. Falls to 1-up on very narrow phones (≤359) where
-       two columns would crush the value. */
-    .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+/* SelectableKpi (U112): a KpiCard that is also a control — a filter tile, a
+   tab or a drill link. The KpiCard inside stays the master card; the wrapper
+   only adds interactivity. Selection is subtle: a stronger border plus a
+   gold inset bar. Promoted from the vendor pages' .vnx-kpibtn. */
+.kpi-select {
+    display: block;
+    width: 100%;
+    min-width: var(--space-0);
+    padding: var(--space-0);
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    border-radius: var(--r-card);
+    font-family: var(--font);
 }
-
-@media (max-width: 359px) {
-    .kpi-strip { grid-template-columns: 1fr; }
+.kpi-select .kpi { height: 100%; }
+.kpi-select:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * 3);
+}
+/* D-tokens-7: a selected tile is the canvas selection — an ice fill with an ink
+   bar, never gold. This was scoped to .vnx in vendors-pages.css while kpi.css
+   still painted the gold bar; the shared recipe now carries it, so that
+   override is gone (D-tokens-18 leaves no --color-accent here). */
+.kpi-select.is-on .kpi {
+    background: var(--color-row-selected);
+    border-color: var(--color-border-strong);
+    box-shadow:
+        inset calc(var(--app-border-width) * 3) 0 0 var(--color-text),
+        var(--shadow-card);
+}
+.kpi-select:disabled,
+.kpi-select.is-disabled { cursor: not-allowed; }
+.kpi-select:disabled .kpi,
+.kpi-select.is-disabled .kpi {
+    background: var(--color-surface-muted);
+    box-shadow: none;
 }

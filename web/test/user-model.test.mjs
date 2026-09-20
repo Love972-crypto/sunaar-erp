@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { userForm, userBranchIds, userAssignments, userRoleOptions, userPayload, userDraftForm, userDraftContext, userRecordFingerprint, validateUserForm, userFilters, userFilterParams, userKey, safeAccountFailure, sanitizeUserDirectoryDraft, emptyUserDirectoryDraft } from '../src/pages/org/userModel.js';
+const actor = { id: 1, account_type: 'admin', role: 'super_admin' };
+const row = { id: 1, account_type: 'employee', full_name: 'Synthetic login', email: 'fixture@example.invalid', emp_code: 'FX01', role: 'inventory', branch_id: 10, branch_ids: [10, 999, 7], branches: [{ id: 7, code: 'TEST', name: 'Trading showroom' }, { id: 10, code: 'OLD', name: 'Historical showroom' }], is_active: null, updated_at: '2024-06-01T00:00:00Z' };
+test('user identity and canonical assignments preserve missing metadata, order and null status', () => {
+ assert.deepEqual(userBranchIds(row), ['10', '999', '7']); assert.deepEqual(userAssignments(row).map(branch => branch.id), ['10', '999', '7']); assert.match(userAssignments(row)[1].label, /999.*unavailable/);
+ const form = userForm(row); assert.equal(form.is_active, ''); assert.deepEqual(validateUserForm(form, { actor, current: row }), {});
+ const payload = userPayload(form, row); assert.deepEqual(payload.branch_ids, [10, 999, 7]); assert.equal('is_active' in payload, false); assert.equal('password' in payload, false);
+ assert.notEqual(userKey(actor), userKey(row)); assert.notEqual(userRecordFingerprint(row), userRecordFingerprint({ ...row, branch_ids: [7, 10, 999] }));
+});
+test('user role choices mirror admin management and existing account-type restrictions', () => {
+ assert.equal(userRoleOptions({ role: 'admin' }).some(option => ['admin', 'super_admin'].includes(option.value)), false);
+ assert.equal(userRoleOptions(actor).some(option => option.value === 'super_admin'), true);
+ assert.equal(userRoleOptions(actor, row).some(option => option.value === 'admin'), false);
+ assert.deepEqual(userRoleOptions(actor, { account_type: 'admin' }).map(option => option.value), ['super_admin', 'admin']);
+ assert.match(validateUserForm({ ...userForm(row), role: 'admin' }, { actor, current: row }).role, /available/);
+});
+test('passwords never enter draft snapshots; restored password intent requires explicit reentry', () => {
+ const form = { ...userForm(row), password: 'SyntheticPass123', password2: 'SyntheticPass123' };
+ assert.equal(JSON.stringify(userDraftForm(form)).includes('SyntheticPass123'), false); assert.equal(JSON.stringify(userDraftContext({ ...row, password: 'hidden', password_hash: 'hidden-hash' })).includes('hidden'), false);
+ const restored = { ...userForm(), ...userDraftForm(form) };
+ assert.match(validateUserForm(restored, { actor, current: row, passwordReentry: true }).password, /required/);
+ assert.deepEqual(validateUserForm(form, { actor, current: row, passwordReentry: true }), {});
+ assert.equal(userPayload(form, row).password, 'SyntheticPass123'); assert.equal('password2' in userPayload(form, row), false);
+});
+test('new assignments require active roster while historical assignments and filter scope remain', () => {
+ const form = { ...userForm(row), branch_ids: ['10', '999', '9'] };
+ assert.match(validateUserForm(form, { actor, current: row }).branch_ids, /Refresh/);
+ assert.deepEqual(validateUserForm(form, { actor, current: row, rosterReady: true, branches: [{ id: 9 }] }), {});
+ assert.match(validateUserForm({ ...form, branch_ids: ['11'] }, { actor, current: row, rosterReady: true, branches: [{ id: 9 }] }).branch_ids, /active/);
+ const params = new URLSearchParams('q=Fixture&branch_id=999,7,999&is_active=false&view=retained'); const filters = userFilters(params);
+ const next = userFilterParams(params, { ...filters, q: ' Updated ' }); assert.equal(next.get('q'), 'Updated'); assert.equal(next.get('view'), 'retained'); assert.deepEqual(userFilters(next).branch_id, ['7', '999']);
+});
+
+/* U151: the server's delete refusals reach the dialog instead of the generic fallback. */
+const FALLBACK = 'The change could not be saved. Try again.';
+const refusal = (status, data) => Object.assign(new Error(`Request failed with status code ${status}`), { response: { status, data } });
+const AUDIT_MISSING = 'Change history is not configured. Ask an administrator to apply the approved audit migration before changing master data.';
+test('a 409 ORG_DEACTIVATE_INSTEAD refusal returns its own message in every server template', () => {
+ for (const message of [
+  'This user account has sign-in history, customer follow-up tasks and finalised RSO incentive payouts, so it cannot be deleted. Deactivate it instead to keep that history.',
+  'This user account has RSO targets, so it cannot be deleted. It is already inactive, which keeps that history.',
+  'This admin account still has linked records in "login_audit", so it cannot be deleted. Deactivate it instead to keep that history.',
+  'This admin account still has linked records, so it cannot be deleted. Deactivate it instead to keep that history.',
+ ]) assert.equal(safeAccountFailure(refusal(409, { code: 'ORG_DEACTIVATE_INSTEAD', message }), FALLBACK), message, message);
+});
+test('the ENTITY_AUDIT_NOT_CONFIGURED refusal is returned', () => {
+ assert.equal(safeAccountFailure(refusal(409, { code: 'ENTITY_AUDIT_NOT_CONFIGURED', message: AUDIT_MISSING }), FALLBACK), AUDIT_MISSING);
+});
+test('an unknown 409 message, or template-shaped text that could carry input, still returns the fallback', () => {
+ for (const [data, label] of [
+  [{ code: 'ORG_DEACTIVATE_INSTEAD', message: 'Duplicate key value violates unique constraint "employees_email_key"' }, 'unknown 409 text'],
+  [{ code: 'SOMETHING_ELSE', message: 'This user account has sign-in history, so it cannot be deleted. Deactivate it instead to keep that history.' }, 'template text under another code'],
+  [{ message: 'This user account has sign-in history, so it cannot be deleted. Deactivate it instead to keep that history.' }, 'template text without its code'],
+  [{ code: 'ORG_DEACTIVATE_INSTEAD', message: 'This user account has fixture@example.invalid, so it cannot be deleted. Deactivate it instead to keep that history.' }, 'an email in the list'],
+  [{ code: 'ORG_DEACTIVATE_INSTEAD', message: 'This user account has SyntheticPass123, so it cannot be deleted. Deactivate it instead to keep that history.' }, 'a password-like word in the list'],
+  [{ code: 'ORG_DEACTIVATE_INSTEAD', message: 'This vendor has orders, so it cannot be deleted. Deactivate it instead to keep that history.' }, 'an unknown noun'],
+  [{ code: 'ORG_DEACTIVATE_INSTEAD', message: 'This user account has orders, so it cannot be deleted. Deactivate it instead to keep that history. Extra' }, 'trailing text'],
+ ]) assert.equal(safeAccountFailure(refusal(409, data), FALLBACK), FALLBACK, label);
+ assert.equal(safeAccountFailure(refusal(500, { code: 'ORG_DEACTIVATE_INSTEAD', message: 'This user account has orders, so it cannot be deleted. Deactivate it instead to keep that history.' }), FALLBACK), FALLBACK, 'not a 409');
+});
+test('a stored refusal survives sanitizeUserDirectoryDraft; arbitrary stored text does not', () => {
+ const message = 'This admin account has sign-in history, so it cannot be deleted. Deactivate it instead to keep that history.';
+ const restored = sanitizeUserDirectoryDraft({ ...emptyUserDirectoryDraft(), actionFailure: message, formFailure: AUDIT_MISSING });
+ assert.equal(restored.actionFailure, message);
+ assert.equal(restored.formFailure, AUDIT_MISSING);
+ const leaked = sanitizeUserDirectoryDraft({ ...emptyUserDirectoryDraft(), actionFailure: 'Row 4: fixture@example.invalid SyntheticPass123' });
+ assert.equal(leaked.actionFailure, FALLBACK);
+});

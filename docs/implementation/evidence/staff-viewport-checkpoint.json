@@ -1,0 +1,983 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "retainedRefreshRetry": "pass",
+      "synchronousSaveAndStatusGuards": "pass",
+      "pendingEscapeAndFields": "pass",
+      "failedSaveStatusDeleteRetry": "pass",
+      "unknownStatusOmittedFromPUT": "pass",
+      "successClearsDraft": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "mutations": [
+    {
+      "method": "POST",
+      "endpoint": "/api/org/staff",
+      "payload": {
+        "emp_code": "OS099",
+        "full_name": "Fixture saved",
+        "staff_role": "other_staff",
+        "branch_id": 9,
+        "is_active": true
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/staff",
+      "payload": {
+        "emp_code": "OS099",
+        "full_name": "Fixture saved",
+        "staff_role": "other_staff",
+        "branch_id": 9,
+        "is_active": true
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/staff/101",
+      "payload": {
+        "emp_code": "OS001",
+        "full_name": "Reviewed unknown staff",
+        "staff_role": "other_staff",
+        "branch_id": 99
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/staff/103",
+      "payload": {
+        "emp_code": "OS003",
+        "full_name": "Fixture staff 3",
+        "staff_role": "other_staff",
+        "branch_id": 7,
+        "is_active": false
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/staff/103",
+      "payload": {
+        "emp_code": "OS003",
+        "full_name": "Fixture staff 3",
+        "staff_role": "other_staff",
+        "branch_id": 7,
+        "is_active": false
+      }
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/org/staff/999",
+      "payload": null
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/org/staff/999",
+      "payload": null
+    }
+  ],
+  "blockedExternal": [],
+  "apiRequests": [
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff/103",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/staff/103",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff/999",
+      "method": "DELETE"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff/999",
+      "method": "DELETE"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/staff",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    }
+  ],
+  "failure": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByText('Showroom roster could not be refreshed. Existing assignments remain visible; refresh before choosing another showroom.', { exact: true }) to be visible\u001b[22m\n",
+  "failureBody": "Skip to content\nStaff\nFilters\nRefresh\nBulk upload\nExport filtered\nAdd staff\nShowroom roster could not be refreshed. Existing assignments remain visible; refresh before choosing another showroom.\nRefresh showrooms\nStaff\n16 MATCHING STAFF RECORDS\nReviewed unknown staff\nOS001\nRole\nOther Staff\nShowroom\nShowroom 99 \u00b7 details unavailable\nStatus\nNot recorded\nEdit\nActivate\nDelete\nLatest legacy staff\nOS002\nRole\nFloor Manager (legacy)\nShowroom\nOLD \u00b7 Historical showroom\nStatus\nInactive\nEdit\nActivate\nDelete\nFixture staff 3\nOS003\nRole\nOther Staff\nShowroom\nTEST \u00b7 Trading showroom\nStatus\nInactive\nEdit\nActivate\nDelete\nFixture staff 4\nOS004\nRole\nFloor Manager (legacy)\nShowroom\nNEW \u00b7 Registered showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nChanged before status\nOS005\nRole\nOther Staff\nShowroom\nTEST \u00b7 Trading showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 6\nOS006\nRole\nFloor Manager (legacy)\nShowroom\nNEW \u00b7 Registered showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 8\nOS008\nRole\nFloor Manager (legacy)\nShowroom\nNEW \u00b7 Registered showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 9\nOS009\nRole\nOther Staff\nShowroom\nTEST \u00b7 Trading showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 10\nOS010\nRole\nFloor Manager (legacy)\nShowroom\nNEW \u00b7 Registered showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 11\nOS011\nRole\nOther Staff\nShowroom\nTEST \u00b7 Trading showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 12\nOS012\nRole\nFloor Manager (legacy)\nShowroom\nNEW \u00b7 Registered showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 13\nOS013\nRole\nOther Staff\nShowroom\nTEST \u00b7 Trading showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 14\nOS014\nRole\nFloor Manager (legacy)\nShowroom\nNEW \u00b7 Registered showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 15\nOS015\nRole\nOther Staff\nShowroom\nTEST \u00b7 Trading showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nFixture staff 16\nOS016\nRole\nFloor Manager (legacy)\nShowroom\nNEW \u00b7 Registered showroom\nStatus\nActive\nEdit\nDeactivate\nDelete\nTotal pages: 2|Records: 16\nPage 1\nPage 1 of 2",
+  "listRequests": [
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Fixture",
+      "role": "floor_manager",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    }
+  ]
+}

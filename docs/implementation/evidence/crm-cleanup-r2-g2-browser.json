@@ -1,0 +1,805 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 390,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 430,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 768,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 1024,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 1280,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 1440,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 1920,
+      "directory": "pass",
+      "profile": "pass",
+      "paging": "pass",
+      "missingKitty": "pass",
+      "billDetail": "pass",
+      "manualLinkBadge": "pass",
+      "summaryLinkBasis": "pass"
+    },
+    {
+      "width": 360,
+      "backNavigation": "pass",
+      "deepLinkBack": "pass"
+    },
+    {
+      "width": 1440,
+      "backNavigation": "pass",
+      "deepLinkBack": "pass"
+    },
+    {
+      "width": 360,
+      "misBackNavigation": "pass"
+    },
+    {
+      "width": 1440,
+      "misBackNavigation": "pass"
+    },
+    {
+      "width": 360,
+      "loadingHeight": 407.640625,
+      "emptyHeight": 407.640625,
+      "errorHeight": 407.640625
+    },
+    {
+      "width": 1440,
+      "loadingHeight": 399,
+      "emptyHeight": 399,
+      "errorHeight": 399
+    }
+  ],
+  "pageErrors": [],
+  "requests": [
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/bill",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00001",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customer-mis",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer-mis",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer-mis",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00016",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customer-mis",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer-mis",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer-mis",
+      "page": "2",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customer/999%2F00016",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "timeline"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "kitty"
+    },
+    {
+      "endpoint": "/crm/customers/records",
+      "page": "1",
+      "section": "bills"
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers/filter-options",
+      "page": null,
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    },
+    {
+      "endpoint": "/crm/customers",
+      "page": "1",
+      "section": null
+    }
+  ],
+  "misRequests": [],
+  "unexpectedWrites": []
+}

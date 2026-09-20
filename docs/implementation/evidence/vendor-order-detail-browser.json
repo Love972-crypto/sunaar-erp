@@ -1,0 +1,312 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    "No raw <textarea> remains in VendorOrderDetail or OrderPeekDrawer",
+    "Vendor Reject: named field, Confirm disabled until 3 characters, trimmed reason posted",
+    "Timeline 500 + order 200 → section error with Retry; Retry recovers the events",
+    "Complete dialog states the outstanding pieces and confirms with no remark",
+    "Item photo and per-item PDF are named, focusable controls; the PDF button is ≥44px at 390",
+    "Dates render in IST with the browser timezone set to America/New_York",
+    "Back from a directly opened order lands on /vendor/orders",
+    "Dashboard: statsMine 500 → \"—\", rejected 500 → \"Reasons unavailable\", activity 500 → section error with Retry",
+    "Dashboard recovery: real numbers render and the capped activity sample reads \"12+\"",
+    "Advance-order brief renders \"Gross 12.345–15.5 g\" exactly",
+    "Advance-order search filters the current page and labels that scope",
+    "Paging keeps the current rows visible until the next page arrives",
+    "27 role × status scenarios: detail header buttons equal allowed_actions exactly",
+    "Peek drawer footer buttons equal allowed_actions for showroom, approver and vendor",
+    "A 409 re-reads the order; the stale action disappears and the new status shows"
+  ],
+  "flows": [
+    "Vendor reject goes through ConfirmWithReasonDialog; the required reason is enforced by the disabled Confirm, not by a toast after the fact.",
+    "A failed timeline read is a failed section with a retry, never \"No events yet.\" The order body stays usable.",
+    "Mark completed says what completion does not do — 20 pcs stay committed until receipts are verified and reflected in stock.",
+    "Opened from a bookmark, Back returns to the orders list instead of leaving the app.",
+    "Three failed dashboard reads render as —, an explicit \"Reasons unavailable\" and a retryable section error; the catalog counts that did load still show.",
+    "Vendor advance orders: 3-decimal briefs, a page-scoped labelled search, and no skeleton flash between pages."
+  ],
+  "scenarios": [
+    {
+      "role": "branch_manager",
+      "status": "draft_cart",
+      "allowed_actions": [
+        "send",
+        "cancel"
+      ],
+      "detail": [
+        "Cancel order",
+        "Submit for approval"
+      ]
+    },
+    {
+      "role": "branch_manager",
+      "status": "pending_approval",
+      "allowed_actions": [
+        "cancel"
+      ],
+      "detail": [
+        "Cancel order"
+      ]
+    },
+    {
+      "role": "branch_manager",
+      "status": "sent_to_vendor",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "branch_manager",
+      "status": "confirmed_by_vendor",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "branch_manager",
+      "status": "dispatched",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "branch_manager",
+      "status": "rejected_by_vendor",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "branch_manager",
+      "status": "rejected_by_approver",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "branch_manager",
+      "status": "cancelled_by_manager",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "branch_manager",
+      "status": "completed",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "inventory",
+      "status": "draft_cart",
+      "allowed_actions": [
+        "send",
+        "cancel"
+      ],
+      "detail": [
+        "Cancel order",
+        "Send to vendor"
+      ]
+    },
+    {
+      "role": "inventory",
+      "status": "pending_approval",
+      "allowed_actions": [
+        "approve",
+        "reject_approval",
+        "cancel"
+      ],
+      "detail": [
+        "Approve & send to vendor",
+        "Cancel order",
+        "Reject"
+      ]
+    },
+    {
+      "role": "inventory",
+      "status": "sent_to_vendor",
+      "allowed_actions": [
+        "cancel"
+      ],
+      "detail": [
+        "Cancel order"
+      ]
+    },
+    {
+      "role": "inventory",
+      "status": "confirmed_by_vendor",
+      "allowed_actions": [
+        "vendor_dispatch",
+        "complete"
+      ],
+      "detail": [
+        "Mark completed"
+      ]
+    },
+    {
+      "role": "inventory",
+      "status": "dispatched",
+      "allowed_actions": [
+        "complete"
+      ],
+      "detail": [
+        "Mark completed"
+      ]
+    },
+    {
+      "role": "inventory",
+      "status": "rejected_by_vendor",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "inventory",
+      "status": "rejected_by_approver",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "inventory",
+      "status": "cancelled_by_manager",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "inventory",
+      "status": "completed",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "super_admin",
+      "status": "sent_to_vendor",
+      "allowed_actions": [
+        "cancel"
+      ],
+      "detail": [
+        "Cancel order"
+      ]
+    },
+    {
+      "role": "vendor",
+      "status": "sent_to_vendor",
+      "allowed_actions": [
+        "vendor_confirm",
+        "vendor_reject"
+      ],
+      "detail": [
+        "Confirm order",
+        "Reject"
+      ]
+    },
+    {
+      "role": "vendor",
+      "status": "confirmed_by_vendor",
+      "allowed_actions": [
+        "vendor_dispatch"
+      ],
+      "detail": []
+    },
+    {
+      "role": "vendor",
+      "status": "dispatched",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "vendor",
+      "status": "completed",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "vendor",
+      "status": "rejected_by_vendor",
+      "allowed_actions": [],
+      "detail": []
+    },
+    {
+      "role": "inventory",
+      "status": "pending_approval",
+      "allowed_actions": [
+        "cancel"
+      ],
+      "detail": [
+        "Cancel order"
+      ],
+      "decoy": "approver on pending sees only what the server allows"
+    },
+    {
+      "role": "branch_manager",
+      "status": "confirmed_by_vendor",
+      "allowed_actions": [
+        "complete"
+      ],
+      "detail": [
+        "Mark completed"
+      ],
+      "decoy": "no local showroom gating remains"
+    },
+    {
+      "role": "vendor",
+      "status": "sent_to_vendor",
+      "allowed_actions": [],
+      "detail": [],
+      "decoy": "vendor with nothing allowed sees nothing"
+    }
+  ],
+  "viewports": [
+    {
+      "screen": "order-detail",
+      "width": 360,
+      "pdfHeight": 44
+    },
+    {
+      "screen": "order-detail",
+      "width": 390,
+      "pdfHeight": 44
+    },
+    {
+      "screen": "order-detail",
+      "width": 430,
+      "pdfHeight": 44
+    },
+    {
+      "screen": "order-detail",
+      "width": 768,
+      "pdfHeight": 36
+    },
+    {
+      "screen": "order-detail",
+      "width": 1024,
+      "pdfHeight": 36
+    },
+    {
+      "screen": "order-detail",
+      "width": 1280,
+      "pdfHeight": 36
+    },
+    {
+      "screen": "order-detail",
+      "width": 1440,
+      "pdfHeight": 36
+    },
+    {
+      "screen": "order-detail",
+      "width": 1920,
+      "pdfHeight": 36
+    },
+    {
+      "screen": "vendor-dashboard",
+      "width": 360
+    },
+    {
+      "screen": "vendor-dashboard",
+      "width": 1440
+    },
+    {
+      "screen": "vendor-advance-orders",
+      "width": 360
+    },
+    {
+      "screen": "vendor-advance-orders",
+      "width": 1440
+    }
+  ],
+  "skipped": [],
+  "failures": []
+}

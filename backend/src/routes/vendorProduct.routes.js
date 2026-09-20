@@ -12,6 +12,21 @@
 
    Photo upload uses multer (memory) + sharp via the controller's
    `uploader` re-export.
+
+   Photo bytes for products that are not approved / ordered are served only
+   here, never by /api/photos/:id (which, since U244, also needs a signed link
+   and still serves approved or ordered products only):
+     GET /api/vendor/products/photos/:photoId   own products, any status
+     GET /api/vendors/products/photos/:photoId  staffCatalogScope; approval
+                                                roles any status, other staff
+                                                roles their status whitelist
+   Both answer 404 for a photo the caller may not see and send
+   `Cache-Control: private, no-store`.
+
+   Photo URLs in API responses carry a short-lived signature
+   (?exp=…&sig=…) so a plain <img src> can load them. The signed-link
+   handler is mounted before requireAuth; a request without exp / sig, or
+   with a bad link plus a bearer token, falls through to the signed-in route.
    ─────────────────────────────────────────────────────────────────── */
 
 import { Router } from 'express';
@@ -21,6 +36,7 @@ import * as c from '../controllers/vendorProduct.controller.js';
 /* ─── Vendor self-service router (mounted at /api/vendor/products) ─── */
 export const vendorSelfRouter = Router();
 
+vendorSelfRouter.get   ('/photos/:photoId',   c.getSignedVendorPhoto);   // signed link only; else next()
 vendorSelfRouter.use(requireAuth);
 const vendorOnly = requireRole('vendor');
 
@@ -29,6 +45,12 @@ vendorSelfRouter.get   ('/bulk/template',     vendorOnly, c.downloadBulkTemplate
 vendorSelfRouter.post  ('/bulk',              vendorOnly, c.bulkUploader.single('file'), c.bulkUpload);
 vendorSelfRouter.post  ('/bulk/photos',       vendorOnly, c.bulkPhotosUploader.array('photos', 50), c.bulkUploadPhotos);
 vendorSelfRouter.post  ('/submit-bulk',       vendorOnly, c.submitBulkMine);
+/* Draft removal: resolve every own draft in the tab (all pages), then
+   delete a selection; ineligible ids are skipped with a reason. Listed
+   before /:id so the literal paths are never read as a product id. */
+vendorSelfRouter.get   ('/draft-selection',   vendorOnly, c.draftSelectionMine);
+vendorSelfRouter.post  ('/delete-drafts',     vendorOnly, c.deleteDraftsMine);
+vendorSelfRouter.get   ('/photos/:photoId',   vendorOnly, c.getMyPhoto);
 vendorSelfRouter.post  ('/',                  vendorOnly, c.createMine);
 vendorSelfRouter.get   ('/:id',               vendorOnly, c.getMine);
 vendorSelfRouter.put   ('/:id',               vendorOnly, c.updateMine);
@@ -46,6 +68,7 @@ vendorSelfRouter.delete('/photos/:photoId',   vendorOnly, c.deleteMyPhoto);
 /* ─── Staff review router (mounted at /api/vendors/products) ──────── */
 export const vendorProductReviewRouter = Router();
 
+vendorProductReviewRouter.get   ('/photos/:photoId',   c.getSignedStaffPhoto);   // signed link only; else next()
 vendorProductReviewRouter.use(requireAuth);
 
 const staffCatalogScope = requireRole('super_admin', 'admin', 'inventory', 'manager', 'floor_manager', 'branch_manager');
@@ -60,7 +83,9 @@ vendorProductReviewRouter.get   ('/',                  staffCatalogScope, c.list
 vendorProductReviewRouter.post  ('/approval-selection', approvalScope,     c.approvalSelection);
 vendorProductReviewRouter.post  ('/approve-bulk',      approvalScope,     c.approveBulk);
 vendorProductReviewRouter.post  ('/reject-bulk',       approvalScope,     c.rejectBulk);
+vendorProductReviewRouter.post  ('/delete-selection',  deleteScope,       c.deleteSelection);
 vendorProductReviewRouter.post  ('/delete-bulk',       deleteScope,       c.deleteBulk);
+vendorProductReviewRouter.get   ('/photos/:photoId',   staffCatalogScope, c.getStaffPhoto);
 
 vendorProductReviewRouter.get   ('/:id',               staffCatalogScope, c.getOne);
 vendorProductReviewRouter.get   ('/:id/history',       staffCatalogScope, c.history);

@@ -1,7 +1,8 @@
 import { api } from './client.js';
 
 // Reports may run long report jobs. We use a 10-minute timeout
-// and accept an AbortSignal so the UI can offer a Cancel button.
+// and accept an AbortSignal so the UI can stop waiting. Aborting HTTP does
+// not prove that the source job or its existing background storage stopped.
 const REPORT_TIMEOUT_MS = 10 * 60 * 1000;
 
 const cfg = (signal) => ({ timeout: REPORT_TIMEOUT_MS, signal });

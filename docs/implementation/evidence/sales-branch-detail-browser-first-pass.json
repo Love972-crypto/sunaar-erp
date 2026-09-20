@@ -1,0 +1,84 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768
+  ],
+  "requests": [
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    },
+    {
+      "type": "rso",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA"
+      }
+    },
+    {
+      "type": "branch",
+      "code": "AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13"
+      }
+    }
+  ],
+  "errors": []
+}

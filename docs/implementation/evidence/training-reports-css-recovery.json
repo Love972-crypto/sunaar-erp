@@ -1,0 +1,31 @@
+{
+  "status": "verified restored source; Reports all8 and Library/Management360/1440 browser rechecks pass",
+  "baselineSourceLines": 1293,
+  "baselineSourceSha256": "14923702dc22e3793b2fbcd650e7c4a0f61ad9008f30e75b62625c737b044013",
+  "preEditBuiltCssSha256": "3c0ae05b77d7c6f92490ccfc16c9e84e25efe5700d046da83346fadddf72669b",
+  "normalizedCandidateSha256": "3c0ae05b77d7c6f92490ccfc16c9e84e25efe5700d046da83346fadddf72669b",
+  "normalizedBuildSha256": "3c0ae05b77d7c6f92490ccfc16c9e84e25efe5700d046da83346fadddf72669b",
+  "normalizedBytes": 24924,
+  "exactNormalizedEquality": true,
+  "replayedRootPatchRecords": [
+    5120,
+    5441,
+    5449,
+    6021
+  ],
+  "boundedReplacement": {
+    "originalReportsBlockLines": 136,
+    "originalReportsMediaLines": 34,
+    "newReportsBlockLines": 42,
+    "finalSourceLines": 1165
+  },
+  "sourceOutsideThoseTwoReportRegionsPreserved": true,
+  "priorFailures": [
+    "Repeated CSS marker selected an earlier shared skeleton block; recovered from exact root patch history and verified pre-edit compiled CSS.",
+    "Explicit filter IDs duplicated when drawer mounted; replaced with shared generated identities.",
+    "Error KPI text wrapped and increased frame height; compact state copy sizing keeps stable frames.",
+    "Seven fields compressed tablet dropdown clear targets; Reports uses drawer through1024 and intentional desktop field rows."
+  ],
+  "browserEvidence": "training-reports-browser.json",
+  "finalSourceSha256": "bb2e7950fd52ff82b9829e91b0f1ee10b018ff4762bbc0859eb111072b27818f"
+}

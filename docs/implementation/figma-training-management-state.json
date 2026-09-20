@@ -1,0 +1,24 @@
+{
+  "fileKey": "bSw3PYUgn9EGVOecAeUVT1",
+  "pageId": "58:4",
+  "phase": "P3 components: compact AppButton verified; resource-register table in progress",
+  "syntheticOnly": true,
+  "captures": [
+    { "captureId": "fa9d66f4-a948-4e1f-8242-379585ec1fbc", "nodeId": "91:2", "viewport": "1440x900", "status": "completed; single-use ID consumed; temporary reference retained" },
+    { "captureId": "b7dabaa5-8740-48a8-a915-f8793b1c7658", "nodeId": "93:2", "viewport": "390x900", "status": "completed; single-use ID consumed; temporary reference retained" }
+  ],
+  "discovery": {
+    "source": "web/src/pages/training/TrainingManage.jsx",
+    "codeConnect": "No local .figma mappings",
+    "existingScreen": "67:2",
+    "components": { "AppButton": "9:50", "AppSearchBar": "71:48", "AppDropdown": "64:46", "AppInput": "10:26", "AppDataTable": "13:150", "MobileDataCard": "15:56", "AppPagination": "12:78" },
+    "librarySearch": "Not needed; existing local families resolved before search",
+    "font": "Oswald",
+    "variables": "Existing three semantic/geometry collections and Training extensions",
+    "images": "No product raster images; captured source SVG icons are available"
+  },
+  "plannedExtension": ["AppButton compact desktop size preserving default variants", "AppDataTable resource-register context with six columns and stable states", "MobileDataCard resource fields/actions", "Native desktop/mobile Management frames and editor/recovery states"],
+  "verifiedComponents": { "compactAppButton": "figma-training-management-compact.json" },
+  "pending": ["Resource-register table and MobileDataCard extensions", "Native screen assembly", "Source comparison", "Remove exact temporary reference frames after successful comparison"],
+  "productionChanged": false
+}

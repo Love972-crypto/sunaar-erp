@@ -1,0 +1,787 @@
+# Sunaar ERP — Handover (September 2026)
+
+Written 20-Sep-2026. This is the final handover for the owner's four root briefs (`UNIFIED MASTER IMPLEMENTATION PROMPT.md`, `Customer 360.md`, `Stock + Norms.md`, `ERP Redesign.md`), in the shape section 25 of the master brief asks for.
+
+---
+
+## READ THIS FIRST — what is true today, and what is not
+
+**Nothing has been deployed. Nothing has been reconciled against live production data.**
+
+Every test result in this document is **LOCAL**: it ran against a disposable PostgreSQL 18.6 on `127.0.0.1:55432` with **fixture data**, never against the production database. No figure produced by this application has ever been compared with a real number from the business. Where this document says "tested locally" it means exactly that, and nothing more. Where it says "not verified", it means nobody has checked it at all.
+
+Four things are open right now and must not be read as finished:
+
+1. **The one full final check has NOT run.** That is: the whole backend suite, every one of the **45** `backend/test/*.postgres.test.js` suites on fresh databases, all web unit tests, `npx vite build`, and all **108** non-baseline `web/test/*.browser.mjs` fixtures. Until it runs, the state of the build as a whole is unknown.
+2. **The 15 verified gaps found on 20-Sep are being fixed right now, in another workflow, and are NOT proven.** Where the repair already exists in the working tree this document says the code is there and the proof is not. Nothing in that batch has been independently confirmed by a test run.
+3. **The owner-answer round OB-01 … OB-30 has not started.** Thirty items the owner settled in decision batches 10–14 are written up and ready, and none of them is built yet. Two of the thirty are new capability, not cleanup (OB-22 new-vs-existing customer business, OB-23 customer identity and mobile linking).
+4. **Four browser fixtures were repaired on 20-Sep but the repair is not independently confirmed** — `dashboard.browser.mjs`, `dashboard-design-qa.browser.mjs`, `dashboard-definitions.browser.mjs`, `showroom-target-table.browser.mjs`. The agent that repaired them reports all four green; the reviewer could not re-run them (a port it was forbidden to free was held by another process) and checked only by reading the diffs. The full final check is what settles this.
+
+Also still to do: the cleanup check, the 7 final design screenshots, and the updates to `IMPLEMENTATION_LOG_2026-09-14.md`, `MASTER_TRACKER.md` and `SCREEN_COVERAGE.md`.
+
+**The deploy order checklist in section 6 is the most important part of this document.** It has **19 numbered steps**. It has never been run. Step 1 is a blocker that would silently break the whole deployment if it is skipped.
+
+---
+
+## 1. Implementation summary and the root causes fixed
+
+### What was built
+
+- **81 planned work packages** (`docs/implementation/GAP_PLAN_2026-09-14.md`), plus **two added during wave 2** — W2-09 (Pearl & Platinum design tokens) and W2-10 (roster read classification and healer filters) — so **83 in total**. All are implemented and were checked by per-wave regression runs.
+- Packages ran in four streams: **A-dashboards-ui**, **B-customer-crm**, **C-stock-orders**, **X-security-shared**.
+- **307 cleanup and design-QA items** completed across 5 cleanup rounds and 4 design rounds against the owner-approved canvas.
+- The **297-item sweep is complete** as of 20-Sep. Two items remain open, both optional by their own instruction text and both waiting on the design owner: `DESIGN-R3-G1-FU7` and `DESIGN-R3-G3-FU4`. Neither is a defect.
+
+Per-package detail is in `docs/implementation/IMPLEMENTATION_LOG_2026-09-14.md`. **Waves 0–6 are written up; waves 7–11 are not** — that write-up was the last phase of a workflow that never ran. So there is no log entry to cite for **W7-06** (export permission policy) or **W10-02** (manual bill/Kitty link with a review queue), even though the code for both exists and is enforced. This document does not claim a log entry that was never written.
+
+### The root causes, not the symptoms
+
+| Root cause | What it looked like before | What was changed |
+|---|---|---|
+| The order cap lived only in the user interface | The button was hidden, but any direct request could order past the norm | The allowance rule `max(0, norm − stock − commitments)` is enforced in `backend/src/services/orderCapacity.rules.js` and re-asserted in the service after every locked read, for **every** role including super admin |
+| "Order completed" was treated as "stock received" | Capacity could be released before the pieces existed on a shelf | Commitment is summed from commitment rows and is never filtered by order status, so a new status can never silently release capacity; a receipt releases capacity only when the pieces are both verified **and** represented in authoritative stock |
+| A stock import could lose a day it can never re-fetch | The MSSQL procedure silently omits a showroom whose server is unreachable and still reports success (the N18 incident, 17–19 Aug 2026) | Completeness detection, two independent retry ladders, a heal queue, and a proof/withhold rule that refuses to certify a showroom's stock rather than guessing |
+| Bill-to-customer identity was not deterministic | The same person could be one row or two, depending on the query | Identity is **showroom + customer ID** (`crm.customers UNIQUE (branch_id, cust_id)`, stored `unique_customer_id`), with an explicit, reversible, audited override table |
+| An unknown amount was silently turned into zero | Totals looked complete when they were not | Null-strict sums: one unknown line makes the whole aggregate unknown and the screen says "No data". An observed signed zero is ₹0 and says so |
+| Roster reads leaked closed showrooms | Closed branches appeared in rosters, counts and dropdowns | Roster reads carry `is_active = TRUE`; historical joins deliberately do not, with a comment. **The production view `core.v_active_branches` still has no filter of its own** — this is handled in the reads, not in the view |
+| The access token travelled in the live-updates URL | The login token landed in server logs and browser history | A 60-second purpose-bound ticket (`POST /api/events/ticket`) replaces `?token=`; the old path stays alive for exactly one release behind `ALLOW_SSE_QUERY_TOKEN` |
+| Master-data changes were unrecorded | Nobody could say who changed a staff member, a showroom or a target | `audit.entity_change_events`, append-only, and the code **refuses** a change it cannot record rather than making it silently |
+
+### Evidence level, stated once
+
+- **Implemented** — the code is in the working tree.
+- **Tested locally** — a test asserts it, against fixture data on the disposable loopback database.
+- **Checked in a browser fixture** — a `web/test/*.browser.mjs` fixture asserts it, with every `/api` call intercepted.
+- **Verified in production** — **this level is empty. Nothing in this document reaches it.**
+
+---
+
+## 2. Module matrix
+
+Columns: module · frontend · API / data · permissions · desktop & mobile · tests · status.
+
+Test counts are measured in the tree on 20-Sep. Status is honest about what has and has not been checked. **No row is production-verified.**
+
+| Module | Frontend | API / data | Permissions | Desktop / mobile | Tests | Status |
+|---|---|---|---|---|---|---|
+| **Auth and session** | Login, forgot password, password reset | `auth.routes.js`; `identity.admins` / `hr.employees` / `vendors.accounts` + `session_version` | All protected routes; per-account and per-network rate limits | Both | `realtimeSession.test.js`, auth suites | Implemented; tested locally. **NOT verified:** the vendor forgot-password path still hits the `password_resets` CHECK — the patch is written and unapplied |
+| **Main and Sales dashboards** | `Dashboard.jsx`, Sales Overview, showroom table, drill-downs | `sales.routes.js` (36 routes), `metric-dictionary` contract | Showroom-scoped; RSO sees own + "Showroom total (all RSOs)" | Both, fixtures at 8 widths | `metric-dictionary.test.mjs` 9/9 strict; 4 dashboard fixtures repaired 20-Sep | Implemented; tested locally. **NOT confirmed:** the four repaired dashboard fixtures have not been independently re-run |
+| **Customer directory and Customer 360** | Directory, profile, timeline, linked bills and Kitty | `crm.routes.js` (48 routes), `crm.v_customers`, `payments.v_bill_net` | Role-scoped (OQ-05/U254); contacts masked below manager | Both | `crmCustomer.postgres` 29/29 (earlier run) | Implemented; tested locally. **Known:** purchase-based directory filters take 5.5–9.7 s on a 50k synthetic set. **In progress, unproven:** GAP-15 adds a Directory download |
+| **Calling and callbacks** | Calling workspace, work queue, follow-ups | `customerWorkflow.service.js`, `crm.customer_tasks` / `customer_calls` / `customer_activity_events` | Staff can log; cancel/reassign/reopen are managers only | Both | CRM PostgreSQL checkpoint 33/33, zero skips | Implemented; tested locally. **NOT checked by a repository fixture:** `/crm/scheme-calling` (a scratchpad fixture only) |
+| **CRM MIS, occasions, walk-ins** | Customer MIS, celebrations, reception visits | `receptionVisits.routes.js`, `crm.walkin_visits` / `walkin_import_batches` | Customer MIS, conversion, non-conversion, returns, link coverage: **super_admin only** | Both | `receptionVisits.test.js` | Implemented; tested locally. **Provisional:** register column meanings until the owner's sample page (U266) arrives. **In progress, unproven:** GAP-07 (the MIS export cannot finish on a real customer base) |
+| **Stock and norms** | Stock Dashboard, Norms, Norm coverage, piece lists | `stock.routes.js` (30 routes), `inventory.stock_snapshots` + the stock-norm family | `STOCK_VIEW` = 6 roles without `user` | Both | Stock/vendor PostgreSQL checkpoint 32/32, zero skips | Implemented; tested locally. **NOT verified:** showroom-role readiness in the drawers (W5-03), the norm-service remap (W4-03), the "Shortage PCS" workbook rename (W5-04), and the N18 production audit (operator only). **In progress, unproven:** GAP-06 (category delete rewrites stock history) |
+| **Vendor catalogue and orders** | Vendor list, catalogue, cart, order detail, exceptions, ageing, capacity review | `vendorOrder.routes.js` (55 routes), `vendorProduct.routes.js` (33) | `managerScope` = 6 staff roles; `approvalScope` = super_admin / admin / inventory; vendor router is vendor-only | Both | `orderCapacity.test` 48/48 (earlier run) | Implemented; tested locally. **Blocked:** "Mark dispatched" in What Is Sold, until that report maps the dispatched state |
+| **Receipts and transfers** | Receipt record, verify, reconcile, reversal, dispositions | `stockReceipt.service.js`, `inventory.stock_receipts` + lines + reconciliations | Record = manager scope; verify/reconcile/reject/reverse/resolve = approvers; write-off = admin & super_admin only | Both | `stockReceipt` 41/41 on a fresh database (20-Sep) | Implemented; tested locally. **NOT checked in a browser:** the receipts screen does not yet show the U200 marks. **In progress, unproven:** GAP-01 (delivered pieces double-counted until a manual button) |
+| **Shared shell and controls** | App shell, AppDataTable, FormDrawer, ConfirmDialog, filters | — | — | Both, 8 fixture widths | `shared-ui` fixtures in `evidence/` | Implemented; tested locally. **No accessibility claim can be made** — `axe-core` is approved (U105) but no axe runner is installed or has ever run |
+| **Payments** | Payments dashboard, method views, old-gold | `payments.routes.js`, `payments.v_bill_net` (materialised) | **super_admin only** | Both | payments fixtures in `evidence/` | Implemented; tested locally |
+| **Targets and incentive** | Target schemes, incentive configuration, payout, finalize | `targets.routes.js` (30 routes), `targets.service.js` | Finalize = super_admin; audited through `entityChange.service.js` | Both | Targets suites | Implemented; tested locally. **In progress, unproven:** GAP-02 (a failed scorecard read silently pays and finalizes the full unscored amount) and GAP-03 (**the payout maths has no test that asserts a single rupee figure**) |
+| **Organization and activity** | Organization dashboard, admins, showrooms, staff, categories | `org.routes.js` (59 routes), `audit.entity_change_events` | Admin and above; every change fails closed without the audit table | Both | `organization-admin-concurrency` suites | Implemented; tested locally. **Live and unconsumed:** `GET /api/org/history` has no frontend client (OB-28 builds it) |
+| **Reports console** | Reports console | `reports.routes.js`; MSSQL | Role-scoped | Both | — | Implemented; tested locally |
+| **Daily stock ledger** | Daily Ledger screen | `stock/daily-ledger`, `analytics.daily_stock_ledger` | **super_admin only** | Both | `daily-ledger` fixtures | Implemented; tested locally. **Fixed in code, fix not applied:** the `partial` status migration has never run on production, so today a missing showroom still crashes the ledger build |
+| **Training library and management** | Library, management, sessions | `training.routes.js`, `training.engagement_sessions` | Role-scoped | Both | training suites | Implemented; tested locally |
+| **Exports** | Every download button | `backend/src/middleware/exportPolicy.js`, 24 datasets | **Export rights = view rights** (OQ-17), enforced server-side with the same scope, filters and masking | Both | `exportPolicy.test.js` fails when a route guard and its dataset drift | Implemented; tested locally. **By owner decision:** "+N" decimals still export as text. Total/export equivalence across all modules is still unchecked |
+
+### Route inventory (`SCREEN_COVERAGE.md` is stale — do not quote its header)
+
+`SCREEN_COVERAGE.md` was last written 20-Sep 08:05 and its header claims 82 route entries / 64 active pages / 61 page components. Measured against `web/src/App.jsx` today: **90 `<Route>` elements, 87 distinct paths, 67 `ProtectedRoute` wrappers, 64 lazy page imports, 22 redirects.** Three real page routes are missing from that table:
+
+- `/stock/norm-coverage/:main` → `StockNormCoverage`
+- `/crm/reception-visits` → `ReceptionVisits`
+- `/vendors/capacity-review` → `CapacityReview`
+
+**Trap:** `web/scripts/inventory-routes.mjs` rewrites that file wholesale. Re-running it deletes the hand-written `/vendors/order-exceptions` row (added by cleanup U082) and still misses the three routes above. Fix the generator before regenerating.
+
+### Test file counts, measured 20-Sep
+
+| Where | Count |
+|---|---|
+| `backend/test/*.test.js` | **144** files |
+| of which `*.postgres.test.js` | **45** |
+| `web/test/*.test.mjs` + `*.test.js` (unit) | **68 + 5** |
+| `web/test/*.browser.mjs` | **109** files, of which **1** is a baseline → **108** to run |
+
+---
+
+## 3. Shared relationship map and metric definitions
+
+### Relationship map
+
+The full map is in **`docs/implementation/customer-360-audit.md`**, under the heading "Relationship map" — 11 rows in exactly the brief's shape: source → target · keys and grain · cardinality and scope · matching and coverage · limitations. It covers: CRM source → `crm.customers` / `v_customers`; Customer → `payments.v_bill_net`; Bill → `sales.v_transactions`; Bill → payment-mode amounts; Customer → `kitty.scheme_customer_accounts`; Customer → `crm.scheme_call_tasks` → events; Customer → `crm.customer_tasks`; Task → `crm.customer_calls` / `activity_events`; Customer → `crm.celebrations`; Showroom filter → `core.v_active_branches`.
+
+> **One line of that document is now out of date and must not be copied forward.** It closes with "No phone/name joins … were introduced." Owner decision batch 12 **added** automatic linking across showrooms **on the mobile number alone** — a real 10-digit number starting 6–9, with junk filtered out (all-same-digit such as `9999999999`, which staff use as a placeholder, `0000000000`, straight runs like `1234567890` and `9876543210`, blank and short numbers never link). A shared family number **can** merge two people until an admin unlinks them, and Customer 360 must say the profile was linked by mobile.
+
+For stock and orders the equivalent contracts are in **`docs/implementation/stock-order-audit.md`**: "Required capacity contract" and "Lifecycle contract".
+
+### Metric definitions
+
+The dictionary is **`docs/implementation/metric-dictionary.md`** (81 KB), sections A–I: A sales values and categories · B counts, tickets and shares · C periods and comparisons · D targets and achievement · E Kitty and collections · F freshness, coverage and scope · G dimensions and export context · H CRM and customer metrics · I stock metrics. Every row carries the key, its status, the formula with a `path:line` citation, the consumers (endpoint plus the exact UI and XLSX labels) and the timezone. `web/test/metric-dictionary.test.mjs` fails if a dashboard KPI, column or export column has no row; `METRIC_DICTIONARY_STRICT_LINES=1` pins the exact lines. The formulas in `docs/target-vs-achievement.md` §2, §3c, §4 and §10 Q-3 are **superseded**.
+
+**The 12 shared rules, reproduced here because they decide what every number means:**
+
+1. **Money basis** — the signed, tax-inclusive sum of `finalsalepricewithtax`, **never multiplied by quantity**: return lines already carry a negative price.
+2. **Null-strict sums** — one unknown amount makes the whole aggregate unknown and it shows as "No data". An observed signed zero is ₹0.
+3. **Bill identity** — financial year + showroom + invoice number. A blank invoice number is not a bill.
+4. **Roster predicate** — every read is scoped by the roster and by each showroom's `active_since`.
+5. **Showroom selection** — an empty selection means every showroom the user is authorised for. **One unknown or disallowed code denies the whole selection** and never quietly widens to the network, so an empty report can mean a bad filter rather than no sales.
+6. **Role scope** — including an RSO's own "Showroom total (all RSOs)" comparison figure.
+7. **One snapshot per payload** — a single `REPEATABLE READ READ ONLY` transaction, so the parts of a screen cannot disagree with each other.
+8. **Completeness is "observed records"** — absence never proves a zero-sales day.
+9. **Kitty is separate** — never added into Total Sales.
+10. **Five disjoint category buckets** — Gold Plain, Diamond, **Antique / PJWS (one category)**, Others, Unclassified — and they add up to the total exactly.
+11. **The comparison rule** — see OWNER_DECISIONS U158 and section 4 below.
+12. **Missing-data vocabulary** — "No data" / "Not available" / "Target not set" / "Source not configured" / "Could not load" / "—". Missing is never shown as zero.
+
+---
+
+## 4. Lifecycles and the critical business decisions
+
+### 4a. Vendor order
+
+Nine statuses: `draft_cart`, `pending_approval`, `sent_to_vendor`, `confirmed_by_vendor`, `dispatched`, `rejected_by_vendor`, `rejected_by_approver`, `cancelled_by_manager`, `completed`. The single statement of the rule is `backend/src/services/vendorOrder.rules.js`; the service re-asserts it after every locked read, and the detail screen draws its buttons from the same rule.
+
+| From | Action | To | Who | Effect on commitment |
+|---|---|---|---|---|
+| — | create cart | `draft_cart` | showroom or approver | check only — nothing reserved |
+| `draft_cart` | send | `pending_approval` | showroom sender | create (idempotent) |
+| `draft_cart` | send | `sent_to_vendor` | approver sender (the send **is** the approval) | create |
+| `pending_approval` | approve | `sent_to_vendor` | approver | create |
+| `pending_approval` | reject | `rejected_by_approver` (final) | approver | cancel unreceived |
+| `draft_cart` / `pending_approval` | cancel | `cancelled_by_manager` | showroom or approver | cancel unreceived |
+| `sent_to_vendor` | cancel | `cancelled_by_manager` | **approver only** | cancel unreceived |
+| `sent_to_vendor` | vendor confirm | `confirmed_by_vendor` | owning vendor | retain |
+| `sent_to_vendor` | vendor reject | `rejected_by_vendor` (final) | owning vendor | cancel unreceived |
+| `confirmed_by_vendor` | vendor dispatch | `dispatched` | owning vendor, or approver on their behalf | retain (in transit) |
+| `confirmed_by_vendor` / `dispatched` | complete | `completed` | **approver only** | retain |
+
+Dispatch is optional — an approver may still complete a confirmed order. **Line actions are never header buttons:** cancel lines (showroom or approver while in cart or pending; approver only once sent), request a cancellation (either side, when none is pending), and decide a cancellation (approver only). The header moves only when nothing is owed on any line: `completed` if pieces were received, `cancelled_by_manager` if none were.
+
+SLA (OQ-17, whole IST days): confirm within 2 of send, deliver within 15 of confirm, verify within 2 of arrival. Ageing buckets 0-7, 8-15, 16-30, 31-60, 61+.
+
+**Capacity:** `allowance = max(0, norm − stock − commitments)`; `over_norm = max(0, stock + commitments − norm)`. Commitment is summed from commitment rows and **never filtered by order status**, so a new status can never silently release capacity. Refusals are distinct codes: `NORM_MISSING`, `NORM_ZERO`, `NORM_CAP_EXCEEDED`, `INVALID_QUANTITY`, `INVALID_ID`.
+
+### 4b. Receipt
+
+Eight states: `recorded`, `exception`, `verified`, `reconciled`, `rejected`, `reversed`, `resolved`, `represented_in_stock`.
+
+`recorded → exception | verified | rejected` · `exception → verified | rejected | resolved` · `verified → reconciled | reversed` · `reconciled → reversed`. `rejected`, `reversed`, `resolved` and `represented_in_stock` are final — nothing moves in or out.
+
+Who: **record** is manager scope (showroom roles included); **verify, reconcile, reject, reverse, resolve** are approvers only; **write-off** is admin and super_admin only (OQ-10), re-checked inside the service; reusing tags from a reversed receipt needs approver approval.
+
+Proof each move needs: the order must be in `sent_to_vendor`, `confirmed_by_vendor`, `dispatched` or `completed` (a `pending_approval` order has commitments but the vendor has never seen it); a real receipt date, not in the future; 1–100 lines; **every piece needs its own stock tag** — an untagged delivery cannot be posted to stock. **Weights are not checked at all** (owner-confirmed): received totals are recorded for review, and a blank measurement is never recorded as zero. Excess pieces beyond the order are flagged and kept unassigned, never auto-accepted. Tag identity is locked with a transaction advisory lock shared with advance-order HO receiving, so one tag cannot be attached twice.
+
+**The central invariant:** norm 100, stock 70, obligation 20 → allowance 10. After 5 correct pieces are **both verified and represented in authoritative stock**: stock 75, obligation 15, allowance still 10. Verification alone cannot release capacity before stock reflects it.
+
+> **GAP-01, in progress and unproven.** Until the fix lands, a delivered piece is counted **twice** — as shelf stock once the next sync sees the tag, and as still-on-order — until a head-office user opens that receipt and presses reconcile. The repair (reflecting verified receipts from the stock snapshot save, as a system actor) is in the working tree and no test has confirmed it.
+
+### 4c. Advance-order fulfilment
+
+Nine stages in `orders.advance_fulfilment`: `sent_to_vendor`, `confirmed_by_vendor`, `rejected_by_vendor`, `dispatched`, `received_at_ho`, `sent_to_showroom`, `received_at_showroom`, `delivered`, `cancelled`. It is a mutable workflow layered on a read-only source snapshot which it never mutates. A vendor's involvement ends when head office receives. Cancelling after dispatch **requires** a disposition — returned to vendor, kept at HO, or moved to showroom stock (OQ-11). An admin can mark an order done only with a receipt reference, and that shortcut never establishes received stock.
+
+### 4d. CRM customer task
+
+Stored states: `open`, `assigned`, `in_progress`, `snoozed`, `completed`, `cancelled` (the last two final). Queue views: active, overdue, due today, thank-you, needs review, all; the live-count tabs are due today, overdue, thank-you, active.
+
+Actions: **complete** (anyone in scope, clears the claim) · **cancel** (managers only) · **start** (takes the task, stamps a 30-minute claim) · **reschedule** (new due date must be in the future) · **assign / reassign** (managers only) · **note** (changes neither state nor claim, so it is not claim-guarded) · **reopen** (managers only, from a final state, needs a new due date) · **hand over** (the assigned RSO **or** a manager, to another active member of that task's showroom, with a reason; the stored state stays `in_progress` and customer ownership never moves).
+
+A live claim ends only with its holder, by expiry, or by an **audited** manager take-over. Writes are idempotent per request key and version-checked; history is append-only and corrections append new events rather than editing old ones. Occasion tasks refuse every action but "note" — celebration calls are logged on the Celebrations register instead.
+
+Call logging is two steps: **reach result** (connected, no answer, busy, switched off, wrong number), then — only for "connected" — the **disposition** (Satisfied, Interested in more, Callback requested, Visiting showroom, Kitty payment promised, Issue reported, Not interested, Do not contact). Nothing is pre-selected. Admins may extend the disposition list as **data**, never as a schema change, up to 40 additions. A manual attempt may be backdated up to 24 hours, and the attempt time is stored separately from the created time. `completed_callback` closes the task and creates a new linked callback task for the same customer and assignee. **An outbound call to a do-not-contact customer is refused and nothing is written; an inbound call is still logged.** Today's work queue skips restricted customers and says how many it skipped.
+
+### 4e. Thank-you tasks
+
+Triggers (OQ-02): **a new purchase** and **a new Kitty account opened** — never maturity, closure or redemption. Assigned to the RSO on the bill or enrolment, due 24 hours after the event. Generation is idempotent on the source event key, so one duplicate source event makes one task.
+
+**Go-live gate:** until the owner sets the `crm_sales_thank_you_go_live` flag with a date, every read answers "not configured" and nothing is generated. The cron only generates from the later of that date and the day the flag was applied, so a backdated date can never make it create historical tasks unpreviewed; the days in between are recorded as a gap for an admin backfill with a preview. A fully returned source bill moves a **pending** task to "needs review" with the reason — never auto-cancelled, never deleted, and a completed task is never touched. A sync outage is not a reversal.
+
+### 4f. Scheme calling
+
+Register statuses: `pending`, `payment_promised`, `paid_resolved`, `follow_up`, `no_answer`, `busy`, `wrong_number`, `refused`. These are now **derived** from a call result plus a customer outcome pair (OQ-15); legacy rows without the split are split in SQL. `paid_resolved` is the one outcome recordable **without** a call (a payment at the counter) and stays available for a do-not-contact customer; the contact statuses are refused for them. Appends are idempotent per request key.
+
+### 4g. The business decisions a new engineer must know
+
+From `docs/implementation/OWNER_DECISIONS_2026-09-14.md`, batches 1–14.
+
+**Batch 14 names what must NOT be "fixed" later.** An adversarial hunt checked these and they held: order-capacity maths, customer identity and linking, contact masking, roster scoping, export provenance, the Today / FTD / MTD separation, the walk-in register, and **every owner decision from OQ-01 to batch 13**. Route guards, session integrity, export policy and cross-showroom scoping all held; every permission suspicion was refuted on inspection.
+
+**Payout- and figure-critical — changing these changes money:**
+
+- **Role strings are payout maths. Never rename a role, and never fold roles into departments.** Approver = super_admin / admin / inventory; showroom = manager / branch_manager / floor_manager; vendor = vendor.
+- Overall achievement uses the **base (first) target tier** — not the highest, not an average of showroom percentages.
+- Blank target / incentive / salary inputs stay **₹0**; the editor warns and names each blank field first.
+- The incentive report lists **every** showroom even at ₹0, plus an "Unassigned" row, so totals reconcile. **KHO showing ₹0 is correct, not a bug.**
+- **Kitty headline = gross new Kitty value.** Collections and redemptions are shown separately and are **never** added to Total Sales. For the incentive, the slab is picked on **gross** and the payment is made on **net** (new minus pre-matured).
+- **Old gold received** comes from the payments GEP mode and is never new sales.
+- Only real sale bills count as bills; advance and booking payments appear under Payments only, and no invoice-to-advance link is ever guessed.
+- **Month comparison:** a finished month compares with the whole previous month; a month in progress compares with the same days. **MTD stays live through today** and is labelled "includes today till HH:MM".
+- **"New" customer** means the first qualifying purchase in all available data falling in the period, always labelled "new within available history" with the history start date shown. A third bucket, **"History unknown"**, exists and is never counted as new.
+- Dashboard rupee amounts stay ordinary JSON numbers. In Excel exports, Vendor ID and Training Session ID are **numbers** so they sort 1, 2, 10; codes stay text.
+
+**Looks like a bug, is not:**
+
+- **KHO is a warehouse that never sells.** It holds stock, appears in stock and receipt screens, shows no sales, and permanently fails the global sales-completeness check — which is why the RSO achievement tab can read blank. **By design.**
+- **N18 opened 15-Aug-2026** and legitimately has no facts before that date.
+- A delivery first seen at KHO counts for the **showroom**. An old order may be attributed to a **closed** showroom, for history only.
+- Closed showrooms stay in past figures, labelled "Closed showroom"; they are excluded only from selectors and new work. Historical totals must not change.
+- **Antique and PJWS are one category.** The short label stays "PJWS", with "Antique / PJWS" shown beside it.
+- **FTD = "For The Day"** — one selectable IST business date shown beside Today and MTD. Not FYTD, not YTD. It defaults to the last complete day, which is yesterday, and can fall in the previous month or financial year.
+- A 29-Feb occasion reminds on 28-Feb in non-leap years.
+- Exact-weight (zero-width) norm slabs are rejected for **new** norms but **old ones keep counting**. MFG and category norms are monitoring only and do not cap ordering.
+- Advance orders sit **outside** incoming commitments and never use showroom replenishment allowance.
+- A vendor catalogue product is a **quantity SKU**: open orders consume its piece count across all showrooms, so the same pieces can never be ordered twice.
+- **Pagination is fixed at 15 rows** everywhere.
+- The stock piece-list download keeps its ~31,000-piece limit; a refusal there is correct behaviour.
+- **"Pearl & Platinum" is the app-wide palette** (OQ-18). `RULEBOOK.md` and `UI_CHECKLIST.md` still say indigo — that is documentation drift. **The code says Pearl**, and `web/src/styles/theme.css` plus `responsive-system.css` are the token owners.
+
+**Contact and identity:**
+
+- **Do-not-contact:** any staff member can set it, with a reason; only branch manager or above can clear it, for their own showrooms. Birthday and anniversary tasks are history only and stay out of to-do lists and task totals. Kitty "paid / resolved" is still allowed for a do-not-contact customer.
+- **Customer ID is not unique on its own.** Identity is showroom + customer ID. CHK "1" and MMK "1" are different people.
+- **Auto-link across showrooms is on the mobile number alone** (the owner chose this over the safer name check) — see the junk-number rules in section 3.
+- **Signing out, a password reset, or an admin password change ends every session on every device.**
+- **WhatsApp consent is assumed yes** for every customer; staff set "No" for objectors, and do-not-contact still blocks contact.
+
+**Still provisional by the owner's own choice:** the Kitty amount field meanings (shown under their source names until confirmed, and Customer 360 shows no paid-to-date, due, overdue or redeemed figures until then); the reception register column meanings (until the sample page arrives); and the legacy on-disk vendor photo backfill, which the owner deferred on 20-Sep.
+
+---
+
+## 5. Design: the canvas, the QA result, and the screenshots
+
+### How the approved canvas was applied
+
+The owner-approved canvas is the artifact at `https://claude.ai/code/artifact/2cef3ac7-72e9-4bda-a9f9-d7ec79065fa0`, with a local copy and its token sheet in the previous session's scratchpad under `design-canvas/`. It was applied as **tokens first, screens second**: package W2-09 moved the whole application onto the Pearl & Platinum token set in `web/src/styles/theme.css` and `responsive-system.css`, and the screen work then referenced tokens rather than literal colours.
+
+The palette (OQ-18): canvas `#f7f7f5`, border `#e3e5e8`, text `#1c2024`, muted `#656c75`, **gold `#94681e` for actions only**, ice-blue `#48688f` / `#eef3f8` for provenance, scope and as-of marks, Others category `#6d5bb0`. Oswald is the only font. Table text is 13px; body text moved from 12px to 13px on desktop and tablet and from 11.5px to 12px on phones (U044).
+
+> **One thing to check before claiming U044 landed:** there are three type scales in the stylesheets and body text has been pinned at `12px !important` somewhere, which is why changing the `--fs-*` tokens does not move body text. Whether that pin was removed when U044 changed the target has **not** been confirmed.
+
+### Design QA result per screen
+
+Eight audits (canvas against the running application, screenshot by screenshot) found **132 deviations**, which were built out in **4 rounds**. The deviation list is `design-qa/deviations.json` in the previous session's scratchpad, with the owner-flagged subset in `design-qa/owner-flagged.txt` and the owner's answers in `design-qa/owner-answers.md`.
+
+| # | Screen / audit | Canvas vs app pair | Result |
+|---|---|---|---|
+| 1 | Main Dashboard — desktop | `design-qa/main/canvas.png`, `app.png` | Built across rounds 1–4. Open: `D-Main-Dashboard-desktop-1-1` (a 6% colour-mix background left behind when `sales-drill.css` was deleted) and the second halves of `-1-6` and `-1-11` (expanded row and pagination), which fell outside their group's file list; `-1-6` was routed to OB-15 |
+| 2 | Main Dashboard — mobile | `design-qa/main-mobile/` | Built. Open: the second halves of `D-Main-Dashboard-mobile-39-7` and `-39-21`, outside their group |
+| 3 | Customer 360 | `design-qa/c360/` | Built. `DESIGN-R3-G3-FU4` (byte-identical loading and empty frame heights in the shared table when there is no pager) is **optional by its own instruction** and awaits the design owner |
+| 4 | Calling workspace — desktop | `design-qa/calling/` | Built. `D-Calling-workspace-deskto-14`: the owner chose **no change** — leave it alone |
+| 5 | Calling workspace — mobile | `design-qa/calling-mobile/` | Built |
+| 6 | Norm coverage → order | `design-qa/norm-order/` | Built. Open: `D-Norm-coverage-to-order-t-10` ("Slabs open for ordering", `NormCoverageSection.jsx:364-370`) |
+| 7 | Order exceptions | `design-qa/exceptions/` | Built |
+| 8 | App-wide colour and token audit | `design-qa/tokens/` | Built. `D-tokens-20`: the owner chose **no change** |
+
+`DESIGN-R3-G1-FU7` (lifting the Dashboard search and sort into the section card's right slot) is the other open item. **The defect it describes — a sticky bar covering rows while the header scrolls away — is already fixed** by the static toolbar; what remains is canvas exactness only, and it is optional by its own instruction text.
+
+### Where the final screenshots will live
+
+```
+C:\Users\samir\AppData\Local\Temp\claude\d--Apps-Sunaar-The-Jeweller-ERP\8c7f613d-9010-4f05-9126-dd4e9ddde6ee\scratchpad\design-qa\final\
+```
+
+**They have NOT been taken yet.** That folder does not exist. The 7 final canvas screens are still to be captured as part of the remaining work; the per-screen `canvas.png` / `app.png` pairs listed above are from the **audit** rounds, not the final pass.
+
+---
+
+## 6. Files, API, schema, configuration — and the deploy order checklist
+
+### 6.1 The API surface
+
+Mounted in `backend/server.js`, all under `/api` unless noted: `auth`, `reports`, `stock`, `stock/daily-ledger`, `org`, `sales`, `payments`, `crm`, `crm/visits`, `integrations/whatsapp` (its `/webhook` is mounted **before** the JSON body parser), `customer-references`, `google-reviews`, `targets`, `collections`, `kitty`, `advance-orders`, `training`, `master`, `photos`, `vendors/products`, `vendors/orders`, `vendors`, `vendor/products`, `vendor/orders`, `events`, `uploads` — plus a non-`/api` mount at `/uploads`. In total **426 route registrations across 24 files**; the largest are `org.routes.js` (59), `vendorOrder.routes.js` (55), `crm.routes.js` (48), `sales.routes.js` (36).
+
+New or changed endpoints worth naming: `POST /api/events/ticket` (the SSE ticket that replaces `?token=`); the norm governance set (`GET /api/org/norms/proposals`, approve, reject, slab layout); `GET /api/org/history` — **live and with no frontend client yet**; the vendor-order exception, ageing, capacity-readiness, line-cancellation and receipt families; `/api/crm/visits` (reception register preview, import, publish, discard); and the CRM follow-up, thank-you and customer-link families.
+
+**Permissions are decided in one file:** `backend/src/middleware/exportPolicy.js`, 24 datasets, each equal to the roles that can view the screen. `backend/test/exportPolicy.test.js` fails when a route guard and its dataset drift apart. `crm`, `payments` and `ledger` are **super_admin only**; `vendorTurn` is super_admin and admin only.
+
+### 6.2 Schema
+
+`backend/db/migrations/` holds **23** files; the runner applies **21** of them plus 15 base schema files — **36 files in total** — in a hand-ordered list inside `backend/db/migrate.js`. **That list is the authoritative deploy order.** Two files in the folder are deliberately excluded and must never be run by hand (see step 9 below).
+
+New tables, all owner-approved and all local-only so far: `inventory.order_capacity_scopes`, `order_commitments`, `vendor_product_norm_mappings`, `stock_receipts`, `stock_receipt_lines`, `stock_receipt_reconciliations`; `vendors.order_requests`; `audit.stock_order_events`; `audit.entity_change_events`; `crm.customer_tasks`, `customer_calls`, `customer_activity_events`, `customer_link_overrides` (with the view `crm.v_customer_link_current`), `walkin_visits`, `walkin_import_batches`; and opt-out columns on `crm.customers`.
+
+### 6.3 Configuration
+
+`backend/.env.example` is the readable template — **`backend/.env` itself is production and was never opened by anyone writing this document.** The backend reads about **145 distinct environment variable names**; the template documents **43**. Roughly 100 have working defaults and are undocumented, and several of those defaults matter operationally (`UPLOAD_ROOT`, `PG_POOL_MAX`, `ALLOW_SSE_QUERY_TOKEN`, all 15 `DISABLE_*` switches, every cron schedule and timezone, the SSE connection caps, `ORDERS_TRACKING_FROM`, `KITTY_DEFAULT_CUTOFF`, `STOCK_CRON_COMPLETENESS_MAX`, `CRM_BACKFILL_FROM`, `VENDOR_MAIL_HOST`, `VENDOR_MAIL_PORT`). Adding them to the template is a next-release job, not a go-live risk.
+
+**Exactly three variable names are new in this release:** `ALLOW_SSE_QUERY_TOKEN`, `CRM_THANK_YOU_CATCH_UP`, and `SALES_HISTORY_START` (the only line added to `.env.example`). **Three are now dead** and should be deleted from production if present: `GEP_BOID_MAP_TTL_MS`, `STOCK_HEAL_ACTIVITY_WINDOW`, `STOCK_HEAL_MIN_PEERS_ON_DATE`.
+
+> **Delete those three names character for character.** `HEAL_ACTIVITY_WINDOW`, `HEAL_MIN_PEERS_ON_DATE`, `HEAL_LOOKBACK_DAYS` and `HEAL_MAX_PER_CYCLE` — without the `STOCK_` prefix — look almost identical and **are still used**. Deleting one of those by eye would silently change how aggressively missing sales data is detected, in a subsystem whose failures cannot be repaired the next day.
+
+The ones that gate this deploy:
+
+| Variable | What to do | Why |
+|---|---|---|
+| `JWT_SECRET` | **Do not touch it.** | The app refuses to start without it (32+ characters, not the placeholder). It is not only the login key: the signed vendor-photo links and the training video tickets are both derived from it. Rotating it signs everyone out **and** breaks every photo link and video ticket already handed out. |
+| `ALLOW_SSE_QUERY_TOKEN=1` | Set it, **for this release only**. Write down the deploy date so the next release removes it. | Browser tabs still on the old build open the live-updates stream with the token in the URL. Without this they lose live updates mid-shift. Left on forever, the login token keeps landing in server logs. |
+| `SALES_HISTORY_START` | **The owner must supply one date** (`YYYY-MM-DD`, IST): the first day from which the sales history in this database is complete. | While it is blank, no customer can ever read "Never purchased" — they all read "History unknown" — and the Customer MIS refuses outright rather than answering with a wrong number. A made-up date is **worse** than a blank one: it would label long-standing customers as never having purchased, and the calling team would ring them as cold leads. |
+| `NODE_ENV=production` | Confirm. | It makes the CORS list strict and makes a port clash fail loudly instead of leaving a zombie process. |
+| `CORS_ORIGIN` | Must contain, character for character, the `https://` origin that actually serves the web app. Keep `https://localhost` for the Android wrapper. | One wrong character and the browser refuses every API call — a blank screen, not an error. **This is the single most likely cause of a failed go-live.** |
+| `UPLOAD_FALLBACK_URL` | Must be **blank**. | It is a developer convenience that redirects photo misses to another host. |
+| `UPLOAD_ROOT` | Confirm it matches where the pre-May-2026 vendor photos actually sit (the default resolves to `/opt/sunaar-erp/uploads`). | Wrong path = every legacy photo shows as broken, quietly, with no error anywhere. |
+| `DISABLE_CRON_LEADER_LOCK` | **Must never be 1.** | It removes the guard that keeps only one process running the background jobs. With it off and two processes running, every showroom sync runs several times at once against the same rows and the same slow source procedure. This is the one setting that could genuinely corrupt figures rather than just hide them. |
+| `CRM_BOOT_BACKFILL`, `LEDGER_BOOT_BACKFILL` | Both **absent or 0** on the first boot. | The CRM one replays history from 2022 at start-up and saturates the connection pool, starving logins and dashboards — at exactly the moment everyone is watching the new release. |
+| `SQL_REQUEST_TIMEOUT_MS` | Leave at 600000. | The stock procedure takes ~70 seconds and long reports are allowed the full 10 minutes. |
+| `WHATSAPP_CREDENTIALS_KEY` | Only if WhatsApp goes live this release. It must be its own 32-byte key; the code refuses `JWT_SECRET` here. | It fails closed: without it, saving WhatsApp credentials returns an error and nothing else is affected. |
+| `TRAINING_MEDIA_TOKEN_SECRET` | **Leave blank.** | Blank is correct — the key is derived from `JWT_SECRET` and works across restarts and processes. Setting it short, or equal to `JWT_SECRET`, is worse than leaving it empty. |
+
+**Frontend configuration is baked in at build time.** `web/.env.production` currently sets `VITE_API_BASE_URL=https://erpmobile.anvatrix.cloud/api` while `backend/.env.example` sets `APP_URL=https://erp.anvatrix.cloud`. **Those are two different hostnames and at least one is stale.** Whichever origin serves the page must appear verbatim in `CORS_ORIGIN`. Setting `VITE_API_BASE_URL=/api` would make everything same-origin and remove CORS from the picture entirely — that is the safer shape, but it is a decision for the server person and the owner, not something to change unilaterally. **Editing `.env` on the server does nothing to an already-built bundle.**
+
+### 6.4 Scheduled jobs
+
+There are **24 scheduled tasks across 21 active files**, all in-process node-cron tasks inside the API — not operating-system cron. They exist only while the process is up and they all stop when it restarts. A PostgreSQL advisory lock means **only one API process runs them**, so a multi-process setup is safe. Every job is written to be idempotent and most carry a busy guard.
+
+| Job | Schedule (IST) | Notes |
+|---|---|---|
+| **Stock snapshot** | **00:00** | The one job whose missed run cannot be repaired. Two retry ladders: failures at 1/2/5/10/15 min without limit; **incompleteness** at 15 min / 30 min / 1 h / 2 h / 3 h, at most 6 attempts, which walks out to about **09:48**. A later same-day fetch **replaces** that showroom's rows for today (OQ-08), so re-runs never double-count. |
+| **Stock auto-heal** | every 15 min | The last line of defence within the same day. **The hard deadline is midnight:** a cell still open when the Indian day rolls over is marked stuck and can never be filled. |
+| Branch auto-relink | 01:00 | Adopts data rows whose showroom was registered after their data arrived. Every update is "where branch is null", so a quiet night touches nothing. |
+| Sales sync | 00:00 + every 10 min, 06:00–23:50 | Midnight run retries until it succeeds and repairs the previous month at month-end. |
+| Sales auto-heal | every 5 min | Note that KHO permanently fails the global completeness check by design, so "something is incomplete" is the normal state. |
+| Payments sync | 00:05 + every 10 min | The 5-minute offset from sales is deliberate. Do not retime. |
+| Payments auto-heal | every 5 min | |
+| CRM customer master | 00:15 + every 10 min | 3-day intraday window, 3-month midnight recovery, 6-hour alert cooldown. |
+| CRM auto-heal | every 15 min | |
+| **CRM thank-you catch-up** | **00:30 and 06:30** | **The one job that reaches a customer.** Runs after the midnight Kitty snapshot so a newly opened Kitty gets its thank-you; never runs intraday. Read as a catch-up rather than a re-send, but **its behaviour on a double run has not been proven against production data** — watch the first two mornings. |
+| Kitty sync | 00:15 + every 10 min | The thank-you at 00:30 depends on this having run. Do not retime it later. |
+| Collections sync | 00:10 + every 30 min | |
+| Scheme calling | 00:05 + every 10 min | Plus roster-aware healing every 15 min. |
+| Advance orders | 00:15 + every 20 min | |
+| **Daily stock movement ledger** | **00:35** | The 35-minute delay is deliberate grace for the stock and sales retries above it. Do not move it earlier. |
+| Ledger auto-heal | every 30 min | Picks up missing dates; leaves today to the daily run. |
+| **Vendor reminder digest** | **09:30** | **This emails people outside the company.** Guarded by a per-day flag row so restarts cannot double-send — but the manual "run now" trigger deliberately ignores that guard. |
+| Training session cleanup | every minute | Harmless. Closes abandoned video sessions. |
+| Vendor draft cleanup | **disabled** | Commented out in `server.js` since 26-May-2026 because drafts now persist until the vendor acts. **Do not "fix" the commented-out lines.** |
+
+**Do not deploy between 23:30 and 10:00 IST.** If the API is down across midnight, or crons are still disabled from the migration, that date's stock is gone for every showroom, permanently.
+
+---
+
+## 6.5 THE DEPLOY ORDER CHECKLIST
+
+**Nineteen steps. In this exact order. Nothing here has ever been run.**
+
+This order is what it is because of one hard constraint and one soft one. **Hard:** migration 11 (`2026_09_14_sales_audit_reviews.sql`) removes a uniqueness rule that the *old* running code depends on, so the application must be fully stopped before the database work starts and started again after it — this cannot be a rolling update. **Soft:** the backup has to be taken *after* the stop, because a backup taken while staff are still selling cannot be restored without throwing away their work.
+
+Where the verifiers disagreed with the research, the verifiers win. Two things changed as a result: the run applies **36** files, not 30 or 21, and the runner must be run **twice**.
+
+**There is no undo for any individual step.** The migration runner keeps no record of what it applied and there are no down-migrations anywhere in the repository. The only rollback that exists is: restore the step-6 backup and start the old code again. That is stated once here and referenced by every step below.
+
+---
+
+**☐ Step 1 — Decide and write down how the code reaches the server. THIS IS A BLOCKER.**
+*Who:* whoever does the code release (not the owner, not the server person alone).
+*What:* 17 of the 23 files in `backend/db/migrations/` are **untracked in git**, along with 13 changed files in `backend/db/` including `schema.sql`, `payments-views.sql`, `crm-schema.sql`, `vendors-schema.sql`, `sales-schema.sql` and `migrate.js` itself. Every deploy line in `README.md` starts with `git pull`. Decide in writing: commit and push everything, or copy the working tree. Then confirm on the server that all 17 files are physically present. Also make sure `package.json` and `package-lock.json` travel **together** for both `backend/` and `web/` — `npm ci` fails outright if they disagree.
+*Why here:* nothing else is meaningful until the files exist on the server.
+*If skipped:* `migrate.js` line 101 is `if (!fs.existsSync(fullPath)) continue;` — **a missing file is skipped in complete silence.** No warning, no error, exit code 0. A `git pull` deploy would apply 19 of 36 files, print a clean success, and then **nobody could log in at all**, because `session_version` would not exist and the authentication path reads it on every single request. This is the most likely way this deployment goes wrong.
+*Undo:* not applicable — nothing has changed yet.
+
+**☐ Step 2 — On the server, re-read and count before the run.**
+*Who:* whoever does the code release.
+*What:* open `backend/db/migrate.js` and count the file names in its list. **It must be 36.** If it is not 36, stop and ask — files were added or lost in transit. Also re-read `backend/db/schema.sql`: it was rewritten at 23:07 on 20-Sep while this document was being written, and five agents were still editing the tree.
+*Why here:* the "36" in step 10 is the only real safety check in the whole run, and it is worthless if the list changed.
+*If skipped:* you have no baseline to check the run against.
+*Undo:* not applicable.
+
+**☐ Step 3 — The owner agrees the window and the downtime, in plain words, and supplies three answers.**
+*Who:* the owner decides; the server person books it.
+*What:* the app is **down for the whole run**, so this cannot happen with staff working, and it must **not** run between 23:30 and 10:00 IST. The owner also supplies, before the day: (a) the `SALES_HISTORY_START` date — "from which date is the sales data in this system complete and trustworthy?"; (b) the real first trading date of any showroom whose stock data is older than its opening; (c) a yes or no on whether the daily vendor reminder email starts on day one or is held for 24 hours while the order data is checked.
+*Why here:* the window decides everything after it, and two of those three answers are typed into the environment file at step 7.
+*If skipped:* a deploy across midnight loses a day of stock for every showroom, permanently.
+*Undo:* not applicable.
+
+**☐ Step 4 — Read-only pre-flight against production (about five minutes).**
+*Who:* the server person, with the owner's authorisation for read-only queries.
+*What:* (a) free disk space on the database server; (b) any `statement_timeout` or `idle_in_transaction_session_timeout` set on the application role or the database; (c) the PostgreSQL major version; (d) row counts and on-disk size for `inventory.stock_snapshots`, and row counts for `crm.scheme_call_events`, `sales.rso_changes` and `sales.rso_change_reviews`; (e) the constraint list on `inventory.stock_snapshots` — is the widened key `(snapshot_date, _tag_id, _branch_id)` already there?; (f) whether `analytics.ledger_sync_log` and `analytics.ledger_branch_heal_queue` exist; (g) the real cron times on the server.
+*Why here:* four of these decide whether the run takes minutes or hours, and two of them would turn a 2-second change into an outage if they are wrong.
+*If skipped:* if the disk fills mid-run, PostgreSQL can stop accepting writes entirely and the live business goes down in a way a restore does not immediately fix. If a statement timeout is set, the long steps are cut off part-way, repeatedly, with a confusing error.
+*Undo:* nothing to undo — these are read-only.
+
+**☐ Step 5 — Stop the application.**
+*Who:* the server person.
+*What:* `pm2 stop sunaar-erp-api`. Confirm no application connections remain.
+*Why here:* migration 11 removes a uniqueness rule the old code needs; from the moment it applies, every RSO review save on a still-running old build fails. And the ~24 background jobs would otherwise keep writing into a half-migrated schema for the length of the run.
+*If skipped or done late:* the old app fails mid-run in ways nobody will connect to the deploy, and background jobs write into a schema that is changing under them. **`DISABLE_CRONS=1` is not a substitute** — it stops the jobs but leaves staff using the app.
+*Undo:* yes — start it again.
+
+**☐ Step 6 — Take the full database backup NOW, with the app already stopped.**
+*Who:* the server person; the owner confirms in writing that it was done.
+*What:* a full restorable backup. Confirm the file exists, is a plausible size, and that a restore has been tested at least once. Write down where it is and how to restore it. Note the exact current version of the application code so it can be put back too.
+*Why here:* after the stop, not before. This is the only way back that exists.
+*If skipped:* any surprise during the run — and the first run of this size on this database is exactly where surprises live — has no way back at all.
+*If taken before the stop:* restoring it silently throws away every sale, payment, collection and customer note recorded in between. In a jewellery business that is real money and real customer records, gone with no record that they existed.
+*Undo:* not applicable.
+
+**☐ Step 7 — Set `backend/.env`, then leave it alone.**
+*Who:* the server person.
+*What:* add `SALES_HISTORY_START` (the owner's date from step 3) and `ALLOW_SSE_QUERY_TOKEN=1`. Confirm `NODE_ENV=production`, `CORS_ORIGIN`, `PORT`, the MSSQL block, the mailer block, `UPLOAD_ROOT`, and that `UPLOAD_FALLBACK_URL` is empty, `DISABLE_CRON_LEADER_LOCK` is absent, and both boot-backfill switches are absent or 0. **Do not change `JWT_SECRET`.** Delete only the three dead names, spelled exactly — `GEP_BOID_MAP_TTL_MS`, `STOCK_HEAL_ACTIVITY_WINDOW`, `STOCK_HEAL_MIN_PEERS_ON_DATE` — and **do not** delete `HEAL_ACTIVITY_WINDOW`, `HEAL_MIN_PEERS_ON_DATE`, `HEAL_LOOKBACK_DAYS` or `HEAL_MAX_PER_CYCLE`, which look almost identical and are still used.
+*Why here:* before the restart, and before the frontend build, because the build reads its own settings and the restart must pick these up.
+*If skipped:* `CORS_ORIGIN` wrong = the app loads and then every request fails, a blank screen with no explanation. `ALLOW_SSE_QUERY_TOKEN` missing = anyone with a tab already open loses live updates on day one.
+*Undo:* yes — it is a text file, and a further restart with `--update-env` applies a correction.
+
+**☐ Step 8 — Install the backend packages.**
+*Who:* the server person.
+*What:* in `backend/`: `npm ci --omit=dev`. Confirm first that the Node major version on the server is the one the API is known to run on — `backend/package.json` has **no `engines` field**, so nothing enforces it.
+*Why here:* the migration runner is a Node script and needs the dependencies.
+*If skipped:* the run fails immediately, which is harmless at this point.
+*Undo:* yes.
+
+**☐ Step 9 — Run the database work as ONE command, once.**
+*Who:* the server person.
+*What:*
+
+```
+cd backend
+PGOPTIONS='-c lock_timeout=15s' npm run migrate 2>&1 | tee migrate-$(date +%F-%H%M).log
+```
+
+**This is a single command that applies 36 files in a fixed order. The order is inside `migrate.js` and must not be changed, and no file may be run on its own.** Do **not** open the migrations folder and run files by hand.
+
+**Three files in `backend/db/` must never be run by hand:**
+- `migrations/2026_05_27_vendor_buy_index.sql` — its own header says "do NOT execute on prod"; it is applied by its own script.
+- `migrations/2026_07_22_remove_advance_order_spec_defaults.sql` — a one-off delete, deliberately outside the list.
+- `analytics-schema.sql` — not part of the deploy; the May analytics-ledger migration already creates those tables.
+
+*Why the lock timeout:* several steps take an exclusive lock. A lock request that cannot be granted immediately queues, and **every subsequent reader queues behind it**, even readers that would not have conflicted. A 15-second timeout makes a blocked change fail fast instead of stalling everything. Each file is its own transaction, so a lock failure leaves nothing half-done in that file — clear the blocking query and re-run the whole command.
+
+*Why capture the output:* the runner keeps no record of what it applied. If it dies part-way, the log is the only evidence of where it stopped.
+
+**The 36 files, in the order they run:**
+
+| # | File | What it does, and why it is here | If it is skipped or moved |
+|---|---|---|---|
+| 1 | `00-schemas.sql` | Creates the 17 schemas everything else lives in | Everything after it fails |
+| 2 | `schema.sql` | Core tables: `core.branches`, `identity.admins`, `hr.employees`, `inventory.stock_snapshots` and the whole stock-norm family. **New tonight:** a plain index on `stock_snapshots` over the upper-cased category, and a guarded block that widens the stock natural key | **The longest and riskiest step in the run, and it is not even a migration.** A plain index build locks the biggest table against new rows for its whole duration, and nobody has counted that table. Must not overlap the morning stock fetch. If the widened key is not already in production, this also runs a full duplicate scan first |
+| 3 | `2026_05_28_inventory_parity.sql` | Stock sync log, system flags, per-day sync, branch heal queue | Without it a fresh database has no heal queue at all |
+| 4 | `2026_05_28_stock_uk_branch_fix.sql` | Widens the stock natural key to include the showroom | Runs an unconditional duplicate scan of the stock table on **every** deploy, forever |
+| 5 | `2026_05_28_analytics_ledger.sql` | The analytics ledger tables, tag movement events, `ledger_sync_log`, `ledger_branch_heal_queue` | **If these are not already in production, step 35 silently does nothing and the ledger safety net is not fixed.** Confirm at step 4 |
+| 6 | `2026_09_16_norm_schema_consolidation.sql` | Moves norm DDL off request paths; de-duplicates MFG types; one-time weight backfill under a flag so it can never run twice | Must precede the new code: the old code created these on ordinary page loads, taking a table-wide lock every visit; the new code does not, so the norm screens break if the code ships first |
+| 7 | `training-schema.sql` | Training catalogue and engagement sessions | — |
+| 8 | `2026_09_14_training_session_start.sql` | Client start key + partial unique index | Small and quick. Old sessions stay blank on purpose |
+| 9 | `sales-schema.sql` | Sales tables | — |
+| 10 | `2026_09_14_sales_audit_identity.sql` | Ten identity columns on `sales.rso_changes`, an evidence CHECK, three indexes; old rows honestly marked unresolved | Adding the CHECK re-reads every existing row while holding the table locked — measure that table at step 4 |
+| 11 | `2026_09_14_sales_audit_reviews.sql` | **Drops the old unique key** on review rows, adds identity columns | **This is the file that forces the app to be stopped.** A still-running old build fails on every RSO review save from the moment it applies |
+| 12 | `payments-schema.sql` | Payments tables | — |
+| 13 | `payments-views.sql` | **Drops three views with CASCADE** (`sales.v_bill_payment_check`, `sales.v_transactions`, `payments.v_collections`) and rebuilds the bill materialised views from all history; adds two new indexes on them | Likely the second-longest step. **Every sales, bill, payment, collection and CRM read is unavailable while it runs.** The CASCADE also destroys `crm.v_customers` and `crm.v_customer_link_current`, which only come back at steps 14 and 17 — **so if the run dies anywhere at or after this step, do not start the app; run the whole command again to completion** |
+| 14 | `crm-schema.sql` | CRM tables; rebuilds `crm.v_customers` | Must follow step 13 |
+| 15 | `2026_09_15_scheme_call_idempotency.sql` | Request key + fingerprint on scheme call events | Before the code that sends a request key. Stops a double-click creating two call records |
+| 16 | `2026_09_13_customer_workflows.sql` | Creates `crm.customer_tasks`, `customer_calls`, `customer_activity_events` with append-only triggers; adds the scheme-call split columns and **back-fills every existing row**; closes any occasion task an earlier build left open | **Two live-data edits hide in what looks like a table-creation file.** It is also the only place left in the whole run where four CHECK constraints are dropped and re-added **unconditionally**, re-validating a growing production table four times on every deploy forever. If `crm-schema.sql` has not run first, the scheme-call half is skipped **in silence** and the file still reports success |
+| 17 | `2026_09_21_customer_link_overrides.sql` | Append-only manual link/unlink of a bill or Kitty account (OQ-04); rebuilds `crm.v_customer_link_current` | Fails gently: until it exists the app falls back to the automatic link and says the correction store is not set up |
+| 18 | `2026_09_22_reception_visits.sql` | Reception register import batches and walk-in visits | Until it runs, every register upload answers "storage not configured". **Visits can never be edited after import** — the first real upload must be a small test file, and the owner still owes the sample register page |
+| 19 | `integrations-schema.sql` | Encrypted external-service connections | — |
+| 20 | `vendors-schema.sql` | Vendor accounts, products, orders, audit. **This is where the vendor availability default is actually dropped and where the dispatched status is actually added** | A vendor product saved without an availability figure used to become "1 piece" and now becomes "not stated" — **from this step, not from step 24.** The only correct mitigation is that the app is stopped for the whole run |
+| 21 | `2026_09_15_session_version.sql` | `session_version` on all three account tables | **Must precede the new code with no exceptions** — it is read on every sign-in and every request, so code first means nobody can log in at all. Harmless to the old code, and nobody is signed out by the deploy |
+| 22 | `2026_09_20_entity_change_events.sql` | Append-only master-data change history | The new code **refuses** a change it cannot record. Without this table, nobody can add or edit a staff member, admin, showroom or category, or lock/unlock/copy/finalise a month's targets |
+| 23 | `2026_09_16_vendor_order_dispatched.sql` | Dispatch columns and the widened order status list | **A complete no-op** — step 20 already did all of it. Must still follow step 20 |
+| 24 | `2026_09_13_vendor_availability.sql` | Vendor availability: explicit zero, no implicit one | **A complete no-op** — step 20 already did all of it |
+| 25 | `2026_09_13_order_capacity.sql` | The biggest structural migration: capacity scopes, commitments, norm mappings, order requests, stock order events, the capacity lock function, a write gate on **12 tables**, and four triggers that mark a scope's stock proof stale | **Installs a single global lock that the whole nightly stock import holds for its entire transaction.** From this point, while stock is importing, nobody can create or change a vendor order and nobody can edit a norm — those requests wait. **The first night after deploy must be watched** |
+| 26 | `2026_09_13_stock_receipts.sql` | Receipts, lines and reconciliations, with the disposition and reversal columns; re-states a seven-state rule under a guard | Aborts loudly if step 25 has not run — the safe kind of failure |
+| 27 | `2026_09_24_stock_receipts_represented_state.sql` | Widens that rule to eight states by adding `represented_in_stock` (OQ-07) | **Silent if run out of order.** It gives up quietly if the receipts table is absent, and step 26 then re-imposes the narrower rule — so the first time a reviewer marks a piece as already in stock, the save is refused at the counter |
+| 28 | `2026_09_13_stock_source_proof_index.sql` | One index for finding the latest stock-source proof | Pure speed. Not guarded, so it aborts the whole run with a clear error if it comes before step 25 |
+| 29 | `targets-schema.sql` | Target schemes, heads, store and RSO targets | — |
+| 30 | `collections-schema.sql` | RSO collection pipeline | **Required by step 36** — the roster view reads it |
+| 31 | `kitty-schema.sql` | Kitty saving-scheme pipeline | — |
+| 32 | `orders-schema.sql` | Advance-order status pipeline | — |
+| 33 | `google-reviews-schema.sql` | Google review exports and ingest | — |
+| 34 | `customer-reference-schema.sql` | Referral register and ingest | — |
+| 35 | `2026_09_23_ledger_sync_log_partial.sql` | Widens the ledger status rule to allow `partial` | **Small file, biggest consequence.** Last because the ledger reads sales, stock, payments and collections. **Silent if the ledger tables are absent.** Get this wrong and the daily ledger keeps crashing the moment a showroom is missing — so instead of flagging the gap and queueing that showroom for re-fetch, the whole report dies and the showroom is never healed. **A day's stock can never be fetched again, so that is a permanently lost day** |
+| 36 | `2026_08_19_branch_roster.sql` | `core.branches.opened_on` and `core.v_active_branches` | **Must stay last** — the view reads sales, stock, payments and collections. It is a create-or-replace view, so columns can only be **added at the end**: a deploy died on "cannot drop columns from view" on 2026-09-06. **Nobody may tidy its column order.** If it is skipped, six healers, the Sales Overview roster, Stock Norms coverage and every Targets page return errors |
+
+*If skipped or run out of order:* most failures are loud and safe. **Three are silent** — steps 16, 27 and 35 — and those are the dangerous ones, because the deploy goes green and the damage shows up days later.
+*Undo:* **none.** Restore the step-6 backup.
+
+**☐ Step 10 — Check that the run actually finished.**
+*Who:* the server person.
+*What:* count the lines that say `applied` in the saved log. **There must be exactly 36.** Fewer means files never reached the server and were skipped in silence — do not continue; go back to step 1. If the run stopped with an error: read the last `→ Applying` line, fix the named cause, and **re-run the whole command from the top**. Every file is safe to repeat. Do not try to start from the middle.
+*Why here:* this is the only real safety check in the run.
+*If skipped:* a half-applied database will start the app cleanly and print a reassuring log, and the failure will surface days later as blank screens and "not configured" messages.
+*Undo:* re-running is safe; otherwise restore the backup.
+
+**☐ Step 11 — Run `npm run migrate` a SECOND time.**
+*Who:* the server person.
+*What:* the same command again. It will be fast — every guard short-circuits.
+*Why here:* the write gate on `core.branches` is built at step 25 by listing the columns that exist at that moment, and `opened_on` is not created until step 36. On a first deploy that column is therefore **not** gated — and it is exactly the column the owner is about to fill in by hand. A second pass rebuilds the gate now that the column exists.
+*If skipped:* an `opened_on` edit could run at the same time as a capacity computation instead of waiting for it. Not fatal, but avoidable for the cost of one command.
+*Undo:* none needed — it changes nothing else.
+
+**☐ Step 12 — Build the web application.**
+*Who:* the server person.
+*What:* confirm `web/.env.local` does **not** exist on the server (it is gitignored, but if anyone ever copied it across it silently overrides the production API address at build time). Confirm the API address in `web/.env.production` is the right one — **it is compiled into the bundle and cannot be changed afterwards without rebuilding.** Then: `cd web && npm ci --include=dev && npm run build`.
+*Why `--include=dev`:* vite is a devDependency, so `--omit=dev` makes the build fail. The backend is the opposite. **Do not use whichever README line is nearest** — several of them are inconsistent, and one runs `npm run migrate` inside `web/`, where no such script exists.
+*If skipped or wrong:* a new backend serving an old frontend — the worst intermediate state.
+*Undo:* yes — rebuild.
+
+**☐ Step 13 — Put the built application where nginx actually serves it.**
+*Who:* the server person.
+*What:* the build writes to `/opt/sunaar-erp/web/dist`, but the README also references `/var/www/sunaar-erp-web/current`. **Nothing in any deploy command copies anything.** Confirm which folder nginx serves and, if it is not the dist folder, copy the build there.
+*Why here:* after the build, before the restart.
+*If skipped:* the whole deploy reports success with every green light and staff keep seeing the old application — and the team will hunt the problem in the backend, where it is not.
+*Undo:* yes.
+
+**☐ Step 14 — nginx: six things, and OQ-17 answered in writing.**
+*Who:* the server person.
+*What:* confirm and then reload:
+1. **The SPA fallback** — `try_files $uri $uri/ /index.html`. Without it, the home page works but every refresh and every direct link returns the API's raw JSON "Route not found", which staff will read as the app being broken.
+2. **`index.html` must not be cached**, or staff keep seeing the old version after an update and report that the fix did not work.
+3. **`/api` proxied** to the Node process on port 5000. Any mistake here is a 502 on every request.
+4. **`/uploads` proxied to Node and NEVER served from disk (OQ-17)** — answer this one in writing. The app's own guard returns 404 without a valid signed link, before any database read, but an nginx `location /uploads { root … }` block serves the files straight from disk and never reaches the app. Only pre-May-2026 vendor product photos are on disk; everything since is stored in the database and is unreachable by any web path.
+5. **`proxy_read_timeout` at least 660 seconds** (and check `proxy_send_timeout`). nginx's default is 60 seconds; the stock procedure takes ~70 and reports are allowed 10 minutes. **This is the most likely day-one surprise and it is not on anyone's existing prerequisite list.** With the default, a long report returns a 504 at exactly 60 seconds while the Node side keeps working and finishes the job — so the data may actually arrive while the user is told it failed, and they retry and pile more load on.
+6. **`client_max_body_size` at least 50m**, and **exactly one proxy layer** in front of Node (the app trusts one). If Cloudflare or a load balancer sits in front of nginx, the client address is read wrong — and because a whole showroom shares one public IP, the network-level rate limits would become limits for the **entire company**: one person's repeated typo could lock out every showroom at once.
+*If skipped:* see each item.
+*Undo:* yes — nginx configuration is reversible.
+
+**☐ Step 15 — Start the application and read the start-up log.**
+*Who:* the server person.
+*What:* `pm2 start sunaar-erp-api --update-env` (or `restart --update-env`), then `pm2 logs`. **A plain restart does not pick up an edited `.env`.** The log must show: the correct MSSQL target host and database; `✓ Mailer ready`; the vendor mailer line; `Cron leader lock acquired for this API process.`; and **one `✓ Cron scheduled` line per job**. If `DISABLE_CRONS` was used anywhere, confirm it is gone.
+*Why here:* after the database and the frontend, and this log is the proof that the right configuration loaded.
+*If skipped:* without `--update-env` the new `.env` is silently ignored and the deploy appears to succeed while changing nothing. If **neither** process shows the cron lines, nothing is syncing — and an app where nothing syncs looks completely healthy, because yesterday's numbers are still on the screen. It could go unnoticed for days, and lost stock days cannot be recovered.
+*Undo:* yes.
+
+**☐ Step 16 — Set the two values only a human can supply.**
+*Who:* the server person applies them; the **owner** supplies the facts.
+*What:* (a) set `core.branches.opened_on` for every showroom whose stock data is older than its opening, to the real trading start date; (b) set the thank-you go-live flag (`crm.system_flags`, flag `crm_sales_thank_you_go_live`, note `YYYY-MM-DD`) when the owner is ready for thank-you tasks to start.
+*Why here:* after the roster view exists (step 36) and after the second migrate pass (step 11).
+*If skipped:* with `opened_on` empty, the opening date is derived from the earliest fact in any pipeline — and stock can arrive at a showroom before it opens to customers — so the app expects data for dates the showroom was not trading and those cells sit permanently stuck in the heal queue. That produces a stream of false alarms which trains everyone to ignore the coverage warnings, **which is exactly how a real missing showroom gets missed.** With the thank-you flag unset, no thank-you task is ever generated (this is safe, and deliberate).
+*Undo:* yes — both are ordinary values that can be corrected.
+
+**☐ Step 17 — Someone must actually use the application before anyone goes home.**
+*Who:* the server person, with one staff member who knows the screens.
+*What:* log in; **refresh the page once** (this alone proves the nginx fallback); open the Dashboard, Sales Overview, Stock Norms, Targets, Customer 360 and the Vendor pages; add and immediately delete one test staff member (this proves the audit table landed); open one vendor product photo from before May 2026.
+*Why here:* because **the application does not check its own database at boot.** The only thing that stops it starting is a missing or weak `JWT_SECRET`. It starts happily on a half-migrated database and prints a clean, reassuring log.
+*If skipped:* a deploy that missed even one file passes every earlier check and is discovered days later by staff — by which time any lost stock days cannot be recovered. Any "not configured" message or blank screen means a file did not apply: go back to step 10.
+*Undo:* not applicable.
+
+**☐ Step 18 — Watch the first night and the first morning.**
+*Who:* the server person watches the log live; an admin confirms on screen the next morning. The owner should be told which night is being watched.
+*What:* in the log, in order: the stock snapshot line and how many rows were stored; showrooms published as **interim** completeness (that is normal, not a fault); any warning naming showrooms where proof was **rejected**, with the reason; any warning about source codes outside the showroom roster; and the closing line, which must say every expected showroom was captured. **Watch the duration against previous nights** — the new write gate from step 25 means the import now serialises against capacity work. Next morning, **before 10:00 IST**, confirm the midnight fetch completed for every showroom, the 00:35 ledger run finished, and any missing showroom appears in the heal queue rather than crashing the report.
+*Why here:* it is the first exercise of the one thing that cannot be repaired later.
+*If skipped:* a "successful" stock sync can be missing an entire showroom, permanently. **The completeness retries stop at about 09:48; the hard deadline is midnight.** A showroom missing at 09:45 needs a human, that day.
+*Undo:* **none. This is the one category of damage in the whole system that no backup, no rollback and no amount of later work can undo.**
+
+> **Two things make step 18 harder than it should be, and both are on record.** First, **the stock heal queue has no screen and no API route** — sales, payments, Kitty, collections and the ledger all expose theirs to an admin, but stock does not. The only ways to see it are the server log, a direct query on the heal-queue table, or the read-only detector script, which loads the production environment and may therefore only be run by the server person on the server. Second, **nobody is emailed when a stock sync fails or drops a showroom.** The alert-email facility exists and `ALERT_EMAIL` is configurable, but the stock cron never calls it — the only caller in the whole backend is the CRM cron. Until both change, the morning stock check is a **human duty with a name against it**, not a safety net. The owner must decide whose name.
+
+**☐ Step 19 — The first-week business checks, and four things nobody may do yet.**
+*Who:* the owner, with the people named below.
+*What, in priority order:*
+
+1. **Ordering readiness** (admin, every morning of the first week) — open the capacity review page. Every trading showroom must read "Can order". `interim` is normal and is never reported as verified. A selling showroom still missing, incomplete or stale after about 10:00, or named with an unmapped source category, **cannot place vendor orders at all** until that category name is added to the category master exactly as the source spells it.
+2. **Total Sales, bills and average ticket** (owner with one showroom manager, first full day) — pick one showroom and one closed day and compare all three with that showroom's own day book. Everything else in the app is built on this number.
+3. **The five category buckets must add up to Total Sales** (owner, on screen) — and look at how big Unclassified is. A large Unclassified means production category names are not mapped, which understates Diamond and Antique and feeds straight into manager payouts.
+4. **Stock value, pieces and dead stock %** (owner with a showroom manager) — one showroom, one category, against that showroom's own stock report. Pieces include reserved and in-transit (OQ-09); dead stock is the share of value at 365 days or older.
+5. **The order allowance on one real norm scope** (owner or inventory admin, with a calculator, **before letting staff order**) — norm 100, stock 70, commitment 20 → maximum additional order 10, and 11 must be refused for **every** role including super admin.
+6. **The RSO list against the real staff roster** (owner or HR, day one) — every salesperson exactly once, under the right code, at the right showroom. The emp code is parsed out of the POS salesperson name (trailing digits, else leading digits, cast to a number), so leading zeros are lost and a trailing counter number would be misread. **Two people merged into one row means one of them is paid the other's incentive.**
+7. **The Daily Ledger** (owner or admin, daily for the first week) — how many rows are WARN or FAIL, and what is in `unknown_out`. `unknown_out` is stock that left with no sale and no transfer recorded anywhere: **it is the shape shrinkage takes in this ledger.** `SKIP_STALE` is not a fault — it means the ledger refused to guess.
+8. **The first month-end payout** (owner with whoever calculates incentive today, **in parallel with the old method, not instead of it**) — hand-work two salespeople end to end, check the manager below-80% gate fires on the diamond and antique heads only and **not** where no sale target is saved, and check the Kitty slab comes from gross while the rupees come from net. **Before pressing Finalize, save or print the payout screen.** Finalizing deletes and rewrites that month's snapshot; a wrong finalize is correctable by re-finalizing and the superseded figures survive in the change log — **but a payment already made cannot be un-made by the app.**
+
+*Four things nobody may do yet:*
+- **Do not delete or rename a product category.** Today, deleting one — or merely correcting its spelling — rewrites **every historical stock snapshot row** for that category with no date limit, and nobody is told. It is reversible in principle only if someone knows it happened and knows the exact old spelling. When the guard is deployed and proven, the rule becomes **deactivate, never delete**. This instruction must reach everyone with admin access.
+- **Do not press Export on the Customer MIS** on the real customer base during business hours. It currently rebuilds the entire all-history aggregate once per 15 customers. This instruction has to reach whoever has the button.
+- **Do not rename a role string**, ever, and never fold roles into departments.
+- **Do not re-enable the vendor draft cleanup job.**
+
+*Undo:* these are checks, not changes.
+
+---
+
+> ### ROLLBACK RULE
+> **There is no undo.** The runner keeps no record of what it applied, there are no down-migrations anywhere in the repository, and several steps cannot be reversed by re-running — a dropped unique constraint, deleted duplicate rows, a rewritten table. If the run fails and re-running the whole command does not fix it, the **only** way back is to restore the step-6 backup and start the old code again. Everything staff did after that backup is lost, which is exactly why the application is stopped before the backup is taken. **Decide before you start who is allowed to make that call.**
+>
+> And one thing no rollback touches: **a lost stock day cannot be recovered.** The source procedure returns today only — no date parameter, no backfill, no archive, no script. Restoring a backup restores what was captured, not what was missed.
+
+---
+
+### 6.6 Setup and rollback notes for the code itself
+
+- **Reverting a slice:** revert a completed package by the files it lists. **Never reset the worktree** — it holds hundreds of uncommitted changes including the owner's own hand-edits to the vendor-order files on 18-Sep, which are their intent and must never be reverted.
+- **Migrations are idempotent and guarded**, so re-running takes no unnecessary lock and re-validates nothing that is already correct — with the one exception named at step 16 of the file table.
+- **No destructive legacy backfill is implicit anywhere in this scope.** No historical completed order is ever treated as received.
+- **There is no eslint, no tsconfig, no vitest and no hosted CI** — the owner declined them. So there is no lint or typecheck step in this release, and nothing in this document should be read as implying one ran.
+
+---
+
+## 7. Commands actually run, and their results
+
+**Every result below is LOCAL, against a disposable PostgreSQL 18.6 on `127.0.0.1:55432` with fixture data. None of it touched production.**
+
+### The environment contract
+
+`backend/test/run-tests.mjs` (`npm test` in `backend/`) enforces it and refuses to run otherwise: `DOTENV_CONFIG_PATH=NUL`, `DB_HOST=127.0.0.1`, `DB_PORT=55432`, `DB_USER=sunaar_test`, `DB_NAME=sunaar_guard_nonexistent` (or the suite's own fresh database), `DB_SSL=false`, `JWT_SECRET=local-test-only-secret`. It also blocks UDP and DNS, so a leak surfaces as `ERR_SUNAAR_TEST_NETWORK_BLOCKED` rather than as a silent connection to something real.
+
+### Results on record
+
+| Command | Result | When |
+|---|---|---|
+| `node test/run-tests.mjs` (full backend suite, 135 files) | **1193 pass, 0 fail, 211 skip**, 0 blocked network attempts, 0 blocked `.env` reads | 20-Sep |
+| — the 211 skips | every one is a suite whose own `*_TEST_URL` was not supplied | |
+| — one disposable database | `stockReceipt` **41/41** on `sunaar_receipt_test_cleanup_sweep_s2`, created and dropped | 20-Sep |
+| — a negative control | the pre-fix migration failed 2 tests exactly as it should | 20-Sep |
+| `npm test` in `web/` (unit) | **494 pass / 0 fail**; a later gap agent reports **510/510** | 20-Sep |
+| `METRIC_DICTIONARY_STRICT_LINES=1` metric dictionary | **9/9** | 20-Sep |
+| CRM PostgreSQL checkpoint | **33/33, zero skips** — `evidence/crm-postgres-verification.json` | earlier |
+| Stock / vendor PostgreSQL checkpoint | **32/32, zero skips** — `evidence/stock-order-postgres.json` | earlier |
+| Wave-6 re-check (**superseded, do not quote as current**) | backend 957 tests 0 fail; 43 PostgreSQL suites 504/504; 53 browser fixtures pass, sales-audit flaky | wave 6 |
+| Runner determinism | two full runs back to back gave identical per-file results (127 files, 1347 tests, 1145 pass, 3 fail, 198 skip, 220 s) | earlier |
+
+**Memory note:** keep `--jobs 1` when free memory is tight. One `--jobs 2` run crashed a suite with `0xC0000409` at about 1.7 GB free. The 18 pre-existing `sunaar_*_test_2026091*` databases must not be reused or dropped.
+
+### Still to run — the one full final check
+
+```
+backend:  npm test                                  (whole suite)
+backend:  every backend/test/*.postgres.test.js     (45 suites, each on a fresh database)
+web:      npm test                                  (unit)
+web:      npx vite build
+web:      npm run test:browser                      (108 fixtures, excluding *baseline*)
+```
+
+Browser fixtures need playwright from `SUNAAR_QA_NODE_MODULES` — **open item U123**. They run at widths 360 / 390 / 430 / 768 / 1024 / 1280 / 1440 / 1920 with every `/api` call intercepted. **Baseline failures must be kept separate from introduced ones**, as the brief requires.
+
+### Screenshots and evidence
+
+`docs/implementation/evidence/` holds per-module browser JSON for shared-ui, crm, session, crm-workflows, receipts, control-migration, dashboard, payments, vendor-*, norm-*, category-norm, order-exceptions, daily-ledger and more. Design-QA canvas-vs-app pairs are in the previous session's scratchpad under `design-qa/<screen>/`. **The 7 final canvas screenshots have not been taken.**
+
+### Quantity and financial reconciliation
+
+**None exists.** No quantity and no financial figure produced by this application has ever been compared with a real production number. The brief's acceptance examples (norm 100 / stock 70 / commitment 20 → allowance 10; the 6+6 basket; two concurrent 8s; retry idempotency; receipt 5 moving 70→75 and 20→15 with the allowance unchanged; N18 coverage; the CRM reconciliation set) were exercised **against fixture data only**. Section 6.5 step 19 is how that reconciliation is meant to happen for the first time, on real data, with a human reading it.
+
+---
+
+## 8. What users will notice — release notes in plain words
+
+*(No code terms. This is the part to read out to staff.)*
+
+**Ordering**
+- The app now refuses an order that would take a showroom past its norm — for everybody, including the owner's own login. It says why: no norm set, norm is zero, or the amount is over the allowance.
+- Pieces that are ordered but not yet delivered are counted against the allowance, so the same pieces can never be ordered twice from two showrooms.
+- Vendors can now mark an order as dispatched. It is optional — head office can still complete a confirmed order without it.
+- A cancellation after the vendor has confirmed goes through a request and a decision, with the vendor's reference recorded.
+
+**Deliveries**
+- Every delivered piece needs its own stock tag. A delivery without tags cannot be posted to stock.
+- Weights are recorded for review but are not checked against the order — nothing is refused on weight.
+- Extra pieces beyond the order are flagged and held aside, never quietly accepted.
+- A reviewer can mark pieces that were already in stock before cut-over as exactly that, kept separate from a normal reconciliation.
+
+**Stock**
+- The app now tells you when a day's stock is missing a showroom, instead of showing a total that looks complete.
+- It re-tries a missing showroom through the night and into the morning, and then queues it for repair.
+- If a showroom's stock cannot be certified — usually because a category name is not in the category master — that showroom cannot order until somebody adds the name. The message says which categories.
+
+**Numbers on the screens**
+- An amount the app does not know is shown as "No data", never as zero. A real zero still shows as ₹0.
+- The category split always adds up to the sales total, and anything unmapped is shown as "Unclassified" rather than hidden.
+- FTD means "For The Day" — one date you choose, shown beside Today and this month.
+- Month-to-date includes today and says so, with the time.
+- Growth against last month and last year compares only the showrooms present in both periods, so a brand-new showroom does not distort it. The raw figures are shown separately.
+- Kitty is never added into sales. Old gold received is never added into sales.
+- Every list shows 15 rows a page.
+
+**Customers**
+- A customer is identified by their showroom **and** their customer ID — the same ID at two showrooms is two different people.
+- The same person's IDs at different showrooms now join up automatically when the mobile number is a real one. Placeholder numbers never join anything. Customer 360 says when a profile was joined by mobile, and an admin can separate them again.
+- Any member of staff can mark a customer as do-not-contact, with a reason. Only a branch manager or above can remove it.
+- An outbound call to a do-not-contact customer is refused outright; an inbound call is still recorded.
+- Logging a call is two steps: did you reach them, and then what came of it. Nothing is pre-selected.
+- A thank-you task appears for a new purchase and for a newly opened Kitty — **only once the owner switches it on**.
+- Birthdays and anniversaries stay on the celebrations register and no longer clutter the to-do list.
+
+**Downloads**
+- If you can see a screen, you can download it, with exactly the same filters, the same scope and the same masking. Every file carries a short note saying what it covers.
+- The stock piece list still refuses downloads above about 31,000 pieces.
+
+**Signing in**
+- Signing out, changing your password, or an admin resetting it ends your session on **every** device. Updating the app does not sign anybody out.
+
+**Admin screens**
+- Every change to a staff member, admin, showroom, category, target or scheme is now recorded — who, what and when. If that record cannot be written, the change is refused rather than made silently.
+
+**Look and feel**
+- The whole app is now on the approved "Pearl & Platinum" design. Gold is used only for things you can click.
+
+---
+
+## 9. Open owner questions and the exact remaining blockers
+
+Each row: what it is · what happens if it is not resolved · the workaround already in place · the minimum input needed, and from whom.
+
+### A. Work in flight (this session)
+
+| Item | Impact | Workaround in place | Minimum input, from whom |
+|---|---|---|---|
+| **The 15 verified gaps** — in progress, **unproven** | The two that touch stock and money today are **GAP-01** (delivered pieces double-counted until someone presses a button) and **GAP-02** (a failed scorecard read silently pays the full un-scored incentive and finalizes it) | Head office clears the "waiting for stock fetch" tab daily; nobody presses Finalize while any "scoring unavailable" state is on screen | Nothing from the owner — this needs the fixes finished and then proven by the full final check |
+| **The one full final check** — not run | The state of the build as a whole is unknown | Per-wave and per-module local runs, listed in section 7 | Machine time. About 5–9 hours, single-threaded, because memory only allows one browser at a time |
+| **The cleanup check** — not run | Regressions from the cleanup and design rounds would not yet have surfaced | — | Machine time |
+| **The 7 final design screenshots** — not taken | No final visual record against the canvas | The audit-round pairs, per screen | Machine time |
+| **OB-01 … OB-30** — not started | Thirty owner-settled items unbuilt, including two new capabilities (OB-22 new-vs-existing customer business, OB-23 customer identity and mobile linking) | The decisions are recorded; nothing is lost | Machine time. The items are in the two work files named in `CONTINUE_HERE_2026-09-20.md` |
+| **`IMPLEMENTATION_LOG` waves 7–11**, `MASTER_TRACKER`, `SCREEN_COVERAGE` — not updated | Three documents are stale; `SCREEN_COVERAGE` is also missing three real routes | This document records what they would have said | Machine time, plus a fix to the route generator first |
+
+### B. Waiting on the design owner (both optional by their own instruction)
+
+| Item | Impact | Workaround | Input needed |
+|---|---|---|---|
+| `DESIGN-R3-G1-FU7` | Canvas exactness only — **the defect it describes is already fixed** by the static toolbar | Already fixed | A yes or no from the design owner |
+| `DESIGN-R3-G3-FU4` | Byte-identical loading and empty frame heights in the shared table with no pager. Not a defect; the audit never asked for it | — | A yes or no from the design owner, and an owner for the shared table |
+
+### C. Waiting on the owner personally (plain words, no jargon)
+
+| Item | What happens without it | Workaround | What the owner must give |
+|---|---|---|---|
+| **`SALES_HISTORY_START`** | No customer can ever be shown as "Never purchased" — they all read "History unknown" — and the Customer MIS refuses to answer rather than give a wrong number | The honest "History unknown" label | One date: *from which date is the sales data in this system complete and trustworthy?* **A guessed date is worse than none** — it would tell the calling team a long-standing customer has never bought anything |
+| **Showroom opening dates** | The app invents shortages for dates before a showroom existed, and those cells sit permanently stuck — a stream of false alarms that trains everyone to ignore the real ones | The heal queue absorbs them, wrongly | For each showroom whose stock data is older than its opening: the showroom name and the date it actually started trading |
+| **One sample reception register page** (U266) | Walk-in visits and walk-in conversion cannot exist; the CRM screen keeps showing "Customer IDs registered", which people will misread as footfall | The import keeps a provisional column-mapping step | A photograph or scan of one filled page, names and phone numbers hidden |
+| **Thank-you go-live date** | No thank-you task is ever generated | Deliberate: the feature answers "not configured" rather than misfiring | One date, when the owner is ready for thank-you messages to start |
+| **Vendor reminder emails on day one?** | Vendors could receive chasing emails about orders they have already fulfilled — **that cannot be taken back** | The job can be held off for 24 hours while the order data is checked | Yes or no |
+| **Advance orders before 1-Jun-2026 stay hidden?** | Staff may report that older orders have "gone missing". Nothing is deleted; they are hidden | — | Confirm: *advance orders booked before 1 June 2026 are not shown on the tracking screen — is that right?* |
+| **Kitty pre-matured cut-off of 6** | A wrong cut-off changes which schemes count as pre-matured, which moves the Kitty figure staff are measured on | The default of 6 | Confirm the number |
+| **Kitty amount field meanings** | Customer 360 shows no paid-to-date, due, overdue or redeemed figures | Fields are shown under their source names, labelled as such | What each field means in business terms |
+| **Acceptable downtime window** | The deploy cannot be planned | — | Plain words, e.g. "after closing, any night" |
+| **The legacy photo backfill** (deferred 20-Sep) | The old vendor photos keep depending on a server setting rather than on the app's own guard | The app's guard, plus the nginx confirmation at step 14 | A decision, whenever the owner wants |
+| **Who owns the morning stock check** | The one failure that is permanent has no automatic alert and no screen | A named human doing it by about 10:00 | A name |
+
+### D. Waiting on the server person (in writing)
+
+| Question | Why it matters |
+|---|---|
+| **OQ-17 — does production nginx serve `/uploads` straight from disk?** | If it does, the signed-link check is bypassed entirely for the pre-May-2026 vendor photos and anyone with a URL can view them without signing in. **No nginx configuration exists anywhere in this repository**, so this cannot be answered from the code. **Until it is answered, assume those photos are reachable.** |
+| What is `proxy_read_timeout` on `/api` today? | If it is the 60-second default, the ~70-second stock call and every long report return a 504 while the work actually completes |
+| Is `client_max_body_size` already 50m? | Photo uploads otherwise fail with an nginx error the app never sees |
+| How many proxy layers sit in front of Node? | The app trusts exactly one. More, and every network rate limit is mis-keyed onto one address — and one typo could lock out every showroom |
+| Which domain serves the web app, and which serves the API? | The two configuration files disagree, and the value is **compiled into the bundle** — it must be settled before the build |
+| Where is nginx's document root? | Nothing in any deploy command copies the build anywhere |
+| Is the SPA fallback present? | Without it every refresh shows raw JSON |
+| What does production `backend/.env` contain today? | It was correctly never opened here, so nobody can say which variables are already set or stale |
+| Is pm2 running one process or several? | The cron lock makes several safe, but the live-update caps are per process |
+| Does the legacy photo folder really sit at `/opt/sunaar-erp/uploads`? | Wrong path = every old photo silently broken |
+| Which of these migrations does production already have? | The three May-2026 files were applied once by a one-off script. **If the ledger tables are in fact absent, migration 35 silently does nothing and the ledger safety net is not fixed** |
+| Does `inventory.stock_snapshots` already use the widened key? | If not, two full duplicate scans of the biggest table run on this deploy |
+| What is the PostgreSQL major version? | It decides whether adding a column with a default rewrites the whole table |
+| Row counts for the big tables | Three steps scale with table size and none can be estimated from the repository |
+| What time do the real crons run on the server? | The repository only says the completeness retries stop at 09:48 IST |
+| Is there a verified, tested backup? | The run has no other way back |
+| Which Node major version does the API run on? | `backend/package.json` has no `engines` field, so nothing states or enforces it |
+
+### E. Read-only production queries nobody has run
+
+| Query | Why it matters |
+|---|---|
+| **What do salesperson names actually look like in the sales source?** | The emp code is parsed out of the name — trailing digits, else leading digits, cast to a number. Leading zeros are lost; a trailing counter number would be misread. **This is the highest-value unknown on the whole list, because it lands directly on payroll and is invisible on screen.** |
+| **What category values do the stock and sales sources actually return, and is every one mapped exactly?** | An unmapped stock category blocks a whole showroom from ordering; an unmapped sales category lands in Unclassified and understates Diamond and Antique, which feeds manager payouts |
+| **How many occasion dates carry a placeholder year, and which value is used?** | Only ever tested against the fixture value 1900-08-15. A different convention means nonsensical ages on the celebrations list |
+| **How long does the Customer MIS take on the real customer base?** | Measured only on a synthetic 50,000-customer set: 8.7 s for all showrooms, 0.7 s for one. A precomputed per-customer summary would fix it permanently but is a new database object and needs the owner's approval |
+
+### F. Known and accepted
+
+| Item | Status |
+|---|---|
+| `ALLOW_SSE_QUERY_TOKEN=1` for exactly **one** release | Set it at this deploy, write down the date, remove it and the old code path at the next one |
+| `core.v_active_branches` has no `is_active` filter in production | Handled in the reads, not in the view. **Not every read was audited** — the norm-coverage reader, the stock insights joins, the scheme-calling services and the branch roster service are named as unchecked. This only bites the day somebody deactivates a showroom; when that day comes, walk every roster, dropdown, filter and count |
+| The stock heal queue has no screen and no API route | Named human duty, section 6.5 step 18 |
+| No stock-failure alert email | Same |
+| Vendor forgot-password patch unapplied | The `password_resets` CHECK still refuses it |
+| "Mark dispatched" in What Is Sold | Blocked until that report maps the dispatched state |
+| No axe runner installed | **No accessibility claim can be made.** `axe-core` is approved (U105) but has never run |
+| No lint, no typecheck, no CI | The owner declined them; nothing in this document implies one ran |
+| `RULEBOOK.md` and `UI_CHECKLIST.md` say indigo | Documentation drift. **The code says Pearl**, and OQ-18 settled it |
+| The body-text `12px !important` pin | Unconfirmed whether it was removed when U044 moved body text to 13px/12px |
+| `MASTER_TRACKER.md` says the stock procedure "omits unreachable branches and cannot alone certify a complete current snapshot" | A later finding says the procedure is **slow (~70 s) but does return N18**. The two statements in the repository contradict each other, and settling it would need the procedure to be run, which was forbidden. **Treat both as open.** |
+
+---
+
+*Written by the deploy and handover phase of workflow run `wf_79e893f4-713`, 20-Sep-2026. Nothing in this document was verified against production, because nothing in this project ever has been.*

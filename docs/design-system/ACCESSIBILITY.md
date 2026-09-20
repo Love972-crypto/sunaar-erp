@@ -22,11 +22,21 @@ Verify with a tool (browser DevTools "Inspect Accessibility", axe,
 WAVE) — never eyeball.
 
 **Sunaar specifics:**
-- `--text` (#24221e) on `--bg` (#f4f6f1) ≈ 13:1 ✓
-- `--text-muted` on `--bg` — check before using for non-decorative text
-- Gold (`--gold` #c8a15a) on white as text → fails 4.5:1. **Never
-  use gold as body text color.** Use it only on filled buttons or
-  hairlines.
+
+> Superseded by Pearl & Platinum (docs/implementation/OWNER_DECISIONS_2026-09-14.md, OQ-18). Runtime tokens: web/src/styles/theme.css; reference: docs/design-system/DESIGN_SYSTEM.md "Color — Pearl & Platinum".
+
+- `--color-text` (#1c2024) on `--color-canvas` (#f7f7f5) ≈ 15.3:1 ✓,
+  on `--color-surface` (#ffffff) ≈ 16.4:1 ✓
+- `--color-text-muted` (#656c75) on `--color-surface` ≈ 5.3:1 ✓, on
+  `--color-canvas` ≈ 5.0:1 ✓ — still check before using it for small
+  non-decorative text on tinted fills
+- **Gold is for actions only, never body text** (OQ-18). Gold-600
+  `#94681e` (`--color-accent-hover`, 4.9:1 on white) fills primary
+  buttons and draws the focus ring (`--color-focus`). Gold-500 `#b8862f`
+  (`--color-accent`, 3.2:1 on white) fails 4.5:1 as text and is used only
+  for the brand hairline.
+- ~~`--text` #24221e on `--bg` #f4f6f1; gold `--gold` #c8a15a~~ — old warm
+  palette, superseded.
 
 ---
 
@@ -71,15 +81,23 @@ Every interactive element must be reachable and operable via keyboard.
 
 ## Focus indicators
 
-Every focusable element shows a visible focus ring:
+> Superseded by Pearl & Platinum (docs/implementation/OWNER_DECISIONS_2026-09-14.md, OQ-18). Runtime tokens: web/src/styles/theme.css; reference: docs/design-system/DESIGN_SYSTEM.md "Color — Pearl & Platinum".
+
+Every focusable element shows a visible focus ring, from the focus pair in
+`theme.css` (`--color-focus` / `--color-focus-ring`, defined in both
+themes):
 
 ```css
 :focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);          /* gold-600 #94681e */
     outline-offset: 2px;
-    box-shadow: 0 0 0 4px var(--gold-glow);
+    box-shadow: 0 0 0 4px var(--color-focus-ring);  /* rgba(184, 134, 47, 0.34) */
 }
 ```
+
+The old `var(--gold)` outline with a `var(--gold-glow)` halo is superseded.
+`--gold` and `--gold-glow` remain only as compatibility aliases for
+existing CSS; new code uses the `--color-focus` pair.
 
 - Use `:focus-visible` (not `:focus`) to hide ring on mouse-only
   interactions.

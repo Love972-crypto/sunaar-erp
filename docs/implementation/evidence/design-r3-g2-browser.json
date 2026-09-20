@@ -1,0 +1,51 @@
+{
+  "fixtureOnly": true,
+  "network": "none",
+  "checks": [
+    {
+      "item": "D-Calling-workspace-deskto-6",
+      "chips": "pass",
+      "legacyPillSoft": "rgb(15, 102, 89)"
+    },
+    {
+      "item": "D-Calling-workspace-deskto-8",
+      "nameFontSize": 21.5,
+      "open360Height": 44
+    },
+    {
+      "item": "D-tokens-6",
+      "inkSelectedStates": "pass",
+      "goldStaysOnActions": "pass"
+    },
+    {
+      "item": "D-Calling-workspace-mobile-6",
+      "desktopHeight": 48
+    },
+    {
+      "item": "D-Calling-workspace-mobile-12",
+      "provenanceNote": "pass"
+    },
+    {
+      "item": "D-Calling-workspace-mobile-14",
+      "labelFontSize": 12.16,
+      "fieldHeight": 48
+    },
+    {
+      "item": "D-tokens-15",
+      "sidebar": "tokens only",
+      "veil": "color(srgb 0.0666667 0.0784314 0.0941176 / 0.5)"
+    },
+    {
+      "item": "D-Customer-360-profile-web-15",
+      "subOnItsOwnLine": "pass",
+      "titleLines": 1
+    },
+    {
+      "width": 390,
+      "dialFullWidth": "pass",
+      "touchTargets": "pass",
+      "overflow": 0
+    }
+  ],
+  "pageErrors": []
+}

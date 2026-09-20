@@ -2,11 +2,16 @@
    Collections sync cron (mirror salesDaily, month-grained).
      1. MIDNIGHT (00:10 IST) — re-sync current month, retry-until-success.
      2. INTRADAY (every 30 min, 06:00–23:30) — re-sync current month (cheap).
+   Every successful sync clears the analytics response cache (W6-09), exactly
+   as the manual sync paths in collections.controller.js do; a failed one does
+   not.
    ─────────────────────────────────────────────────────────────────── */
 
 import cron from 'node-cron';
 import { syncActive } from '../services/collections.service.js';
 import { pool } from '../config/db.js';
+import { bustNamespace, bustPrefix } from '../lib/responseCache.js';
+import { logInternalError } from '../utils/httpError.js';
 
 const MIDNIGHT_SCHEDULE = process.env.COLL_CRON_MIDNIGHT || '10 0 * * *';      // 00:10 IST (after sales 00:00)
 const INTRADAY_SCHEDULE = process.env.COLL_CRON_INTRADAY || '*/30 6-23 * * *'; // every 30m, 06–23
@@ -27,15 +32,40 @@ const midnightAlreadySynced = async () => {
     } catch { return false; }
 };
 
+const bustAnalyticsCache = () => {
+    bustPrefix('sales:');
+    bustNamespace('targets:dashboard');
+};
+
+/* Collaborators, replaceable by tests only (setCollectionsCronDependencies). */
+const defaults = Object.freeze({ syncActive, midnightAlreadySynced, bustAnalyticsCache });
+let deps = { ...defaults };
+
+/** Tests only: replace collaborators; returns a function that restores them. */
+export const setCollectionsCronDependencies = (overrides = {}) => {
+    const unknown = Object.keys(overrides).filter((name) => !Object.hasOwn(defaults, name));
+    if (unknown.length) throw new Error(`Unknown collections cron dependencies: ${unknown.join(', ')}`);
+    deps = { ...deps, ...overrides };
+    return () => { deps = { ...defaults }; };
+};
+
+/* Called only after a sync resolved. A failed bust must not read as a failed
+   sync (that would re-run the MSSQL pull); the 60 s TTL still bounds it. */
+const bustAfterSync = () => {
+    try { deps.bustAnalyticsCache(); }
+    catch (err) { logInternalError('[coll-cron] analytics cache bust failed', err, { level: 'warn' }); }
+};
+
 const runMidnightWithRetries = async () => {
     if (midnightBusy) return;
     midnightBusy = true;
     try {
         if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-        if (await midnightAlreadySynced()) { attempt = 0; return; }
+        if (await deps.midnightAlreadySynced()) { attempt = 0; return; }
         try {
             const source = attempt === 0 ? 'midnight-cron' : 'midnight-cron-retry';
-            const r = await syncActive({ source });
+            const r = await deps.syncActive({ source });
+            bustAfterSync();
             console.log(`[coll-cron] midnight complete — months=${r.months.join(',')} ins=${r.inserted} del=${r.deleted}`);
             attempt = 0;
         } catch (err) {
@@ -51,7 +81,8 @@ const runIntradayOnce = async () => {
     if (intradayBusy) return;
     intradayBusy = true;
     try {
-        const r = await syncActive({ source: 'intraday-cron' });
+        const r = await deps.syncActive({ source: 'intraday-cron' });
+        bustAfterSync();
         console.log(`[coll-intraday ${stamp()}] ok — months=${r.months.join(',')} ins=${r.inserted} del=${r.deleted}`);
     } catch (err) {
         console.warn(`[coll-intraday ${stamp()}] failed: ${err.message} (next slot retries)`);
@@ -67,3 +98,4 @@ export const startCollectionsCron = () => {
     return { midnightTask, intradayTask };
 };
 export const runCollectionsCronNow = () => { attempt = 0; if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } return runMidnightWithRetries(); };
+export const runCollectionsIntradayNow = () => runIntradayOnce();

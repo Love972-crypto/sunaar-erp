@@ -128,13 +128,19 @@ const main = async () => {
                      rating, rating_raw, rso_name, rso_emp_code,
                      branch_code_snapshot, last_source, raw_row)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                 -- A manual RSO decision (assign or admin clear, both stamp
+                 -- rso_assigned_at) survives a re-import; see ingest_review.
                  ON CONFLICT (branch_id, review_ts, customer_name) DO UPDATE SET
                     comment              = EXCLUDED.comment,
                     reply                = EXCLUDED.reply,
                     rating               = EXCLUDED.rating,
                     rating_raw           = EXCLUDED.rating_raw,
-                    rso_name             = EXCLUDED.rso_name,
-                    rso_emp_code         = EXCLUDED.rso_emp_code,
+                    rso_name             = CASE WHEN google_reviews.reviews.rso_assigned_at IS NOT NULL
+                                                THEN google_reviews.reviews.rso_name
+                                                ELSE EXCLUDED.rso_name END,
+                    rso_emp_code         = CASE WHEN google_reviews.reviews.rso_assigned_at IS NOT NULL
+                                                THEN google_reviews.reviews.rso_emp_code
+                                                ELSE EXCLUDED.rso_emp_code END,
                     branch_code_snapshot = EXCLUDED.branch_code_snapshot,
                     last_synced_at       = NOW(),
                     last_source          = EXCLUDED.last_source,

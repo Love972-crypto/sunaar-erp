@@ -1,0 +1,364 @@
+.customer360-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--section-gap); min-width: 0; }
+.customer360-page > form { min-width: 0; }
+.customer360-mis-filters .app-filter-bar__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr)); flex: 1; }
+.customer360-page .async-content-region > .sov-card,
+.customer360-page .async-content-region > .app-responsive-grid { margin-block-end: var(--section-gap); }
+.customer360-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--control-gap); min-width: 0; }
+.customer360-link { color: var(--info); font-weight: var(--font-weight-control); text-decoration: underline; text-underline-offset: var(--space-1); overflow-wrap: anywhere; }
+.customer360-link:hover { color: var(--text); }
+.customer360-link:focus-visible { outline: var(--space-1) solid var(--gold); outline-offset: var(--space-1); }
+.customer360-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr)); gap: var(--grid-gap); margin: 0; padding: var(--card-pad-sm); }
+.customer360-facts > div { min-width: 0; }
+.customer360-facts dt { color: var(--text-soft); font-size: var(--fs-label); font-weight: var(--font-weight-label); text-transform: uppercase; letter-spacing: var(--ls-label); }
+.customer360-facts dd { margin: var(--space-1) 0 0; font-size: var(--fs-body-sm); color: var(--text); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.customer360-note { margin: 0; padding: var(--space-3) var(--card-pad-sm); color: var(--text-soft); font-size: var(--fs-caption); line-height: var(--line-height-body); overflow-wrap: anywhere; }
+/* D-Calling-workspace-mobile-12: a data-coverage notice ("… are unavailable
+   right now") is not one more explanation — it wears the provenance ice, like
+   every other scope and as-of mark, so a reader can pick it out. */
+.customer360-note--provenance { border: var(--app-border-width) solid var(--color-provenance-border); border-radius: var(--radius-md);
+    background: var(--color-provenance-soft); color: var(--text); }
+.customer360-cell { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.customer360-cell small { color: var(--text-soft); font-size: var(--fs-caption); }
+.customer360-remark { white-space: normal; overflow-wrap: anywhere; }
+.customer360-detail { padding: var(--card-pad-sm); }
+.customer360-form { display: grid; gap: var(--control-gap); padding: var(--card-pad-sm); }
+.customer360-form-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr)); gap: var(--control-gap); }
+.customer360-form-actions { display: flex; justify-content: flex-end; gap: var(--control-gap); }
+.customer360-error { color: var(--danger); font-size: var(--fs-error); }
+/* U070: Customer 360's own chips, status pills and detail panel (no borrowed
+   filter, stock or table classes). Theme tokens only; status pills use the
+   success, warning, danger and info tones. */
+/* D-Customer-360-profile-web-9: the profile's chips wrap at every width (no
+   clipped horizontal scroller on phones), are 24px high and are toned by
+   meaning: neutral facts (repeat buyer, access, occasion, source-owned),
+   warning for an inactivity risk, the provenance ice for Kitty and for
+   as-of, coverage and sync stamps (web-10), danger for do not contact. Gold
+   stays for actions (OQ-18). Chips are not controls, so they keep their
+   24px height on phones too. */
+.customer360-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.customer360-chip { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--space-6); max-width: 100%; padding: 0 var(--space-2);
+    border: var(--app-border-width) solid var(--color-border); border-radius: var(--radius-pill);
+    background: var(--color-surface-inset); color: var(--color-text-soft); font-size: var(--fs-label); font-weight: var(--font-weight-label);
+    line-height: var(--line-height-tight); overflow-wrap: anywhere; }
+.customer360-chip--provenance { border-color: var(--color-provenance-border); background: var(--color-provenance-soft); color: var(--color-provenance); }
+.customer360-chip--warn { border-color: var(--color-warning); background: var(--color-warning-soft); color: var(--color-warning); }
+.customer360-chip--bad { border-color: var(--color-danger); background: var(--color-danger-soft); color: var(--color-danger); }
+/* D-Calling-workspace-deskto-6: green means a call reached the customer with a
+   positive outcome, nothing else. Every neutral fact and state (workflow, due
+   time, other open follow-ups, "logged by hand", the work type and the task
+   state) keeps the plain chip above; No answer, Busy, Switched off and Wrong
+   number are facts, so they stay neutral too. The legacy `.pill-soft` emerald
+   is no longer used on these pages and the global rule is left alone. */
+.customer360-chip--success { border-color: var(--color-success); background: var(--color-success-soft); color: var(--color-success); }
+.customer360-chip__icon { display: inline-flex; flex: 0 0 auto; }
+.customer360-note--asof { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* Status pills: 24px inline chips in sentence case, never stretched to a
+   grid cell's width (D-Customer-360-profile-web-13). */
+.customer360-status { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); justify-self: start;
+    min-height: var(--space-6); padding: 0 var(--space-2);
+    border: var(--app-border-width) solid var(--color-border); border-radius: var(--radius-pill); background: var(--color-surface-muted);
+    color: var(--text-soft); font-size: var(--fs-label); font-weight: var(--font-weight-label); line-height: var(--line-height-tight);
+    white-space: nowrap; }
+.customer360-cell > .customer360-status { justify-self: start; }
+.customer360-page td .customer360-status { min-height: var(--space-6); padding-inline: var(--space-2); font-size: var(--fs-label); }
+/* D-Customer-360-profile-web-8: a category name with its category token swatch. */
+.customer360-category { --customer360-category: var(--color-category-others); display: inline-flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+.customer360-category--gold { --customer360-category: var(--color-category-gold); }
+.customer360-category--diamond { --customer360-category: var(--color-category-diamond); }
+.customer360-category--pjws { --customer360-category: var(--color-category-pjws); }
+.customer360-category--others { --customer360-category: var(--color-category-others); }
+.customer360-category__swatch { flex: 0 0 auto; width: var(--space-2-5); height: var(--space-2-5);
+    margin-block-start: calc(var(--space-1) * 0.75); border-radius: var(--r-pill); background: var(--customer360-category); }
+.customer360-category__text { display: grid; gap: 0; min-width: 0; }
+.customer360-category__text small { color: var(--text-soft); font-size: var(--fs-caption); }
+.customer360-status--success { color: var(--color-success); background: var(--color-success-soft); border-color: var(--color-success); }
+.customer360-status--warning { color: var(--color-warning); background: var(--color-warning-soft); border-color: var(--color-warning); }
+.customer360-status--danger { color: var(--color-danger); background: var(--color-danger-soft); border-color: var(--color-danger); }
+.customer360-status--info { color: var(--color-info); background: var(--color-info-soft); border-color: var(--color-info); }
+.customer360-detail-panel { min-width: 0; padding: var(--card-pad-sm); color: var(--text); }
+/* U069: Customer 360 to the approved canvas — identity header, record tabs,
+   overview and side cards. Theme tokens only. */
+/* Back row (canvas): the back control on the left, "Returning to …" on the
+   right, one row; no underline on the back control. */
+.customer360-toolbar--back { flex-wrap: wrap; }
+.customer360-back { display: inline-flex; align-items: center; gap: var(--space-1-5); min-height: var(--touch-target); color: var(--color-info);
+    font-size: var(--fs-body-sm); font-weight: var(--font-weight-control); text-decoration: none; overflow-wrap: anywhere; }
+.app-button.app-button--text.customer360-back { color: var(--color-info); font-size: var(--fs-body-sm); }
+.customer360-back:hover, .app-button.app-button--text.customer360-back:not(:disabled):hover { color: var(--color-text); text-decoration: none; }
+.customer360-back:focus-visible { outline: var(--space-1) solid var(--gold); outline-offset: var(--space-1); }
+.customer360-returning { margin: 0; padding: 0; color: var(--color-text-muted); font-size: var(--fs-caption); text-align: right; overflow-wrap: anywhere; }
+.customer360-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--control-gap); }
+/* Icon-only Refresh: a 44 × 44 square. */
+.customer360-icon-button.app-button { min-width: var(--touch-target); min-height: var(--touch-target); padding-inline: 0; }
+/* Identity header (canvas): avatar | name, IDs and chips | actions. */
+.customer360-header { display: grid; min-width: 0; overflow: hidden; }
+.customer360-id { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--grid-gap); align-items: start; padding: var(--card-pad-sm); }
+.customer360-avatar { display: inline-grid; place-items: center; width: calc(var(--space-12) + var(--space-3)); height: calc(var(--space-12) + var(--space-3)); border-radius: var(--r-pill);
+    background: var(--color-surface-inset); color: var(--color-text-soft); border: var(--app-border-width) solid var(--color-border);
+    font-family: var(--font-heading); font-size: var(--fs-card-title); font-weight: var(--font-weight-heading); letter-spacing: var(--ls-label); }
+.customer360-id__copy { display: grid; gap: var(--space-2); min-width: 0; }
+.customer360-id__name { margin: 0; font-family: var(--font-heading); font-size: var(--fs-2xl); font-weight: var(--font-weight-heading); line-height: var(--lh-title); color: var(--color-text); overflow-wrap: anywhere; }
+.customer360-id__ids { margin: 0; color: var(--color-text-muted); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.customer360-id__chips { padding: 0; border: 0; background: none; }
+.customer360-id__reason { margin: 0; color: var(--text-soft); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.customer360-id__actions { display: grid; justify-items: end; align-content: start; gap: var(--space-1); min-width: 0; }
+.customer360-facts--identity { border-top: var(--app-border-width) solid var(--color-border); }
+/* Footer: provenance and field ownership chips on the inset surface. */
+.customer360-ownership { display: grid; gap: var(--space-2); padding: var(--space-3) var(--card-pad-sm); border-top: var(--app-border-width) solid var(--color-border);
+    background: var(--color-surface-inset); color: var(--text-soft); font-size: var(--fs-caption); }
+.customer360-ownership__line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+/* Record actions: one link each, in a wrapping row (web-12). */
+.customer360-ownership__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); min-width: 0; }
+.customer360-records { min-width: 0; }
+/* The related list keeps its parent's grid rhythm; the wrapper exists so an
+   opened bill can be found and focused. */
+.customer360-related { display: contents; }
+/* Record tabs (canvas): quiet uppercase labels, the selected one ink with a
+   2px ink underline. Gold stays for actions (OQ-18). */
+.customer360-tabs { display: flex; gap: var(--space-1); overflow-x: auto; padding: 0 var(--card-pad-sm); border-bottom: var(--app-border-width) solid var(--color-border); scrollbar-width: thin; }
+.customer360-tab.app-button { flex: 0 0 auto; border-radius: 0; border-color: transparent; border-bottom: calc(var(--app-border-width) * 2) solid transparent; min-height: var(--touch-target);
+    padding-inline: var(--space-3); background: transparent; color: var(--color-text-muted); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: var(--ls-label); }
+.customer360-tab.app-button:not(:disabled):hover { background: transparent; border-color: transparent; border-bottom-color: var(--color-border-strong); color: var(--color-text); }
+.customer360-tab.app-button[aria-selected="true"],
+.customer360-tab.app-button[aria-selected="true"]:not(:disabled):hover { color: var(--color-text); border-bottom-color: var(--color-text); }
+.customer360-tab.app-button:focus-visible { outline: var(--space-1) solid var(--gold); outline-offset: calc(var(--space-1) * -1); }
+.customer360-tab__count { display: inline-grid; place-items: center; min-width: var(--space-5); padding: 0 var(--space-1-5); border-radius: var(--r-pill);
+    background: var(--color-neutral-100); color: var(--text); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
+.customer360-panel { display: grid; gap: var(--space-3); min-width: 0; padding: var(--space-3) 0 var(--card-pad-sm); }
+.customer360-panel[hidden] { display: none; }
+.customer360-panel:focus-visible { outline: var(--space-1) solid var(--gold); outline-offset: calc(var(--space-1) * -1); }
+.customer360-panel > .sov-card { margin-inline: var(--card-pad-sm); }
+.customer360-panel > .app-responsive-grid { padding-inline: var(--card-pad-sm); }
+.customer360-panel-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--control-gap); padding: 0 var(--card-pad-sm); min-width: 0; }
+.customer360-panel-head__copy { display: grid; gap: var(--space-1); min-width: 0; }
+.customer360-panel-head__title { margin: 0; font-family: var(--font-heading); font-size: var(--fs-card-title); font-weight: var(--font-weight-heading); color: var(--text); }
+.customer360-panel-head__sub { margin: 0; color: var(--text-soft); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.customer360-panel-head__actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); }
+.customer360-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--grid-gap); min-width: 0; }
+.customer360-activity { display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
+/* Recent activity rail (canvas): when | dot on a vertical line | event.
+   Purchase and return dots use their category tokens, an overdue event the
+   danger tone; other events a neutral provenance ring. */
+.customer360-activity__list { list-style: none; margin: 0; padding: 0 var(--card-pad-sm); display: grid; }
+.customer360-activity__item { --customer360-dot: var(--color-provenance); display: grid; grid-template-columns: minmax(0, 9rem) var(--space-4) minmax(0, 1fr);
+    column-gap: var(--space-3); padding: var(--space-3) 0; min-width: 0; }
+.customer360-activity__item--purchase { --customer360-dot: var(--color-category-gold); }
+.customer360-activity__item--return { --customer360-dot: var(--color-category-pjws); }
+.customer360-activity__item--overdue { --customer360-dot: var(--color-danger); }
+.customer360-activity__when { color: var(--text-soft); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+.customer360-activity__dot { position: relative; align-self: stretch; margin-block: calc(var(--space-3) * -1); }
+.customer360-activity__dot::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: var(--app-border-width); transform: translateX(-50%); background: var(--color-border); }
+.customer360-activity__item:first-child .customer360-activity__dot::before { top: calc(var(--space-3) + var(--space-1)); }
+.customer360-activity__item:last-child .customer360-activity__dot::before { bottom: auto; height: calc(var(--space-3) + var(--space-1)); }
+.customer360-activity__item:only-child .customer360-activity__dot::before { display: none; }
+.customer360-activity__dot::after { content: ''; position: absolute; top: calc(var(--space-3) + var(--space-1)); left: 50%; width: var(--space-3); height: var(--space-3);
+    transform: translate(-50%, -25%); border-radius: var(--r-pill); border: calc(var(--app-border-width) * 2) solid var(--customer360-dot); background: var(--color-surface); }
+.customer360-activity__body { display: grid; gap: var(--space-1); min-width: 0; padding-bottom: var(--space-3); border-bottom: var(--app-border-width) solid var(--color-border); }
+.customer360-activity__item:last-child .customer360-activity__body { border-bottom: 0; padding-bottom: 0; }
+.customer360-activity__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--text); font-size: var(--fs-body-sm); font-weight: var(--font-weight-control); overflow-wrap: anywhere; }
+.customer360-activity__body small { color: var(--text-soft); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.customer360-activity__more { justify-self: start; margin-inline: var(--card-pad-sm); }
+.customer360-side-stack { display: grid; gap: var(--grid-gap); align-content: start; min-width: 0; padding: 0 var(--card-pad-sm); }
+.customer360-side { display: grid; gap: var(--space-2); padding: var(--card-pad-sm); border: var(--app-border-width) solid var(--color-border); border-radius: var(--r-card);
+    background: var(--surface); min-width: 0; }
+.customer360-side__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.customer360-side__title { margin: 0; color: var(--text-soft); font-size: var(--fs-label); font-weight: var(--font-weight-label); text-transform: uppercase; letter-spacing: var(--ls-label); }
+.customer360-side__lead { margin: 0; color: var(--text); font-weight: var(--font-weight-control); overflow-wrap: anywhere; }
+.customer360-side__state { display: grid; gap: var(--space-2); margin: 0; color: var(--text-soft); font-size: var(--fs-caption); }
+.customer360-side__facts { display: grid; gap: var(--space-1); margin: 0; font-size: var(--fs-body-sm); }
+.customer360-side__facts > div { display: flex; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.customer360-side__facts dt { color: var(--text-soft); }
+.customer360-side__facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.customer360-side__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.customer360-side__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.customer360-side__list > li { display: grid; gap: var(--space-1); padding-bottom: var(--space-2); border-bottom: var(--app-border-width) solid var(--color-border); min-width: 0; }
+.customer360-side__list > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.customer360-side__list small { color: var(--text-soft); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.customer360-side__row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; font-variant-numeric: tabular-nums; }
+.customer360-side__list > li.customer360-side__row { display: flex; }
+/* A recent bill is one button: invoice and date on the left, net on the
+   right; it opens that bill's detail in the Bills tab. */
+.customer360-side__bill.app-button { width: 100%; min-height: var(--touch-target); padding: var(--space-1) var(--space-2); justify-content: stretch;
+    white-space: normal; text-align: left; font-weight: var(--font-weight-body); }
+.customer360-side__bill > .app-button__label { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.customer360-side__bill strong { color: var(--color-info); }
+.customer360-side__amount { color: var(--color-text); white-space: nowrap; }
+/* ─── Customer Follow-ups: the calling workspace (canvas) ────────────────
+   D-Calling-workspace-deskto-2 (OQ-18): gold marks actions only. A chosen
+   option is a white button with an ink border and a filled radio dot; a
+   selected tab is ink-filled. */
+.customer360-choice.app-button { min-height: var(--control-height-md); gap: var(--space-2); }
+.customer360-choice.app-button::before { content: ''; flex: 0 0 auto; box-sizing: border-box;
+    width: calc(var(--space-3) + var(--app-border-width) * 2); height: calc(var(--space-3) + var(--app-border-width) * 2);
+    border: var(--app-border-width) solid var(--color-border-strong); border-radius: var(--r-pill); background: var(--color-surface); }
+.customer360-choice.app-button[aria-checked="true"],
+.customer360-choice.app-button[aria-checked="true"]:not(:disabled):hover { border-color: var(--color-text); box-shadow: inset 0 0 0 var(--app-border-width) var(--color-text);
+    color: var(--color-text); font-weight: var(--font-weight-control); }
+.customer360-choice.app-button[aria-checked="true"]::before { border: var(--space-1) solid var(--color-text); }
+.customer360-filled-tab.app-button[aria-selected="true"],
+.customer360-filled-tab.app-button[aria-selected="true"]:not(:disabled):hover { background: var(--color-text); border-color: var(--color-text); color: var(--color-surface); }
+/* D-Calling-workspace-deskto-1: page actions, then the queue beside the
+   call panel from the tablet breakpoint (768px) up; the panel sticks under
+   the top bar while the queue scrolls. Below 768px there is one column and
+   a chosen task opens in the call drawer instead of the panel. */
+.customer360-workspace__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--control-gap); min-width: 0; }
+.customer360-workspace__policy { flex: 1 1 20rem; padding: 0; }
+.customer360-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--grid-gap); align-items: start; min-width: 0; }
+.customer360-workspace__panel { min-width: 0; }
+.customer360-queue__tools { display: grid; gap: var(--space-2); min-width: 0; padding: 0 var(--card-pad-sm) var(--space-2); }
+.customer360-queue__tools > .customer360-note { padding: 0; }
+.customer360-queue__search { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.customer360-queue__search > .app-searchbar { flex: 1 1 auto; min-width: 0; }
+.customer360-queue__matches { display: grid; gap: var(--space-1); padding: var(--space-2); border: var(--app-border-width) solid var(--color-border); border-radius: var(--r-md);
+    background: var(--color-surface-inset); min-width: 0; }
+.customer360-queue__matches > .customer360-note { padding: 0; }
+.customer360-queue__match-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.customer360-queue__match.app-button { width: 100%; min-height: var(--touch-target); justify-content: flex-start; white-space: normal; text-align: left; }
+.customer360-queue__panel { min-width: 0; }
+/* The queue's loading, empty and error states share one height, so the
+   queue card does not jump while it loads or fails (as the old task
+   table's states did), and they sit inside the card's padding. */
+.customer360-queue__panel > .sov-card__state { box-sizing: border-box; min-height: 12rem; margin: var(--space-2) var(--card-pad-sm) var(--card-pad-sm); align-content: center; }
+.customer360-queue__panel > .sov-card__state--loading { align-content: start; }
+/* The queue card is narrow: its pager stacks the record count over the
+   buttons (the phone layout of the shared pager) so nothing is cut off. */
+.customer360-workspace > .sov-card .app-pagination { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3); }
+.customer360-workspace > .sov-card .app-pagination__summary { text-align: center; white-space: normal; }
+.customer360-workspace > .sov-card .app-pagination__cluster { justify-content: center; }
+.customer360-queue { list-style: none; margin: 0; padding: 0; display: grid; min-width: 0; }
+.customer360-queue__item { display: grid; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--card-pad-sm); border-top: var(--app-border-width) solid var(--color-border);
+    cursor: pointer; box-shadow: inset calc(var(--app-border-width) * 3) 0 0 transparent; }
+.customer360-queue__item:hover { background: var(--color-surface-muted); }
+.customer360-queue__item[aria-selected="true"] { background: var(--color-row-selected); box-shadow: inset calc(var(--app-border-width) * 3) 0 0 var(--color-text); }
+.customer360-queue__item:focus-visible { outline: var(--space-1) solid var(--gold); outline-offset: calc(var(--space-1) * -1); }
+/* The due time moves under the name when both do not fit on one line. */
+.customer360-queue__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: var(--space-2); row-gap: var(--space-1); min-width: 0; }
+.customer360-queue__name { color: var(--color-text); font-size: var(--fs-body-sm); overflow-wrap: anywhere; }
+.customer360-queue__due { flex: 0 0 auto; color: var(--color-text-muted); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.customer360-queue__chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
+.customer360-queue__reason { min-width: 0; overflow: hidden; color: var(--color-text-soft); font-size: var(--fs-caption); text-overflow: ellipsis; white-space: nowrap; }
+.customer360-queue__meta { color: var(--color-text-muted); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+/* D-Calling-workspace-deskto-5: a colleague's live claim carries a lock. */
+.customer360-claim { display: inline-flex; align-items: center; gap: var(--space-1); }
+/* The call panel: the customer's name is its heading; the three steps are
+   labelled groups (flat inside the phone drawer, no nested card). */
+/* D-Calling-workspace-deskto-8: the customer's name is the panel's h2 at the
+   canvas's 22px (--fs-xl tops out at 21.5px, the nearest heading token), and
+   Open Customer 360 is a real 44px secondary button, not a 16px text link, so
+   it clears the touch target on a phone as well. */
+.customer360-task__name { margin: 0; font-family: var(--font-heading); font-size: var(--fs-xl); font-weight: var(--font-weight-heading); line-height: var(--lh-title);
+    color: var(--color-text); overflow-wrap: anywhere; }
+.customer360-task__open.app-button { flex: 0 0 auto; min-height: var(--control-height-md); text-decoration: none; }
+.customer360-step { display: grid; gap: var(--control-gap); min-width: 0; margin: 0; padding: var(--card-pad-sm); border: var(--app-border-width) solid var(--line);
+    border-radius: var(--radius-md); background: var(--surface); }
+.customer360-step__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--control-gap); min-width: 0; }
+.customer360-step__title { margin: 0; color: var(--text); font-size: var(--fs-body-sm); font-weight: var(--font-weight-control); }
+.customer360-task--drawer.customer360-detail { padding: 0; }
+.customer360-task--drawer .customer360-step { padding: var(--space-3) 0 0; border: 0; border-top: var(--app-border-width) solid var(--line); border-radius: 0; background: none; }
+/* D-Calling-workspace-mobile-6: the dial card's main action. The number block
+   (with its do-not-contact badge) comes first, then Dial on phone on its own
+   line as the gold primary — 48px, full width on a phone. */
+.customer360-dial { display: grid; gap: var(--control-gap); min-width: 0; margin: 0; padding: var(--card-pad-sm);
+    border: var(--app-border-width) solid var(--line); border-radius: var(--radius-md); background: var(--surface-2); }
+.customer360-dial__number { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--control-gap); min-width: 0; }
+.customer360-dial__action.app-button { justify-self: start; min-height: var(--control-height-lg); }
+.customer360-form-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--control-gap); min-width: 0; }
+/* The phone drawer: "My queue · N due today" as a provenance label, and
+   the pinned footer with Discard beside a full-width 48px Save call log. */
+.customer360-provenance { display: inline-flex; align-items: center; min-height: var(--control-height-sm); padding: 0 var(--space-2);
+    border: var(--app-border-width) solid var(--color-provenance-border); border-radius: var(--r-pill); background: var(--color-provenance-soft);
+    color: var(--color-provenance); font-size: var(--fs-label); font-weight: var(--font-weight-label); letter-spacing: var(--ls-label); text-transform: uppercase; }
+.customer360-drawer-actions { flex: 1 1 auto; min-width: 0; }
+.customer360-drawer-actions > .customer360-form-actions { width: 100%; }
+.customer360-drawer-actions .customer360-form-submit.app-button { flex: 1 1 auto; min-height: var(--control-height-lg); }
+/* The call drawer's header (canvas call screen): the provenance label over
+   the customer's name, and the Open Customer 360 icon button at the end,
+   beside Close. The label and the button arrive in FormDrawer's sub line,
+   which is flattened into the heading's grid. */
+.customer360-call-drawer .drawer-head > div:first-child { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "crumb open" "title open"; align-items: center; column-gap: var(--space-2); row-gap: var(--space-1); }
+.customer360-call-drawer .drawer-head > div:first-child > h3 { grid-area: title; margin: 0; }
+.customer360-call-drawer .drawer-head > div:first-child > p { display: contents; }
+.customer360-call-drawer .drawer-head .customer360-provenance { grid-area: crumb; justify-self: start; }
+.customer360-call-drawer .drawer-head .customer360-call-drawer__open { grid-area: open; align-self: center; }
+@media (min-width: 768px) {
+    /* The tablet queue is narrower, so the call panel keeps a usable width. */
+    .customer360-workspace { grid-template-columns: minmax(0, 18rem) minmax(0, 1fr); }
+    .customer360-workspace__panel { position: sticky; top: calc(var(--shell-topbar-h) + var(--space-4)); }
+    /* More filters inside the narrow queue card: the fields fill the card
+       (two to a row where they fit, else one), with Reset and Apply below
+       them, never squeezed beside them. Phones use the filter bar's own
+       drawer, so this is 768px and up only. */
+    .customer360-queue__filters .app-filter-bar.app-filter-bar--aligned > .app-filter-bar__desktop { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+    .customer360-queue__filters .app-filter-bar.app-filter-bar--aligned .app-filter-bar__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+    .customer360-queue__filters .app-filter-bar.app-filter-bar--aligned .app-filter-bar__desktop > .app-filter-bar__actions { margin-block-start: 0; justify-content: flex-end; flex-wrap: wrap; }
+}
+@media (min-width: 1024px) {
+    .customer360-workspace { grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); }
+}
+@media (min-width: 1024px) {
+    .customer360-overview { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+    .customer360-side-stack { padding-inline-start: 0; }
+    .customer360-facts--identity { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 1023px) {
+    /* The actions move under the name on tablets and phones. */
+    .customer360-id { grid-template-columns: auto minmax(0, 1fr); }
+    .customer360-id__actions { grid-column: 1 / -1; justify-items: start; }
+    .customer360-actions { justify-content: flex-start; }
+}
+@media (max-width: 767px) {
+    /* Chips and status pills are not controls: they stay 24px (web-9,
+       web-13) and may wrap. Every link below is a control, so it gets the
+       44px touch target (D-Customer-360-profile-web-12,
+       D-Calling-workspace-mobile-9: the call panel's Open Customer 360). */
+    .customer360-status { white-space: normal; }
+    .customer360-page .customer360-note .customer360-link,
+    .customer360-page .mobile-data-card .customer360-link,
+    .customer360-ownership__actions .customer360-link,
+    .customer360-detail .customer360-link { display: inline-flex; align-items: center; min-height: var(--touch-target); }
+    .customer360-actions.customer360-actions--no-call { grid-template-columns: minmax(0, 1fr) auto; }
+    .customer360-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+    .customer360-toolbar > .customer360-link { grid-column: 1 / -1; }
+    .customer360-form-pair { grid-template-columns: minmax(0, 1fr); }
+    /* D-Calling-workspace-mobile-2: the save bar sticks to the bottom of the
+       form (its wrapper is a direct child of the form, so it can); Save
+       fills the width beside Discard draft. .customer360-form-actions itself
+       no longer sticks: inside its wrapper it never could. */
+    .customer360-form-footer { position: sticky; bottom: 0; z-index: var(--z-page-sticky); padding-block: var(--space-3);
+        border-top: var(--app-border-width) solid var(--line); background: var(--surface); }
+    .customer360-form-footer > .customer360-form-actions { flex: 1 1 100%; }
+    .customer360-form-actions > .customer360-form-submit.app-button { flex: 1 1 auto; }
+    .customer360-toolbar > .customer360-link { display: flex; align-items: center; min-height: var(--touch-target); }
+    .customer360-page .mobile-data-card__title .customer360-link { display: inline-flex; align-items: center; min-height: var(--touch-target); }
+    .customer360-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .customer360-page .sov-card__head { flex-direction: column; align-items: stretch; }
+    .customer360-page .sov-card__right { padding: 0 var(--card-pad-sm) var(--space-2); }
+    .customer360-toolbar.customer360-toolbar--back { grid-template-columns: minmax(0, 1fr); }
+    .customer360-returning { text-align: left; }
+    .customer360-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; justify-content: stretch; }
+    .customer360-id__actions { justify-items: stretch; }
+    /* The rail keeps its line on phones: dot | when above the event. */
+    .customer360-activity__item { grid-template-columns: var(--space-4) minmax(0, 1fr); row-gap: var(--space-1); }
+    .customer360-activity__when { grid-column: 2; grid-row: 1; text-align: left; }
+    .customer360-activity__dot { grid-column: 1; grid-row: 1 / span 2; }
+    .customer360-activity__body { grid-column: 2; grid-row: 2; }
+    .customer360-id { grid-template-columns: minmax(0, 1fr); }
+    .customer360-avatar { display: none; }
+    /* D-Calling-workspace-mobile-6: the number, its badge and the dial button
+       each take a line of their own; Dial on phone fills the width. */
+    .customer360-dial__number { flex-direction: column; align-items: stretch; }
+    /* ContactBadge is a status pill, not a control: `align-items: stretch`
+       above would blow its 24px chip out to the whole card width with the
+       text hugging the left edge. It keeps its own width and starts at the
+       same edge as the number (D-Customer-360-profile-web-13: status pills
+       are 24px inline chips, never stretched to a cell's width). */
+    .customer360-dial__number > .customer360-chip { align-self: start; }
+    .customer360-dial__action.app-button { justify-self: stretch; }
+    /* D-Customer-360-profile-web-15: a card's uppercase sub drops under a
+       single-line title instead of taking the right half of the toggle, so
+       titles such as "Current (as of 14 Sept 2026, 11:30 IST)" stop wrapping
+       to three lines. */
+    .customer360-page .sov-card__toggle { flex-wrap: wrap; }
+    .customer360-page .sov-card__sub { flex-basis: 100%; padding-inline-start: var(--space-6); }
+}

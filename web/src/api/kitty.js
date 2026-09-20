@@ -19,7 +19,21 @@ export const kittyApi = {
     schemes: ()        => api.get('/kitty/schemes').then(r => r.data),
 
     config:     (month)                  => api.get(`/kitty/config${qs({ month })}`).then(r => r.data),
-    saveConfig: (month, same, perScheme) => api.put('/kitty/config', { month, same, perScheme }).then(r => r.data),
+    /* PUT /kitty/config in the W1-08 contract: perScheme is a LIST of
+       { scheme_name, prematured_inst_no } (the retired object form is refused
+       with 422 CUTOFFS_NOT_LOADED), and expected_fingerprint is the fingerprint
+       GET /kitty/config returned for the copy the draft was seeded from — a
+       stale one is answered 409 CUTOFFS_CHANGED with body.latest and nothing is
+       written. The reply lists every value the API clamped in `adjusted`. */
+    saveConfig: (month, same, perScheme, expectedFingerprint) => api.put('/kitty/config', {
+        month,
+        same,
+        perScheme: (Array.isArray(perScheme) ? perScheme : []).map((row) => ({
+            scheme_name: row?.scheme_name,
+            prematured_inst_no: row?.prematured_inst_no,
+        })),
+        expected_fingerprint: expectedFingerprint ?? null,
+    }).then(r => r.data),
 
     syncCurrent: ()      => api.post('/kitty/sync-current', {}, { timeout: SYNC_TIMEOUT_MS }).then(r => r.data),
     syncMonth:   (month) => api.post('/kitty/sync-month', { month }, { timeout: SYNC_TIMEOUT_MS }).then(r => r.data),

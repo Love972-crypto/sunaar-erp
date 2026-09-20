@@ -101,6 +101,13 @@ CREATE INDEX IF NOT EXISTS idx_customers_mobile    ON crm.customers (mobile);
 CREATE INDEX IF NOT EXISTS idx_customers_name_lc   ON crm.customers (LOWER(name));
 CREATE INDEX IF NOT EXISTS idx_customers_unique    ON crm.customers (unique_customer_id);
 CREATE INDEX IF NOT EXISTS idx_customers_rso_emp_code ON crm.customers (rso_emp_code);
+/* Last 10 mobile digits: the only phone comparison the CRM makes (directory
+   mobile search, the shared-mobile count and Customer 360's "possible related
+   records"; never a merge). The expression is exactly
+   crmCustomer.service.js mobileLast10Sql, so those lookups can use this index
+   instead of scanning crm.customers. */
+CREATE INDEX IF NOT EXISTS idx_customers_mobile_last10
+    ON crm.customers ((right(regexp_replace(COALESCE(mobile, ''), '\D', '', 'g'), 10)));
 
 /* Older deploys may have left an `idx_customers_rso_id` index from when
    the column was named rso_id. The RENAME above only renames the column,
@@ -296,6 +303,147 @@ ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS dates_corrected_by      INTEG
 ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS dates_corrected_by_name TEXT;
 ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS dates_corrected_at      TIMESTAMPTZ;
 
+/* ─── Contact restriction: do not contact (W9-02) ──────────────────────
+   Owner decisions, docs/implementation/OWNER_DECISIONS_2026-09-14.md:
+     OQ-04  opt-out columns on crm.customers are approved (no separate table).
+     OQ-06  do-not-contact is captured in the app. Any staff member may set it,
+            for example during a call, and must give a reason. Only
+            branch_manager and above may clear it, for their own showrooms.
+            Every change is audited, and queues and thank-you generation skip
+            a restricted customer and say why.
+
+   Like the *_corrected dates above, these columns are CRM-owned. The source
+   sync (crmStorage.service.js COLUMNS and its ON CONFLICT ... DO UPDATE list)
+   never names them, so a re-sync leaves them unchanged.
+   contactPrivacy.service.js is the only writer. It locks the row, writes the
+   change and appends an audit row to crm.customer_activity_events on the
+   follow-up where the change was made, all in one transaction.
+
+     contact_restriction   'unknown'         nothing recorded (every row starts here)
+                           'allowed'         a restriction was cleared
+                           'do_not_call'     no outbound phone calls
+                           'do_not_contact'  no outbound contact of any kind
+     contact_restriction_reason / _source / _updated_*
+                           the latest change: why, where it was made
+                           ('call_disposition' | 'follow_up_action'), when and
+                           by whom.
+   Outbound follow-up calls and scheme calls to 'do_not_call' or
+   'do_not_contact' are refused with 409. Inbound calls are still logged, and
+   a scheme 'paid_resolved' or 'pending' entry (no contact) is still recorded.
+
+   Adding a column with a constant default rewrites no row. Each CHECK has a
+   name, so a later package can widen a list by editing its definition below
+   and re-running this file.
+
+   The CHECKs are re-added ONLY when one is missing or its definition differs
+   (W10-03, from the W9-02 review). This file runs through migrate.js and
+   crmStorage.ensureSchema() on every CRM sync start; an unconditional DROP +
+   ADD scanned all of crm.customers under an exclusive lock each time.
+
+   How: each wanted CHECK is written twice below — on a session-local probe
+   table with the same column types, and in the static DROP + ADD that
+   applies it to crm.customers. pg_get_constraintdef of the probe copy is the
+   normalised wanted definition, so the comparison never depends on how a
+   server version prints a CHECK. The static ADD is the rule of record: when
+   the live constraint is missing or differs from the probe, it is dropped and
+   re-added exactly as before, which validates every existing row. Keep the
+   two copies identical (backend/test/crmCustomerMis.postgres.test.js checks
+   they are); a mismatch can only cost the old re-validation on every run,
+   never a wrong rule. */
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction                 TEXT NOT NULL DEFAULT 'unknown';
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_reason          TEXT;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_source          TEXT;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_at      TIMESTAMPTZ;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_by_type TEXT;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_by_id   INTEGER;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_by_name TEXT;
+/* customers_contact_restriction_shape: 'unknown' carries no change record.
+   Every other state records who changed it, when, where and why. The reason
+   is mandatory (OQ-06). NULL-safe on purpose: a CHECK passes when its
+   expression is NULL, and length(NULL) or NULL IN (...) is NULL, not FALSE.
+   So each required column has an explicit IS NOT NULL, and the whole test is
+   wrapped in COALESCE(..., FALSE), so a missing reason or actor type is
+   rejected. */
+DO $contact_restriction_checks$
+BEGIN
+    DROP TABLE IF EXISTS pg_temp.crm_contact_restriction_probe;
+    CREATE TEMP TABLE pg_temp.crm_contact_restriction_probe (
+        contact_restriction                 TEXT,
+        contact_restriction_reason          TEXT,
+        contact_restriction_source          TEXT,
+        contact_restriction_updated_at      TIMESTAMPTZ,
+        contact_restriction_updated_by_type TEXT,
+        contact_restriction_updated_by_id   INTEGER,
+        contact_restriction_updated_by_name TEXT,
+        CONSTRAINT customers_contact_restriction_check
+            CHECK (contact_restriction IN ('unknown','allowed','do_not_call','do_not_contact')),
+        CONSTRAINT customers_contact_restriction_source_check
+            CHECK (contact_restriction_source IS NULL
+                OR contact_restriction_source IN ('call_disposition','follow_up_action','customer_profile')),
+        CONSTRAINT customers_contact_restriction_shape
+            CHECK (COALESCE(
+                (contact_restriction = 'unknown'
+                    AND contact_restriction_reason IS NULL AND contact_restriction_source IS NULL
+                    AND contact_restriction_updated_at IS NULL AND contact_restriction_updated_by_type IS NULL
+                    AND contact_restriction_updated_by_id IS NULL AND contact_restriction_updated_by_name IS NULL)
+                OR (contact_restriction <> 'unknown'
+                    AND contact_restriction_reason IS NOT NULL
+                    AND length(contact_restriction_reason) BETWEEN 1 AND 2000
+                    AND btrim(contact_restriction_reason) <> ''
+                    AND contact_restriction_source IS NOT NULL
+                    AND contact_restriction_updated_at IS NOT NULL
+                    AND contact_restriction_updated_by_type IS NOT NULL
+                    AND contact_restriction_updated_by_type IN ('admin','employee')
+                    AND contact_restriction_updated_by_id IS NOT NULL),
+                FALSE))
+    );
+    /* TRUE when crm.customers lacks the named CHECK or holds a different one. */
+    CREATE OR REPLACE FUNCTION pg_temp.crm_contact_check_differs(check_name TEXT) RETURNS BOOLEAN
+    LANGUAGE sql STABLE AS $differs$
+        SELECT (SELECT pg_catalog.pg_get_constraintdef(con.oid) FROM pg_catalog.pg_constraint con
+                 WHERE con.conrelid = 'crm.customers'::regclass AND con.conname = check_name AND con.contype = 'c')
+               IS DISTINCT FROM
+               (SELECT pg_catalog.pg_get_constraintdef(con.oid) FROM pg_catalog.pg_constraint con
+                 WHERE con.conrelid = 'pg_temp.crm_contact_restriction_probe'::regclass AND con.conname = check_name)
+    $differs$;
+
+    IF pg_temp.crm_contact_check_differs('customers_contact_restriction_check') THEN
+        ALTER TABLE crm.customers DROP CONSTRAINT IF EXISTS customers_contact_restriction_check;
+        ALTER TABLE crm.customers ADD CONSTRAINT customers_contact_restriction_check
+            CHECK (contact_restriction IN ('unknown','allowed','do_not_call','do_not_contact'));
+    END IF;
+    IF pg_temp.crm_contact_check_differs('customers_contact_restriction_source_check') THEN
+        ALTER TABLE crm.customers DROP CONSTRAINT IF EXISTS customers_contact_restriction_source_check;
+        ALTER TABLE crm.customers ADD CONSTRAINT customers_contact_restriction_source_check
+            CHECK (contact_restriction_source IS NULL
+                OR contact_restriction_source IN ('call_disposition','follow_up_action','customer_profile'));
+    END IF;
+    IF pg_temp.crm_contact_check_differs('customers_contact_restriction_shape') THEN
+        ALTER TABLE crm.customers DROP CONSTRAINT IF EXISTS customers_contact_restriction_shape;
+        ALTER TABLE crm.customers ADD CONSTRAINT customers_contact_restriction_shape
+            CHECK (COALESCE(
+                (contact_restriction = 'unknown'
+                    AND contact_restriction_reason IS NULL AND contact_restriction_source IS NULL
+                    AND contact_restriction_updated_at IS NULL AND contact_restriction_updated_by_type IS NULL
+                    AND contact_restriction_updated_by_id IS NULL AND contact_restriction_updated_by_name IS NULL)
+                OR (contact_restriction <> 'unknown'
+                    AND contact_restriction_reason IS NOT NULL
+                    AND length(contact_restriction_reason) BETWEEN 1 AND 2000
+                    AND btrim(contact_restriction_reason) <> ''
+                    AND contact_restriction_source IS NOT NULL
+                    AND contact_restriction_updated_at IS NOT NULL
+                    AND contact_restriction_updated_by_type IS NOT NULL
+                    AND contact_restriction_updated_by_type IN ('admin','employee')
+                    AND contact_restriction_updated_by_id IS NOT NULL),
+                FALSE));
+    END IF;
+
+    DROP FUNCTION pg_temp.crm_contact_check_differs(TEXT);
+    DROP TABLE pg_temp.crm_contact_restriction_probe;
+END $contact_restriction_checks$;
+COMMENT ON COLUMN crm.customers.contact_restriction IS
+    'CRM-owned do-not-contact state (W9-02, OQ-04/OQ-06): unknown | allowed | do_not_call | do_not_contact. Never written by the source sync; changes are audited in crm.customer_activity_events.';
+
 /* ═══════════════════════════════════════════════════════════════════════
    Celebrations — birthday / anniversary wishing register.
 
@@ -351,7 +499,50 @@ ALTER TABLE crm.celebrations ADD  CONSTRAINT celebrations_call_status_check
     CHECK (call_status IN ('pending','wished','no_answer','wrong_number','wrong_date','skip'));
 
 COMMENT ON TABLE crm.celebrations IS
-    'Birthday/anniversary wishing state per (customer, celebration day). Same-day birthday+anniversary share one row (one call). call status, celebrated flag, optional photo (BYTEA). Names/dates join from crm.customers.';
+    'Birthday/anniversary wishing state per (customer, celebration day). celebration_date is the observed occurrence (crm.occurrence_on) inside the window it was listed in. Same-day birthday+anniversary share one row (one call). call status, celebrated flag, optional photo (BYTEA). Names/dates join from crm.customers.';
+
+/* ─── Occasion occurrences (birthday, anniversary) ─────────────────────────
+   crm.occurrence_on(occasion, year) is the calendar day an occasion is
+   observed in that year: the same month and day, except that a 29-February
+   occasion is observed on 28 February in a non-leap year (owner decision
+   OQ-14, docs/implementation/OWNER_DECISIONS_2026-09-14.md).
+   crm.next_occurrence(occasion, as_of) is the first observed day on or after
+   as_of. Both are functions only (no table), IMMUTABLE (no clock: callers pass
+   the IST business date) and return NULL when either argument is NULL.
+
+   Window queries join a day series on occurrence_on(occasion, year(day)) = day
+   instead of matching 'MM-DD' text. Text matching dropped 29 February in three
+   years of four, and make_date(<window end year>, month, day) keyed a 28-Dec
+   birthday in a 2026-12-25..2027-01-05 window to 2027-12-28 and raised
+   'date field value out of range' for 29 February when the window ended in a
+   non-leap year. LANGUAGE sql without STRICT keeps the body inlinable. */
+CREATE OR REPLACE FUNCTION crm.occurrence_on(occasion_date DATE, occasion_year INTEGER)
+RETURNS DATE
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+AS $occurrence_on$
+    SELECT CASE
+        WHEN EXTRACT(MONTH FROM occasion_date) = 2 AND EXTRACT(DAY FROM occasion_date) = 29
+         AND NOT (occasion_year % 4 = 0 AND (occasion_year % 100 <> 0 OR occasion_year % 400 = 0))
+        THEN make_date(occasion_year, 2, 28)
+        ELSE make_date(occasion_year, EXTRACT(MONTH FROM occasion_date)::int, EXTRACT(DAY FROM occasion_date)::int)
+    END
+$occurrence_on$;
+
+CREATE OR REPLACE FUNCTION crm.next_occurrence(occasion_date DATE, as_of DATE)
+RETURNS DATE
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+AS $next_occurrence$
+    SELECT CASE
+        WHEN crm.occurrence_on(occasion_date, EXTRACT(YEAR FROM as_of)::int) >= as_of
+        THEN crm.occurrence_on(occasion_date, EXTRACT(YEAR FROM as_of)::int)
+        ELSE crm.occurrence_on(occasion_date, EXTRACT(YEAR FROM as_of)::int + 1)
+    END
+$next_occurrence$;
+
+COMMENT ON FUNCTION crm.occurrence_on(DATE, INTEGER) IS
+    'Day an occasion is observed in a year; 29 Feb is observed on 28 Feb in non-leap years (OQ-14). NULL in, NULL out.';
+COMMENT ON FUNCTION crm.next_occurrence(DATE, DATE) IS
+    'First observed occurrence of an occasion on or after as_of (pass the IST business date). NULL in, NULL out.';
 
 /* ═══ Monthly active-scheme calling register ══════════════════════════════════
    Tasks snapshot the live Active+OPEN scheme facts for one calendar month.

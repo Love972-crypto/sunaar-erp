@@ -12,7 +12,11 @@
 
 import { getPool, resetPool, sql } from '../config/mssql.js';
 import { pool as pgPool } from '../config/db.js';
-import { saveStockSnapshot } from './stockStorage.service.js';
+import { saveStockSnapshot, recordStockSourceFailure, readStockPublicationCeilingTx } from './stockStorage.service.js';
+import { stockToday } from './stockReporting.rules.js';
+import { inspectStockSourceCoverage } from './stockSourceCoverage.service.js';
+import { reportDateYmd, reportSqlDate, reportSqlDateTime } from '../utils/reportInputs.js';
+import { assertReportRecordset } from '../utils/reportResult.js';
 import { optimizeImageToWebp } from '../utils/imagePipeline.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────
@@ -29,11 +33,9 @@ const NEW_CUSTOMER_CREATE_DATEWISE_PROCS = [
 ];
 
 /** Convert YYYY-MM-DD (HTML date input) → DD/MM/YYYY (SQL Server dmy). */
-export const toSqlDate = (yyyymmdd) => {
-    if (!yyyymmdd) return null;
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyymmdd);
-    if (!m) return null;
-    return `${m[3]}/${m[2]}/${m[1]}`;
+export const toSqlDate = value => {
+    if (!value) return null;
+    try { return reportSqlDate(value); } catch { return null; }
 };
 
 /* Transient errors we should retry once.  These come from socket
@@ -87,6 +89,8 @@ const exec = async (proc, paramSpecs = {}) => {
             throw err2;
         }
     }
+    // Missing output is unavailable, including reports that reshape rows below.
+    assertReportRecordset(result);
     const ms = Date.now() - start;
     const rows = result.recordset?.length ?? 0;
     console.log(`  · SP ${proc}  ${rows} rows  ${ms} ms`);
@@ -141,20 +145,38 @@ export const stockAllBranches = async ({
     bypassCache = false,
     source = 'manual',
     awaitStorage = false,    // cron uses true so it knows the save succeeded
-} = {}) => {
+} = {}, readSource = () => exec('SP_StockReportsAllBranchsInHo', {})) => {
     if (!bypassCache && stockCache && Date.now() - stockCache.fetchedAt < STOCK_CACHE_MS) {
         return { ...stockCache.result, _cached: true,
                  _cacheAgeMs: Date.now() - stockCache.fetchedAt };
     }
-    const result = await exec('SP_StockReportsAllBranchsInHo', {});
-    stockCache = { fetchedAt: Date.now(), result };
+    const attemptedDate=stockToday();
+    /* ROSTER (W2-10): the attempted/completeness set is the active, opened
+       roster; a closed showroom is never expected in the stock source. */
+    const roster=await pgPool.query('SELECT id,code,active_since::text FROM core.v_active_branches WHERE is_active=TRUE ORDER BY code');
+    const attemptedBranchIds=roster.rows.filter(branch=>branch.active_since&&branch.active_since<=attemptedDate).map(branch=>Number(branch.id));
+    const publishedCeiling=await readStockPublicationCeilingTx(pgPool,attemptedDate,attemptedBranchIds);
+    const failedAttempt=async error=>{
+        stockCache=null;
+        await recordStockSourceFailure({date:attemptedDate,branchIds:attemptedBranchIds,source,publishedCeiling,
+            revoke:error.code!=='SOURCE_VERSION_OUT_OF_ORDER',reason:error.message || 'Stock source attempt failed.'});
+    };
+    try {
+    /* The ~70 s SP call returns rows as old as its start, so an interim proof
+       is dated from here, not from when storage began (interimWatermark). */
+    const sourceStartedAt = new Date();
+    const result = await readSource();
+    if(!Array.isArray(result.recordset))throw new Error('Stock source did not return a valid rowset.');
 
-    /* Persist the snapshot into Hostinger PostgreSQL (dedup by date + tag_id).
+    /* Persist the snapshot into PostgreSQL (dedup by date + tag_id + branch_id).
        For interactive callers (awaitStorage=false), fire-and-forget so the
        user gets the report instantly. For the cron (awaitStorage=true), we
        wait so the caller can confirm the save and retry on failure. */
-    if (result.recordset?.length) {
-        const savePromise = saveStockSnapshot(result.recordset, { source })
+    if (Array.isArray(result.recordset)) {
+        const sourceCoverage=inspectStockSourceCoverage(result,roster.rows);
+        result._capacity_coverage=sourceCoverage.diagnostics;
+        const savePromise = saveStockSnapshot(result.recordset, { source, capacityCoverage:sourceCoverage.coverage, coverageDiagnostics:sourceCoverage.diagnostics,
+            snapshotDate:attemptedDate,attemptedBranchIds,publishedCeiling,sourceStartedAt })
             .then((saved) => {
                 console.log(`  · stock-store  inserted=${saved.inserted}  filtered=${saved.filtered ?? 0}  skipped=${saved.skipped}/${saved.total}  ${saved.durationMs}ms  source=${source}`);
                 return saved;
@@ -162,16 +184,24 @@ export const stockAllBranches = async ({
         if (awaitStorage) {
             try {
                 result._storage = await savePromise;
+                /* Storage decides interim and rejected showrooms; report its
+                   outcome rather than the source-only SOURCE_MANIFEST_MISSING. */
+                if (Array.isArray(result._storage?.coverageDiagnostics)) result._capacity_coverage = result._storage.coverageDiagnostics;
             } catch (err) {
                 console.error('  · stock-store FAILED:', err.message);
                 throw err;          // bubble up so cron retries
             }
         } else {
-            savePromise.catch((err) => console.error('  · stock-store FAILED:', err.message));
+            savePromise.catch(failedAttempt).catch(err=>console.error('  · stock-store failure audit FAILED:',err.message));
         }
     }
 
+    stockCache = { fetchedAt: Date.now(), result };
     return { ...result, _cached: false };
+    } catch(error) {
+        try {await failedAttempt(error);}catch(auditError){throw new AggregateError([error,auditError],'Stock source failed and its failure could not be recorded.');}
+        throw error;
+    }
 };
 
 // ─── 1b) SP_PROORDERSTATUSREPORTS_AllBranchInHO ───────────────────────
@@ -282,10 +312,9 @@ export const saleSummaryPrevFY = ({ fromDate, toDate }) =>
    rows are also UPSERTed into crm.customers in the background so the
    master grows automatically. Cron handles the canonical day/month
    syncs; report-triggered writes use the same UPSERT path. */
-const pgDateFromSqlDate = (ddmmyyyy) => {
-    const d = parseSqlDateToJs(ddmmyyyy);
-    if (!d) return null;
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const pgDateFromSqlDate = value => {
+    if (!value) return null;
+    try { return reportDateYmd(value); } catch { return null; }
 };
 
 const newCustomerCreateDateWiseFromPg = async ({ fromDate, toDate, reason }) => {
@@ -327,7 +356,7 @@ const newCustomerCreateDateWiseFromPg = async ({ fromDate, toDate, reason }) => 
         recordset: rows,
         _ms: Date.now() - start,
         _source: 'postgres-crm-cache',
-        _warning: 'MSSQL customer SP failed; returned cached CRM rows from PostgreSQL.',
+        _warning: 'The head-office customer report is unavailable. Showing stored ERP customer records; source freshness is not confirmed.',
     };
 };
 
@@ -457,12 +486,7 @@ export const gepIssuedLedger = ({ fromDate, toDate, boid, coid = 1, year = 2026 
         year:     { type: sql.Int,         value: year     },
     });
 
-// Convert DD/MM/YYYY → JS Date (for sql.DateTime parameters)
-const parseSqlDateToJs = (ddmmyyyy) => {
-    if (!ddmmyyyy) return null;
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(ddmmyyyy);
-    if (!m) return null;
-    return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
-};
+// Calendar-only parameters follow the configured driver's UTC encoding.
+const parseSqlDateToJs = reportSqlDateTime;
 
 export const invalidateStockCache = () => { stockCache = null; };

@@ -1,0 +1,609 @@
+{
+  "syntheticOnly": true,
+  "clock": "Controlled monotonic clock; real hook and unchanged interval",
+  "results": [
+    {
+      "scenario": "invalid-start",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "a9234054-c560-41df-9a59-82401bef0030"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "a9234054-c560-41df-9a59-82401bef0030"
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "lost-start",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "17173d28-863f-4a4c-b94f-517f5c83be90"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "17173d28-863f-4a4c-b94f-517f5c83be90"
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "foreign-pulse",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "19cbd2eb-b003-47c9-a8ce-91a3b552116f"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "missing-pulse",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "867a8ea4-d784-4752-8c71-735d43fb5fc0"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "unsent-terminal-acceptance",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "12809bc7-5b08-4d2d-bf16-25df0bd8c7ab"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "invalid-end",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "8b16dd9e-56a8-4408-8d03-1180901f508c"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    },
+    {
+      "scenario": "invalid-keepalive",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "39c62408-8828-4ade-abb4-20bebd77dcdd"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "keepalive",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "page_hidden"
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "keepalive",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "page_hidden"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    },
+    {
+      "scenario": "same-tick-start-flush",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "c53481bf-207a-4fbf-a021-ac2431b81681"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "same-tick-flush",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "89c54e4e-9f97-4de5-96c7-674b5fdf26f0"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "same-tick-end",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "dc9b6e1b-4dc4-41da-905a-03522eb4d951"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "closed-accepted-replay",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "4c10b011-6678-459a-b1c2-fc04c00d963f"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "ad32f685-26f3-41ea-b0fd-cd43b40011fa"
+          },
+          "settled": true
+        },
+        {
+          "index": 3,
+          "kind": "heartbeat",
+          "id": 202,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "fresh-time-retained",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "eb4a12b2-15c4-4186-9f74-736536aec11b"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 2,
+            "activeSeconds": 3,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    },
+    {
+      "scenario": "partial-accepted-remainder",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "b796326d-2aa4-4bd1-b626-707154113cb1"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 2,
+            "activeSeconds": 5,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 3,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 3,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    },
+    {
+      "scenario": "heartbeat-then-keepalive",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "29de9b23-94cb-4f7b-bd36-d61bfbe6bb0e"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 15,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "keepalive",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 18,
+            "playbackPositionSeconds": 0,
+            "endReason": "page_hidden"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    },
+    {
+      "scenario": "keepalive-then-heartbeat",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "e2aade1a-b13f-44a8-8bf6-4bbf18f8cc6f"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 15,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "keepalive",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 18,
+            "playbackPositionSeconds": 0,
+            "endReason": "page_hidden"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    },
+    {
+      "scenario": "open-end-advances-sequence",
+      "invariant": "PASS",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "payload": {
+            "clientStartKey": "8206a6a4-ba3a-4259-a9fd-673b426c60ed"
+          },
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 3,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    }
+  ],
+  "pageErrors": []
+}

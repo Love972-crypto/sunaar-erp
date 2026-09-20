@@ -1,0 +1,4652 @@
+{
+  "kind": "wave-0-integration",
+  "round": "re-check round 1 after repairs",
+  "date": "2026-09-14",
+  "generatedAt": "2026-09-14T07:16:41.346Z",
+  "node": "v24.15.0",
+  "passed": true,
+  "baselines": {
+    "backend": "docs/implementation/evidence/baseline-2026-09-14-backend.json",
+    "frontend": "docs/implementation/evidence/baseline-2026-09-14-frontend.json"
+  },
+  "safety": {
+    "backendEnv": {
+      "DOTENV_CONFIG_PATH": "NUL",
+      "DB_HOST": "127.0.0.1",
+      "DB_PORT": "55432",
+      "DB_USER": "sunaar_test",
+      "DB_PASSWORD": "<read from local cache file; never printed or recorded>",
+      "DB_NAME": "sunaar_guard_nonexistent, or the suite database where its guard requires DB_NAME",
+      "DB_SSL": "false",
+      "removed": [
+        "DOTENV_CONFIG_OVERRIDE",
+        "DOTENV_KEY",
+        "JWT_SECRET",
+        "NODE_OPTIONS",
+        "PG*",
+        "DATABASE_URL",
+        "*_TEST_URL (except the one suite URL per run)"
+      ]
+    },
+    "runner": "backend/test/run-tests.mjs (npm test) — enforces DOTENV_CONFIG_PATH=NUL, loopback DB_HOST and *_TEST_URL, unset DOTENV_CONFIG_OVERRIDE/DOTENV_KEY, and preloads a guard that blocks non-loopback TCP and .env reads",
+    "blockedNonLoopbackConnections": 0,
+    "blockedDotenvReads": 0,
+    "databasesCreated": [
+      "sunaar_category_norm_test_17893658331",
+      "sunaar_mis_test_w0int_1789365833",
+      "sunaar_crm_test_w0int_1789365833",
+      "sunaar_mfg_norm_test_17893658332",
+      "sunaar_capacity_test_w0int_1789365833",
+      "sunaar_org_test_w0int_acct_1789365833",
+      "sunaar_org_test_w0int_conc_1789365833",
+      "sunaar_org_test_w0int_rep_1789365833",
+      "sunaar_org_test_w0int_staff_1789365833",
+      "sunaar_org_test_w0int_users_1789365833",
+      "sunaar_payments_test_w0int_1789365833",
+      "sunaar_payments_test_w0int_rd_1789365833",
+      "sunaar_sales_audit_test_w0int_1789365833",
+      "sunaar_sales_detail_test_w0int_1789365833",
+      "sunaar_stock_drill_test_17893658333",
+      "sunaar_stock_healing_test_17893658334",
+      "sunaar_stock_reporting_test_17893658335",
+      "sunaar_targets_test_w0int_1789365833",
+      "sunaar_training_test_w0int_1789365833",
+      "sunaar_training_report_test_w0int_1789365833",
+      "sunaar_training_session_test_w0int_1789365833",
+      "sunaar_vendor_product_test_w0int_1789365833",
+      "sunaar_what_is_sold_test_w0int_1789365833"
+    ],
+    "databasesDroppedAll": true,
+    "databasesLeftBehind": [],
+    "preexistingDatabasesRemoved": [],
+    "preexistingDatabasesUntouched": [
+      "postgres",
+      "sunaar_capacity_test_20260913",
+      "sunaar_category_norm_test_20260914",
+      "sunaar_crm_test_20260913",
+      "sunaar_mfg_norm_test_20260914",
+      "sunaar_mis_test_20260913",
+      "sunaar_org_test_20260913",
+      "sunaar_payments_test_20260913",
+      "sunaar_sales_audit_test_20260914",
+      "sunaar_sales_detail_test_20260913",
+      "sunaar_stock_drill_test_20260914",
+      "sunaar_stock_healing_test_20260913",
+      "sunaar_stock_reporting_test_20260913",
+      "sunaar_targets_test_20260913",
+      "sunaar_training_report_test_20260914",
+      "sunaar_training_session_test_20260914",
+      "sunaar_training_test_20260913",
+      "sunaar_vendor_product_test_20260913",
+      "sunaar_what_is_sold_test_20260913",
+      "template0",
+      "template1"
+    ],
+    "vite": [
+      {
+        "port": 5170,
+        "pid": 37536,
+        "stopped": true
+      },
+      {
+        "port": 5174,
+        "pid": 35456,
+        "stopped": true
+      }
+    ],
+    "viteProxyTarget": "http://127.0.0.1:9",
+    "gitStatusPorcelainIdenticalBeforeAfter": true,
+    "gitStatusLines": 392,
+    "gitMutatingCommandsRun": "none (no commit, stash, reset, checkout, clean, restore or revert)",
+    "databaseListIdenticalBeforeAfter": "21 databases before and after (postgres, template0, template1 and 18 pre-existing sunaar_*_test_* databases); 0 databases named *w0int* remain",
+    "backendEnvFileLoaded": false,
+    "productionCommandsRun": "none (no npm start/dev, node server.js, migrate.js, seed.js or backend/scripts/*)",
+    "viteProxyErrors": {
+      "5170": "11 'http proxy error' lines, every one ECONNREFUSED 127.0.0.1:9: requests a fixture did not intercept went only to the dead loopback proxy target and reached no backend. Paths: /api/events/stream (1) and /api/training/sessions/<synthetic id 7002-7037>/end (10)",
+      "5174": "0"
+    },
+    "viteProxyTargetVerified": "web/.env.local defines VITE_PROXY_TARGET; Vite 5.4.21 loadEnv gives process.env priority, verified at runtime (boolean only, value not printed): VITE_PROXY_TARGET resolved to http://127.0.0.1:9",
+    "portsFreeAfter": "127.0.0.1:5170 and 127.0.0.1:5174 not listening after the run; both Vite processes stopped by this run (stopped=true)",
+    "hostMemoryAtStartMb": 1141
+  },
+  "backend": {
+    "command": "node test/run-tests.mjs --report <file> [suite filter] (cwd backend/): one full pass with no suite URLs, then each PostgreSQL suite alone with its own freshly created empty loopback database, dropped afterwards",
+    "fullRunSummary": {
+      "files": 89,
+      "pass": 407,
+      "fail": 0,
+      "skip": 101,
+      "tests": 508,
+      "cancelled": 0,
+      "todo": 0,
+      "files_passed": 73,
+      "files_skipped": 16,
+      "files_failed": 0,
+      "failed_files": [],
+      "blocked_network_attempts": 0,
+      "blocked_dotenv_reads": 0,
+      "module_mocks_files": [
+        "backend/test/reportSource.test.js",
+        "backend/test/reportsConsole.test.js"
+      ],
+      "duration_ms": 88288
+    },
+    "totalsMerged": {
+      "files": 89,
+      "tests": 564,
+      "pass": 563,
+      "fail": 0,
+      "skipped": 1,
+      "cancelled": 0,
+      "filesFailed": [],
+      "blockedNetwork": 0,
+      "blockedDotenv": 0
+    },
+    "baselineTotals": {
+      "files": 89,
+      "filesPassed": 76,
+      "filesFailed": 4,
+      "filesSkippedOnly": 8,
+      "filesErrored": 0,
+      "tests": 554,
+      "pass": 462,
+      "fail": 5,
+      "skipped": 87,
+      "cancelled": 0,
+      "todo": 0,
+      "filesPartiallySkipped": 1
+    },
+    "postgresRuns": [
+      {
+        "file": "backend/test/categoryNormRead.postgres.test.js",
+        "database": "sunaar_category_norm_test_17893658331",
+        "urlEnv": "CATEGORY_NORM_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 12,
+        "pass": 12,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/crmCustomerMis.postgres.test.js",
+        "database": "sunaar_mis_test_w0int_1789365833",
+        "urlEnv": "CUSTOMER_MIS_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/customerWorkflow.postgres.test.js",
+        "database": "sunaar_crm_test_w0int_1789365833",
+        "urlEnv": "CUSTOMER_WORKFLOW_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/mfgNormCas.postgres.test.js",
+        "database": "sunaar_mfg_norm_test_17893658332",
+        "urlEnv": "MFG_NORM_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/orderCapacity.postgres.test.js",
+        "database": "sunaar_capacity_test_w0int_1789365833",
+        "urlEnv": "ORDER_CAPACITY_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/orgAccountGuards.postgres.test.js",
+        "database": "sunaar_org_test_w0int_acct_1789365833",
+        "urlEnv": "ORG_ACCOUNT_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 7,
+        "pass": 7,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/orgAdminConcurrency.postgres.test.js",
+        "database": "sunaar_org_test_w0int_conc_1789365833",
+        "urlEnv": "ORG_CONCURRENCY_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 9,
+        "pass": 9,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/orgReporting.postgres.test.js",
+        "database": "sunaar_org_test_w0int_rep_1789365833",
+        "urlEnv": "ORG_REPORT_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 2,
+        "pass": 2,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/orgStaff.postgres.test.js",
+        "database": "sunaar_org_test_w0int_staff_1789365833",
+        "urlEnv": "ORG_STAFF_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 7,
+        "pass": 7,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/orgUsers.postgres.test.js",
+        "database": "sunaar_org_test_w0int_users_1789365833",
+        "urlEnv": "ORG_USERS_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 5,
+        "pass": 5,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/paymentsInsights.postgres.test.js",
+        "database": "sunaar_payments_test_w0int_1789365833",
+        "urlEnv": "PAYMENTS_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 8,
+        "pass": 8,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/reportDate.postgres.test.js",
+        "database": "sunaar_payments_test_w0int_rd_1789365833",
+        "urlEnv": "PAYMENTS_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 1,
+        "pass": 1,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/salesAuditIdentity.postgres.test.js",
+        "database": "sunaar_sales_audit_test_w0int_1789365833",
+        "urlEnv": "SALES_AUDIT_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 14,
+        "pass": 14,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/salesDetail.postgres.test.js",
+        "database": "sunaar_sales_detail_test_w0int_1789365833",
+        "urlEnv": "SALES_DETAIL_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 22,
+        "pass": 22,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/stockDrilldown.postgres.test.js",
+        "database": "sunaar_stock_drill_test_17893658333",
+        "urlEnv": "STOCK_DRILL_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/stockHealing.postgres.test.js",
+        "database": "sunaar_stock_healing_test_17893658334",
+        "urlEnv": "STOCK_HEALING_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 17,
+        "pass": 17,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/stockReporting.postgres.test.js",
+        "database": "sunaar_stock_reporting_test_17893658335",
+        "urlEnv": "STOCK_REPORTING_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 1,
+        "pass": 1,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/targetsIntegrity.postgres.test.js",
+        "database": "sunaar_targets_test_w0int_1789365833",
+        "urlEnv": "TARGETS_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 9,
+        "pass": 9,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/trainingLibrary.postgres.test.js",
+        "database": "sunaar_training_test_w0int_1789365833",
+        "urlEnv": "TRAINING_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 5,
+        "pass": 5,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/trainingReports.postgres.test.js",
+        "database": "sunaar_training_report_test_w0int_1789365833",
+        "urlEnv": "TRAINING_REPORT_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 9,
+        "pass": 9,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/trainingSession.postgres.test.js",
+        "database": "sunaar_training_session_test_w0int_1789365833",
+        "urlEnv": "TRAINING_SESSION_TEST_URL",
+        "dbNameEnv": "suite database (guard requires it)",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 10,
+        "pass": 10,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/vendorProduct.postgres.test.js",
+        "database": "sunaar_vendor_product_test_w0int_1789365833",
+        "urlEnv": "VENDOR_PRODUCT_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 1,
+        "pass": 1,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      },
+      {
+        "file": "backend/test/whatIsSold.postgres.test.js",
+        "database": "sunaar_what_is_sold_test_w0int_1789365833",
+        "urlEnv": "WHAT_IS_SOLD_TEST_URL",
+        "dbNameEnv": "sunaar_guard_nonexistent",
+        "created": true,
+        "dropped": true,
+        "exitCode": 0,
+        "tests": 1,
+        "pass": 1,
+        "fail": 0,
+        "skipped": 0,
+        "status": "pass",
+        "error": null
+      }
+    ],
+    "files": [
+      {
+        "file": "backend/test/adminAccounts.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 573,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/advanceOrders.vendorBrief.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1226,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/advanceOrdersPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2043,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/authRateLimit.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "fail",
+          "tests": 3,
+          "pass": 1,
+          "fail": 2,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1593,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [
+          "W0-01"
+        ],
+        "comparison": "fixed (failed at baseline)"
+      },
+      {
+        "file": "backend/test/authSession.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 551,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/categoryNormRead.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_category_norm_test_17893658331",
+          "urlEnv": "CATEGORY_NORM_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1688,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/celebrationsPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 682,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/crmCustomer.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 644,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/crmCustomerMis.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_mis_test_w0int_1789365833",
+          "urlEnv": "CUSTOMER_MIS_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 734,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03",
+          "W0-repair-1"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/crmCustomerMis.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 582,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/crmDailyReliability.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 15,
+          "pass": 15,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 15,
+          "pass": 15,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 674,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/crmNonConversionPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 546,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/crmRemainingPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 540,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/customerReferencePagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 697,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/customerReferenceScope.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 11,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 11,
+          "pass": 11,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 711,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/customerWorkflow.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_crm_test_w0int_1789365833",
+          "urlEnv": "CUSTOMER_WORKFLOW_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1437,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/customerWorkflow.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 377,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/googleReviewsPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 422,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/ledgerPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 656,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/mfgNormCas.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_mfg_norm_test_17893658332",
+          "urlEnv": "MFG_NORM_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1069,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03",
+          "W0-repair-1"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/normValidation.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "fail",
+          "tests": 8,
+          "pass": 7,
+          "fail": 1,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 738,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [
+          "W0-01"
+        ],
+        "comparison": "fixed (failed at baseline)"
+      },
+      {
+        "file": "backend/test/normVariance.service.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 1
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 1,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1678,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/orderCapacity.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_capacity_test_w0int_1789365833",
+          "urlEnv": "ORDER_CAPACITY_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1448,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/orderCapacity.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 19,
+          "pass": 19,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 19,
+          "pass": 19,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 573,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/orgAccountGuards.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_org_test_w0int_acct_1789365833",
+          "urlEnv": "ORG_ACCOUNT_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 4504,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03",
+          "W0-repair-1"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/orgAdminConcurrency.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_org_test_w0int_conc_1789365833",
+          "urlEnv": "ORG_CONCURRENCY_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9
+        },
+        "current": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 3739,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9
+        },
+        "claimedFixedBy": [
+          "W0-02",
+          "W0-repair-1"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/orgPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 912,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/orgReporting.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_org_test_w0int_rep_1789365833",
+          "urlEnv": "ORG_REPORT_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1234,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03",
+          "W0-repair-1"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/orgStaff.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_org_test_w0int_staff_1789365833",
+          "urlEnv": "ORG_STAFF_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 790,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03",
+          "W0-repair-1"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/orgUsers.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_org_test_w0int_users_1789365833",
+          "urlEnv": "ORG_USERS_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2930,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03",
+          "W0-repair-1"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/pagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 392,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/paymentsInsights.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_payments_test_w0int_1789365833",
+          "urlEnv": "PAYMENTS_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 8,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 8
+        },
+        "current": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 5598,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 8,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 8
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/paymentsPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1277,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/realtimeSession.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 905,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/reportDate.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_payments_test_w0int_rd_1789365833",
+          "urlEnv": "PAYMENTS_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 967,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/reportSource.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "fail",
+          "tests": 1,
+          "pass": 0,
+          "fail": 1,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": true,
+          "exitCode": 0,
+          "wallMs": 729,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [
+          "W0-01"
+        ],
+        "comparison": "fixed (failed at baseline)"
+      },
+      {
+        "file": "backend/test/reportingDates.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 443,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/reportsConsole.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "fail",
+          "tests": 1,
+          "pass": 0,
+          "fail": 1,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": true,
+          "exitCode": 0,
+          "wallMs": 1162,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [
+          "W0-01"
+        ],
+        "comparison": "fixed (failed at baseline)"
+      },
+      {
+        "file": "backend/test/requestLogging.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 843,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesAuditIdentity.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_sales_audit_test_w0int_1789365833",
+          "urlEnv": "SALES_AUDIT_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 14,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 14
+        },
+        "current": {
+          "status": "pass",
+          "tests": 14,
+          "pass": 14,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 31079,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 14,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 14
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/salesAuditPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1895,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesDetail.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_sales_detail_test_w0int_1789365833",
+          "urlEnv": "SALES_DETAIL_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 22,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 22
+        },
+        "current": {
+          "status": "pass",
+          "tests": 22,
+          "pass": 22,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 6850,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 22,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 22
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/salesProductPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1472,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesRemainingPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1533,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesReportingContract.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1695,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesShowroomRoster.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 990,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesShowroomScope.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1585,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesTransactionPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1287,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/salesVendorPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1247,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/schemeCallingService.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 533,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/schemeCallingSource.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1202,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockCategoryPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1683,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockDrilldown.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_stock_drill_test_17893658333",
+          "urlEnv": "STOCK_DRILL_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2424,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockHealing.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_stock_healing_test_17893658334",
+          "urlEnv": "STOCK_HEALING_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 17,
+          "pass": 17,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 17,
+          "pass": 17,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 4563,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockHealing.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1243,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockOverviewPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1682,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockReceipt.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 529,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockReporting.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_stock_reporting_test_17893658335",
+          "urlEnv": "STOCK_REPORTING_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2585,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockReportingRules.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 469,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockSourceCoverage.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 397,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/stockStorageSource.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 786,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/targetAlertPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1424,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/targetDashboardIntegrity.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 806,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/targetsAuthorization.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1547,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/targetsIntegrity.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_targets_test_w0int_1789365833",
+          "urlEnv": "TARGETS_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9
+        },
+        "current": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2556,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 9,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 9
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/targetsPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1409,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/training.service.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 36,
+          "pass": 36,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 36,
+          "pass": 36,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1471,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/trainingLibrary.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_training_test_w0int_1789365833",
+          "urlEnv": "TRAINING_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 5,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 5
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1504,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 5,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 5
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/trainingPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 909,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/trainingReports.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_training_report_test_w0int_1789365833",
+          "urlEnv": "TRAINING_REPORT_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "partial-skip",
+          "tests": 9,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 8
+        },
+        "current": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2697,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 8
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/trainingSession.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_training_session_test_w0int_1789365833",
+          "urlEnv": "TRAINING_SESSION_TEST_URL",
+          "dbNameEnv": "suite database (guard requires it)",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "skipped",
+          "tests": 10,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 10
+        },
+        "current": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2207,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 10,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 10
+        },
+        "claimedFixedBy": [
+          "W0-02"
+        ],
+        "comparison": "newly executed (self-skipped at baseline)"
+      },
+      {
+        "file": "backend/test/vendorCatalogFilters.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 898,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorFulfilmentPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1081,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorOrder.replacement.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1039,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorOrderApproval.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 962,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorOrderExport.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1830,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorOrderPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1087,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorOrderPdf.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2534,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorOrderSummary.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 8,
+          "pass": 8,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 392,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorOrderValidation.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 895,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1094,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorProduct.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_vendor_product_test_w0int_1789365833",
+          "urlEnv": "VENDOR_PRODUCT_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 2364,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorProductBulkApproval.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 945,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorProductIntegrity.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 10,
+          "pass": 10,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1001,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorProductPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1017,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/vendorTurnPagination.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1421,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/whatIsSold.postgres.test.js",
+        "source": "fresh-database run",
+        "database": {
+          "name": "sunaar_what_is_sold_test_w0int_1789365833",
+          "urlEnv": "WHAT_IS_SOLD_TEST_URL",
+          "dbNameEnv": "sunaar_guard_nonexistent",
+          "created": true,
+          "dropped": true,
+          "preexisting": false,
+          "error": null
+        },
+        "baseline": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1158,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "fullRunNoUrl": {
+          "status": "skip",
+          "tests": 1,
+          "pass": 0,
+          "fail": 0,
+          "skipped": 1
+        },
+        "claimedFixedBy": [
+          "W0-03"
+        ],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/whatIsSold.service.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 26,
+          "pass": 26,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 26,
+          "pass": 26,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1045,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "backend/test/whatsappBusinessSecurity.test.js",
+        "source": "full runner run (no suite URL)",
+        "database": null,
+        "baseline": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0
+        },
+        "current": {
+          "status": "pass",
+          "tests": 12,
+          "pass": 12,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "moduleMocksFlag": false,
+          "exitCode": 0,
+          "wallMs": 1179,
+          "blockedNetwork": [],
+          "blockedDotenv": [],
+          "reasons": []
+        },
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      }
+    ]
+  },
+  "web": {
+    "nodeTests": {
+      "command": "node --test --test-reporter=tap <file> (one process per file, cwd web/)",
+      "files": 33,
+      "totals": {
+        "tests": 141,
+        "pass": 141,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "todo": 0
+      },
+      "baselineTotals": {
+        "tests": 141,
+        "pass": 141,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "cancelled": 0
+      },
+      "failingFiles": [],
+      "results": [
+        {
+          "file": "web/test/admin-model.test.mjs",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/branch-model.test.mjs",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/cartQuantity.test.mjs",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/category-model.test.mjs",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/category-norm.test.mjs",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 7,
+            "pass": 7,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/csv-pagination.test.js",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 6,
+            "pass": 6,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/csv.test.js",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/norm-mfg.test.mjs",
+          "status": "pass",
+          "tests": 7,
+          "pass": 7,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 7,
+            "pass": 7,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/org-directory-draft.test.mjs",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/org-report-model.test.mjs",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/paymentPresentation.test.js",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 6,
+            "pass": 6,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/payments-api.test.mjs",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/report-console.test.mjs",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/rso-detail-model.test.mjs",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/rso-incentive-model.test.mjs",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-audit-model.test.mjs",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 6,
+            "pass": 6,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-category-model.test.mjs",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-detail-navigation.test.mjs",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/sales-trend-geometry.test.mjs",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/salesReporting.test.mjs",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 6,
+            "pass": 6,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/staff-model.test.mjs",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/stock-drill.test.mjs",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 5,
+            "pass": 5,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/stockReporting.test.js",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/target-reporting.test.mjs",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/training-filter-drafts.test.mjs",
+          "status": "pass",
+          "tests": 1,
+          "pass": 1,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 1,
+            "pass": 1,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/training-library.test.mjs",
+          "status": "pass",
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 3,
+            "pass": 3,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/training-manage.test.mjs",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/training-reports.test.mjs",
+          "status": "pass",
+          "tests": 6,
+          "pass": 6,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 6,
+            "pass": 6,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/training-session-api.test.mjs",
+          "status": "pass",
+          "tests": 2,
+          "pass": 2,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 2,
+            "pass": 2,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/training-session-protocol.test.mjs",
+          "status": "pass",
+          "tests": 9,
+          "pass": 9,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 9,
+            "pass": 9,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/training-viewer.test.mjs",
+          "status": "pass",
+          "tests": 5,
+          "pass": 5,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 5,
+            "pass": 5,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/trainingPdfLayout.test.js",
+          "status": "pass",
+          "tests": 15,
+          "pass": 15,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 15,
+            "pass": 15,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        },
+        {
+          "file": "web/test/user-model.test.mjs",
+          "status": "pass",
+          "tests": 4,
+          "pass": 4,
+          "fail": 0,
+          "skipped": 0,
+          "baseline": {
+            "tests": 4,
+            "pass": 4,
+            "fail": 0
+          },
+          "comparison": "unchanged pass",
+          "failures": []
+        }
+      ]
+    },
+    "build": {
+      "command": "npx vite build",
+      "cwd": "web",
+      "exitCode": 0,
+      "success": true,
+      "modulesTransformed": 728,
+      "reportedDuration": "26.44s",
+      "warnings": [],
+      "baseline": {
+        "exitCode": 0,
+        "modulesTransformed": 728,
+        "warnings": []
+      }
+    }
+  },
+  "browser": {
+    "command": "node web/test/<fixture>.browser.mjs (cwd repo root, one at a time, 600 s limit) with SUNAAR_QA_BASE=http://127.0.0.1:5170 and SUNAAR_QA_NODE_MODULES=<codex runtime node_modules>",
+    "devServer": "node web/node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5170 --strictPort (cwd web/), VITE_PROXY_TARGET=http://127.0.0.1:9; stopped afterwards",
+    "skipped": [
+      "web/test/training-session-protocol-baseline.browser.mjs"
+    ],
+    "totals": {
+      "run": 48,
+      "pass": 48,
+      "fail": 0,
+      "timeout": 0,
+      "port5170Pass": 46
+    },
+    "baselineTotals": {
+      "run": 48,
+      "pass": 45,
+      "fail": 3,
+      "timeout": 0
+    },
+    "results": [
+      {
+        "file": "web/test/admins.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 267795,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/auth.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 99271,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/branches.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 50158,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/categories.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 38639,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/category-norm.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 44805,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/compact-table-states.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 26960,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/control-migration.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 68553,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "fail",
+        "claimedFixedBy": [
+          "W0-04"
+        ],
+        "comparison": "fixed (failed at baseline)"
+      },
+      {
+        "file": "web/test/crm-legacy.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 87840,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/crm-workflows.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 40007,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/crm.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 115708,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/dashboard.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 118983,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/drawer-header.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 196966,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/filter-alignment.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 126256,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/norm-mfg.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 122222,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/norm-orders.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 145802,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/org-dashboard-layout.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 111011,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/org-dialog.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 173973,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/org-report.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 60816,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/org-search-integration.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 21068,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/org-search.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 8795,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/payments.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 58933,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/receipts.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 19466,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/replacement-retry.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 7385,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "fail",
+        "claimedFixedBy": [
+          "W0-04"
+        ],
+        "comparison": "fixed (failed at baseline)"
+      },
+      {
+        "file": "web/test/reports.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 26411,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/rso-detail.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 23871,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/rso-incentive.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 23568,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/sales-audit.browser.mjs",
+        "port5170": {
+          "result": "fail",
+          "exitCode": 1,
+          "durationMs": 3580,
+          "failureSummary": "node:internal/modules/run_main:107\r\n    triggerUncaughtException(\r\n    ^\r\n\r\npage.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:5174/sales/audit?from=2025-04-01&to=2025-04-30&q=SAME\r\nCall log:\r\n\u001b[2m  - navigating to \"http://127.0.0.1:5174/sales/audit?from=2025-04-01&to=2025-04-30&q=SAME\", waiting until \"domcontentloaded\"\u001b[22m\r\n\r\n    at goto (D:\\Apps\\Sunaar The Jeweller ERP\\web\\test\\sales-audit.browser.mjs:81:40)\r\n    at D:\\Apps\\Sunaar The Jeweller ERP\\web\\test\\sales-audit.browser.mjs:86:106 {\r\n  log: [\r\n    '  - navigating to \"http://127.0.0.1:5174/sales/audit?from=2025-04-01&to=2025-04-30&q=SAME\", waiting until \"domcontentloaded\"'\r\n  ],\r\n  name: 'Error'\r\n}\r\n\r\nNode.js v24.15.0\r\n"
+        },
+        "port5174Rerun": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 52393,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/sales-branch-detail.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 21419,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/sales-category.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 35863,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/sales-reporting.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 37655,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/sales-showrooms.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 31952,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/session.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 10614,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/shared-followup.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 13096,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/shared-ui.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 15933,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/staff.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 46261,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/stock-reporting.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 186804,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/target-dashboard.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 149364,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/training-engagement.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 117189,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/training-filter-drafts.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 197104,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/training-library.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 122508,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/training-manage.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 150603,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/training-reports.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 121678,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/training-session-protocol.browser.mjs",
+        "port5170": {
+          "result": "fail",
+          "exitCode": 1,
+          "durationMs": 200020,
+          "failureSummary": "on-protocol.browser.mjs:27:15\"},{\"scenario\":\"keepalive-then-heartbeat\",\"invariant\":\"FAIL\",\"message\":\"page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:5174/test/fixtures/training-session-protocol.html\\nCall log:\\n\\u001b[2m  - navigating to \\\"http://127.0.0.1:5174/test/fixtures/training-session-protocol.html\\\", waiting until \\\"load\\\"\\u001b[22m\\n\\n    at D:\\\\Apps\\\\Sunaar The Jeweller ERP\\\\web\\\\test\\\\training-session-protocol.browser.mjs:27:15\"},{\"scenario\":\"open-end-advances-sequence\",\"invariant\":\"FAIL\",\"message\":\"page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:5174/test/fixtures/training-session-protocol.html\\nCall log:\\n\\u001b[2m  - navigating to \\\"http://127.0.0.1:5174/test/fixtures/training-session-protocol.html\\\", waiting until \\\"load\\\"\\u001b[22m\\n\\n    at D:\\\\Apps\\\\Sunaar The Jeweller ERP\\\\web\\\\test\\\\training-session-protocol.browser.mjs:27:15\"}],\"pageErrors\":[]}\n"
+        },
+        "port5174Rerun": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 13064,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/training-viewer.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 56997,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "fail",
+        "claimedFixedBy": [
+          "W0-04"
+        ],
+        "comparison": "fixed (failed at baseline)"
+      },
+      {
+        "file": "web/test/users-pending.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 43477,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/users.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 58551,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/vendor-filters.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 80054,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      },
+      {
+        "file": "web/test/vendor-products.browser.mjs",
+        "port5170": {
+          "result": "pass",
+          "exitCode": 0,
+          "durationMs": 20080,
+          "failureSummary": null
+        },
+        "effectiveResult": "pass",
+        "baseline": "pass",
+        "claimedFixedBy": [],
+        "comparison": "unchanged pass"
+      }
+    ]
+  },
+  "regressionFilesDetected": [],
+  "regressions": [],
+  "preexistingOrEnv": [
+    "backend/test/normVariance.service.test.js: 1 PostgreSQL-backed test self-skips with 'PostgreSQL unavailable (3D000)' because DB_NAME=sunaar_guard_nonexistent deliberately names no database. Identical to baseline (5 tests, 4 pass, 0 fail, 1 skip). The guard working as intended, not a failure.",
+    "web/test/sales-audit.browser.mjs and web/test/training-session-protocol.browser.mjs hardcode const base='http://127.0.0.1:5174' (line 7 of each) and ignore SUNAAR_QA_BASE. Against the required Vite on 5170 both failed with page.goto net::ERR_CONNECTION_REFUSED at http://127.0.0.1:5174/... (sales-audit after 3.6 s; training-session-protocol after 200 s, all 16 scenarios refused). Proof: re-run one at a time against this run's own Vite on 127.0.0.1:5174 (same dead proxy http://127.0.0.1:9, stopped afterwards, port free): sales-audit PASS 52.4 s (baseline 33 s), training-session-protocol PASS 13.1 s (baseline 8 s). Same outcome as the previous integration round; baseline itself ran on 5174.",
+    "Host memory pressure from processes this run did not start slowed, but did not fail, the browser fixtures and the build. Free memory ranged 456-4978 MB of 16088 MB; commit 39.7 of 49.2 GB; CPU load 7%. Other processes: 98 node (~6.1 GB private), 24 claude (~4.8 GB), vmmem (~4.1 GB), 24 Code (~3.4 GB), 28 chrome (~2.8 GB), 9 flutter_tester (~2.2 GB). Examples: admins 267.8 s (baseline 42 s), crm 115.7 s (14 s), dashboard 119.0 s (10 s), drawer-header 197.0 s (14.7 s); vite build wall 107 s (baseline 9.4 s), reported 26.44 s (7.57 s). No fixture timed out and none needed a retry."
+  ],
+  "claimsVerified": [
+    {
+      "package": "W0-01",
+      "claim": "npm test runner enforces the safe environment; all 89 files 508 tests / 407 pass / 0 fail / 101 skip; authRateLimit 3/3, normValidation 9/9, reportSource 2/2, reportsConsole 7/7",
+      "result": "confirmed",
+      "evidence": "Runner source read before use: refuses unless DOTENV_CONFIG_PATH=NUL, loopback DB_HOST and loopback *_TEST_URL/DATABASE_URL/PGHOST, DOTENV_CONFIG_OVERRIDE/DOTENV_KEY unset; preloads a guard that blocks non-loopback TCP and .env reads. Full run with no suite URLs: 89 files, 508 tests, 407 pass, 0 fail, 101 skip, 0 blocked network, 0 blocked .env, 88 s. authRateLimit 3/3 with JWT_SECRET unset (baseline 1 pass / 2 fail), normValidation 9/9 (baseline 7/1), reportSource 2/2 and reportsConsole 7/7 with --experimental-test-module-mocks added automatically (baseline crashed at load)."
+    },
+    {
+      "package": "W0-02",
+      "claim": "9 PostgreSQL suites run only against their own disposable *_TEST_URL database via requireDisposableUrl; all 9 pass (87 tests); stale sunaar_*_test_* databases untouched",
+      "result": "confirmed",
+      "evidence": "Each suite ran alone on a newly created empty database, dropped afterwards: paymentsInsights 8/8, reportDate 1/1, salesAuditIdentity 14/14, salesDetail 22/22, targetsIntegrity 9/9, trainingLibrary 5/5, trainingSession 10/10, trainingReports 9/9, orgAdminConcurrency 9/9 = 87 tests, 87 pass. All 9 self-skipped at baseline. The 18 pre-existing sunaar_*_test_* databases were never passed to any suite and are all still present after the run."
+    },
+    {
+      "package": "W0-03",
+      "claim": "13 owned suites use the production-shaped core.v_active_branches (no WHERE, is_active exposed) with inactive-roster checks",
+      "result": "confirmed for the 13 owned files; acceptance gap remains outside its file list",
+      "evidence": "All 13 pass on fresh databases: orderCapacity 2/2, orgStaff 7/7, categoryNormRead 12/12, orgReporting 2/2, orgAccountGuards 7/7, crmCustomerMis 3/3, mfgNormCas 10/10, orgUsers 5/5, stockHealing 17/17, stockDrilldown 6/6, stockReporting 1/1, vendorProduct 1/1, whatIsSold 1/1. The previous integration round's 5 red suites (orgStaff, orgUsers, orgReporting, mfgNormCas, crmCustomerMis) are now green. Grep still finds the filtered fixture view in paymentsInsights.postgres.test.js:24, salesDetail.postgres.test.js:21, targetsIntegrity.postgres.test.js:30 and salesAuditIdentity.postgres.test.js:38-40 (W0-02-owned files)."
+    },
+    {
+      "package": "W0-repair-1 (re-check round 1 repairs)",
+      "claim": "is_active=TRUE added to roster reads in branch.service.js, staff.service.js, user.service.js, org.controller.js, mfgNormCas.service.js, crmCustomerMis.service.js, crmCustomer.service.js; the 5 red suites plus orgAccountGuards and orgAdminConcurrency pass; full npm test unchanged at 508/407/0/101",
+      "result": "confirmed",
+      "evidence": "Filters present at branch.service.js:66, staff.service.js:58/63/191, user.service.js:47/480, org.controller.js:213, mfgNormCas.service.js:50, crmCustomerMis.service.js:50, crmCustomer.service.js:94. orgStaff 7/7, orgUsers 5/5, orgReporting 2/2, mfgNormCas 10/10, crmCustomerMis 3/3, orgAccountGuards 7/7, orgAdminConcurrency 9/9. Mock-SQL suites touching the same services unchanged from baseline: adminAccounts 8/8, crmCustomer 7/7, crmCustomerMis 5/5, orgPagination 2/2, salesShowroomRoster 7/7."
+    },
+    {
+      "package": "W0-04",
+      "claim": "control-migration, replacement-retry and training-viewer pass at all 8 widths; BUGF-09 Dead Stock KPI never shows 'worst: Other —%'; drawer footers wrap below 768px",
+      "result": "confirmed",
+      "evidence": "All three pass on this run's Vite at 5170 (all three failed at baseline). control-migration 68.6 s: 76 checks, 0 errors; 'worst: Gold 12.5%' at all 8 widths (mixed), 'worst: Gold 0%' at 360/1440 (zero tie), '... stuck over 365 d' with no 'worst:' at 360/1440 (all unknown), no text names Other; Sort found inside the filter drawer at 360/390/430 and inline at 768+ on /stock/dashboard and /stock/gold-plain. replacement-retry 7.4 s: 6 checks, 0 errors; retry button 44 px high and inside the viewport at all 8 widths (360: x 185-348). training-viewer 57.0 s: videoBytes 619, videoBlobDecode valid readyState 4, pageErrors [], expectedPdfWorkerCancel exactly ['Worker was terminated'], widths 360-1920. Browser fixtures sharing responsive-system.css drawer footers (drawer-header, filter-alignment, org-dialog, staff, users, vendor-filters, category-norm, norm-mfg) all still pass."
+    }
+  ],
+  "followUps": [
+    "W0-03 acceptance gap: four PostgreSQL fixtures outside W0-03's file list still define the filtered view (WHERE is_active=TRUE): paymentsInsights.postgres.test.js:24, salesDetail.postgres.test.js:21, targetsIntegrity.postgres.test.js:30, salesAuditIdentity.postgres.test.js:38-40 (confirmed; multi-line form). Converting them to the production shape may expose further roster reads lacking is_active. Needs an owner (W0-02 files).",
+    "Ownership: the repair round pulled forward W1-04 (BUGB-11 mfgNormCas is_active filter only) and the service SQL of W1-05 (BUGB-09, BUGB-10, BUGB-17). Those packages must not redo or revert these lines; W1-04's SEC-05, SEC-06, STOCK-10, STOCK-23, BUGB-16 and W1-05's planned crmCustomer.test.js is_active assertion and branchLookup.test.js remain open.",
+    "Unowned fixes: user.service.js (validateNewAssignments, bulkInsertUsers roster) and the org.controller.js dashboard showroom count have no package; attach to W1-05 or assign an owner for dedicated coverage beyond orgUsers/orgReporting.",
+    "Stale comment: crmCustomerMis.postgres.test.js:104 still says 'Expected red until W1-05 adds is_active=TRUE to the MIS roster CTE and directoryOptions.' although the subtest passes; W1-05 owner to update.",
+    "Unaudited roster reads: other core.v_active_branches reads without an explicit is_active filter (norm.service.js, categoryNormRead.service.js, insights.service.js LEFT JOINs, targets.service.js, schemeCalling*, branchRoster.service.js and others) were not covered by any failing check; audit under W1-05 or a follow-up package (some may intentionally include historical showrooms).",
+    "Browser fixture portability: sales-audit.browser.mjs and training-session-protocol.browser.mjs (and training-session-protocol-baseline.browser.mjs) hardcode http://127.0.0.1:5174 instead of honouring SUNAAR_QA_BASE, so they fail on any other port; a fixture owner should switch them to SUNAAR_QA_BASE.",
+    "Browser fixture interception gap: during the 5170 run, 11 requests reached the Vite proxy instead of a fixture route handler: /api/events/stream once and /api/training/sessions/<synthetic id>/end ten times (likely keepalive/unload session-end requests from the training fixtures). All were refused by the dead proxy target 127.0.0.1:9 and no fixture failed, but a run with a live VITE_PROXY_TARGET would forward them; fixture owners should intercept these paths explicitly.",
+    "W0-02: neither baseline script (orgAdminConcurrency.baseline.mjs, trainingSessionStart.baseline.mjs) main path was executed; not run here either (they write evidence files and are outside this regression scope)."
+  ]
+}

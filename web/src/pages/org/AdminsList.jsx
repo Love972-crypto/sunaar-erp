@@ -1,666 +1,236 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-
-import { useAuth } from '../../context/AuthContext.jsx';
 import { orgApi } from '../../api/org.js';
-import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import { FormDrawer }    from '../../components/ui/FormDrawer.jsx';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
-import {
-    AppButton,
-    AppDropdown,
-    AppInput,
-    BrandLoader,
-    EntityActiveFilters,
-    EntityEmptyState,
-    EntityFilterPopover,
-    EntityToolbar,
-    AppPagination,
-    SectionCard,
-    AppSearchBar,
-} from '../../components/shared/index.js';
-import {
-    IconPlus, IconDownload, IconCheck, IconX,
-    IconEdit, IconTrash, IconRefresh, IconUserX,
-} from '../../components/ui/Icons.jsx';
+import { AppButton, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
+import { IconPlus, IconDownload, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
-import { getApiErrorMessage } from '../../utils/errorText.js';
-import { fullN } from '../../utils/numberFormat.js';
-
+import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
+import { businessToday } from '../../utils/salesReporting.js';
+import { orgCount, orgFullCount } from './orgReportModel.js';
+import { ADMIN_ROLE_OPTIONS, USER_STATUS_OPTIONS, userRole, userStatus, userKey, userBranchIds, userDraftForm, userDraftContext, userRecordFingerprint, sanitizeUserDirectoryDraft, safeAccountFailure } from './userModel.js';
+import { adminForm, emptyAdminDirectoryDraft, validateAdminForm, adminPayload, adminDate, adminFilters, adminFilterParams } from './adminModel.js';
+import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import '../../styles/org-pages.css';
 
-/* Admins are not branch-scoped and carry no employee code, so this page is
-   deliberately narrower than Users: no branch picker, no emp code, no bulk
-   import. Only a Super Admin can reach it (route + API both gate on it). */
-const ROLE_OPTIONS = [
-    { value: 'super_admin', label: 'Super Admin' },
-    { value: 'admin',       label: 'Admin'       },
-];
-
-const STATUS_OPTIONS = [
-    { value: 'true',  label: 'Active'   },
-    { value: 'false', label: 'Inactive' },
-];
-
-const EMPTY = {
-    full_name: '',
-    email: '',
-    password: '',
-    password2: '',
-    role: 'admin',
-    is_active: true,
-};
-
-const initialsOf = (name) => {
-    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-    return parts.slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'A';
-};
-
-const fmtDateTime = (v) => (v ? new Date(v).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never');
-
-const roleLabel = (value) => ROLE_OPTIONS.find((role) => role.value === value)?.label || value || '-';
-const statusLabel = (value) => (value === true || value === 'true' ? 'Active' : 'Inactive');
-
-const validate = (admin, { isEdit = false } = {}) => {
-    const errors = {};
-    if (!admin.full_name?.trim()) errors.full_name = 'Name is required.';
-    if (!admin.email?.trim()) errors.email = 'Email is required.';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(admin.email)) errors.email = 'Enter a valid email.';
-    if (!admin.role) errors.role = 'Role is required.';
-
-    if (!isEdit || admin.password) {
-        if (!admin.password) errors.password = 'Password is required.';
-        else if (admin.password.length < 8) errors.password = 'Min 8 characters.';
-        else if (!/[A-Z]/.test(admin.password)) errors.password = 'Need an uppercase letter.';
-        else if (!/[a-z]/.test(admin.password)) errors.password = 'Need a lowercase letter.';
-        else if (!/[0-9]/.test(admin.password)) errors.password = 'Need a number.';
-        if (admin.password !== admin.password2) errors.password2 = 'Passwords do not match.';
-    }
-    return errors;
-};
-
-/* ─── Single admin row (grid table) with expandable detail ──────────── */
-
-const AdminRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, toggleBusy, isSelf, roleText }) => {
-    const detailId = `admin-${row.id}-detail`;
-    return (
-        <div className={`orgx-rg${isOpen ? ' is-open' : ''}`}>
-            <div
-                className="orgx-gr orgx-gr--row"
-                role="row"
-                tabIndex={0}
-                aria-expanded={isOpen}
-                aria-controls={detailId}
-                onClick={onToggle}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
-                }}
-            >
-                <span role="cell" className="orgx-who">
-                    <span className="orgx-ava" aria-hidden>{initialsOf(row.full_name)}</span>
-                    <span className="orgx-cellmain">
-                        <strong title={row.full_name}>{row.full_name || '—'}</strong>
-                        {isSelf && <span>You</span>}
-                    </span>
-                </span>
-                <span role="cell" className="orgx-celltext hide-sm" title={row.email}>{row.email || '—'}</span>
-                <span role="cell" className="hide-sm">
-                    <span className="orgx-chip orgx-chip--indigo">{roleText}</span>
-                </span>
-                <span role="cell" className="orgx-celltext hide-md" title={fmtDateTime(row.last_login_at)}>
-                    {fmtDateTime(row.last_login_at)}
-                </span>
-                <span role="cell">
-                    <span className={`orgx-state ${row.is_active ? 'orgx-state--on' : 'orgx-state--off'}`}>
-                        <span className="orgx-state__dot" aria-hidden />
-                        {row.is_active ? 'Active' : 'Inactive'}
-                    </span>
-                </span>
-                <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
-                    {/* Self-deactivate and self-delete are refused by the API too —
-                        hiding the buttons just avoids offering a dead action. */}
-                    {!isSelf && (
-                        <button
-                            type="button"
-                            className="orgx-act"
-                            disabled={toggleBusy}
-                            title={row.is_active ? 'Mark inactive (blocks sign-in)' : 'Mark active'}
-                            aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name}`}
-                            onClick={() => onToggleActive(row)}
-                        >
-                            {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
-                        </button>
-                    )}
-                    <button
-                        type="button"
-                        className="orgx-act"
-                        title="Edit admin"
-                        aria-label={`Edit ${row.full_name}`}
-                        onClick={() => onEdit(row)}
-                    >
-                        <IconEdit size={13} />
-                    </button>
-                    {!isSelf && (
-                        <button
-                            type="button"
-                            className="orgx-act orgx-act--danger"
-                            title="Delete admin"
-                            aria-label={`Delete ${row.full_name}`}
-                            onClick={() => onDelete(row)}
-                        >
-                            <IconTrash size={13} />
-                        </button>
-                    )}
-                </span>
-            </div>
-            <AnimatePresence initial={false}>
-                {isOpen && (
-                    <motion.div
-                        key="xp"
-                        id={detailId}
-                        className="orgx-xp"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                    >
-                        <div className="orgx-xp__inner">
-                            <dl className="orgx-xp__grid">
-                                <div>
-                                    <dt>Email</dt>
-                                    <dd>{row.email || '—'}</dd>
-                                </div>
-                                <div>
-                                    <dt>Role</dt>
-                                    <dd><span className="orgx-chip orgx-chip--indigo">{roleText}</span></dd>
-                                </div>
-                                <div>
-                                    <dt>Last sign-in</dt>
-                                    <dd>{fmtDateTime(row.last_login_at)}</dd>
-                                </div>
-                                <div>
-                                    <dt>Added</dt>
-                                    <dd>{row.created_at ? new Date(row.created_at).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '—'}</dd>
-                                </div>
-                            </dl>
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </div>
-    );
-};
-
+const positivePage = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
+const signature = value => JSON.stringify(value);
+const EMPTY_FILTERS = { q: '', role: [], is_active: [] };
 export const AdminsList = () => {
-    const { user: me } = useAuth();
-
-    usePageHeaderSet({
-        label: 'Organisation',
-        title: 'Admins',
-        tag: 'Manage Admin and Super Admin accounts.',
-    });
-
-    const [q, setQ]                  = useState('');
-    const [statusFilter, setStatusF] = useState([]);
-    const [roleFilter, setRoleF]     = useState([]);
-    const [page, setPage]            = useState(1);
-    const [drawer, setDrawer]        = useState({ open: false, editing: null });
-    const [form, setForm]            = useState(EMPTY);
-    const [touched, setTouched]      = useState({});
-    const [submitAttempted, setSubmitAttempted] = useState(false);
-    const [saving, setSaving]        = useState(false);
-    const [confirm, setConfirm]      = useState({ open: false, row: null });
-    const [delBusy, setDelBusy]      = useState(false);
-    const [toggleKey, setToggleKey]  = useState(null);
-    const [openIds, setOpenIds]      = useState(() => new Set());
-
-    const errors = useMemo(() => validate(form, { isEdit: !!drawer.editing }), [form, drawer.editing]);
-    const showErr = (key) => ((touched[key] || submitAttempted) ? errors[key] : undefined);
-    const isValid = Object.keys(errors).length === 0;
-
-    useEffect(() => {
-        if (!drawer.open) {
-            setTouched({});
-            setSubmitAttempted(false);
-        }
-    }, [drawer.open]);
-
-    const listQ = useApiQuery(
-        ['org', 'admins', { q, statusFilter, roleFilter, page, perPage: PAGINATION_PAGE_SIZE }],
-        () => orgApi.adminsList({
-            q,
-            is_active: statusFilter,
-            role: roleFilter,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }),
-        { placeholderData: (prev) => prev },
-    );
-    const data = listQ.data ?? {
-        data: [],
-        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
-    };
-    const busy = listQ.isFetching;
-    const loadError = listQ.error || '';
-    const load = listQ.refetch;
-
-    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
-
-    /* Deletes and filters can shrink the last page — reconcile only once the
-       controlled request settles, so placeholder data can't walk the page back
-       while the next result is still in flight. */
-    useEffect(() => {
-        if (!listQ.data || listQ.isFetching) return;
-        const responsePage = Math.max(1, Number.parseInt(data.pagination.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(data.pagination.pages, 10) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) {
-            setPage(validPage);
-            setOpenIds(new Set());
-        }
-    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
-
-    const setStatusFilter = (next) => { setPage(1); setStatusF(next); };
-    const setRoleFilter   = (next) => { setPage(1); setRoleF(next); };
-
-    const toggleOpen = (id) => setOpenIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-    });
-
-    const updateField = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
-    const touchField = (key) => () => setTouched((current) => (
-        current[key] ? current : { ...current, [key]: true }
-    ));
-
-    const isSelfRow = (row) => !!me?.email && String(row.email).toLowerCase() === String(me.email).toLowerCase();
-
-    const openAdd = () => {
-        setDrawer({ open: true, editing: null });
-        setForm(EMPTY);
-        setTouched({});
-        setSubmitAttempted(false);
-    };
-
-    const openEdit = (row) => {
-        setDrawer({ open: true, editing: row });
-        setForm({
-            ...EMPTY,
-            full_name: row.full_name || '',
-            email: row.email || '',
-            role: row.role,
-            is_active: row.is_active !== false,
-        });
-        setTouched({});
-        setSubmitAttempted(false);
-    };
-
-    const close = () => { if (!saving) setDrawer({ open: false, editing: null }); };
-
-    const onSubmit = async (event) => {
-        event?.preventDefault?.();
-        setSubmitAttempted(true);
-        if (Object.keys(validate(form, { isEdit: !!drawer.editing })).length) return;
-
-        const body = {
-            full_name: form.full_name.trim(),
-            email: form.email.trim(),
-            role: form.role,
-            /* New admins always start Active; edit keeps whatever the Status
-               control says. Never silently re-activate on edit. */
-            is_active: drawer.editing ? !!form.is_active : true,
-        };
-        if (form.password) body.password = form.password;
-
-        setSaving(true);
-        try {
-            if (drawer.editing) {
-                await orgApi.adminUpdate(drawer.editing.id, body);
-                toast.success('Admin updated.');
-            } else {
-                await orgApi.adminCreate(body);
-                toast.success('Admin added.');
-            }
-            setDrawer({ open: false, editing: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'admins'] });
-            /* The Users register can surface admin rows too — keep it honest. */
-            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    /* One-click Activate/Deactivate (reversible — no confirm). Full-row PUT:
-       the update endpoint has no PATCH; password is left untouched. */
-    const onToggleActive = async (row) => {
-        if (toggleKey) return;
-        setToggleKey(row.id);
-        try {
-            await orgApi.adminUpdate(row.id, {
-                full_name: row.full_name,
-                email: row.email,
-                role: row.role,
-                is_active: !row.is_active,
-            });
-            toast.success(row.is_active
-                ? `${row.full_name} marked inactive — sign-in blocked.`
-                : `${row.full_name} marked active.`);
-            queryClient.invalidateQueries({ queryKey: ['org', 'admins'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Status change failed.'));
-        } finally {
-            setToggleKey(null);
-        }
-    };
-
-    const onDelete = async () => {
-        if (!confirm.row) return;
-        setDelBusy(true);
-        try {
-            await orgApi.adminDelete(confirm.row.id);
-            toast.success('Admin deleted.');
-            setConfirm({ open: false, row: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'admins'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Delete failed.'));
-        } finally {
-            setDelBusy(false);
-        }
-    };
-
-    const rows = data.data || [];
-    const hasQuery = !!q.trim();
-    const hasFilters = statusFilter.length > 0 || roleFilter.length > 0;
-    const showSkeleton = busy && rows.length === 0 && !loadError;
-    const showError = !!loadError && rows.length === 0;
-    const showEmpty = !busy && !showError && rows.length === 0;
-
-    const filterGroups = [
-        {
-            key: 'role',
-            label: 'Role',
-            shortLabel: 'Role',
-            options: ROLE_OPTIONS,
-            selected: roleFilter,
-            onChange: setRoleFilter,
-            formatValue: roleLabel,
-        },
-        {
-            key: 'status',
-            label: 'Status',
-            shortLabel: 'Status',
-            options: STATUS_OPTIONS,
-            selected: statusFilter,
-            onChange: setStatusFilter,
-            formatValue: statusLabel,
-        },
-    ];
-
-    return (
-        <div className="page orgx">
-            <EntityToolbar
-                search={(
-                    <AppSearchBar
-                        placeholder="Search name or email…"
-                        value={q}
-                        onChange={(value) => { setPage(1); setQ(value); }}
-                        width="100%"
-                    />
-                )}
-                actions={(
-                    <>
-                        <EntityFilterPopover
-                            title="Filter admins"
-                            triggerLabel="Filters"
-                            sections={filterGroups}
-                        />
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            icon={<IconDownload size={13} />}
-                            onClick={() => orgApi.adminsExport()
-                                .catch((err) => toast.error(getApiErrorMessage(err, 'Export failed.')))}
-                        >
-                            Export
-                        </AppButton>
-                        <AppButton
-                            variant="primary"
-                            size="sm"
-                            icon={<IconPlus size={13} />}
-                            onClick={openAdd}
-                        >
-                            Add Admin
-                        </AppButton>
-                    </>
-                )}
-            />
-
-            <EntityActiveFilters groups={filterGroups} />
-
-            <SectionCard
-                id="orgx-admins-list"
-                title="Admins"
-                sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} accounts`}
-                footer={(
-                    <AppPagination
-                        page={listQ.data ? data.pagination.page : page}
-                        pageCount={listQ.data ? data.pagination.pages : 0}
-                        totalRecords={listQ.data ? data.pagination.total : 0}
-                        onChange={(nextPage) => {
-                            setOpenIds(new Set());
-                            setPage(nextPage);
-                        }}
-                        loading={busy}
-                        ariaControls="orgx-admins-list"
-                        ariaLabel="Admin list pagination"
-                    />
-                )}
-            >
-                {showSkeleton && <BrandLoader label="Loading admins…" className="orgx-loader" />}
-                {showError && (
-                    <EntityEmptyState
-                        title="Could not load admins"
-                        hint={loadError}
-                        action={(
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                icon={<IconRefresh size={13} />}
-                                onClick={load}
-                            >
-                                Retry
-                            </AppButton>
-                        )}
-                    />
-                )}
-                {showEmpty && (
-                    <EntityEmptyState
-                        title={hasQuery || hasFilters ? 'No admins match your filters' : 'No admins added yet'}
-                        hint={hasQuery || hasFilters
-                            ? 'Try a shorter search term or clear one of the filters above.'
-                            : 'Add an Admin account to share organisation-wide access.'}
-                        action={!hasQuery && !hasFilters ? (
-                            <AppButton
-                                variant="primary"
-                                size="sm"
-                                icon={<IconPlus size={13} />}
-                                onClick={openAdd}
-                            >
-                                Add Admin
-                            </AppButton>
-                        ) : null}
-                    />
-                )}
-                {rows.length > 0 && (
-                    <div
-                        className={`orgx-list orgx-list--admins${busy ? ' is-busy' : ''}`}
-                        role="table"
-                        aria-label="Admins"
-                        aria-busy={busy || undefined}
-                    >
-                        <div className="orgx-gr orgx-gr--head" role="row">
-                            <span role="columnheader">Admin</span>
-                            <span role="columnheader" className="hide-sm">Email</span>
-                            <span role="columnheader" className="hide-sm">Role</span>
-                            <span role="columnheader" className="hide-md">Last Sign-in</span>
-                            <span role="columnheader">Status</span>
-                            <span role="columnheader" className="col-end">Actions</span>
-                        </div>
-                        {rows.map((row) => (
-                            <AdminRow
-                                key={row.id}
-                                row={row}
-                                isOpen={openIds.has(row.id)}
-                                onToggle={() => toggleOpen(row.id)}
-                                onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
-                                onToggleActive={onToggleActive}
-                                toggleBusy={toggleKey === row.id}
-                                isSelf={isSelfRow(row)}
-                                roleText={row.role_display || roleLabel(row.role)}
-                            />
-                        ))}
-                    </div>
-                )}
-            </SectionCard>
-
-            <FormDrawer
-                open={drawer.open}
-                title={drawer.editing ? 'Edit admin' : 'Add admin'}
-                sub={drawer.editing ? `Editing ${drawer.editing.email}` : 'Create an account with organisation-wide access.'}
-                onClose={close}
-                width={500}
-                footer={(
-                    <div className="entity-form-foot">
-                        {submitAttempted && !isValid && (
-                            <span className="entity-form-foot__hint" role="status">
-                                Fix the highlighted fields to save.
-                            </span>
-                        )}
-                        <div className="entity-form-foot__actions">
-                            <AppButton
-                                variant="ghost"
-                                size="md"
-                                onClick={close}
-                                disabled={saving}
-                                icon={<IconX size={13} />}
-                            >
-                                Cancel
-                            </AppButton>
-                            <AppButton
-                                variant="primary"
-                                size="md"
-                                onClick={onSubmit}
-                                loading={saving}
-                                icon={<IconCheck size={13} />}
-                                type="submit"
-                            >
-                                {saving ? 'Saving...' : drawer.editing ? 'Save changes' : 'Add admin'}
-                            </AppButton>
-                        </div>
-                    </div>
-                )}
-            >
-                <form onSubmit={onSubmit} className="drawer-form" noValidate>
-                    <AppDropdown
-                        label="Role"
-                        required
-                        value={form.role}
-                        onChange={(value) => {
-                            setForm((current) => ({ ...current, role: value }));
-                            setTouched((current) => ({ ...current, role: true }));
-                        }}
-                        options={ROLE_OPTIONS}
-                        allowClear={false}
-                        error={showErr('role')}
-                        /* Changing your own role would take away the very access
-                           you need to change it back — the API refuses it too. */
-                        disabled={!!drawer.editing && isSelfRow(drawer.editing)}
-                        hint={drawer.editing && isSelfRow(drawer.editing)
-                            ? 'You cannot change your own role.'
-                            : undefined}
-                    />
-
-                    {drawer.editing && !isSelfRow(drawer.editing) && (
-                        <AppDropdown
-                            label="Status"
-                            value={form.is_active ? 'true' : 'false'}
-                            onChange={(value) => setForm((current) => ({ ...current, is_active: value === 'true' }))}
-                            options={STATUS_OPTIONS}
-                            allowClear={false}
-                        />
-                    )}
-
-                    <AppInput
-                        label="Name"
-                        required
-                        value={form.full_name}
-                        onChange={updateField('full_name')}
-                        onBlur={touchField('full_name')}
-                        error={showErr('full_name')}
-                        placeholder="Full name"
-                        autoComplete="name"
-                    />
-
-                    <AppInput
-                        label="Email ID"
-                        required
-                        type="email"
-                        value={form.email}
-                        onChange={updateField('email')}
-                        onBlur={touchField('email')}
-                        error={showErr('email')}
-                        placeholder="admin@sunaar.com"
-                        autoComplete="off"
-                    />
-
-                    <AppInput
-                        label={drawer.editing ? 'New password (optional)' : 'Password'}
-                        required={!drawer.editing}
-                        type="password"
-                        value={form.password}
-                        onChange={updateField('password')}
-                        onBlur={touchField('password')}
-                        error={showErr('password')}
-                        hint={!showErr('password') ? 'At least 8 characters with uppercase, lowercase and a number.' : undefined}
-                        placeholder="At least 8 characters"
-                        autoComplete="new-password"
-                    />
-
-                    <AppInput
-                        label="Confirm password"
-                        required={!drawer.editing || !!form.password}
-                        type="password"
-                        value={form.password2}
-                        onChange={updateField('password2')}
-                        onBlur={touchField('password2')}
-                        error={showErr('password2')}
-                        placeholder="Re-enter password"
-                        autoComplete="new-password"
-                    />
-                </form>
-            </FormDrawer>
-
-            <ConfirmDialog
-                open={confirm.open}
-                busy={delBusy}
-                title="Delete admin?"
-                message={confirm.row
-                    ? `"${confirm.row.full_name} <${confirm.row.email}>" will be permanently deleted and can no longer sign in.`
-                    : ''}
-                confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
-                onConfirm={onDelete}
-            />
-        </div>
-    );
+    const { user } = useAuth();
+    const actorKey = `${userKey(user)}:${user?.role}:${userBranchIds(user).sort().join(',')}`;
+    return <AdminDirectory key={actorKey} actor={user} actorKey={actorKey} />;
 };
-
+function AdminDirectory({ actor, actorKey }) {
+    usePageHeaderSet({ label: 'Organisation', title: 'Admins', tag: 'Admin and Super Admin accounts. Showroom employee accounts appear in Users.' });
+    const [params, setParams] = useSearchParams();
+    const filters = useMemo(() => adminFilters(params), [params]);
+    const [filterDraft, setFilterDraft] = useState(filters);
+    const clearDraftRef = useRef(null);
+    const page = positivePage(params.get('page'));
+    const directory = useOrgDirectoryDraft(actorKey, 'admins', emptyAdminDirectoryDraft, sanitizeUserDirectoryDraft);
+    const { drawer, attempted, formFailure, listFailure, rowAction, actionFailure, operation, dirty } = directory.state;
+    const [credentials, setCredentials] = useState({ password: '', password2: '' });
+    const form = { ...directory.state.form, ...credentials };
+    const passwordReentry = directory.state.passwordReentry && !credentials.password && !credentials.password2;
+    const busy = Boolean(operation);
+    const [loadLatestConfirm, setLoadLatestConfirm] = useState(null);
+    const [expanded, setExpanded] = useState(new Set());
+    const nameRef = useRef(null); const addRef = useRef(null); const failureRef = useRef(null); const exportFailureRef = useRef(null);
+    const listQ = useApiQuery(['org', 'admins', actorKey, { ...filters, page, perPage: PAGINATION_PAGE_SIZE }],
+        async () => ({ ...(await orgApi.adminsList({ ...filters, page, perPage: PAGINATION_PAGE_SIZE })), applied: filters }),
+        { placeholderData: previous => previous, refetchOnMount: 'always' });
+    const data = listQ.data; const rows = data?.data || []; const pagination = data?.pagination;
+    const showingPrevious = data?.applied && signature(data.applied) !== signature(filters);
+    const observed = drawer.editing && rows.find(row => userKey(row) === userKey(drawer.editing));
+    const unavailable = Boolean(drawer.editing && data && !listQ.isFetching && !showingPrevious && !observed);
+    const changed = Boolean(observed && userRecordFingerprint(observed) !== userRecordFingerprint(drawer.editing));
+    const actionObserved = rowAction && rows.find(row => userKey(row) === userKey(rowAction.row));
+    const actionUnavailable = Boolean(rowAction && data && !listQ.isFetching && !showingPrevious && !actionObserved);
+    const actionChanged = Boolean(actionObserved && userRecordFingerprint(actionObserved) !== userRecordFingerprint(rowAction.row));
+    const isSelf = row => userKey(actor) === userKey(row);
+    const validationContext = { actor, current: drawer.editing, passwordReentry };
+    const errors = validateAdminForm(form, validationContext);
+    const setPage = useCallback(next => { if (!directory.read().operation) setParams(adminFilterParams(params, filters, positivePage(next)), { replace: true }); }, [params, filters, setParams, directory.read]);
+    useEffect(() => { setFilterDraft(clearDraftRef.current || filters); clearDraftRef.current = null; }, [filters]);
+    useEffect(() => { if (formFailure && !busy) failureRef.current?.focus(); }, [formFailure, busy]);
+    useEffect(() => { if (listFailure && !busy) exportFailureRef.current?.focus(); }, [listFailure, busy]);
+    useEffect(() => { if (data && !listQ.isFetching && !showingPrevious && page > positivePage(pagination?.pages)) setPage(positivePage(pagination?.pages)); }, [data, listQ.isFetching, showingPrevious, page, pagination?.pages, setPage]);
+    const invalidate = () => { for (const key of ['admins', 'users', 'dashboard']) queryClient.invalidateQueries({ queryKey: ['org', key] }); };
+    const applyFilters = next => { if (!directory.read().operation) setParams(adminFilterParams(params, next), { replace: true }); };
+    const apply = () => { if (directory.read().operation) return false; applyFilters(filterDraft); return true; };
+    const discard = () => { if (directory.reset()) setCredentials({ password: '', password2: '' }); };
+    /* The close path (Cancel, Escape, scrim, close button) is FormDrawer's own isDirty guard.
+       Only "Load latest" keeps a page-level prompt: it discards and then reopens the form on
+       the latest record, a follow-up action FormDrawer's guard cannot express. */
+    const requestLoadLatest = row => { if (directory.read().operation) return; if (dirty) setLoadLatestConfirm({ action: () => openForm(row) }); else openForm(row); };
+    const openForm = (row = null) => {
+        if (directory.read().operation) return;
+        const value = userDraftForm(adminForm(row));
+        directory.update({ drawer: { open: true, editing: userDraftContext(row) }, form: value, baseline: value, passwordReentry: false, attempted: false, formFailure: '' });
+        setCredentials({ password: '', password2: '' });
+    };
+    const updateField = (key, value) => {
+        if (directory.read().operation) return;
+        if (key === 'password' || key === 'password2') {
+            setCredentials(current => ({ ...current, [key]: value })); directory.update({ passwordReentry: true });
+        } else directory.update(current => ({ form: { ...current.form, [key]: value } }));
+    };
+    const onSubmit = async event => {
+        event?.preventDefault();
+        if (directory.read().operation || changed || unavailable || (drawer.editing && (listQ.isFetching || listQ.refreshError))) return;
+        directory.update({ attempted: true });
+        const invalid = Object.keys(validateAdminForm(form, validationContext));
+        if (invalid.length) { requestAnimationFrame(() => document.getElementById(`org-admins-${invalid[0]}`)?.focus()); return; }
+        directory.update({ formFailure: '' });
+        const ticket = directory.begin('save', { kind: drawer.editing ? 'update' : 'create', target: drawer.editing });
+        if (!ticket) return;
+        try {
+            if (drawer.editing) await orgApi.adminUpdate(drawer.editing.id, adminPayload(form, drawer.editing));
+            else await orgApi.adminCreate(adminPayload(form));
+            if (!directory.current(ticket)) return;
+            invalidate();
+            if (directory.visible()) { toast.success(drawer.editing ? 'Admin updated.' : 'Admin added.'); setCredentials({ password: '', password2: '' }); }
+            directory.reset(ticket);
+        } catch (error) { directory.update({ formFailure: safeAccountFailure(error, 'Save failed. Your changes are retained.') }, ticket); }
+        finally { directory.finish(ticket); }
+    };
+    const openAction = (type, row) => directory.update({ rowAction: { type, row }, actionFailure: '' });
+    const onRowAction = async () => {
+        if (!rowAction || directory.read().operation || isSelf(rowAction.row)) return;
+        if (actionUnavailable) { directory.update({ rowAction: null }); return; }
+        if (actionChanged) { directory.update({ rowAction: null }); openForm(actionObserved); return; }
+        if (listQ.refreshError) { await listQ.refetch(); return; }
+        if (listQ.isFetching || showingPrevious) return;
+        directory.update({ actionFailure: '' });
+        const ticket = directory.begin(rowAction.type, { kind: 'update', target: rowAction.row });
+        if (!ticket) return;
+        try {
+            if (rowAction.type === 'delete') await orgApi.adminDelete(rowAction.row.id);
+            else await orgApi.adminUpdate(rowAction.row.id, { ...adminPayload(adminForm(rowAction.row), rowAction.row), is_active: !rowAction.row.is_active });
+            if (!directory.current(ticket)) return;
+            if (directory.visible()) toast.success(rowAction.type === 'delete' ? 'Admin deleted.' : rowAction.row.is_active ? 'Admin marked inactive.' : 'Admin marked active.');
+            directory.update({ rowAction: null }, ticket); invalidate();
+        } catch (error) { directory.update({ actionFailure: safeAccountFailure(error, 'The change could not be saved. Try again.') }, ticket); }
+        finally { directory.finish(ticket); }
+    };
+    const onExport = async () => {
+        directory.update({ listFailure: '' }); const ticket = directory.begin('export'); if (!ticket) return;
+        try {
+            const result = await fetchAllPages(async args => { const response = await orgApi.adminsList(args); return { rows: response.data, pagination: response.pagination }; }, filters, { perPage: PAGINATION_PAGE_SIZE });
+            if (!directory.current(ticket)) return;
+            /* SEC-19: the file states what it is and which filters made it. */
+            const meta = {
+                report: 'Admin accounts',
+                scope: 'All admin accounts',
+                filters: [
+                    ['Search', filters.q?.trim() || 'None'],
+                    ['Role', filters.role.length ? filters.role.map(userRole).join(', ') : 'All roles'],
+                    ['Status', filters.is_active.length ? filters.is_active.map((value) => userStatus(value === 'true')).join(', ') : 'All statuses'],
+                ],
+                dateBasis: 'Not date-filtered; sign-in and created times as recorded',
+                coverage: 'Every record matching the filters, all pages, when the file was made',
+            };
+            downloadCsv(`admins-${businessToday()}.csv`, toReportCsv(meta, result.rows, [
+                { key: 'full_name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'role', label: 'Role' },
+                { key: 'is_active', label: 'Active', format: value => value === true ? true : value === false ? false : '' },
+                { key: 'last_login_at', label: 'Last Sign-in', format: value => value || '' }, { key: 'created_at', label: 'Created', format: value => value || '' },
+            ]));
+            if (directory.visible()) toast.success(`Exported ${orgFullCount(result.total)} admin records.`);
+        } catch (error) { directory.update({ listFailure: 'Export failed. No partial file was downloaded.' }, ticket); }
+        finally { directory.finish(ticket); }
+    };
+    const activeFilters = [
+        ...(filters.q ? [{ key: 'q', label: 'Admin search applied', onRemove: () => applyFilters({ ...filters, q: '' }) }] : []),
+        ...filters.role.map(value => ({ key: `role:${value}`, label: userRole(value), onRemove: () => applyFilters({ ...filters, role: filters.role.filter(item => item !== value) }) })),
+        ...filters.is_active.map(value => ({ key: `status:${value}`, label: userStatus(value === 'true'), onRemove: () => applyFilters({ ...filters, is_active: filters.is_active.filter(item => item !== value) }) })),
+    ];
+    /* U151 (CLEANUP-R1-G8-FU2): the same "Deactivate instead" control the
+       Users directory offers. It only retargets this dialog at the status
+       action, so the deactivation is still confirmed; it is offered only when
+       that action is available for this admin (active, not the signed-in
+       account, current record, required fields present — the actions() guard). */
+    const deactivateInstead = rowAction?.type === 'delete' && rowAction.row.is_active === true
+        && !actionUnavailable && !actionChanged && !listQ.refreshError && !showingPrevious
+        && !isSelf(rowAction.row)
+        && !Object.keys(validateAdminForm(adminForm(rowAction.row), { actor, current: rowAction.row })).length
+        ? { label: 'Deactivate instead', onClick: () => directory.update({ rowAction: { ...rowAction, type: 'status' }, actionFailure: '' }) }
+        : null;
+    const actions = row => {
+        const known = typeof row.is_active === 'boolean';
+        const valid = !Object.keys(validateAdminForm(adminForm(row), { actor, current: row })).length;
+        return <><AppButton variant="secondary" size="sm" icon={<IconEdit size={13} />} disabled={busy || showingPrevious} onClick={() => openForm(row)} aria-label={`Edit ${row.full_name || 'admin'}`}>Edit</AppButton>
+            <AppButton variant="secondary" size="sm" disabled={busy || showingPrevious || isSelf(row) || !known || !valid} onClick={() => openAction('status', row)} aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name || 'admin'}`} title={isSelf(row) ? 'You cannot deactivate your own account.' : !known || !valid ? 'Edit this record to review missing status or required fields first.' : undefined}>{row.is_active ? 'Deactivate' : 'Activate'}</AppButton>
+            <AppButton variant="danger" size="sm" icon={<IconTrash size={13} />} disabled={busy || showingPrevious || isSelf(row)} onClick={() => openAction('delete', row)} aria-label={`Delete ${row.full_name || 'admin'}`} title={isSelf(row) ? 'You cannot delete your own account.' : undefined}>Delete</AppButton></>;
+    };
+    return <PageContainer className="org-report-page org-admins-page">
+        <AppFilterBar className="org-admins-filters" onApply={apply} onReset={() => applyFilters(EMPTY_FILTERS)} applyLabel="Apply admin filters" activeFilters={activeFilters}
+            actions={<><AppButton className="org-admins-apply" variant="secondary" disabled={busy} onClick={apply}>Apply admin filters</AppButton>
+                <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching} disabled={busy} onClick={listQ.refetch}>Refresh</AppButton>
+                <AppButton variant="secondary" icon={<IconDownload size={13} />} loading={operation === 'export'} disabled={busy} onClick={onExport}>Export filtered</AppButton>
+                <AppButton ref={addRef} icon={<IconPlus size={13} />} disabled={busy} onClick={() => openForm()}>Add admin</AppButton></>}>
+            <AppSearchBar label="Search admins" value={filterDraft.q} disabled={busy} onSubmit={apply} placeholder="Name or email" onChange={q => { if (directory.read().operation) return; setFilterDraft(current => ({ ...current, q })); if (!q && (filters.q || page !== 1)) { clearDraftRef.current = { ...filterDraft, q: '' }; applyFilters({ ...filters, q: '' }); } }} />
+            <AppDropdown label="Role filter" multiple value={filterDraft.role} options={ADMIN_ROLE_OPTIONS} disabled={busy} onChange={role => setFilterDraft(current => ({ ...current, role }))} placeholder="All admin roles" />
+            <AppDropdown label="Status filter" multiple value={filterDraft.is_active} options={USER_STATUS_OPTIONS} disabled={busy} onChange={is_active => setFilterDraft(current => ({ ...current, is_active }))} placeholder="All statuses" />
+        </AppFilterBar>
+        {signature(filterDraft) !== signature(filters) && <p className="org-report-note" role="status">Filters changed. Apply admin filters to update the list.</p>}
+        {showingPrevious && <p className="org-report-notice" role="status">Loading the requested filters. Previously loaded admins remain visible.</p>}
+        {listQ.backgroundError && <p className="org-report-notice" role="status">Refresh failed. Previously loaded admins remain visible; use Refresh to retry.</p>}
+        {listFailure && <p ref={exportFailureRef} tabIndex={-1} role="alert" className="org-report-error">{listFailure}</p>}
+        <SectionCard id="org-admins-list" title="Admins" sub={data ? `${orgCount(pagination?.total)} matching Admin and Super Admin accounts` : 'Administrative account directory'}>
+            <AppDataTable caption="Admin directory" rows={rows} loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(data)} error={listQ.error} onRetry={listQ.refetch}
+                columns={[{ key: 'full_name', label: 'Admin', render: row => <span className="org-admins-identity"><strong title={row.full_name}>{row.full_name || 'Not recorded'}</strong>{isSelf(row) && <span>Your account</span>}</span> },
+                    { key: 'email', label: 'Email', render: row => row.email || 'Not recorded' }, { key: 'role', label: 'Role', render: row => userRole(row.role) },
+                    { key: 'last_login_at', label: 'Last sign-in', render: row => adminDate(row.last_login_at) }, { key: 'is_active', label: 'Status', render: row => userStatus(row.is_active) }]}
+                getRowId={userKey} actions={actions} mobileCard={row => <MobileDataCard title={row.full_name || 'Not recorded'} meta={isSelf(row) ? 'Your account' : userRole(row.role)} fields={[
+                    { label: 'Email', value: row.email || 'Not recorded' }, { label: 'Role', value: userRole(row.role) }, { label: 'Last sign-in', value: adminDate(row.last_login_at) }, { label: 'Status', value: userStatus(row.is_active) },
+                ]} />}
+                expanded={expanded} onExpandedChange={setExpanded} expandLabel={row => `${row.full_name || 'admin'} details`} renderExpandedRow={row => <dl className="org-admins-details"><div><dt>Created</dt><dd>{adminDate(row.created_at)}</dd></div><div><dt>Last sign-in</dt><dd>{adminDate(row.last_login_at)}</dd></div><div><dt>Account access</dt><dd>{userRole(row.role)} · No showroom assignment</dd></div></dl>}
+                emptyTitle={activeFilters.length ? 'No Admins Match These Filters' : 'No Admins Yet'} emptyMessage="Change the filters or add an Admin account. Employee accounts appear in Users."
+                pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
+        </SectionCard>
+        <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit admin' : 'Add admin'} sub="Admin accounts have no showroom assignment. Passwords are never kept in navigation drafts."
+            busy={busy} isDirty={dirty} initialFocusRef={nameRef} fallbackFocusRef={addRef} onClose={discard}
+            discardTitle="Discard admin changes?" discardMessage="Your unsaved account changes will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
+            footer={({ requestClose }) => <div className="org-admins-form-actions"><AppButton variant="secondary" disabled={busy} onClick={requestClose}>Cancel</AppButton><AppButton loading={operation === 'save'} disabled={busy || changed || unavailable || Boolean(drawer.editing && (listQ.isFetching || listQ.refreshError))} onClick={onSubmit}>{drawer.editing ? 'Save changes' : 'Add admin'}</AppButton></div>}>
+            <form className="org-admins-form" onSubmit={onSubmit} noValidate>
+                {dirty && <p className="org-report-note">Unsaved account details retained in this session. Password fields must be re-entered after navigation.</p>}
+                {unavailable && <p className="org-report-notice" role="status">This admin is no longer in the current results. Close this form and locate the latest record before saving.</p>}
+                {changed && <div className="org-report-notice" role="status"><p>This admin changed after editing began. Review the latest record before saving.</p><AppButton variant="secondary" disabled={busy} onClick={() => requestLoadLatest(observed)}>Load latest admin</AppButton></div>}
+                {drawer.editing && listQ.refreshError && <div className="org-report-notice" role="status">Refresh the directory before saving these changes.<AppButton variant="secondary" disabled={busy} loading={listQ.isFetching} onClick={listQ.refetch}>Refresh directory</AppButton></div>}
+                <AppInput ref={nameRef} id="org-admins-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={value => updateField('full_name', value)} error={attempted ? errors.full_name : undefined} autoComplete="name" />
+                <AppInput id="org-admins-email" label="Email" required type="email" value={form.email} disabled={busy} onChange={value => updateField('email', value)} error={attempted ? errors.email : undefined} autoComplete="off" />
+                <AppDropdown id="org-admins-role" label="Role" required value={form.role} disabled={busy || Boolean(drawer.editing && isSelf(drawer.editing))} options={ADMIN_ROLE_OPTIONS} allowClear={false} onChange={value => updateField('role', value)} error={attempted ? errors.role : undefined} />
+                {drawer.editing && isSelf(drawer.editing) && <p className="org-report-note">You can update your own details and password. Your role and active status cannot be changed here.</p>}
+                {passwordReentry && <div className="org-report-notice" role="status">Password fields were not restored. Re-enter them before saving.{drawer.editing && <AppButton variant="secondary" disabled={busy} onClick={() => { if (directory.update({ passwordReentry: false })) setCredentials({ password: '', password2: '' }); }}>Skip password change</AppButton>}</div>}
+                <AppInput id="org-admins-password" label={drawer.editing ? 'New password (optional)' : 'Password'} required={!drawer.editing || passwordReentry} type="password" value={form.password} disabled={busy} onChange={value => updateField('password', value)} error={attempted ? errors.password : undefined} hint="At least 8 characters with uppercase, lowercase and a number." autoComplete="new-password" />
+                <AppInput id="org-admins-password2" label="Confirm password" required={!drawer.editing || Boolean(form.password) || passwordReentry} type="password" value={form.password2} disabled={busy} onChange={value => updateField('password2', value)} error={attempted ? errors.password2 : undefined} autoComplete="new-password" />
+                {/* Owner decision (seventh batch): a password change ends every session on every device. */}
+                {drawer.editing && form.password && <p className="org-report-note org-admins-password-note" role="status">{isSelf(drawer.editing)
+                    ? 'Saving a new password signs you out on every device, including this one. Sign in again with the new password.'
+                    : 'Saving a new password signs this admin out on every device.'}</p>}
+                {drawer.editing && <AppDropdown id="org-admins-is_active" label="Status" value={form.is_active} disabled={busy || isSelf(drawer.editing)} options={form.is_active === '' ? [{ value: '', label: 'Not recorded · unchanged', disabled: true }, ...USER_STATUS_OPTIONS] : USER_STATUS_OPTIONS} allowClear={false} placeholder="Not recorded · unchanged" onChange={value => updateField('is_active', value)} />}
+                {drawer.editing && <p className="org-report-note">Inactive accounts cannot sign in. Unrecorded status stays unchanged unless you select a status. At least one active Super Admin must remain.</p>}
+                {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
+            </form>
+        </FormDrawer>
+        <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard admin changes?" message="Your unsaved account changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
+            onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
+        <ConfirmDialog open={Boolean(rowAction)} busy={busy || Boolean(rowAction && listQ.isFetching)} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'} fallbackFocusRef={addRef}
+            title={rowAction?.type === 'delete' ? 'Delete admin?' : rowAction?.row.is_active ? 'Deactivate admin?' : 'Activate admin?'}
+            confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : listQ.refreshError ? 'Refresh directory' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'}
+            message={<>{rowAction && `“${rowAction.row.full_name}” (${rowAction.row.email}) ${rowAction.type === 'delete' ? 'will be permanently deleted. An admin with linked records cannot be deleted; deactivate it instead to keep that history.' : rowAction.row.is_active ? 'will become inactive and can no longer sign in.' : 'will become active and can sign in with its assigned admin role.'}`}
+                {actionUnavailable && <span className="org-admins-action-error" role="status">This admin is no longer in the current results. Locate its latest record before continuing.</span>}
+                {actionChanged && <span className="org-admins-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
+                {listQ.refreshError && <span className="org-admins-action-error" role="status">The directory refresh failed. Refresh it before confirming this change.</span>}
+                {actionFailure && <span className="org-admins-action-error" role="alert">{actionFailure}</span>}</>}
+            onCancel={() => directory.update({ rowAction: null })} onConfirm={onRowAction} secondaryAction={deactivateInstead} />
+    </PageContainer>;
+}
 export default AdminsList;

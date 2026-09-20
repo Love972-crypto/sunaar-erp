@@ -1,0 +1,274 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M172.7 16.0 M256.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "width": 390,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M185.5 16.0 M278.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "width": 430,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M208.8 16.0 M318.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "width": 768,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M399.0 16.0 M644.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "width": 1024,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M543.7 16.0 M892.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "width": 1280,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M543.7 16.0 M892.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "width": 1440,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M627.7 16.0 M1036.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "width": 1920,
+      "roster": "pass",
+      "paging": "pass",
+      "missing": "pass",
+      "signedGapChart": {
+        "path": "M907.7 16.0 M1516.0 184.0",
+        "baseline": 109.36439267886855,
+        "height": 220,
+        "points": [
+          {
+            "y": 16,
+            "label": "Apr 2026: ₹250.5"
+          },
+          {
+            "y": 184,
+            "label": "Sep 2026: -₹200.25"
+          }
+        ]
+      },
+      "expansion": "pass"
+    },
+    {
+      "scope": "canonical multi selection preserved through back link and browser Back",
+      "export": "exact signed decimals and context",
+      "states": "invalid, missing, first error, retry, cached refresh failure, loading"
+    }
+  ],
+  "pageErrors": [],
+  "requests": [
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": ""
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "AA,BB"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "OUTSIDE"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "CC"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "ERROR"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "ERROR"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "ERROR"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "ERROR"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "ERROR"
+    },
+    {
+      "from": "2025-04-01",
+      "to": "2026-09-13",
+      "branchCodes": "AA"
+    }
+  ]
+}

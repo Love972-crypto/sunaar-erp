@@ -10,7 +10,10 @@
 
 import multer from 'multer';
 import { operationalPagination } from '../utils/pagination.js';
-import { isAcceptedImageUpload, photoUploader } from '../utils/imagePipeline.js';
+import {
+    isAcceptedImageUpload, photoUploader, uploadAbsPath, uploadFileExistsSync,
+} from '../utils/imagePipeline.js';
+import { sendError } from '../utils/httpError.js';
 import { parseSheet } from '../services/bulkImport.service.js';
 import * as svc from '../services/vendorProduct.service.js';
 import { pool } from '../config/db.js';
@@ -39,21 +42,27 @@ export const bulkPhotosUploader = multer({
 });
 
 const ok   = (res, body) => res.json(body);
-const fail = (res, err) => {
-    console.error('vendorProduct.controller error:', err);
-    const status = err.status || 500;
-    const isDev  = process.env.NODE_ENV === 'development';
-
-    let message = err.message || 'Server error.';
-    let errors  = err.errors;
-
-    if (!isDev) {
-        if (![422, 400, 404, 409, 403, 401].includes(status)) {
-            message = 'An unexpected error occurred. Please contact support.';
-            errors  = undefined;
-        }
+const FALLBACK_MESSAGE = 'Vendor product request could not be completed.';
+/* Every handler replies through the shared sendError: 4xx keeps the
+   service's user-facing message, 5xx never exposes internal text and logs
+   only tag + code. Two structured 4xx payloads survive on top of it:
+     errors   per-field validation messages (422)
+     details  e.g. { ineligible: [...] } when an all-or-nothing delete is
+              blocked (409), so the page can list every blocker. */
+const fail = (res, err, fallback = FALLBACK_MESSAGE) => {
+    const status = Number(err?.status);
+    const structured = Number.isInteger(status) && status >= 400 && status <= 499
+        && (Array.isArray(err?.errors) || (err?.details && typeof err.details === 'object'));
+    if (!structured || res.headersSent) {
+        return sendError(res, err, fallback, '[vendorProduct.controller]');
     }
-    res.status(status).json({ message, ...(errors ? { errors } : {}) });
+    const message = typeof err.message === 'string' && err.message.trim() ? err.message : fallback;
+    const code = typeof err.code === 'string' && err.code ? err.code : null;
+    const body = { message };
+    if (code) body.code = code;
+    if (Array.isArray(err.errors)) body.errors = err.errors;
+    if (err.details && typeof err.details === 'object') body.details = err.details;
+    return res.status(status).json(body);
 };
 
 const vendorIdFromReq = (req) => {
@@ -173,6 +182,28 @@ export const cancelMine = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+/* GET /api/vendor/products/draft-selection?q=&master_category=
+   Every own draft matching the tab's filters (all pages), capped. */
+export const draftSelectionMine = async (req, res) => {
+    try {
+        const vendorId = vendorIdFromReq(req);
+        const { q = '', master_category = '' } = req.query ?? {};
+        const out = await svc.resolveVendorDraftSelection({ vendorId, q, master_category });
+        ok(res, out);
+    } catch (err) { fail(res, err); }
+};
+
+/* POST /api/vendor/products/delete-drafts { productIds } — own drafts only;
+   everything else comes back in `skipped` with a reason. */
+export const deleteDraftsMine = async (req, res) => {
+    try {
+        const vendorId = vendorIdFromReq(req);
+        const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
+        const out = await svc.bulkDeleteVendorDrafts(ids, { vendorId });
+        ok(res, out);
+    } catch (err) { fail(res, err); }
+};
+
 export const uploadMyPhotos = async (req, res) => {
     try {
         const vendorId = vendorIdFromReq(req);
@@ -269,16 +300,27 @@ export const listAll = async (req, res) => {
         const {
             q = '', vendor_id = '', status = '', master_category = '',
             net_weight_min = '', net_weight_max = '', carat_min = '', carat_max = '',
+            sort = null, summary: summaryFlag = null,
         } = req.query;
-        const { rows, total, applied_statuses } = await svc.listAllVendorProducts({
+        /* sort (oldest | newest | vendor | pieces) orders the whole filtered
+           set server-side; an unknown value is a 400, never a silent default.
+           summary=1 (the approval queue) adds a summary covering every page of
+           the filtered set; without it `summary` is null and only the count
+           runs, so the sidebar badge poll stays cheap. */
+        const includeSummary = svc.resolveSummaryFlag(summaryFlag);
+        const { rows, total, applied_statuses, applied_sort, summary } = await svc.listAllVendorProducts({
             q, vendor_id, status, master_category,
             net_weight_min, net_weight_max, carat_min, carat_max,
             limit, offset,
             actorRole: req.user?.role,
+            sort,
+            includeSummary,
         });
         ok(res, {
             data: rows,
             applied_statuses,
+            applied_sort,
+            summary,
             pagination: { page, perPage, total, pages: Math.max(1, Math.ceil(total / perPage)) },
         });
     } catch (err) { fail(res, err); }
@@ -296,7 +338,10 @@ export const getOne = async (req, res) => {
         const id = Number(req.params.id);
         if (!Number.isFinite(id) || id <= 0)
             return res.status(400).json({ message: 'Invalid product id.' });
-        const row = await svc.getVendorProduct(id);
+        /* Staff detail applies the role's status whitelist and hides vendor
+           contact details below the approval roles. A product outside the
+           whitelist is a 404, exactly like a missing id. */
+        const row = await svc.getVendorProduct(id, { actorRole: req.user?.role ?? null });
         if (!row) return res.status(404).json({ message: 'Product not found.' });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
@@ -362,12 +407,26 @@ export const deleteOne = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+/* POST /api/vendors/products/delete-selection { productIds } — read-only
+   preview: eligible products and every ineligible one with its reason and
+   blocking order numbers. */
+export const deleteSelection = async (req, res) => {
+    try {
+        const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
+        const out = await svc.resolveStaffDeleteSelection(ids, { actor: req.user });
+        ok(res, out);
+    } catch (err) { fail(res, err); }
+};
+
+/* POST /api/vendors/products/delete-bulk { productIds, reason, mode }
+   mode: all_or_nothing (default; 409 + details.ineligible) | skip_ineligible. */
 export const deleteBulk = async (req, res) => {
     try {
         const ids = Array.isArray(req.body?.productIds) ? req.body.productIds : [];
         const out = await svc.bulkDeleteVendorProductsByStaff(ids, {
             reason: req.body?.reason,
             actor:  req.user,
+            mode:   req.body?.mode,
         });
         ok(res, out);
     } catch (err) { fail(res, err); }
@@ -383,4 +442,102 @@ export const history = async (req, res) => {
         const rows = await svc.getProductHistory(id, { user: req.user });
         ok(res, { data: rows });
     } catch (err) { fail(res, err); }
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+//   Product photo bytes
+// ═══════════════════════════════════════════════════════════════════════
+
+/* Owner decision OQ-17 (U244): no catalog photo is served without sign-in
+   any more, approved ones included. Every photo answer — the signed-in and
+   signed-link routes below, /api/photos/:id and the legacy /uploads mounts
+   (photo.routes.js), which now need a valid signed link — sends
+   PRIVATE_PHOTO_CACHE_CONTROL, so no browser or shared proxy keeps a copy.
+   PUBLIC_PHOTO_CACHE_CONTROL is the header /api/photos/:id used to send
+   while approved photos were public; no route sends it now. */
+export const PUBLIC_PHOTO_CACHE_CONTROL  = 'public, max-age=2592000, immutable';
+export const PRIVATE_PHOTO_CACHE_CONTROL = 'private, no-store';
+
+/**
+ * Stream one vendors.product_photos row: BYTEA first, then the legacy
+ * on-disk file for rows whose bytes were never backfilled. No row or no
+ * bytes → 404. `db/...` paths are logical references, never real files.
+ */
+export const sendProductPhoto = (res, row, { cacheControl }) => {
+    if (!row) return res.status(404).end();
+    if (row.file_data) {
+        res.setHeader('Cache-Control', cacheControl);
+        res.setHeader('Content-Type', row.mime_type || 'image/webp');
+        res.setHeader('Content-Length', row.file_data.length);
+        return res.end(row.file_data);
+    }
+    if (row.file_path && !String(row.file_path).startsWith('db/')) {
+        const abs = uploadAbsPath(row.file_path);
+        if (abs && uploadFileExistsSync(row.file_path)) {
+            res.setHeader('Cache-Control', cacheControl);
+            res.setHeader('Content-Type', row.mime_type || 'image/webp');
+            return res.sendFile(abs);
+        }
+    }
+    return res.status(404).end();
+};
+
+const PHOTO_ERROR_MESSAGE = 'Photo could not be loaded.';
+
+/**
+ * Signed photo links (?exp=…&sig=…, see signPrivatePhotoQuery) for a plain
+ * <img src>, mounted BEFORE requireAuth on both photo routes:
+ *   - no exp / sig at all          → next(): the signed-in route decides
+ *   - valid for this scope + photo → the photo, private, no-store
+ *   - invalid or expired           → next() when a bearer token was sent
+ *                                    (SafeProductImg's fallback), else 404
+ * An invalid link never reaches the database.
+ */
+const signedLinkPhoto = (scope) => async (req, res, next) => {
+    const { exp, sig } = req.query ?? {};
+    if (exp === undefined && sig === undefined) return next();
+    const valid = svc.verifyPrivatePhotoSignature({ scope, photoId: req.params.photoId, exp, sig });
+    if (!valid && req.headers.authorization) return next();
+    res.setHeader('Cache-Control', PRIVATE_PHOTO_CACHE_CONTROL);
+    if (!valid) return res.status(404).end();
+    try {
+        const row = await svc.findSignedLinkProductPhoto(req.params.photoId);
+        return sendProductPhoto(res, row, { cacheControl: PRIVATE_PHOTO_CACHE_CONTROL });
+    } catch (err) {
+        return sendError(res, err, PHOTO_ERROR_MESSAGE, `[vendorProduct.controller] signed ${scope} photo error:`);
+    }
+};
+
+/** GET /api/vendors/products/photos/:photoId?exp&sig — staff signed link. */
+export const getSignedStaffPhoto = signedLinkPhoto('staff');
+/** GET /api/vendor/products/photos/:photoId?exp&sig — vendor signed link. */
+export const getSignedVendorPhoto = signedLinkPhoto('vendor');
+
+/** GET /api/vendors/products/photos/:photoId — staff. Approval roles see any
+ *  status; manager / floor_manager / branch_manager only approved / ordered. */
+export const getStaffPhoto = async (req, res) => {
+    res.setHeader('Cache-Control', PRIVATE_PHOTO_CACHE_CONTROL);
+    try {
+        const photoId = svc.parsePhotoId(req.params.photoId);
+        if (photoId === null) return res.status(400).json({ message: 'Invalid photo id.' });
+        const row = await svc.findStaffProductPhoto(photoId, { actorRole: req.user?.role ?? null });
+        return sendProductPhoto(res, row, { cacheControl: PRIVATE_PHOTO_CACHE_CONTROL });
+    } catch (err) {
+        return sendError(res, err, PHOTO_ERROR_MESSAGE, '[vendorProduct.controller] staff photo error:');
+    }
+};
+
+/** GET /api/vendor/products/photos/:photoId — a vendor's own products, any status.
+ *  Another vendor's photo is 404, never 403. */
+export const getMyPhoto = async (req, res) => {
+    res.setHeader('Cache-Control', PRIVATE_PHOTO_CACHE_CONTROL);
+    try {
+        const vendorId = vendorIdFromReq(req);
+        const photoId = svc.parsePhotoId(req.params.photoId);
+        if (photoId === null) return res.status(400).json({ message: 'Invalid photo id.' });
+        const row = await svc.findVendorProductPhoto(photoId, { vendorId });
+        return sendProductPhoto(res, row, { cacheControl: PRIVATE_PHOTO_CACHE_CONTROL });
+    } catch (err) {
+        return sendError(res, err, PHOTO_ERROR_MESSAGE, '[vendorProduct.controller] vendor photo error:');
+    }
 };

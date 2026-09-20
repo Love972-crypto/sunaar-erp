@@ -205,13 +205,15 @@ test('Celebrations register rejects invalid RSO, call-status, and photo filters 
         };
         console.error = () => {};
 
+        // A 400 is a deliberate validation error, so its message reaches the client (sendError).
+        const rsoMessage = 'rso must be a positive numeric employee code or "unassigned".';
         const invalidQueries = [
-            { rso: '0' },
-            { rso: 'not-an-rso' },
-            { callStatus: 'called' },
-            { photoSubmitted: 'true' },
+            [{ rso: '0' }, rsoMessage],
+            [{ rso: 'not-an-rso' }, rsoMessage],
+            [{ callStatus: 'called' }, 'Invalid callStatus.'],
+            [{ photoSubmitted: 'true' }, 'photoSubmitted must be "yes" or "no".'],
         ];
-        for (const invalid of invalidQueries) {
+        for (const [invalid, message] of invalidQueries) {
             const { res, state } = responseHarness();
             await list({
                 user: { role: 'super_admin', branch_ids: [] },
@@ -222,7 +224,7 @@ test('Celebrations register rejects invalid RSO, call-status, and photo filters 
                 },
             }, res);
             assert.equal(state.status, 400);
-            assert.equal(state.body.message, 'Celebrations request failed.');
+            assert.equal(state.body.message, message);
         }
         assert.equal(queryCount, 0);
     } finally {

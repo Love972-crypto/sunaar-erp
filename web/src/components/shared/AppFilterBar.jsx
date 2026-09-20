@@ -2,14 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IconX } from '../ui/Icons.jsx';
 import { AppButton } from './AppButton.jsx';
 
-const FOCUSABLE = [
-    'button:not([disabled])',
-    'input:not([disabled])',
-    'select:not([disabled])',
-    'textarea:not([disabled])',
-    'a[href]',
-    '[tabindex]:not([tabindex="-1"])',
-].join(',');
+import { useDialogFocus } from '../../hooks/useDialogFocus.js';
 
 export const AppFilterBar = ({
     children,
@@ -24,12 +17,13 @@ export const AppFilterBar = ({
     keyboardShortcut,
     shortcutFocusRef,
     shortcutFocusSelector,
+    labelPlacement = 'above',
     className = '',
 }) => {
     const [open, setOpen] = useState(false);
     const panelRef = useRef(null);
     const triggerRef = useRef(null);
-    const rafRef = useRef(null);
+    const preferredFocusRef = useRef(null);
     const count = activeCount ?? activeFilters.length;
 
     const chips = useMemo(
@@ -37,14 +31,12 @@ export const AppFilterBar = ({
         [activeFilters],
     );
 
-    const close = () => {
-        setOpen(false);
-        window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
-    };
+    const close = () => setOpen(false);
 
     const openDrawer = () => setOpen(true);
     const apply = () => {
-        onApply?.();
+        // A validated owner may keep the drawer open and focus its error.
+        if (onApply?.() === false) return;
         close();
     };
 
@@ -95,51 +87,17 @@ export const AppFilterBar = ({
     }, [keyboardShortcut, open, shortcutFocusRef, shortcutFocusSelector]);
 
     useEffect(() => {
-        if (!open) return undefined;
-
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
-        rafRef.current = window.requestAnimationFrame(() => {
-            const refTarget = shortcutFocusRef?.current;
-            const selectorTarget = shortcutFocusSelector
-                ? panelRef.current?.querySelector(shortcutFocusSelector)
-                : null;
-            const preferredTarget = selectorTarget
-                || (refTarget && panelRef.current?.contains(refTarget) ? refTarget : null);
-            const target = preferredTarget || panelRef.current?.querySelector(FOCUSABLE);
-            target?.focus({ preventScroll: true });
-        });
-
-        const onKeyDown = (event) => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                close();
-                return;
-            }
-            if (event.key !== 'Tab' || !panelRef.current) return;
-            const focusable = [...panelRef.current.querySelectorAll(FOCUSABLE)];
-            if (!focusable.length) return;
-            const first = focusable[0];
-            const last = focusable[focusable.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first.focus();
-            }
-        };
-
-        window.addEventListener('keydown', onKeyDown);
-        return () => {
-            window.cancelAnimationFrame(rafRef.current);
-            window.removeEventListener('keydown', onKeyDown);
-            document.body.style.overflow = previousOverflow;
-        };
+        if (!open) return;
+        const requested = shortcutFocusSelector
+            ? panelRef.current?.querySelector(shortcutFocusSelector)
+            : shortcutFocusRef?.current;
+        preferredFocusRef.current = panelRef.current?.contains(requested) ? requested : null;
     }, [open, shortcutFocusRef, shortcutFocusSelector]);
+    useDialogFocus({ open, containerRef: panelRef, onClose: close,
+        initialFocusRef: preferredFocusRef, fallbackFocusRef: triggerRef });
 
     return (
-        <section className={['app-filter-bar', className].filter(Boolean).join(' ')}>
+        <section className={['app-filter-bar app-filter-bar--aligned', labelPlacement === 'inline' ? 'app-filter-bar--inline-labels' : '', className].filter(Boolean).join(' ')}>
             <div className="app-filter-bar__desktop">
                 <div className="app-filter-bar__fields">{children}</div>
                 {(actions || (onReset && count > 0)) && (
@@ -189,8 +147,8 @@ export const AppFilterBar = ({
 
             {open && (
                 <div className="app-filter-drawer" role="dialog" aria-modal="true" aria-label={mobileTitle}>
-                    <button type="button" className="app-filter-drawer__backdrop" onClick={close} aria-label="Close filters" />
-                    <div className="app-filter-drawer__panel" ref={panelRef}>
+                    <button type="button" className="app-filter-drawer__backdrop" onClick={close} aria-hidden="true" tabIndex={-1} />
+                    <div className="app-filter-drawer__panel" ref={panelRef} tabIndex={-1}>
                         <header className="app-filter-drawer__head">
                             <h2>{mobileTitle}</h2>
                             <AppButton variant="ghost" size="sm" icon={<IconX size={14} />} onClick={close}>

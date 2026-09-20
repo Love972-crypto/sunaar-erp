@@ -29,7 +29,7 @@ export const AppDropdown = ({
             className,
         ].filter(Boolean).join(' ')}>
             {label && (
-                <label id={labelId} className="app-field__label" htmlFor={controlId}>
+                <label id={labelId} className="app-field__label" htmlFor={controlId} title={typeof label === 'string' ? label : undefined}>
                     {label}
                     {required && <span aria-hidden> *</span>}
                 </label>

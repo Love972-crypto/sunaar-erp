@@ -1,5 +1,7 @@
 import { api } from './client.js';
 import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';
+import { decodeTrainingResources } from '../pages/training/trainingLibraryModel.js';
+import { decodeTrainingReportSnapshot } from '../pages/training/trainingReportsModel.js';
 
 const REQUEST_TIMEOUT = 60_000;
 const EXPORT_TIMEOUT = 10 * 60_000;
@@ -81,7 +83,7 @@ const authHeaders = () => {
 export const trainingApi = {
     listResources: (params = {}, signal) =>
         api.get(`/training/resources${queryString(params)}`, { signal, timeout: REQUEST_TIMEOUT })
-            .then((response) => listEnvelope(response.data, 'resources')),
+            .then((response) => decodeTrainingResources(response.data, params.page ?? 1)),
 
     getResource: (resourceId, signal) =>
         api.get(`/training/resources/${encodeURIComponent(resourceId)}`, { signal, timeout: REQUEST_TIMEOUT })
@@ -120,8 +122,8 @@ export const trainingApi = {
         withCredentials: false,
     }),
 
-    startSession: (resourceId) =>
-        api.post(`/training/resources/${encodeURIComponent(resourceId)}/sessions`, {}, { timeout: REQUEST_TIMEOUT })
+    startSession: (resourceId, clientStartKey) =>
+        api.post(`/training/resources/${encodeURIComponent(resourceId)}/sessions`, { client_start_key: clientStartKey }, { timeout: REQUEST_TIMEOUT })
             .then((response) => objectEnvelope(response.data, ['session'])),
 
     heartbeatSession: (sessionId, payload) =>
@@ -132,15 +134,21 @@ export const trainingApi = {
         api.post(`/training/sessions/${encodeURIComponent(sessionId)}/end`, payload, { timeout: REQUEST_TIMEOUT })
             .then((response) => objectEnvelope(response.data, ['session'])),
 
-    endSessionKeepalive: (sessionId, payload) => {
+    endSessionKeepalive: async (sessionId, payload) => {
         const base = String(api.defaults.baseURL || '/api').replace(/\/$/, '');
-        return fetch(`${base}/training/sessions/${encodeURIComponent(sessionId)}/end`, {
+        const response = await fetch(`${base}/training/sessions/${encodeURIComponent(sessionId)}/end`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...authHeaders() },
             body: JSON.stringify(payload),
             keepalive: true,
         });
+        if (!response.ok) throw new Error('The training close response was not confirmed.');
+        return objectEnvelope(await response.json(), ['session']);
     },
+
+    reportSnapshot: (params = {}, signal) =>
+        api.get(`/training/reports/snapshot${queryString(params)}`, { signal, timeout: REQUEST_TIMEOUT })
+            .then((response) => decodeTrainingReportSnapshot(response.data, params)),
 
     reportSummary: (params = {}, signal) =>
         api.get(`/training/reports/summary${queryString(params)}`, { signal, timeout: REQUEST_TIMEOUT })

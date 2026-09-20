@@ -1,156 +1,96 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion, useAnimationControls, useReducedMotion } from 'framer-motion';
 import toast from 'react-hot-toast';
-
 import { AuthLayout } from '../components/AuthLayout.jsx';
 import { IconLogin, IconKey, IconMail, IconLock } from '../components/ui/Icons.jsx';
-import { AppButton, AppInput, BrandLoader } from '../components/shared/index.js';
+import { AppButton, AppInput } from '../components/shared/index.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { getApiErrorMessage } from '../utils/errorText.js';
+import { homeForRole } from '../utils/permissions.js';
 
 const validate = ({ email, password }) => {
     const errors = {};
-    if (!email)                                         errors.email = 'Email required.';
+    if (!email) errors.email = 'Email required.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Enter a valid email.';
-    if (!password)                                      errors.password = 'Password required.';
-    else if (password.length < 6)                       errors.password = 'Min. 6 characters.';
+    if (!password) errors.password = 'Password required.';
+    else if (password.length < 6) errors.password = 'Minimum 6 characters.';
     return errors;
 };
+// A role with no home page lands on the access-denied page, which offers sign-out.
+const landingFor = (role) => homeForRole(role) || '/unauthorized';
 
-const homeForRole = (role) => {
-    if (role === 'vendor') return '/vendor/dashboard';
-    if (role === 'inventory') return '/stock/dashboard';
-    return '/dashboard';
+// Only router location objects can return to a protected page. Its route gate
+// remains responsible for authorization; preserve reporting query/hash state.
+const returnLocation = (from) => {
+    if (!from || typeof from !== 'object' || typeof from.pathname !== 'string') return null;
+    if (!/^\/(?!\/)/.test(from.pathname) || /[\\\u0000-\u001f?#]/.test(from.pathname)) return null;
+    if (['/login', '/forgot-password', '/unauthorized'].includes(from.pathname)) return null;
+    const search = typeof from.search === 'string' && from.search.startsWith('?') ? from.search : '';
+    const hash = typeof from.hash === 'string' && from.hash.startsWith('#') ? from.hash : '';
+    return { pathname: from.pathname, search, hash };
 };
 
 export const Login = () => {
     const { user, login } = useAuth();
     const navigate = useNavigate();
     const loc = useLocation();
-    const fromState = loc.state?.from?.pathname;
-
-    const [form, setForm]     = useState({ email: '', password: '' });
+    const [form, setForm] = useState({ email: '', password: '' });
     const [errors, setErrors] = useState({});
-    const [busy, setBusy]     = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [failure, setFailure] = useState('');
+    const pending = useRef(false);
+    const emailRef = useRef(null);
+    const passwordRef = useRef(null);
+    const failureRef = useRef(null);
+    useEffect(() => { if (failure && !busy) failureRef.current?.focus(); }, [failure, busy]);
 
-    const shake = useAnimationControls();
-    const reduced = useReducedMotion();
-
-    if (user) return <Navigate to={homeForRole(user.role)} replace />;
-
-    const onChange = (k) => (value) => {
-        setForm((f) => ({ ...f, [k]: value }));
-        if (errors[k]) setErrors((er) => ({ ...er, [k]: undefined }));
+    if (user) return <Navigate to={landingFor(user.role)} replace />;
+    const onChange = (key) => (value) => {
+        setForm((current) => ({ ...current, [key]: value }));
+        setErrors((current) => ({ ...current, [key]: undefined }));
     };
-
-    /* MOTION_SYSTEM: form error → subtle shake, 3 oscillations ~200ms. */
-    const shakeForm = () => {
-        if (reduced) return;
-        shake.start({ x: [0, -7, 7, -4, 4, 0] }, { duration: 0.24, ease: 'easeOut' });
-    };
-
-    const onSubmit = async (e) => {
-        e.preventDefault();
+    const onSubmit = async (event) => {
+        event.preventDefault();
+        if (pending.current) return;
         const errs = validate(form);
-        setErrors(errs);
-        if (Object.keys(errs).length) { shakeForm(); return; }
-
-        setBusy(true);
+        setErrors(errs); setFailure('');
+        if (Object.keys(errs).length) { (errs.email ? emailRef : passwordRef).current?.focus(); return; }
+        pending.current = true; setBusy(true);
         try {
-            const u = await login(form);
-            toast.success(`Welcome, ${u.full_name.split(' ')[0]}`);
-            const dest = u.role === 'inventory' ? homeForRole(u.role) : (fromState || homeForRole(u.role));
-            navigate(dest, { replace: true });
-        } catch (err) {
-            shakeForm();
-            toast.error(getApiErrorMessage(err, 'Sign-in failed. Try again.'));
-        } finally {
-            setBusy(false);
-        }
+            const account = await login(form);
+            const firstName = String(account.full_name || '').trim().split(/\s+/)[0];
+            toast.success(firstName ? `Welcome, ${firstName}` : 'Signed in.');
+            const destination = account.role === 'inventory' ? null : returnLocation(loc.state?.from);
+            navigate(destination || landingFor(account.role), { replace: true });
+        } catch (error) {
+            setFailure(getApiErrorMessage(error, 'Sign-in failed. Try again.'));
+            if (error.response?.status === 401) setForm((current) => ({ ...current, password: '' }));
+        } finally { pending.current = false; setBusy(false); }
     };
 
     return (
-        <AuthLayout
-            eyebrow="Reports Console"
-            title="Welcome back"
-            sub="Sign in to continue."
-        >
-            {/* While the login API call is in flight, the brand loader takes
-               the center of the card (frosted veil over the form). */}
-            <AnimatePresence>
-                {busy && (
-                    <motion.div
-                        className="login-busy-veil"
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.25, ease: [0.32, 0.72, 0, 1] }}
-                    >
-                        <BrandLoader label="Signing you in…" />
-                    </motion.div>
-                )}
-            </AnimatePresence>
-
-            <form onSubmit={onSubmit} noValidate>
-                <motion.div animate={shake}>
+        <AuthLayout eyebrow="ERP workspace" title="Welcome back" sub="Sign in to continue your work.">
+            <form onSubmit={onSubmit} noValidate aria-busy={busy || undefined}>
+                {failure && <p ref={failureRef} className="auth2-feedback" role="alert" tabIndex={-1}>{failure}</p>}
                 <div className="login-form-grid">
-                    <AppInput
-                        id="email"
-                        label="Email"
-                        type="email"
-                        placeholder="you@sunaar.com"
-                        prefix={<IconMail size={15} />}
-                        value={form.email}
-                        onChange={onChange('email')}
-                        error={errors.email}
-                        autoComplete="email"
-                        autoFocus
-                        spellCheck={false}
-                        autoCapitalize="off"
-                    />
-                    <AppInput
-                        id="password"
-                        label="Password"
-                        type="password"
-                        placeholder="********"
-                        prefix={<IconLock size={15} />}
-                        value={form.password}
-                        onChange={onChange('password')}
-                        error={errors.password}
-                        autoComplete="current-password"
-                    />
+                    <AppInput ref={emailRef} id="email" name="email" label="Email" type="email" placeholder="you@sunaar.com"
+                        prefix={<IconMail size={16} />} value={form.email} onChange={onChange('email')} error={errors.email}
+                        autoComplete="email" autoFocus spellCheck={false} autoCapitalize="off" disabled={busy} />
+                    <AppInput ref={passwordRef} id="password" name="password" label="Password" type="password"
+                        prefix={<IconLock size={16} />} value={form.password} onChange={onChange('password')} error={errors.password}
+                        autoComplete="current-password" disabled={busy} />
                 </div>
-
                 <div className="login-forgot-row">
-                    <Link to="/forgot-password" className="login-forgot-link">
-                        <IconKey size={12} /> Forgot password?
+                    <Link to="/forgot-password" className="auth2-link" aria-disabled={busy || undefined} tabIndex={busy ? -1 : undefined}
+                        onClick={(event) => { if (pending.current) event.preventDefault(); }}>
+                        <IconKey size={16} /> Forgot password?
                     </Link>
                 </div>
-
-                <AppButton
-                    type="submit"
-                    fullWidth
-                    size="lg"
-                    loading={busy}
-                    icon={<IconLogin size={16} />}
-                    className="login-submit"
-                >
-                    {busy ? 'Signing in...' : 'Sign in'}
+                <AppButton type="submit" fullWidth size="lg" loading={busy} icon={<IconLogin size={16} />}>
+                    {busy ? 'Signing in…' : 'Sign in'}
                 </AppButton>
-                </motion.div>
-
-                <div className="auth2-divider" aria-hidden />
-
-                <div className="login-made-for">
-                    <p className="login-made-for__brand">Sunaar The Jeweller</p>
-                    <p className="login-made-for__meta">
-                        Reports v1.0 &middot; Created by <strong>Anvatrix</strong>
-                    </p>
-                </div>
             </form>
         </AuthLayout>
     );
 };
-
 export default Login;

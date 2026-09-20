@@ -12,10 +12,16 @@ import * as XLSX from 'xlsx';
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { ensureSchema } from './salesStorage.service.js';
+import { appendReportInfoSheet } from '../utils/exportMeta.js';
 import {
+    attachReplacementFailureItems,
     createAndSendReplacementOrderTx,
     notifyReplacementOrderSent,
+    previewReplacementOrderCapacityTx,
 } from './vendorOrder.service.js';
+import {
+    lockCapacityTx, beginOrderRequestTx, finishOrderBatchRequestTx, authorizeStockBranchTx, recordCapacityRejection,
+} from './orderCapacity.service.js';
 
 export const ELIGIBILITY_RULES = Object.freeze({
     'diamond-jewellery': Object.freeze({ minAge: 0, maxAge: 90, minAgeInHo: 0, maxAgeInHo: 90 }),
@@ -35,13 +41,16 @@ const PORTAL_ORDER_STATUS_LABELS = Object.freeze({
     rejected_by_approver: 'Rejected',
     sent_to_vendor: 'Sent to Vendor',
     confirmed_by_vendor: 'Confirmed by Vendor',
+    /* Owner decision (seventh batch): a vendor marks a confirmed order as
+       dispatched; the pieces are in transit until received and completed. */
+    dispatched: 'Dispatched by Vendor',
     rejected_by_vendor: 'Rejected by Vendor',
     cancelled_by_manager: 'Cancelled',
     completed: 'Completed',
 });
 
 const QUEUE_STATUS_SET = new Set([
-    'ready', 'blocked', 'sent', 'confirmed', 'rejected', 'cancelled',
+    'ready', 'blocked', 'sent', 'confirmed', 'dispatched', 'rejected', 'cancelled',
     'completed', 'manual_ordered', 'skipped',
 ]);
 const STATUS_SET = new Set([
@@ -261,6 +270,7 @@ eligible AS (
            a.vendor_instructions AS vendor_instructions_snapshot,
            TRUE AS current_eligible
       FROM current_sales s
+      -- HISTORICAL: names the showroom that recorded this sale; not a roster read.
       LEFT JOIN core.branches b ON b.id = s._branch_id
       LEFT JOIN sales.replenishment_action_log a
         ON a.source_sale_date = s.sale_date
@@ -335,6 +345,7 @@ closed_snapshots AS (
            a.vendor_instructions AS vendor_instructions_snapshot,
            FALSE AS current_eligible
       FROM sales.replenishment_action_log a
+      -- HISTORICAL: resolves the showroom of a retained action snapshot; not a roster read.
       LEFT JOIN core.branches b ON UPPER(BTRIM(b.code)) = a.source_branch_code
      WHERE a.is_current
        AND a.action_status IN ('ordered', 'skipped')
@@ -400,6 +411,8 @@ portal_resolved AS (
            portal_order.vendor_remarks,
            COALESCE(w.portal_sent_at_snapshot, portal_order.sent_at) AS portal_sent_at,
            portal_order.confirmed_at AS portal_confirmed_at,
+           portal_order.dispatched_at AS portal_dispatched_at,
+           portal_order.dispatch_reference AS portal_dispatch_reference,
            portal_order.rejected_at AS portal_rejected_at,
            portal_order.cancelled_at AS portal_cancelled_at,
            portal_order.completed_at AS portal_completed_at
@@ -472,6 +485,7 @@ work_items AS (
                WHEN r.workflow_status = 'ordered' AND r.vendor_order_id IS NULL THEN 'manual_ordered'
                WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'sent_to_vendor' THEN 'sent'
                WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'confirmed_by_vendor' THEN 'confirmed'
+               WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'dispatched' THEN 'dispatched'
                WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'rejected_by_vendor' THEN 'rejected'
                WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'cancelled_by_manager' THEN 'cancelled'
                WHEN r.workflow_status = 'ordered' AND r.portal_order_status = 'completed' THEN 'completed'
@@ -567,6 +581,8 @@ const rowSelect = `
     vendor_remarks,
     portal_sent_at,
     portal_confirmed_at,
+    portal_dispatched_at,
+    portal_dispatch_reference,
     portal_rejected_at,
     portal_cancelled_at,
     portal_completed_at,
@@ -600,6 +616,7 @@ SELECT
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'blocked') AS blocked_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'sent') AS sent_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'confirmed') AS confirmed_count,
+    (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'dispatched') AS dispatched_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'rejected') AS rejected_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'cancelled') AS cancelled_count,
     (SELECT COUNT(*)::int FROM base_filtered WHERE queue_status = 'completed') AS completed_count,
@@ -608,6 +625,7 @@ SELECT
     (
         SELECT COUNT(*)::int
           FROM current_sales q
+          -- HISTORICAL: sale rows of any showroom, active or not; not a roster read.
           LEFT JOIN core.branches qb ON qb.id = q._branch_id
          WHERE q.sale_date BETWEEN $1::date AND $2::date
            AND q._main_category IN ('diamond-jewellery', 'pjws')
@@ -669,6 +687,7 @@ export const deriveQueueStatus = ({ workflowStatus, portalOrderId, portalOrderSt
         return ({
             sent_to_vendor: 'sent',
             confirmed_by_vendor: 'confirmed',
+            dispatched: 'dispatched',
             rejected_by_vendor: 'rejected',
             cancelled_by_manager: 'cancelled',
             completed: 'completed',
@@ -738,6 +757,8 @@ export const mapWhatIsSoldRow = (row) => ({
     vendorRemarks: row.vendor_remarks || null,
     portalSentAt: row.portal_sent_at || null,
     portalConfirmedAt: row.portal_confirmed_at || null,
+    portalDispatchedAt: row.portal_dispatched_at || null,
+    portalDispatchReference: row.portal_dispatch_reference || null,
     portalRejectedAt: row.portal_rejected_at || null,
     portalCancelledAt: row.portal_cancelled_at || null,
     portalCompletedAt: row.portal_completed_at || null,
@@ -832,6 +853,7 @@ const getMetadata = async (filters, executor = pool) => {
             blocked: Number(row.blocked_count) || 0,
             sent: Number(row.sent_count) || 0,
             confirmed: Number(row.confirmed_count) || 0,
+            dispatched: Number(row.dispatched_count) || 0,
             rejected: Number(row.rejected_count) || 0,
             cancelled: Number(row.cancelled_count) || 0,
             completed: Number(row.completed_count) || 0,
@@ -997,6 +1019,12 @@ export const normalizeSendToVendorRequest = (body = {}, now = new Date()) => {
         internalNote: cleanOptional(body.internalNote ?? body.note, 2000, 'internalNote'),
     };
 };
+
+/* The preview checks exactly what a send would: the same Ready rows and the
+   same expected portal recipients. Vendor instructions are not needed. */
+export const normalizeCapacityPreviewRequest = (body = {}, now = new Date()) => ({
+    items: normalizeRequestedItems(body, now, { requireExpectedPortalVendor: true }),
+});
 
 export const normalizeVendorMappingRequest = (body = {}) => {
     const sourceVendorName = cleanOptional(body.sourceVendorName, 240, 'sourceVendorName');
@@ -1372,6 +1400,26 @@ export const buildReplacementLine = (row) => {
     };
 };
 
+const rowKeyOf = (row) => keyOf({
+    saleDate: row.source_sale_date_text,
+    branchCode: row.branch_code,
+    invoiceNo: row.invoice_no,
+    normalizedTagId: row.normalized_tag_id,
+});
+
+const rowPublicKey = (row) => ({
+    saleDate: row.source_sale_date_text,
+    branchCode: row.branch_code,
+    invoiceNo: row.invoice_no,
+    tagId: row.tag_id,
+});
+
+/** sourceLineKey → the sold piece behind each line of one replacement group.
+ * group.rows and group.lines are built in the same order. */
+export const replacementSourceItems = (group) => new Map(
+    group.rows.map((row, index) => [group.lines[index].sourceLineKey, rowPublicKey(row)]),
+);
+
 export const groupReplacementRows = (rows) => {
     const groups = new Map();
     for (const row of rows) {
@@ -1479,7 +1527,18 @@ const defaultSendDependencies = Object.freeze({
     createOrder: createAndSendReplacementOrderTx,
     notifyOrder: notifyReplacementOrderSent,
     createBatchId: () => crypto.randomUUID(),
+    lockCapacityTx,
+    beginOrderRequestTx,
+    finishOrderBatchRequestTx,
+    authorizeStockBranchTx,
+    recordCapacityRejection,
 });
+
+/* Queue decisions made by this service before any order is attempted. They
+   are not capacity rejections and are not written to the capacity audit. */
+const QUEUE_DECISION_CODES = new Set([
+    'SYNC_NOT_READY', 'STALE_ITEMS', 'VENDOR_MAPPING_CHANGED', 'INVALID_TRANSITION', 'ORDER_BLOCKED',
+]);
 
 export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
     const dependencies = { ...defaultSendDependencies, ...overrides };
@@ -1490,6 +1549,21 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
     let response;
     try {
         await client.query('BEGIN');
+        // Use the same lock order as catalog/norm/stock writers. Read the durable
+        // result before checking mutable sales eligibility on a repeated send.
+        await dependencies.lockCapacityTx(client);
+        const identity = await dependencies.beginOrderRequestTx(client, {
+            actor, key: body.requestKey,
+            payload: { operation: 'replacement-send', ...request,
+                items: [...request.items].sort((a, b) => keyOf(a).localeCompare(keyOf(b))) },
+        });
+        if (identity.response) {
+            for (const branchId of new Set(identity.response.orders.map(order => order.branchId))) {
+                await dependencies.authorizeStockBranchTx(client, branchId, actor);
+            }
+            await client.query('COMMIT');
+            return { ...identity.response, replayed: true, notificationFailures: null };
+        }
         const from = request.items.reduce((value, item) => item.saleDate < value ? item.saleDate : value, request.items[0].saleDate);
         const to = request.items.reduce((value, item) => item.saleDate > value ? item.saleDate : value, request.items[0].saleDate);
         const freshness = await dependencies.getSyncFreshness(from, to, client);
@@ -1633,14 +1707,23 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
         const batchId = dependencies.createBatchId();
         const ordersByGroup = new Map();
         for (const group of groups) {
-            const order = await dependencies.createOrder(client, {
-                vendorId: group.vendorId,
-                branchId: group.branchId,
-                lines: group.lines,
-                actor,
-                vendorInstructions: request.vendorInstructions,
-                sourceBatchId: batchId,
-            });
+            const sourceItems = replacementSourceItems(group);
+            let order;
+            try {
+                order = await dependencies.createOrder(client, {
+                    vendorId: group.vendorId,
+                    branchId: group.branchId,
+                    lines: group.lines,
+                    actor,
+                    vendorInstructions: request.vendorInstructions,
+                    sourceBatchId: batchId,
+                    sourceItems,
+                });
+            } catch (error) {
+                /* The order lines a capacity failure refers to are rolled back
+                   with the batch; name the sold pieces instead. */
+                throw attachReplacementFailureItems(error, sourceItems);
+            }
             createdOrders.push(order);
             ordersByGroup.set(group.key, order);
         }
@@ -1660,7 +1743,6 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
             batchId,
             ordersByGroup,
         );
-        await client.query('COMMIT');
         response = {
             batchId,
             action: 'sent_to_vendor',
@@ -1673,12 +1755,22 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
                 tagId: row.tag_id,
             })),
         };
+        await dependencies.finishOrderBatchRequestTx(client, identity.requestId, response);
+        await client.query('COMMIT');
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
         if (err?.code === '23505') {
             throw errorWith(409, 'Some selected pieces changed while the order was being saved. Nothing was sent.', 'STALE_ITEMS', {
                 staleKeys: request.items.map(publicKey),
             });
+        }
+        if (!QUEUE_DECISION_CODES.has(err?.code)) {
+            /* After ROLLBACK: every order in the batch is gone, so the rejection
+               has no order id. It is written outside the failed transaction and
+               only records errors that carry a code and status. */
+            try {
+                await dependencies.recordCapacityRejection(actor, null, err);
+            } catch { /* The audit write must never replace the refusal itself. */ }
         }
         throw err;
     } finally {
@@ -1695,6 +1787,119 @@ export const sendWhatIsSoldToVendors = async (body, actor, overrides = {}) => {
         console.warn(`[what-is-sold] ${failedNotifications.length} vendor order notification(s) failed after commit.`);
     }
     return { ...response, notificationFailures: failedNotifications.length };
+};
+
+const defaultPreviewDependencies = Object.freeze({
+    ensureSchema,
+    connect: () => pool.connect(),
+    getSyncFreshness,
+    findResolvedEligibleItems,
+    previewCapacity: previewReplacementOrderCapacityTx,
+});
+
+/* The queue checks sendWhatIsSoldToVendors makes before creating any order,
+   reported per piece instead of failing the whole batch. */
+const previewQueueBlock = (item, row) => {
+    if (!row) {
+        return { code: 'STALE_ITEMS', message: 'This piece is no longer eligible. Refresh the queue before sending.' };
+    }
+    if (row.workflow_status !== 'pending') {
+        return { code: 'INVALID_TRANSITION', message: 'This piece was already actioned. Refresh the queue before sending.' };
+    }
+    if (numericOrNull(row.portal_vendor_id) !== item.expectedPortalVendorId) {
+        return { code: 'VENDOR_MAPPING_CHANGED', message: 'The portal recipient changed after the queue loaded. Refresh before sending.' };
+    }
+    if (!row.ready_to_send) {
+        return {
+            code: row.block_reason_code || 'ORDER_BLOCKED',
+            message: row.block_reason || 'This piece is not ready to send.',
+        };
+    }
+    return null;
+};
+
+/**
+ * Capacity preview for a What Is Sold send: a dry run that is always rolled
+ * back and never takes the capacity gate or a lock.
+ *
+ * It resolves the selected pieces exactly as a send does, groups them by
+ * portal vendor and showroom, and runs the order capacity check over lines
+ * that are never inserted. Pieces of one norm scope are summed across vendor
+ * groups. Each item reports { saleDate, branchCode, invoiceNo, tagId, ready,
+ * code, message, norm, stock, commitments, requested, allowance }. The send
+ * still re-validates everything under the capacity gate.
+ */
+export const previewWhatIsSoldCapacity = async (body, actor, overrides = {}) => {
+    const dependencies = { ...defaultPreviewDependencies, ...overrides };
+    const request = normalizeCapacityPreviewRequest(body);
+    await dependencies.ensureSchema();
+    const client = await dependencies.connect();
+    try {
+        await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const from = request.items.reduce((value, item) => item.saleDate < value ? item.saleDate : value, request.items[0].saleDate);
+        const to = request.items.reduce((value, item) => item.saleDate > value ? item.saleDate : value, request.items[0].saleDate);
+        const freshness = await dependencies.getSyncFreshness(from, to, client);
+        if (!freshness.ready) {
+            throw errorWith(409, 'The selected closed-date sales sync is not ready yet.', 'SYNC_NOT_READY', { freshness });
+        }
+
+        const rows = await dependencies.findResolvedEligibleItems(client, request.items);
+        const rowByKey = new Map(rows.map((row) => [rowKeyOf(row), row]));
+        const outcomes = new Map();
+        const candidates = [];
+        for (const item of request.items) {
+            const row = rowByKey.get(keyOf(item)) || null;
+            const block = previewQueueBlock(item, row);
+            if (block) outcomes.set(keyOf(item), { row, ...block });
+            else candidates.push(row);
+        }
+
+        const groups = groupReplacementRows(candidates);
+        const capacity = groups.length
+            ? await dependencies.previewCapacity(client, {
+                groups: groups.map(({ vendorId, branchId, lines }) => ({ vendorId, branchId, lines })),
+                actor,
+            })
+            : { lines: [], scopes: [] };
+        const lineByKey = new Map((capacity.lines || []).map((line) => [line.sourceLineKey, line]));
+        for (const group of groups) {
+            group.rows.forEach((row, index) => {
+                const line = lineByKey.get(group.lines[index].sourceLineKey);
+                if (!line) throw new Error('The capacity preview did not return a decision for every piece.');
+                outcomes.set(rowKeyOf(row), { row, ...line });
+            });
+        }
+
+        const items = request.items.map((item) => {
+            const outcome = outcomes.get(keyOf(item));
+            return {
+                ...publicKey(item),
+                portalVendorId: numericOrNull(outcome.row?.portal_vendor_id),
+                branchId: numericOrNull(outcome.row?.branch_id),
+                ready: !outcome.code,
+                code: outcome.code || null,
+                message: outcome.message || null,
+                scopeId: numericOrNull(outcome.scopeId),
+                norm: numericOrNull(outcome.norm),
+                stock: numericOrNull(outcome.stock),
+                commitments: numericOrNull(outcome.commitments),
+                requested: numericOrNull(outcome.requested),
+                allowance: numericOrNull(outcome.allowance),
+            };
+        });
+        const blocked = items.filter((item) => !item.ready).length;
+        return {
+            ready: blocked === 0,
+            checkedAt: new Date().toISOString(),
+            summary: { pieces: items.length, ready: items.length - blocked, blocked },
+            items,
+            scopes: capacity.scopes || [],
+        };
+    } finally {
+        /* A preview never commits, whatever happened. */
+        await client.query('ROLLBACK').catch(() => {});
+        client.release();
+    }
 };
 
 export const getWhatIsSoldHistory = async (rawKey = {}) => {
@@ -1720,6 +1925,8 @@ export const getWhatIsSoldHistory = async (rawKey = {}) => {
                o.vendor_remarks,
                COALESCE(a.portal_sent_at, o.sent_at) AS portal_sent_at,
                o.confirmed_at AS portal_confirmed_at,
+               o.dispatched_at AS portal_dispatched_at,
+               o.dispatch_reference AS portal_dispatch_reference,
                o.rejected_at AS portal_rejected_at,
                o.cancelled_at AS portal_cancelled_at,
                o.completed_at AS portal_completed_at,
@@ -1765,6 +1972,8 @@ export const getWhatIsSoldHistory = async (rawKey = {}) => {
             vendorRemarks: row.vendor_remarks || null,
             portalSentAt: row.portal_sent_at || null,
             portalConfirmedAt: row.portal_confirmed_at || null,
+            portalDispatchedAt: row.portal_dispatched_at || null,
+            portalDispatchReference: row.portal_dispatch_reference || null,
             portalRejectedAt: row.portal_rejected_at || null,
             portalCancelledAt: row.portal_cancelled_at || null,
             portalCompletedAt: row.portal_completed_at || null,
@@ -1813,17 +2022,11 @@ const aggregateRows = (rows, keyFor) => {
 export const buildWhatIsSoldWorkbook = ({ filters, freshness, metadata, rows }) => {
     const workbook = XLSX.utils.book_new();
 
+    /* Filters, generation time and sync freshness live on the standard
+       'Report info' sheet (SEC-19), added first below; Summary keeps the
+       title, the eligibility rules and the counts. */
     const summaryRows = [
         ['What Is Sold — Replenishment Report', ''],
-        ['From', filters.from],
-        ['To', filters.to],
-        ['Category', filters.category ? CATEGORY_LABELS[filters.category] : 'All'],
-        ['Showroom', filters.branch || 'All'],
-        ['Vendor', filters.vendor || 'All'],
-        ['Status', filters.status],
-        ['Search', filters.q || ''],
-        ['Generated (IST)', formatDateTimeIst(freshness.generatedAt)],
-        ['Authoritative sync', formatDateTimeIst(freshness.lastSuccessfulSyncAt)],
         ['Diamond rule', 'Age 0–90 and Age in HO 0–90'],
         ['PJWS rule', 'Age 0–120 and Age in HO 0–120 (Antique included)'],
         ['Eligible', metadata.summary.eligible],
@@ -1835,6 +2038,7 @@ export const buildWhatIsSoldWorkbook = ({ filters, freshness, metadata, rows }) 
         ['Blocked', metadata.summary.blocked || 0],
         ['Sent to vendor', metadata.summary.sent || 0],
         ['Confirmed by vendor', metadata.summary.confirmed || 0],
+        ['Dispatched by vendor', metadata.summary.dispatched || 0],
         ['Rejected by vendor', metadata.summary.rejected || 0],
         ['Cancelled', metadata.summary.cancelled || 0],
         ['Completed', metadata.summary.completed || 0],
@@ -1853,7 +2057,7 @@ export const buildWhatIsSoldWorkbook = ({ filters, freshness, metadata, rows }) 
         'Diamond Carat', 'Workflow Status', 'Queue Status', 'Ready to Send',
         'Block Reason Code', 'Block Reason', 'Current Eligibility', 'Attention',
         'Portal Order ID', 'Portal Order No', 'Portal Order Status', 'Portal Sent At',
-        'Portal Confirmed At', 'Portal Rejected At', 'Portal Cancelled At', 'Portal Completed At',
+        'Portal Confirmed At', 'Portal Dispatched At', 'Dispatch Reference', 'Portal Rejected At', 'Portal Cancelled At', 'Portal Completed At',
         'Vendor Instructions', 'Vendor Remarks', 'Order Reference', 'Skip Reason', 'Internal Note',
         'Action By', 'Actor Role', 'Action At', 'Batch ID',
     ];
@@ -1888,6 +2092,8 @@ export const buildWhatIsSoldWorkbook = ({ filters, freshness, metadata, rows }) 
         row.portalOrderStatus || '',
         formatDateTimeIst(row.portalSentAt),
         formatDateTimeIst(row.portalConfirmedAt),
+        formatDateTimeIst(row.portalDispatchedAt),
+        row.portalDispatchReference || '',
         formatDateTimeIst(row.portalRejectedAt),
         formatDateTimeIst(row.portalCancelledAt),
         formatDateTimeIst(row.portalCompletedAt),
@@ -1923,6 +2129,26 @@ export const buildWhatIsSoldWorkbook = ({ filters, freshness, metadata, rows }) 
     vendorSheet['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 15 }];
     addAutoFilter(vendorSheet, vendorRows.length, vendorHeaders.length);
     XLSX.utils.book_append_sheet(workbook, vendorSheet, 'By Vendor');
+
+    appendReportInfoSheet(workbook, {
+        title: 'What Is Sold — Replenishment Report',
+        filters: [
+            ['From', filters.from],
+            ['To', filters.to],
+            ['Category', filters.category ? (CATEGORY_LABELS[filters.category] || filters.category) : 'All'],
+            ['Showroom', filters.branch || 'All'],
+            ['Vendor', filters.vendor || 'All'],
+            ['Status', filters.status],
+            ['Search', filters.q || null],
+        ],
+        dateBasis: `Closed sale date ${filters.from} to ${filters.to}`,
+        generatedAt: freshness?.generatedAt ?? new Date(),
+        asOf: [['Authoritative sync', freshness.lastSuccessfulSyncAt]],
+        /* requireExport('whatIsSold') admits only the replenishment roles
+           (super_admin, admin, inventory), who read every showroom. */
+        scopeLabel: 'All showrooms (replenishment roles)',
+        details: [['Exported rows', rows.length]],
+    });
 
     return workbook;
 };

@@ -1,0 +1,904 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1,
+          "y": 0,
+          "width": 359,
+          "height": 82.640625,
+          "right": 360,
+          "bottom": 82.640625
+        },
+        "text": {
+          "x": 13,
+          "y": 16,
+          "width": 279,
+          "height": 53.640625,
+          "right": 292,
+          "bottom": 69.640625
+        },
+        "close": {
+          "x": 304,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 348,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 13,
+            "y": 13,
+            "width": 56.265625,
+            "height": 24,
+            "right": 69.265625,
+            "bottom": 37
+          },
+          {
+            "x": 13,
+            "y": 36.640625,
+            "width": 269.578125,
+            "height": 16,
+            "right": 282.578125,
+            "bottom": 52.640625
+          },
+          {
+            "x": 13,
+            "y": 53.140625,
+            "width": 98.8125,
+            "height": 16,
+            "right": 111.8125,
+            "bottom": 69.140625
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 360,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1,
+          "y": 0,
+          "width": 359,
+          "height": 82.640625,
+          "right": 360,
+          "bottom": 82.640625
+        },
+        "text": {
+          "x": 13,
+          "y": 16,
+          "width": 279,
+          "height": 53.640625,
+          "right": 292,
+          "bottom": 69.640625
+        },
+        "close": {
+          "x": 304,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 348,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 13,
+            "y": 13,
+            "width": 138.453125,
+            "height": 24,
+            "right": 151.453125,
+            "bottom": 37
+          },
+          {
+            "x": 13,
+            "y": 36.640625,
+            "width": 269.578125,
+            "height": 16,
+            "right": 282.578125,
+            "bottom": 52.640625
+          },
+          {
+            "x": 13,
+            "y": 53.140625,
+            "width": 98.8125,
+            "height": 16,
+            "right": 111.8125,
+            "bottom": 69.140625
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 390,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1,
+          "y": 0,
+          "width": 389,
+          "height": 82.96875,
+          "right": 390,
+          "bottom": 82.96875
+        },
+        "text": {
+          "x": 17,
+          "y": 16,
+          "width": 301,
+          "height": 53.96875,
+          "right": 318,
+          "bottom": 69.96875
+        },
+        "close": {
+          "x": 330,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 374,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 17,
+            "y": 13,
+            "width": 56.6875,
+            "height": 24,
+            "right": 73.6875,
+            "bottom": 37
+          },
+          {
+            "x": 17,
+            "y": 36.78125,
+            "width": 300.90625,
+            "height": 16,
+            "right": 317.90625,
+            "bottom": 52.78125
+          },
+          {
+            "x": 17,
+            "y": 53.375,
+            "width": 69.15625,
+            "height": 16,
+            "right": 86.15625,
+            "bottom": 69.375
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 390,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1,
+          "y": 0,
+          "width": 389,
+          "height": 82.96875,
+          "right": 390,
+          "bottom": 82.96875
+        },
+        "text": {
+          "x": 17,
+          "y": 16,
+          "width": 301,
+          "height": 53.96875,
+          "right": 318,
+          "bottom": 69.96875
+        },
+        "close": {
+          "x": 330,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 374,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 17,
+            "y": 13,
+            "width": 139.484375,
+            "height": 24,
+            "right": 156.484375,
+            "bottom": 37
+          },
+          {
+            "x": 17,
+            "y": 36.78125,
+            "width": 300.90625,
+            "height": 16,
+            "right": 317.90625,
+            "bottom": 52.78125
+          },
+          {
+            "x": 17,
+            "y": 53.375,
+            "width": 69.15625,
+            "height": 16,
+            "right": 86.15625,
+            "bottom": 69.375
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 430,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1,
+          "y": 0,
+          "width": 429,
+          "height": 83.375,
+          "right": 430,
+          "bottom": 83.375
+        },
+        "text": {
+          "x": 17,
+          "y": 16,
+          "width": 341,
+          "height": 54.375,
+          "right": 358,
+          "bottom": 70.375
+        },
+        "close": {
+          "x": 370,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 414,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 17,
+            "y": 12,
+            "width": 57.28125,
+            "height": 25,
+            "right": 74.28125,
+            "bottom": 37
+          },
+          {
+            "x": 17,
+            "y": 36.96875,
+            "width": 303.359375,
+            "height": 16,
+            "right": 320.359375,
+            "bottom": 52.96875
+          },
+          {
+            "x": 17,
+            "y": 53.671875,
+            "width": 69.71875,
+            "height": 16,
+            "right": 86.71875,
+            "bottom": 69.671875
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 430,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1,
+          "y": 0,
+          "width": 429,
+          "height": 83.375,
+          "right": 430,
+          "bottom": 83.375
+        },
+        "text": {
+          "x": 17,
+          "y": 16,
+          "width": 341,
+          "height": 54.375,
+          "right": 358,
+          "bottom": 70.375
+        },
+        "close": {
+          "x": 370,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 414,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 17,
+            "y": 12,
+            "width": 140.953125,
+            "height": 25,
+            "right": 157.953125,
+            "bottom": 37
+          },
+          {
+            "x": 17,
+            "y": 36.96875,
+            "width": 303.359375,
+            "height": 16,
+            "right": 320.359375,
+            "bottom": 52.96875
+          },
+          {
+            "x": 17,
+            "y": 53.671875,
+            "width": 69.71875,
+            "height": 16,
+            "right": 86.71875,
+            "bottom": 69.671875
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 768,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 225,
+          "y": 0,
+          "width": 543,
+          "height": 73,
+          "right": 768,
+          "bottom": 73
+        },
+        "text": {
+          "x": 245,
+          "y": 16,
+          "width": 447,
+          "height": 40.40625,
+          "right": 692,
+          "bottom": 56.40625
+        },
+        "close": {
+          "x": 704,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 748,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 245,
+            "y": 13,
+            "width": 62.25,
+            "height": 26,
+            "right": 307.25,
+            "bottom": 39
+          },
+          {
+            "x": 245,
+            "y": 38.625,
+            "width": 399.5625,
+            "height": 17,
+            "right": 644.5625,
+            "bottom": 55.625
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 768,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 225,
+          "y": 0,
+          "width": 543,
+          "height": 73,
+          "right": 768,
+          "bottom": 73
+        },
+        "text": {
+          "x": 245,
+          "y": 16,
+          "width": 447,
+          "height": 40.40625,
+          "right": 692,
+          "bottom": 56.40625
+        },
+        "close": {
+          "x": 704,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 748,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 245,
+            "y": 13,
+            "width": 153.1875,
+            "height": 26,
+            "right": 398.1875,
+            "bottom": 39
+          },
+          {
+            "x": 245,
+            "y": 38.625,
+            "width": 399.5625,
+            "height": 17,
+            "right": 644.5625,
+            "bottom": 55.625
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1024,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 481,
+          "y": 0,
+          "width": 543,
+          "height": 73,
+          "right": 1024,
+          "bottom": 73
+        },
+        "text": {
+          "x": 501,
+          "y": 16,
+          "width": 447,
+          "height": 41.453125,
+          "right": 948,
+          "bottom": 57.453125
+        },
+        "close": {
+          "x": 960,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1004,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 501,
+            "y": 13,
+            "width": 64.78125,
+            "height": 27,
+            "right": 565.78125,
+            "bottom": 40
+          },
+          {
+            "x": 501,
+            "y": 39.453125,
+            "width": 404.625,
+            "height": 17,
+            "right": 905.625,
+            "bottom": 56.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1024,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 481,
+          "y": 0,
+          "width": 543,
+          "height": 73,
+          "right": 1024,
+          "bottom": 73
+        },
+        "text": {
+          "x": 501,
+          "y": 16,
+          "width": 447,
+          "height": 41.453125,
+          "right": 948,
+          "bottom": 57.453125
+        },
+        "close": {
+          "x": 960,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1004,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 501,
+            "y": 13,
+            "width": 159.390625,
+            "height": 27,
+            "right": 660.390625,
+            "bottom": 40
+          },
+          {
+            "x": 501,
+            "y": 39.453125,
+            "width": 404.625,
+            "height": 17,
+            "right": 905.625,
+            "bottom": 56.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1280,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 801,
+          "y": 0,
+          "width": 479,
+          "height": 88.453125,
+          "right": 1280,
+          "bottom": 88.453125
+        },
+        "text": {
+          "x": 821,
+          "y": 16,
+          "width": 383,
+          "height": 59.453125,
+          "right": 1204,
+          "bottom": 75.453125
+        },
+        "close": {
+          "x": 1216,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1260,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 821,
+            "y": 13,
+            "width": 64.78125,
+            "height": 27,
+            "right": 885.78125,
+            "bottom": 40
+          },
+          {
+            "x": 821,
+            "y": 39.453125,
+            "width": 374.03125,
+            "height": 17,
+            "right": 1195.03125,
+            "bottom": 56.453125
+          },
+          {
+            "x": 821,
+            "y": 57.453125,
+            "width": 27.84375,
+            "height": 17,
+            "right": 848.84375,
+            "bottom": 74.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1280,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 801,
+          "y": 0,
+          "width": 479,
+          "height": 88.453125,
+          "right": 1280,
+          "bottom": 88.453125
+        },
+        "text": {
+          "x": 821,
+          "y": 16,
+          "width": 383,
+          "height": 59.453125,
+          "right": 1204,
+          "bottom": 75.453125
+        },
+        "close": {
+          "x": 1216,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1260,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 821,
+            "y": 13,
+            "width": 159.390625,
+            "height": 27,
+            "right": 980.390625,
+            "bottom": 40
+          },
+          {
+            "x": 821,
+            "y": 39.453125,
+            "width": 374.03125,
+            "height": 17,
+            "right": 1195.03125,
+            "bottom": 56.453125
+          },
+          {
+            "x": 821,
+            "y": 57.453125,
+            "width": 27.84375,
+            "height": 17,
+            "right": 848.84375,
+            "bottom": 74.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1440,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 961,
+          "y": 0,
+          "width": 479,
+          "height": 88.453125,
+          "right": 1440,
+          "bottom": 88.453125
+        },
+        "text": {
+          "x": 981,
+          "y": 16,
+          "width": 383,
+          "height": 59.453125,
+          "right": 1364,
+          "bottom": 75.453125
+        },
+        "close": {
+          "x": 1376,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1420,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 981,
+            "y": 13,
+            "width": 64.78125,
+            "height": 27,
+            "right": 1045.78125,
+            "bottom": 40
+          },
+          {
+            "x": 981,
+            "y": 39.453125,
+            "width": 374.03125,
+            "height": 17,
+            "right": 1355.03125,
+            "bottom": 56.453125
+          },
+          {
+            "x": 981,
+            "y": 57.453125,
+            "width": 27.84375,
+            "height": 17,
+            "right": 1008.84375,
+            "bottom": 74.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1440,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 961,
+          "y": 0,
+          "width": 479,
+          "height": 88.453125,
+          "right": 1440,
+          "bottom": 88.453125
+        },
+        "text": {
+          "x": 981,
+          "y": 16,
+          "width": 383,
+          "height": 59.453125,
+          "right": 1364,
+          "bottom": 75.453125
+        },
+        "close": {
+          "x": 1376,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1420,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 981,
+            "y": 13,
+            "width": 159.390625,
+            "height": 27,
+            "right": 1140.390625,
+            "bottom": 40
+          },
+          {
+            "x": 981,
+            "y": 39.453125,
+            "width": 374.03125,
+            "height": 17,
+            "right": 1355.03125,
+            "bottom": 56.453125
+          },
+          {
+            "x": 981,
+            "y": 57.453125,
+            "width": 27.84375,
+            "height": 17,
+            "right": 1008.84375,
+            "bottom": 74.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1920,
+      "label": "Users long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1441,
+          "y": 0,
+          "width": 479,
+          "height": 88.453125,
+          "right": 1920,
+          "bottom": 88.453125
+        },
+        "text": {
+          "x": 1461,
+          "y": 16,
+          "width": 383,
+          "height": 59.453125,
+          "right": 1844,
+          "bottom": 75.453125
+        },
+        "close": {
+          "x": 1856,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1900,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 1461,
+            "y": 13,
+            "width": 64.78125,
+            "height": 27,
+            "right": 1525.78125,
+            "bottom": 40
+          },
+          {
+            "x": 1461,
+            "y": 39.453125,
+            "width": 374.03125,
+            "height": 17,
+            "right": 1835.03125,
+            "bottom": 56.453125
+          },
+          {
+            "x": 1461,
+            "y": 57.453125,
+            "width": 27.84375,
+            "height": 17,
+            "right": 1488.84375,
+            "bottom": 74.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    },
+    {
+      "width": 1920,
+      "label": "Canonical fixture long subtitle",
+      "geometry": {
+        "header": {
+          "x": 1441,
+          "y": 0,
+          "width": 479,
+          "height": 88.453125,
+          "right": 1920,
+          "bottom": 88.453125
+        },
+        "text": {
+          "x": 1461,
+          "y": 16,
+          "width": 383,
+          "height": 59.453125,
+          "right": 1844,
+          "bottom": 75.453125
+        },
+        "close": {
+          "x": 1856,
+          "y": 16,
+          "width": 44,
+          "height": 44,
+          "right": 1900,
+          "bottom": 60
+        },
+        "lines": [
+          {
+            "x": 1461,
+            "y": 13,
+            "width": 159.390625,
+            "height": 27,
+            "right": 1620.390625,
+            "bottom": 40
+          },
+          {
+            "x": 1461,
+            "y": 39.453125,
+            "width": 374.03125,
+            "height": 17,
+            "right": 1835.03125,
+            "bottom": 56.453125
+          },
+          {
+            "x": 1461,
+            "y": 57.453125,
+            "width": 27.84375,
+            "height": 17,
+            "right": 1488.84375,
+            "bottom": 74.453125
+          }
+        ],
+        "font": "Oswald, \"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
+      },
+      "overlap": "none"
+    }
+  ],
+  "pageErrors": [],
+  "mutations": [],
+  "blockedExternal": []
+}

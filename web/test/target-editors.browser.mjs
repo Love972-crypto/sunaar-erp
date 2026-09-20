@@ -1,0 +1,1182 @@
+/* W1-09 target editor fixture: draft retention, explicit error states and
+   guarded actions on Set Showroom Targets, Set RSO Targets, Kitty Schemes,
+   Set Staff Incentive, Set Scoring and the incentive payout page.
+
+   Every /api call is intercepted with synthetic data; nothing reaches a real
+   service. The write mocks enforce the save contract the W1-08 backend in
+   this tree applies (backend/src/services/targets.service.js and
+   kittyStorage.service.js), so a payload the real API refuses fails here too:
+     • staff incentive / scoring: config must be an object carrying the
+       staff_class it was loaded for (else 422 CONFIG_NOT_LOADED /
+       STAFF_CLASS_MISMATCH) and every list the save replaces; a stale
+       expected_version is 409 CONFIG_CHANGED with the latest config;
+     • Kitty cut-offs: perScheme must be a list of { scheme_name,
+       prematured_inst_no } plus expected_fingerprint (else 422
+       CUTOFFS_NOT_LOADED); a stale fingerprint is 409 CUTOFFS_CHANGED;
+     • a value that is not a number is a 400 naming the row (rows from 1);
+     • copy, unlock and both clears need a reason of 3-500 characters (else
+       422 REASON_REQUIRED); a lock reason is optional (W9-01).
+     • a saved target the admin blanks (owner decision OQ-16, W10-04) is named
+       in the review dialog as counting as ₹0: a showroom Sale target is left
+       out of the showroom's rows, and an RSO head is sent as
+       { head_slug, clear: true }, which the RSO mock applies as a delete.
+   U107: Set Scoring's Active column and showroom cards use the shared
+   AppCheckbox; no native checkbox sits outside .app-checkbox, the accessible
+   names are unchanged, targets are at least 44px at 360, and both toggles
+   still reach the save.
+   U225: every Month pick goes through helpers/targetMonthFilter.mjs. The
+   Month field sits in the shared AppFilterBar: inline from 768px, and below
+   768px in the phone drawer behind its "Month · <month>" button, where Apply
+   still meets the unsaved-changes guard. Section 8 checks that toolbar at
+   all eight widths: no horizontal overflow, a full-row 44px drawer button on
+   phones, Close dropping a drawer draft, and Apply changing the month.
+   Run from the repo root against a local Vite server:
+     SUNAAR_QA_NODE_MODULES=<dir containing playwright> SUNAAR_QA_BASE=http://127.0.0.1:5208 \
+     node web/test/target-editors.browser.mjs
+   Evidence (JSON + screenshots) goes through helpers/evidenceDir.mjs:
+   SUNAAR_QA_EVIDENCE_DIR (legacy SUNAAR_QA_EVIDENCE), else the canonical
+   evidence folder. */
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
+import assert from 'node:assert/strict';
+import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { LEAVE_WHILE_SAVING, fieldId } from '../src/pages/targets/targetEditorModel.js';
+import { targetMonthFilter } from './helpers/targetMonthFilter.mjs';
+import { assertFixtureServer } from './helpers/qaGuard.mjs';
+
+const require = createRequire(import.meta.url);
+/* CLEANUP-R2-G6-FU7: the repo's standard resolution — SUNAAR_QA_NODE_MODULES
+   when it is set, otherwise plain 'playwright' from the usual resolution paths.
+   path.join(undefined, …) used to throw here before the first assertion ran. */
+const moduleRoot = process.env.SUNAAR_QA_NODE_MODULES;
+const { chromium } = require(moduleRoot ? path.join(moduleRoot, 'playwright') : 'playwright');
+const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
+const output = evidenceDir();
+clearStaleFailure(output, 'target-editors-failure.png');
+
+const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
+const prior = (() => { const [y, m] = month.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; })();
+const BRANCHES = [{ id: 1, code: 'QA1', name: 'Synthetic One' }, { id: 2, code: 'QA2', name: 'Synthetic Two' }];
+const sessionUser = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Administrator', branch_ids: [] };
+
+const fresh = () => ({
+    locked: false,
+    onLock: null,
+    store: [
+        { branch_id: 1, head_slug: 'sale', method: 'absolute', param: '100000.0000' },
+        { branch_id: 1, head_slug: 'diamond', method: 'ratio_of_total_sale', param: '9.0000' },
+    ],
+    rso: Array.from({ length: 17 }, (_, index) => ({
+        emp_code: `QA-${101 + index}`, rso_key: `E:QA-${101 + index}`, user_exists: true, rso_name: `Synthetic RSO ${index + 1}`,
+        branch_code: 'QA1', salary: '20000.00', heads: { sale: { multiple: '10.0000' } },
+    })),
+    untargeted: [{ rso_key: 'E:QA-900', name: 'Synthetic Untargeted', branch_codes: ['QA1'], value: 5000, kitty: 0 }],
+    kitty: { default: 6, perScheme: { BDN: 8 }, schemes: ['BDN', 'YGS'] },
+    staff: { sale: [{ threshold_pct: '80.00000000', rate: '500.0000', rate_type: 'flat' }], diamond: [{ threshold_pct: 10, rate: 1, rate_type: 'pct' }], antique: [], kitty: [] },
+    scoring: {
+        params: [
+            { param_key: 'sale_ach', label: 'Sale achievement', section: 1, measure: 'percent', source: 'auto', source_key: 'sale', target_value: '100.00000000', target_method: 'pct', weightage: '60.00000000', is_active: true },
+            { param_key: 'mystery_audit', label: 'Mystery audit', section: 1, measure: 'percent', source: 'manual', source_key: null, target_value: 90, target_method: 'pct', weightage: 40, is_active: true },
+        ],
+        slabs: [{ up_to_pct: 90, payout_pct: 90 }, { up_to_pct: null, payout_pct: 120 }],
+        showroom_off: [],
+        manual: { mystery_audit: { 1: 85 } },
+    },
+    grandTotal: 12345,
+});
+
+let db = fresh();
+const fail = new Set();
+const holds = new Map();
+const writes = [];
+const report = { fixtureOnly: true, month, checks: [], pageErrors: [], nativeDialogs: [], blockedExternal: [], overflow: [], routeErrors: [] };
+/* Write counts are per flow: each flow starts from fresh synthetic data and
+   only sees the requests it caused (the full log is still reported). */
+let flowStart = 0;
+/* While a test deliberately leaves a page mid-request, a mock can no longer
+   answer the abandoned request; that is expected, not a mock failure. */
+let navigationWindow = false;
+const beginFlow = () => { db = fresh(); fail.clear(); refuseReason.clear(); flowStart = writes.length; };
+const flowWrites = (signature) => writes.slice(flowStart).filter((write) => write.signature === signature);
+const count = (signature) => flowWrites(signature).length;
+const lastBody = (signature) => flowWrites(signature).at(-1)?.body;
+const lastStatus = (signature) => flowWrites(signature).at(-1)?.status;
+const lastResponse = (signature) => flowWrites(signature).at(-1)?.response;
+const holdOnce = (signature) => {
+    let release;
+    const promise = new Promise((resolve) => { release = resolve; });
+    holds.set(signature, promise);
+    return () => release();
+};
+
+/* ─── W1-08 save contract (mirrors the backend validators) ─── */
+const STAFF_SLAB_HEADS = ['sale', 'diamond', 'antique', 'kitty'];
+const LOAD_CONFIG = 'Load the saved configuration before saving.';
+const STALE_CONFIG = 'This configuration was changed after you loaded it. Reload to see the latest saved values, then save again.';
+const NUMERIC_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** readConfigNumber: blank, a finite number or numeric text is accepted; anything else is a 400. */
+const numericOrBlank = (value) => value === null || value === undefined
+    || (typeof value === 'number' && Number.isFinite(value))
+    || (typeof value === 'string' && (value.trim() === '' || NUMERIC_TEXT.test(value.trim())));
+/** readCutoff (kittyStorage.service.js): numeric input keeps today's clamp — blank
+ *  or 0 → 6, below 1 → 1, 7.5 → 7 — and is listed in `adjusted`; input that is
+ *  not a number, or above the SMALLINT column, is a 400. */
+const readCutoff = (raw) => {
+    let n;
+    if (raw === null || raw === undefined) n = null;
+    else if (typeof raw === 'number') n = Number.isFinite(raw) ? raw : NaN;
+    else if (typeof raw === 'string') {
+        const text = raw.trim();
+        n = text === '' ? null : NUMERIC_TEXT.test(text) ? Number(text) : NaN;
+        if (n !== null && !Number.isFinite(n)) n = NaN;
+    } else n = NaN;
+    if (Number.isNaN(n)) return { problem: 'must be a number' };
+    const value = Math.max(1, Math.trunc(n || 6));
+    if (value > 32767) return { problem: 'is too large' };
+    return { value, adjusted: value !== n };
+};
+const schemeOf = () => ({ status: db.locked ? 'locked' : 'draft' });
+const staffVersion = (staffClass) => digest('staff', staffClass, db.staff);
+const scoringVersion = (staffClass) => digest('scoring', staffClass, db.scoring);
+const kittyPrint = () => digest('kitty', db.kitty.default, db.kitty.perScheme);
+const staffShape = (staffClass) => ({ scheme: schemeOf(), locked: db.locked, source: 'saved', staff_class: staffClass, slabs: db.staff, config_version: staffVersion(staffClass) });
+const scoringShape = (staffClass) => ({
+    scheme: schemeOf(), locked: db.locked, source: 'saved', staff_class: staffClass,
+    params: db.scoring.params, slabs: db.scoring.slabs, showroom_off: db.scoring.showroom_off, manual: db.scoring.manual,
+    config_version: scoringVersion(staffClass), branches: BRANCHES,
+});
+const kittyShape = (forMonth) => ({ month: forMonth, default: db.kitty.default, perScheme: db.kitty.perScheme, fingerprint: kittyPrint() });
+
+const refuse = (status, code, message, details = {}) => ({ status, body: { ...details, message, code } });
+/* W9-01 change history: copy, unlock and both clears need a reason of 3-500
+   characters (422 REASON_REQUIRED / REASON_TOO_LONG, as requireChangeReason
+   in targets.service.js answers); a lock reason is optional. refuseReason
+   makes the next call to a signature answer one synthetic refusal, so the
+   page can show it on the reason field. */
+const refuseReason = new Set();
+const checkReason = (signature, body, action, { required = true } = {}) => {
+    if (refuseReason.delete(signature)) return refuse(422, 'REASON_REQUIRED', 'Synthetic reason refusal.');
+    const value = body?.reason;
+    if (!required && (value === undefined || value === null)) return null;
+    if (typeof value !== 'string') {
+        return required ? refuse(422, 'REASON_REQUIRED', `Give a reason to ${action} (at least 3 characters).`) : refuse(422, 'REASON_INVALID', 'The reason must be text.');
+    }
+    const text = value.trim();
+    if (required && text.length < 3) return refuse(422, 'REASON_REQUIRED', `Give a reason to ${action} (at least 3 characters).`);
+    if (text.length > 500) return refuse(422, 'REASON_TOO_LONG', 'Keep the reason within 500 characters.');
+    return null;
+};
+const checkStoreSave = (body) => {
+    if (!Array.isArray(body?.rows)) return refuse(400, 'INVALID_TARGET_INPUT', 'rows[] required.');
+    for (const [index, row] of body.rows.entries()) {
+        if (!isPlain(row)) return refuse(400, 'INVALID_TARGET_INPUT', `Row ${index + 1} is not a showroom target row.`, { row: index + 1 });
+        if (!numericOrBlank(row.param)) {
+            return refuse(400, 'INVALID_TARGET_INPUT', `Row ${index + 1} (showroom ${row.branch_id} · ${row.head_slug}): target value must be a number.`,
+                { row: index + 1, branch_id: row.branch_id, head_slug: row.head_slug, field: 'param' });
+        }
+    }
+    return null;
+};
+const checkRsoSave = (body) => {
+    if (!Array.isArray(body?.rows)) return refuse(400, 'INVALID_TARGET_INPUT', 'rows[] required.');
+    for (const [index, row] of body.rows.entries()) {
+        if (!isPlain(row)) return refuse(400, 'INVALID_TARGET_INPUT', `Row ${index + 1} is not an RSO target row.`, { row: index + 1 });
+        const where = { row: index + 1, emp_code: row.emp_code };
+        if (!numericOrBlank(row.salary)) return refuse(400, 'INVALID_TARGET_INPUT', `Row ${index + 1}: salary must be a number.`, { ...where, field: 'salary' });
+        if (row.heads != null && !Array.isArray(row.heads)) return refuse(400, 'INVALID_TARGET_INPUT', `Row ${index + 1}: heads must be a list.`, { ...where, field: 'heads' });
+        for (const head of row.heads || []) {
+            if (!numericOrBlank(head?.multiple) || !numericOrBlank(head?.param)) {
+                return refuse(400, 'INVALID_TARGET_INPUT', `Row ${index + 1}: target must be a number.`,
+                    { ...where, head_slug: head?.head_slug, field: head?.method === 'absolute' ? 'param' : 'multiple' });
+            }
+        }
+    }
+    return null;
+};
+const checkLoadedClass = (body) => {
+    const config = body?.config;
+    if (!isPlain(config)) return refuse(422, 'CONFIG_NOT_LOADED', LOAD_CONFIG);
+    const expected = body.expected_version ?? config.expected_version;
+    if (expected != null && typeof expected !== 'string') {
+        return refuse(400, 'INVALID_CONFIG_VERSION', 'expected_version must be the config_version returned when the configuration was loaded.');
+    }
+    if (config.staff_class === undefined || config.staff_class === null || config.staff_class === '') return refuse(422, 'CONFIG_NOT_LOADED', LOAD_CONFIG);
+    if (config.staff_class !== body.staff_class) return refuse(422, 'STAFF_CLASS_MISMATCH', 'This configuration was loaded for a different staff class. Reload it before saving.');
+    return null;
+};
+const checkStaffSave = (body) => {
+    const refused = checkLoadedClass(body);
+    if (refused) return refused;
+    const { config } = body;
+    if (!isPlain(config.slabs) || !STAFF_SLAB_HEADS.every((head) => Array.isArray(config.slabs[head]))) return refuse(422, 'CONFIG_NOT_LOADED', LOAD_CONFIG);
+    for (const head of STAFF_SLAB_HEADS) {
+        for (const [index, slab] of config.slabs[head].entries()) {
+            for (const field of ['threshold_pct', 'rate']) {
+                if (!numericOrBlank(slab?.[field])) {
+                    return refuse(400, 'INVALID_TARGET_INPUT', `${head} slab ${index + 1}: ${field} must be a number.`, { list: 'slabs', head_slug: head, row: index + 1, field });
+                }
+            }
+        }
+    }
+    const expected = body.expected_version ?? config.expected_version;
+    if (expected != null && expected !== staffVersion(body.staff_class)) return refuse(409, 'CONFIG_CHANGED', STALE_CONFIG, { latest: staffShape(body.staff_class) });
+    return null;
+};
+const checkScoringSave = (body) => {
+    const refused = checkLoadedClass(body);
+    if (refused) return refused;
+    const { config } = body;
+    if (!Array.isArray(config.params) || !Array.isArray(config.slabs) || !Array.isArray(config.showroom_off) || !isPlain(config.manual)) {
+        return refuse(422, 'CONFIG_NOT_LOADED', LOAD_CONFIG);
+    }
+    for (const [index, param] of config.params.entries()) {
+        for (const field of ['target_value', 'weightage']) {
+            if (!numericOrBlank(param?.[field])) return refuse(400, 'INVALID_TARGET_INPUT', `Parameter ${index + 1}: ${field} must be a number.`, { list: 'params', row: index + 1, param_key: param?.param_key, field });
+        }
+    }
+    for (const [index, slab] of config.slabs.entries()) {
+        for (const field of ['up_to_pct', 'payout_pct']) {
+            if (!numericOrBlank(slab?.[field])) return refuse(400, 'INVALID_TARGET_INPUT', `Payout slab ${index + 1}: ${field} must be a number.`, { list: 'slabs', row: index + 1, field });
+        }
+    }
+    for (const [paramKey, byBranch] of Object.entries(config.manual)) {
+        for (const [branchId, value] of Object.entries(byBranch || {})) {
+            if (!numericOrBlank(value)) return refuse(400, 'INVALID_TARGET_INPUT', `Manual ${paramKey} value for showroom ${branchId}: value must be a number.`, { list: 'manual', param_key: paramKey, branch_id: Number(branchId), field: 'value' });
+        }
+    }
+    const expected = body.expected_version ?? config.expected_version;
+    if (expected != null && expected !== scoringVersion(body.staff_class)) return refuse(409, 'CONFIG_CHANGED', STALE_CONFIG, { latest: scoringShape(body.staff_class) });
+    return null;
+};
+/** → { refusal } or the normalised { same, overrides, adjusted } the API would store. */
+const checkKittySave = (body) => {
+    if (!Array.isArray(body?.perScheme) || typeof body.expected_fingerprint !== 'string' || !body.expected_fingerprint.trim()) {
+        return { refusal: refuse(422, 'CUTOFFS_NOT_LOADED', 'Load the saved cut-offs before saving.') };
+    }
+    const adjusted = [];
+    const same = readCutoff(body.same);
+    if (same.problem) return { refusal: refuse(400, 'INVALID_CUTOFF', `"Same for all" ${same.problem}.`, { field: 'same' }) };
+    if (same.adjusted) adjusted.push({ field: 'same', sent: body.same ?? null, saved: same.value });
+    const seen = new Set();
+    const overrides = [];
+    for (const [index, entry] of body.perScheme.entries()) {
+        const row = index + 1;
+        const name = isPlain(entry) && typeof entry.scheme_name === 'string' ? entry.scheme_name.trim() : '';
+        if (!name || name === '*') return { refusal: refuse(400, 'INVALID_CUTOFF', `Cut-off row ${row} needs a scheme name.`, { row, field: 'scheme_name' }) };
+        if (seen.has(name)) return { refusal: refuse(400, 'INVALID_CUTOFF', `${name} is listed more than once.`, { row, scheme_name: name, field: 'scheme_name' }) };
+        seen.add(name);
+        const no = readCutoff(entry.prematured_inst_no);
+        if (no.problem) return { refusal: refuse(400, 'INVALID_CUTOFF', `${name}: pre-matured instalment no. ${no.problem}.`, { row, scheme_name: name, field: 'prematured_inst_no' }) };
+        if (no.adjusted) adjusted.push({ row, scheme_name: name, field: 'prematured_inst_no', sent: entry.prematured_inst_no ?? null, saved: no.value });
+        overrides.push([name, no.value]);
+    }
+    if (body.expected_fingerprint !== kittyPrint()) {
+        return { refusal: refuse(409, 'CUTOFFS_CHANGED', 'The cut-offs were changed after you loaded them. Reload to see the latest values, then save again.', { latest: kittyShape(body.month) }) };
+    }
+    return { same: same.value, overrides, adjusted };
+};
+
+const handleRoute = async (route) => {
+    const request = route.request();
+    const address = new URL(request.url());
+    if (!address.pathname.startsWith('/api/')) {
+        if (address.origin === new URL(base).origin) return route.continue();
+        report.blockedExternal.push(address.origin);
+        return route.abort();
+    }
+    /* The shell's stream-ticket POST (and its stream) is not a page write;
+       every other non-GET call is still recorded in `writes` below. */
+    const live = answerLiveEvents(route);
+    if (live) return live;
+    const endpoint = address.pathname.slice(4);
+    const method = request.method();
+    const signature = `${method} ${endpoint}`;
+    const fulfill = (payload, status) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
+    if (endpoint === '/auth/me') return fulfill({ user: sessionUser }, 200);
+    const held = holds.get(signature);
+    if (held) { holds.delete(signature); await held; }
+    if (fail.has(signature)) return fulfill({ message: `Synthetic ${endpoint} is unavailable.` }, 503);
+    let body = null;
+    let write = null;
+    if (method !== 'GET') {
+        try { body = request.postDataJSON(); } catch { body = null; }
+        write = { signature, body, status: null };
+        writes.push(write);
+    }
+    const json = (payload, status = 200) => { if (write) { write.status = status; write.response = payload; } return fulfill(payload, status); };
+    const send = (refusal) => json(refusal.body, refusal.status);
+    const scheme = schemeOf();
+    const params = address.searchParams;
+    switch (signature) {
+        case 'GET /targets/branches': return json(BRANCHES);
+        case 'GET /targets/store': return json({ scheme, rows: db.store });
+        case 'PUT /targets/store': {
+            const refused = checkStoreSave(body);
+            if (refused) return send(refused);
+            db.store = body.rows.map((row) => ({ ...row, param: String(row.param) }));
+            return json({ ok: true, saved: body.rows.length, skipped: [] });
+        }
+        case 'POST /targets/lock': {
+            const refused = checkReason(signature, body, 'lock this month', { required: false });
+            if (refused) return send(refused);
+            db.locked = true; db.onLock?.(); db.onLock = null; return json({ ok: true });
+        }
+        case 'POST /targets/unlock': {
+            const refused = checkReason(signature, body, 'unlock this month');
+            if (refused) return send(refused);
+            db.locked = false; return json({ ok: true });
+        }
+        case 'POST /targets/copy': {
+            const refused = checkReason(signature, body, 'copy targets into another month');
+            return refused ? send(refused) : json({ ok: true });
+        }
+        case 'POST /targets/store/clear': {
+            const refused = checkReason(signature, body, "clear this month's showroom targets");
+            if (refused) return send(refused);
+            const cleared = db.store.length; db.store = [];
+            return json({ ok: true, cleared });
+        }
+        case 'POST /targets/rso/clear': {
+            const refused = checkReason(signature, body, "clear this month's RSO targets");
+            if (refused) return send(refused);
+            const cleared = db.rso.length; db.rso = [];
+            return json({ ok: true, cleared });
+        }
+        case 'GET /targets/rso': {
+            const q = (params.get('q') || '').toLowerCase();
+            const current = Number(params.get('page') || 1);
+            const perPage = Number(params.get('perPage') || 15);
+            const all = db.rso.filter((row) => !q || `${row.emp_code} ${row.rso_name}`.toLowerCase().includes(q));
+            return json({ scheme, total: all.length, page: current, perPage, pages: Math.max(1, Math.ceil(all.length / perPage)), rows: all.slice((current - 1) * perPage, current * perPage) });
+        }
+        case 'PUT /targets/rso': {
+            const refused = checkRsoSave(body);
+            if (refused) return send(refused);
+            for (const row of body.rows) {
+                const target = db.rso.find((item) => item.emp_code === row.emp_code);
+                if (!target) continue;
+                target.salary = String(row.salary);
+                /* A head the save does not name stays as saved; { clear: true } deletes it (OQ-16). */
+                const heads = { ...(target.heads || {}) };
+                for (const head of row.heads || []) {
+                    if (head.clear === true) delete heads[head.head_slug];
+                    else if (head.method === 'absolute') heads[head.head_slug] = { param: String(head.param) };
+                    else heads[head.head_slug] = { multiple: String(head.multiple) };
+                }
+                target.heads = heads;
+            }
+            return json({ ok: true, saved: body.rows.length, skipped: [] });
+        }
+        case 'GET /targets/rso-missing': return json({ rows: [], total: 0, page: 1, perPage: 15, pages: 1 });
+        case 'GET /targets/rso-untargeted': {
+            const rows = params.get('status') === 'active' ? db.untargeted : [];
+            return json({ rows, total: rows.length, page: 1, perPage: 15, pages: 1 });
+        }
+        case 'POST /targets/rso-status': return json({ ok: true });
+        case 'GET /targets/incentive': return json({ source: 'saved', scheme, settings: { kitty_periods_count: 2 }, slabs: {}, tagBonuses: [], gates: [], specialTags: [] });
+        case 'GET /kitty/config': return json({ ...kittyShape(params.get('month')), schemes: db.kitty.schemes, registry: [] });
+        case 'PUT /kitty/config': {
+            const checked = checkKittySave(body);
+            if (checked.refusal) return send(checked.refusal);
+            db.kitty = { ...db.kitty, default: checked.same, perScheme: Object.fromEntries(checked.overrides) };
+            return json({ ...kittyShape(body.month), adjusted: checked.adjusted });
+        }
+        case 'GET /kitty/status': return json({ syncLog: [{ id: 1, month_key: month, started_at: `${month}-01T04:30:00Z`, source: 'cron', sp_calls: 2, inserted: 40, status: 'success' }], healQueue: [] });
+        case 'POST /kitty/sync-month':
+        case 'POST /kitty/sync-current': return json({ inserted: 40 });
+        case 'POST /kitty/backfill': return json({ message: `Kitty backfill started for ${body.fromMonth} → ${body.toMonth}.` });
+        case 'GET /targets/staff-incentive': return json(staffShape(params.get('staff_class')));
+        case 'PUT /targets/staff-incentive': {
+            const refused = checkStaffSave(body);
+            if (refused) return send(refused);
+            db.staff = Object.fromEntries(STAFF_SLAB_HEADS.map((head) => [head, body.config.slabs[head]
+                .filter((slab) => String(slab.threshold_pct ?? '').trim() !== '' && String(slab.rate ?? '').trim() !== '')
+                .map((slab) => ({ threshold_pct: String(slab.threshold_pct), rate: String(slab.rate), rate_type: slab.rate_type === 'flat' ? 'flat' : 'pct' }))]));
+            return json({ ...staffShape(body.staff_class), skipped: [] });
+        }
+        case 'GET /targets/scoring': return json(scoringShape(params.get('staff_class')));
+        case 'PUT /targets/scoring': {
+            const refused = checkScoringSave(body);
+            if (refused) return send(refused);
+            const { params: cards, slabs, showroom_off: off, manual } = body.config;
+            db.scoring = {
+                params: cards.filter((card) => String(card.label ?? '').trim()),
+                slabs: slabs.filter((slab) => String(slab.payout_pct ?? '').trim() !== ''),
+                showroom_off: off.map(Number),
+                manual,
+            };
+            return json({ ...scoringShape(body.staff_class), skipped: [] });
+        }
+        case 'GET /targets/incentive-payout': return json({
+            scheme: { status: 'locked' }, locked: true, finalized: false, grandTotal: db.grandTotal,
+            rows: [{ rso_key: 'E:QA-101', emp_code: 'QA-101', name: 'Synthetic RSO 1', branch_id: 1, branch_code: 'QA1', total: db.grandTotal, heads: { diamond: { total: db.grandTotal } } }],
+        });
+        case 'POST /targets/incentive-finalize':
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            return json({ count: 1, grandTotal: 13000, previousGrandTotal: 12345, grandTotalChanged: true });
+        default: return json({ message: 'Synthetic unrelated data unavailable' }, 503);
+    }
+};
+
+await assertFixtureServer(base);
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let page;
+try {
+    const context = await browser.newContext();
+    await context.addInitScript((user) => {
+        localStorage.setItem('sunaar.token', 'synthetic-target-editor-token');
+        localStorage.setItem('sunaar.user', JSON.stringify(user));
+    }, sessionUser);
+    await context.route('**/*', async (route) => {
+        try { await handleRoute(route); } catch (error) {
+            if (!navigationWindow) report.routeErrors.push(`${route.request().method()} ${route.request().url()}: ${error.message}`);
+        }
+    });
+
+    page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.setDefaultNavigationTimeout(60000);
+    page.on('pageerror', (error) => report.pageErrors.push(error.message));
+    page.on('dialog', (dialog) => { report.nativeDialogs.push(dialog.type()); dialog.dismiss().catch(() => {}); });
+
+    const goto = (pathname) => page.goto(`${base}${pathname}`);
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const dialog = () => page.getByRole('alertdialog');
+    const monthFilter = targetMonthFilter(page);
+    const byId = (id) => page.locator(`[id="${id}"]`);
+    const waitEnabled = async (locator) => {
+        await locator.waitFor();
+        await page.waitForFunction((element) => element && !element.disabled, await locator.elementHandle());
+    };
+    const waitFocus = (id) => page.waitForFunction((expected) => document.activeElement?.id === expected, id);
+    const waitValue = (id, value) => page.waitForFunction(([target, expected]) => document.getElementById(target)?.value === expected, [id, value]);
+    const openDialog = async (pattern) => {
+        await dialog().waitFor();
+        assert.match(await dialog().innerText(), pattern);
+    };
+    const closeDialog = async (label) => {
+        await dialog().getByRole('button', { name: label, exact: true }).click();
+        await dialog().waitFor({ state: 'detached' });
+    };
+    const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+    const recordOverflow = async (label) => { if (!(await noOverflow())) report.overflow.push(label); };
+    const beforeUnloadBlocked = () => page.evaluate(() => {
+        const event = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    });
+    /* A plain same-origin anchor above the app shell, standing in for a sidebar link. */
+    const addSyntheticLink = (href) => page.evaluate((target) => {
+        document.getElementById('qa-synthetic-link')?.remove();
+        const link = document.createElement('a');
+        link.href = target; link.textContent = 'Synthetic in-app link'; link.id = 'qa-synthetic-link';
+        link.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647;padding:12px;background:#fff';
+        document.body.appendChild(link);
+    }, href);
+    const removeSyntheticLink = () => page.evaluate(() => document.getElementById('qa-synthetic-link')?.remove());
+    /* Make every cached query stale, then signal a reconnect: TanStack refetches
+       stale queries on "online", like a real network blip after a minute. */
+    const forceRefetch = () => page.evaluate(() => {
+        window.__qaShift = (window.__qaShift || 0) + 10 * 60 * 1000;
+        if (!window.__qaNow) { window.__qaNow = Date.now.bind(Date); Date.now = () => window.__qaNow() + window.__qaShift; }
+        window.dispatchEvent(new Event('offline'));
+        window.dispatchEvent(new Event('online'));
+    });
+    const savedOk = (signature, label) => assert.equal(lastStatus(signature), 200, `${label}: ${signature} was refused by the API contract: ${JSON.stringify(lastBody(signature))}`);
+    /* W9-01: the reason dialog for unlock / copy / clear. Confirm stays disabled
+       until the reason has 3 characters, the field is capped at the server's
+       500, and the reason reaches the request body. */
+    const reasonField = (label = /^Reason \(required\)/) => dialog().getByLabel(label);
+    const dialogButton = (label) => dialog().getByRole('button', { name: label, exact: true });
+    /* Narrow screens fold Import / Clear behind a More actions toggle; wide screens show them inline. */
+    const openMoreActions = async () => {
+        const toggle = page.getByRole('button', { name: 'More actions', exact: true });
+        if (await toggle.isVisible()) await toggle.click();
+    };
+    const confirmWithReason = async ({ pattern, confirm, reason, signature, label }) => {
+        await openDialog(pattern);
+        assert.equal(await dialogButton(confirm).isDisabled(), true, `${label}: confirm usable without a reason`);
+        await reasonField().fill('no');
+        assert.equal(await dialogButton(confirm).isDisabled(), true, `${label}: confirm usable with a 2-character reason`);
+        assert.equal(await reasonField().getAttribute('maxlength'), '500', `${label}: reason not capped at the server's 500 characters`);
+        await reasonField().fill(reason);
+        const before = count(signature);
+        await dialogButton(confirm).click();
+        await dialog().waitFor({ state: 'detached' });
+        assert.equal(count(signature) - before, 1, `${label}: expected one ${signature}`);
+        savedOk(signature, label);
+    };
+
+    for (const width of [360, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+
+        /* ── 1. A 503 on the primary query: role=alert + Try again, never empty copy, never a loader, no writes ── */
+        const errorCases = [
+            { name: 'showroom', path: `/targets/set/showroom?month=${month}`, fail: 'GET /targets/store', heading: 'Could not load showroom targets', forbidden: ['No showrooms', 'No active showrooms'], measure: '#tgx-store-targets' },
+            { name: 'rso', path: `/targets/set/rso?month=${month}`, fail: 'GET /targets/rso', heading: 'Could not load RSO targets', forbidden: ['No RSOs yet'] },
+            { name: 'kitty', path: `/targets/kitty?month=${month}`, fail: 'GET /kitty/config', heading: 'Could not load Kitty cut-offs', forbidden: ['No schemes for'] },
+            { name: 'staff', path: `/targets/staff-incentive?month=${month}`, fail: 'GET /targets/staff-incentive', heading: 'Could not load Showroom Manager incentive slabs', forbidden: ['No slabs'] },
+            { name: 'scoring', path: `/targets/scoring?month=${month}`, fail: 'GET /targets/scoring', heading: 'Could not load RSO scoring configuration', forbidden: ['No showrooms', 'No parameters'] },
+            { name: 'payout', path: `/sales/incentive?month=${month}`, fail: 'GET /targets/incentive-payout', heading: 'Could not load RSO incentive', forbidden: ['No RSO incentive for this month'] },
+        ];
+        for (const item of errorCases) {
+            beginFlow(); fail.add(item.fail);
+            const writesBefore = writes.length;
+            const release = item.measure ? holdOnce(item.fail) : null;
+            await goto(item.path);
+            let loadingHeight = null;
+            if (release) {
+                const loadingState = page.locator(`${item.measure} .tgx-state--loading`);
+                await loadingState.waitFor();
+                loadingHeight = (await loadingState.boundingBox()).height;
+                release();
+            }
+            const alert = page.getByRole('alert').filter({ has: page.getByRole('heading', { name: item.heading, exact: true }) });
+            await alert.waitFor();
+            const retry = alert.getByRole('button', { name: 'Try again', exact: true });
+            assert.equal(await retry.count(), 1, `${item.name}: Try again`);
+            for (const text of item.forbidden) assert.equal(await page.getByText(text, { exact: false }).count(), 0, `${item.name}: "${text}" shown for a failed load`);
+            assert.equal(await page.locator('.brand-loader').count(), 0, `${item.name}: loader still visible after the failure`);
+            assert.ok(await noOverflow(), `${item.name}: error state overflows at ${width}`);
+            const edit = button('Edit');
+            if (await edit.count()) assert.equal(await edit.isDisabled(), true, `${item.name}: Edit usable after a failed load`);
+            if (item.name === 'payout') assert.equal(await button('Finalize & Save').isDisabled(), true, 'payout: Finalize usable after a failed load');
+            let errorHeight = null;
+            if (item.measure) {
+                errorHeight = (await page.locator(`${item.measure} .tgx-state--error`).boundingBox()).height;
+                assert.ok(Math.abs(loadingHeight - errorHeight) <= 8, `${item.name}: loading ${loadingHeight}px vs error ${errorHeight}px`);
+            }
+            await page.screenshot({ path: path.join(output, `target-editors-${item.name}-error-${width}.png`) });
+            assert.equal(writes.length, writesBefore, `${item.name}: a write was sent during a failed load`);
+            fail.clear();
+            await retry.click();
+            await alert.waitFor({ state: 'detached' });
+            if (await edit.count()) await waitEnabled(edit);
+            else await waitEnabled(button('Finalize & Save'));
+            report.checks.push({ width, page: item.name, failedLoadAlert: 'pass', retry: 'pass', editLockedAfterFailure: 'pass', loadingHeight, errorHeight });
+        }
+
+        /* RSO alert queues report their own failure instead of "nothing to fix". */
+        beginFlow(); fail.add('GET /targets/rso-missing');
+        await goto(`/targets/set/rso?month=${month}`);
+        const missingAlert = page.getByRole('alert').filter({ hasText: 'Could not check RSOs in sales without an emp code.' });
+        await missingAlert.waitFor();
+        assert.equal(await missingAlert.getByRole('button', { name: 'Retry', exact: true }).count(), 1);
+        fail.clear();
+        await missingAlert.getByRole('button', { name: 'Retry', exact: true }).click();
+        await missingAlert.waitFor({ state: 'detached' });
+        report.checks.push({ width, page: 'rso', alertQueueFailure: 'pass' });
+
+        /* ── 2. Set Showroom Targets ── */
+        beginFlow();
+        await goto(`/targets/set/showroom?month=${month}`);
+        await waitEnabled(button('Edit'));
+        await recordOverflow(`showroom read-only ${width}`);
+        await button('Edit').click();
+        await page.locator('.tva-store-head', { hasText: 'QA1' }).click();
+        const sale = byId(fieldId('st', 1, 'sale'));
+        await sale.fill('120000');
+        assert.equal(await beforeUnloadBlocked(), true, 'showroom: beforeunload guard while dirty');
+        await monthFilter.pick(prior);
+        await openDialog(/Discard unsaved showroom target changes\?/);
+        await closeDialog('Keep editing');
+        assert.equal(await monthFilter.applied(), month);
+        assert.equal(await sale.inputValue(), '120000');
+        await page.getByRole('button', { name: /^Copy / }).click();
+        await openDialog(/Discard changes and copy/);
+        await closeDialog('Keep editing');
+        await button('Lock month').click();
+        await openDialog(/Discard changes and lock/);
+        await closeDialog('Keep editing');
+        assert.equal(count('POST /targets/copy') + count('POST /targets/lock'), 0, 'showroom: copy/lock ran while dirty');
+        assert.equal(await sale.inputValue(), '120000');
+        await addSyntheticLink('/targets');
+        await page.locator('#qa-synthetic-link').click();
+        await openDialog(/Discard unsaved showroom target changes\?/);
+        await closeDialog('Keep editing');
+        assert.match(page.url(), /\/targets\/set\/showroom/);
+        await removeSyntheticLink();
+        await recordOverflow(`showroom editing ${width}`);
+
+        /* W10-04 (OQ-16): the saved Sale target blanked while the Diamond
+           % tier stays is named as counting as ₹0. Go back saves nothing and
+           keeps the field focused; Save anyway leaves Sale out of QA1's rows
+           (the save replaces the showroom's rows), with no clear row because
+           QA1 still holds a value. */
+        await sale.fill('');
+        await button('Save showrooms').click();
+        await openDialog(/Review 1 value before saving[\s\S]*QA1 sale target was ₹1,00,000 and is now blank, so saving removes it and the sale target counts as ₹0; its % of total sale tiers resolve to ₹0\./);
+        await closeDialog('Go back');
+        await waitFocus(fieldId('st', 1, 'sale'));
+        assert.equal(count('PUT /targets/store'), 0, 'showroom: Go back after a blanked sale target still saved');
+        assert.equal(await sale.inputValue(), '', 'showroom: Go back lost the blanked value');
+        await button('Save showrooms').click();
+        await openDialog(/QA1 sale target was ₹1,00,000 and is now blank/);
+        await closeDialog('Save anyway');
+        await waitEnabled(button('Edit'));
+        assert.equal(count('PUT /targets/store'), 1, 'showroom: Save anyway after a blanked sale target');
+        savedOk('PUT /targets/store', 'showroom blanked sale');
+        assert.deepEqual(lastBody('PUT /targets/store').rows, [{ branch_id: 1, head_slug: 'diamond', method: 'ratio_of_total_sale', param: 9 }],
+            'showroom: a blanked sale target must be left out of the rows, and the Diamond tier kept');
+        assert.deepEqual(db.store.map((row) => row.head_slug), ['diamond'], 'showroom: the saved copy still holds the blanked sale target');
+        report.checks.push({ width, page: 'showroom', blankedSaleNamedAsZero: 'pass', blankedGoBackSavesNothing: 'pass', blankedSaveAnywayBody: 'pass' });
+
+        await button('Edit').click();
+        if (!(await sale.isVisible())) await page.locator('.tva-store-head', { hasText: 'QA1' }).click();
+        await sale.waitFor();
+        assert.equal(await sale.inputValue(), '', 'showroom: the reloaded sale target is blank');
+        await sale.fill('-1');
+        await button('Save showrooms').click();
+        await openDialog(/Review 1 value before saving[\s\S]*QA1 sale target is negative \(-1\)/);
+        await page.screenshot({ path: path.join(output, `target-editors-review-dialog-${width}.png`) });
+        await closeDialog('Go back');
+        await waitFocus(fieldId('st', 1, 'sale'));
+        assert.equal(count('PUT /targets/store'), 1, 'showroom: Go back still saved');
+        await button('Save showrooms').click();
+        await openDialog(/Review 1 value/);
+        await closeDialog('Save anyway');
+        await waitEnabled(button('Edit'));
+        assert.equal(count('PUT /targets/store'), 2);
+        savedOk('PUT /targets/store', 'showroom');
+        assert.deepEqual(lastBody('PUT /targets/store').rows.find((row) => row.head_slug === 'sale'), { branch_id: 1, head_slug: 'sale', method: 'absolute', param: -1 });
+
+        /* Lock needs confirmation; two confirm activations send one request; a changed server copy blocks Save. */
+        await button('Edit').click();
+        db.onLock = () => { db.store = db.store.map((row) => (row.head_slug === 'diamond' ? { ...row, param: '10.0000' } : row)); };
+        const locksBefore = count('POST /targets/lock');
+        await button('Lock month').click();
+        await openDialog(/Lock .*\?/);
+        await dialog().getByRole('button', { name: 'Lock month', exact: true }).evaluate((element) => { element.click(); element.click(); });
+        await dialog().waitFor({ state: 'detached' });
+        await page.getByText('Saved targets changed while you were editing.', { exact: false }).waitFor();
+        assert.equal(count('POST /targets/lock') - locksBefore, 1, 'showroom: double lock confirm sent two requests');
+        assert.deepEqual(lastBody('POST /targets/lock'), { month }, 'showroom: a blank optional lock reason was sent');
+        await sale.fill('130000');
+        assert.equal(await button('Save showrooms').isDisabled(), true, 'showroom: Save enabled while the server copy changed');
+        await button('Load latest').click();
+        await openDialog(/Load the latest showroom targets\?/);
+        await closeDialog('Discard and load latest');
+        await waitEnabled(button('Edit'));
+        assert.equal(await sale.inputValue(), '-1');
+        assert.equal(await byId(fieldId('st', 1, 'diamond', 0)).inputValue(), '10');
+
+        /* W9-01: unlock, copy and clear carry a required reason. A refused
+           reason stays on the dialog's field with the typed text kept. */
+        await button('Unlock').click();
+        await openDialog(/Unlock .*\?/);
+        await reasonField().fill('Synthetic month reopened for a correction');
+        refuseReason.add('POST /targets/unlock');
+        await dialogButton('Unlock month').click();
+        await dialog().getByRole('alert').filter({ hasText: 'Synthetic reason refusal.' }).waitFor();
+        assert.equal(lastStatus('POST /targets/unlock'), 422);
+        assert.equal(await reasonField().inputValue(), 'Synthetic month reopened for a correction', 'showroom: a refused reason was lost');
+        await page.screenshot({ path: path.join(output, `target-editors-reason-refused-${width}.png`) });
+        await closeDialog('Cancel');
+        await button('Unlock').click();
+        await confirmWithReason({ pattern: /Unlock .*\?/, confirm: 'Unlock month', reason: 'Synthetic month reopened for a correction', signature: 'POST /targets/unlock', label: 'showroom unlock' });
+        assert.deepEqual(lastBody('POST /targets/unlock'), { month, reason: 'Synthetic month reopened for a correction' });
+        await waitEnabled(button('Lock month'));
+        await page.getByRole('button', { name: /^Copy / }).click();
+        await confirmWithReason({ pattern: /Copy .* targets into .*\?/, confirm: 'Copy targets', reason: 'Synthetic carry-forward of the prior month', signature: 'POST /targets/copy', label: 'showroom copy' });
+        assert.deepEqual(lastBody('POST /targets/copy'), { from_month: prior, to_month: month, reason: 'Synthetic carry-forward of the prior month' });
+        await waitEnabled(button('Edit'));
+        await button('Edit').click();
+        await openMoreActions();
+        await button('Clear all').click();
+        await confirmWithReason({ pattern: /Clear all showroom targets/, confirm: 'Clear all', reason: 'Synthetic reset before a re-import', signature: 'POST /targets/store/clear', label: 'showroom clear' });
+        assert.deepEqual(lastBody('POST /targets/store/clear'), { month, reason: 'Synthetic reset before a re-import' });
+        await waitEnabled(button('Edit'));
+        report.checks.push({ width, page: 'showroom', monthCopyLockLinkGuards: 'pass', beforeunload: 'pass', reviewDialog: 'pass', saveAcceptedByContract: 'pass', lockConfirmSingleRequest: 'pass', serverChangedBlocksSave: 'pass', reasonRequiredUnlockCopyClear: 'pass', reasonRefusalInline: 'pass' });
+
+        /* ── 3. Set RSO Targets: a month-scoped draft map across server pages ── */
+        beginFlow();
+        await goto(`/targets/set/rso?month=${month}`);
+        await waitEnabled(button('Edit'));
+        await recordOverflow(`rso read-only ${width}`);
+        await button('Edit').click();
+        const rsoSection = page.getByRole('region', { name: 'RSO targets', exact: true });
+        await page.locator('.tva-rso-head', { hasText: 'QA-101' }).click();
+        const salary101 = byId(fieldId('rso', 'E:QA-101', 'salary'));
+        await salary101.fill('21000');
+        await rsoSection.getByRole('button', { name: 'Next page', exact: true }).click();
+        await page.locator('.tva-rso-head', { hasText: 'QA-116' }).click();
+        const salary116 = byId(fieldId('rso', 'E:QA-116', 'salary'));
+        await salary116.fill('25000');
+        await rsoSection.getByRole('button', { name: 'Previous page', exact: true }).click();
+        await salary101.waitFor();
+        assert.equal(await salary101.inputValue(), '21000', 'rso: page change dropped the draft');
+        await page.getByText('Unsaved changes · 2 RSOs', { exact: true }).waitFor();
+        await monthFilter.pick(prior);
+        await openDialog(/Discard unsaved RSO target changes\?/);
+        await closeDialog('Keep editing');
+        await page.getByRole('button', { name: /^Copy / }).click();
+        await openDialog(/Discard changes and copy/);
+        await closeDialog('Keep editing');
+        await button('Lock month').click();
+        await openDialog(/Discard changes and lock/);
+        await closeDialog('Keep editing');
+        assert.equal(await salary101.inputValue(), '21000');
+        await page.locator('.tva-alert--info').getByRole('button', { name: 'Show', exact: true }).click();
+        await button('Mark Synthetic Untargeted (QA-900) inactive').click();
+        await openDialog(/Mark Synthetic Untargeted \(QA-900\) inactive\?/);
+        await closeDialog('Cancel');
+        assert.equal(count('POST /targets/rso-status'), 0, 'rso: Mark inactive ran without confirmation');
+        await recordOverflow(`rso editing ${width}`);
+        /* W10-04 (OQ-16): QA-101's saved Sale multiple blanked is named as
+           counting as ₹0; Go back saves nothing; Save anyway sends it as a
+           clear while QA-116's untouched target is sent as saved. */
+        const sale101 = byId(fieldId('rso', 'E:QA-101', 'sale'));
+        await sale101.fill('');
+        const clearedRsoTarget = /Review 1 value before saving[\s\S]*QA-101 \(Synthetic RSO 1\) Sale multiple was 10 and is now blank, so saving removes the Sale target and it counts as ₹0\./;
+        await button('Save changes (2 RSOs)').click();
+        await openDialog(clearedRsoTarget);
+        await closeDialog('Go back');
+        await waitFocus(fieldId('rso', 'E:QA-101', 'sale'));
+        assert.equal(count('PUT /targets/rso'), 0, 'rso: Go back after a blanked target still saved');
+        await button('Save changes (2 RSOs)').click();
+        await openDialog(clearedRsoTarget);
+        await closeDialog('Save anyway');
+        await waitEnabled(button('Edit'));
+        assert.equal(count('PUT /targets/rso'), 1);
+        savedOk('PUT /targets/rso', 'rso');
+        const rsoBody = lastBody('PUT /targets/rso');
+        assert.deepEqual(rsoBody.rows.map((row) => [row.emp_code, row.salary]).sort(), [['QA-101', 21000], ['QA-116', 25000]]);
+        assert.ok(rsoBody.rows.find((row) => row.emp_code === 'QA-101').heads.some((head) => head.head_slug === 'sale' && head.clear === true),
+            `rso: the blanked Sale target was not sent as a clear: ${JSON.stringify(rsoBody.rows)}`);
+        assert.deepEqual(rsoBody.rows.find((row) => row.emp_code === 'QA-101').heads, [{ head_slug: 'sale', clear: true }]);
+        assert.deepEqual(rsoBody.rows.find((row) => row.emp_code === 'QA-116').heads, [{ head_slug: 'sale', method: 'salary_multiple', multiple: 10 }], 'rso: an untouched target changed');
+        assert.equal(db.rso.find((row) => row.emp_code === 'QA-101').heads.sale, undefined, 'rso: the clear did not delete the saved target');
+        report.checks.push({ width, page: 'rso', blankedTargetNamedAsZero: 'pass', blankedGoBackSavesNothing: 'pass', blankedTargetSentAsClear: 'pass' });
+
+        await button('Edit').click();
+        await salary101.waitFor();
+        await salary101.fill('22000');
+        db.rso[0].salary = '30000.00';
+        await page.getByLabel('Search RSO', { exact: true }).fill('QA-101');
+        await page.getByText('Saved targets changed while you were editing.', { exact: false }).waitFor();
+        assert.equal(await page.getByRole('button', { name: /^Save changes/ }).isDisabled(), true, 'rso: Save enabled while the server copy changed');
+        await button('Load latest').click();
+        await openDialog(/Load the latest RSO targets\?/);
+        await closeDialog('Discard and load latest');
+        await waitEnabled(button('Edit'));
+        assert.equal(await salary101.inputValue(), '30000');
+        /* W9-01: clearing RSO targets needs a reason, which reaches the body. */
+        await button('Edit').click();
+        await openMoreActions();
+        await button('Clear all').click();
+        await confirmWithReason({ pattern: /Clear all RSO targets/, confirm: 'Clear all', reason: 'Synthetic RSO roster reset', signature: 'POST /targets/rso/clear', label: 'rso clear' });
+        assert.deepEqual(lastBody('POST /targets/rso/clear'), { month, reason: 'Synthetic RSO roster reset' });
+        await waitEnabled(button('Edit'));
+        report.checks.push({ width, page: 'rso', draftAcrossPages: 'pass', saveSendsAllDirtyRows: 'pass', saveAcceptedByContract: 'pass', monthCopyLockGuards: 'pass', markInactiveConfirm: 'pass', serverChangedBlocksSave: 'pass', clearReasonRequired: 'pass' });
+
+        /* ── 4. Kitty Schemes ── */
+        beginFlow();
+        await goto(`/targets/kitty?month=${month}`);
+        await waitEnabled(button('Edit'));
+        const kittyLoadedPrint = kittyPrint();
+        await recordOverflow(`kitty read-only ${width}`);
+        await button('Edit').click();
+        const bdn = byId(fieldId('kitty', 'BDN'));
+        await bdn.fill('9');
+        await monthFilter.pick(prior);
+        await openDialog(/Discard unsaved cut-off changes\?/);
+        await closeDialog('Keep editing');
+        await button('Sync this month').click();
+        await openDialog(/Discard unsaved cut-offs and sync\?/);
+        await closeDialog('Keep editing');
+        assert.equal(count('POST /kitty/sync-month'), 0);
+        assert.equal(await bdn.inputValue(), '9');
+        /* Owner decision (14-Sep-2026, docs/implementation/OWNER_DECISIONS_2026-09-14.md,
+           "Invalid Kitty cut-off"): an unusual cut-off shows a warning that names
+           the value that will actually be saved, and then saves after
+           confirmation. It never blocks. Go back keeps the draft and saves nothing. */
+        await bdn.fill('0');
+        await button('Save cutoffs').click();
+        await openDialog(/Review 1 value before saving[\s\S]*BDN pre-matured instalment no\. is 0 and will be saved as 6\./);
+        assert.equal(await page.getByText('Enter 1 or more.', { exact: true }).count(), 0, 'kitty: an unusual cut-off was blocked instead of warned');
+        await closeDialog('Go back');
+        await waitFocus(fieldId('kitty', 'BDN'));
+        assert.equal(count('PUT /kitty/config'), 0, 'kitty: Go back still saved the unusual cut-off');
+        assert.equal(await bdn.inputValue(), '0', 'kitty: Go back dropped the draft');
+        await bdn.fill('9');
+        await button('Save cutoffs').click();
+        await waitEnabled(button('Edit'));
+        savedOk('PUT /kitty/config', 'kitty');
+        assert.deepEqual(lastBody('PUT /kitty/config'), { month, same: 6, perScheme: [{ scheme_name: 'BDN', prematured_inst_no: 9 }], expected_fingerprint: kittyLoadedPrint });
+        assert.deepEqual(lastResponse('PUT /kitty/config').adjusted, [], 'kitty: the page sent a cut-off the API had to clamp');
+        await waitValue(fieldId('kitty', 'BDN'), '9');
+
+        /* Save anyway: the page sends what was typed, the API clamps it (0 -> 6)
+           and the page lists that clamp in a persistent note, not only a toast. */
+        const kittySavedPrint = kittyPrint();
+        await button('Edit').click();
+        await bdn.fill('0');
+        await button('Save cutoffs').click();
+        await openDialog(/Review 1 value before saving[\s\S]*BDN pre-matured instalment no\. is 0 and will be saved as 6\./);
+        await closeDialog('Save anyway');
+        await waitEnabled(button('Edit'));
+        savedOk('PUT /kitty/config', 'kitty');
+        assert.equal(count('PUT /kitty/config'), 2, 'kitty: Save anyway did not save exactly once');
+        assert.deepEqual(lastBody('PUT /kitty/config'), { month, same: 6, perScheme: [{ scheme_name: 'BDN', prematured_inst_no: 0 }], expected_fingerprint: kittySavedPrint });
+        assert.deepEqual(lastResponse('PUT /kitty/config').adjusted, [{ row: 1, scheme_name: 'BDN', field: 'prematured_inst_no', sent: 0, saved: 6 }]);
+        const clampNote = page.locator('.tgx-rows-note');
+        await clampNote.waitFor();
+        assert.equal(await clampNote.getAttribute('role'), 'status');
+        assert.match(await clampNote.innerText(), /1 cut-off were saved differently from what you entered[\s\S]*BDN[\s\S]*was saved as 6 \(you entered 0\)/);
+        await waitValue(fieldId('kitty', 'BDN'), '6');
+
+        /* Stale fingerprint: another admin saved after this page loaded → 409, nothing replaced, draft kept, Save off, Load latest. */
+        await button('Edit').click();
+        const ygs = byId(fieldId('kitty', 'YGS'));
+        await ygs.fill('7');
+        db.kitty = { ...db.kitty, default: 5 };
+        await button('Save cutoffs').click();
+        await page.getByText('Saved cut-offs or schemes changed while you were editing.', { exact: false }).waitFor();
+        assert.equal(lastStatus('PUT /kitty/config'), 409, 'kitty: the stale save was not refused');
+        assert.equal(await button('Save cutoffs').isDisabled(), true, 'kitty: Save enabled after a stale save');
+        assert.equal(await ygs.inputValue(), '7', 'kitty: a stale save dropped the draft');
+        assert.equal(db.kitty.perScheme.YGS, undefined, 'kitty: a stale save was written');
+        await button('Load latest').click();
+        await closeDialog('Discard and load latest');
+        await waitEnabled(button('Edit'));
+        await waitValue('kitty-same', '5');
+        assert.equal(await ygs.inputValue(), '');
+
+        await byId('kitty-bf-from').fill(month);
+        await byId('kitty-bf-to').fill(prior);
+        await button('Run backfill').click();
+        await page.getByText('To must be the same as or after From.', { exact: true }).waitFor();
+        assert.equal(count('POST /kitty/backfill'), 0, 'kitty: a reversed backfill range was sent');
+        await byId('kitty-bf-from').fill(prior);
+        await byId('kitty-bf-to').fill(month);
+        await button('Run backfill').click();
+        await openDialog(/Run Kitty backfill[\s\S]*2 months/);
+        await closeDialog('Run backfill');
+        await page.getByText('Kitty backfill started for', { exact: false }).waitFor();
+        assert.equal(count('POST /kitty/backfill'), 1);
+        await recordOverflow(`kitty after backfill ${width}`);
+
+        /* With nothing unsaved, a long sync never traps the page: an in-app link opens while it is still running. */
+        const releaseSync = holdOnce('POST /kitty/sync-month');
+        await button('Sync this month').click();
+        await page.getByText('Syncing from the source report. This can take several minutes.', { exact: true }).waitFor();
+        await addSyntheticLink(`/targets/set/showroom?month=${month}`);
+        navigationWindow = true;
+        await page.locator('#qa-synthetic-link').click();
+        await page.waitForURL((url) => url.pathname === '/targets/set/showroom');
+        releaseSync();
+        report.checks.push({ width, page: 'kitty', monthSyncGuards: 'pass', cutoffWarnGoBackKeepsDraft: 'pass', cutoffWarnSaveAnywayClampNoted: 'pass', saveAcceptedByContract: 'pass', staleFingerprint409: 'pass', backfillRangeValidation: 'pass', backfillConfirm: 'pass', linkOpensDuringSync: 'pass' });
+
+        /* ── 5. Set Staff Incentive ── */
+        beginFlow();
+        await goto(`/targets/staff-incentive?month=${month}`);
+        await waitEnabled(button('Edit'));
+        navigationWindow = false;
+        await recordOverflow(`staff read-only ${width}`);
+        await button('Edit').click();
+        const threshold = byId(fieldId('staff', 'sale', 0, 'threshold'));
+        const rate = byId(fieldId('staff', 'sale', 0, 'rate'));
+        await threshold.fill('85');
+        await page.getByRole('tab', { name: 'Floor Manager', exact: true }).click();
+        await openDialog(/Discard unsaved incentive slab changes\?/);
+        await closeDialog('Keep editing');
+        assert.equal(await page.getByRole('tab', { name: 'Showroom Manager', exact: true }).getAttribute('aria-selected'), 'true');
+        assert.equal(await threshold.inputValue(), '85');
+        await monthFilter.pick(prior);
+        await openDialog(/Discard unsaved incentive slab changes\?/);
+        await closeDialog('Keep editing');
+        db.staff = { ...db.staff, sale: [{ threshold_pct: '80.00000000', rate: '600.0000', rate_type: 'flat' }] };
+        await forceRefetch();
+        await page.getByText('Saved Showroom Manager slabs changed while you were editing.', { exact: false }).waitFor();
+        assert.equal(await button('Save Showroom Manager').isDisabled(), true, 'staff: Save enabled while the server copy changed');
+        assert.equal(await threshold.inputValue(), '85', 'staff: refetch overwrote the draft');
+        await button('Load latest').click();
+        await closeDialog('Discard and load latest');
+        await waitEnabled(button('Edit'));
+        assert.equal(await threshold.inputValue(), '80');
+        assert.equal(await rate.inputValue(), '600');
+        await button('Edit').click();
+        const staffLoadedVersion = staffVersion('store_manager');
+        await rate.fill('-1');
+        await button('Save Showroom Manager').click();
+        await openDialog(/Sale slab 1 rate is negative \(-1\)/);
+        await closeDialog('Go back');
+        await waitFocus(fieldId('staff', 'sale', 0, 'rate'));
+        assert.equal(count('PUT /targets/staff-incentive'), 0);
+        await button('Save Showroom Manager').click();
+        await closeDialog('Save anyway');
+        await waitEnabled(button('Edit'));
+        assert.equal(count('PUT /targets/staff-incentive'), 1);
+        savedOk('PUT /targets/staff-incentive', 'staff');
+        const staffBody = lastBody('PUT /targets/staff-incentive');
+        assert.equal(staffBody.staff_class, 'store_manager');
+        assert.ok(staffBody.config && typeof staffBody.config === 'object', 'staff: saved config is not an object');
+        assert.equal(staffBody.config.staff_class, 'store_manager', 'staff: config does not carry the loaded staff class');
+        assert.equal(staffBody.config.expected_version, staffLoadedVersion, 'staff: config does not carry the loaded config_version');
+        assert.deepEqual(Object.keys(staffBody.config.slabs).sort(), ['antique', 'diamond', 'kitty', 'sale']);
+        assert.equal(staffBody.config.slabs.sale[0].rate, '-1');
+
+        /* A link clicked while unsaved changes are still saving is held with a visible reason; nothing is dropped silently. */
+        await button('Edit').click();
+        await threshold.fill('90');
+        await rate.fill('700');
+        const releaseSave = holdOnce('PUT /targets/staff-incentive');
+        await button('Save Showroom Manager').click();
+        await addSyntheticLink('/targets');
+        await page.locator('#qa-synthetic-link').click();
+        const holdNote = page.getByRole('status').filter({ hasText: LEAVE_WHILE_SAVING });
+        await holdNote.waitFor();
+        assert.match(page.url(), /\/targets\/staff-incentive/, 'staff: navigated away while unsaved changes were saving');
+        releaseSave();
+        await waitEnabled(button('Edit'));
+        await holdNote.waitFor({ state: 'detached' });
+        await removeSyntheticLink();
+        savedOk('PUT /targets/staff-incentive', 'staff (held save)');
+
+        /* Stale config_version: another admin saved after this page loaded → 409, nothing written, draft kept, Save off. */
+        await button('Edit').click();
+        await threshold.fill('95');
+        db.staff = { ...db.staff, kitty: [{ threshold_pct: '100', rate: '50', rate_type: 'flat' }] };
+        await button('Save Showroom Manager').click();
+        await page.getByText('Saved Showroom Manager slabs changed while you were editing.', { exact: false }).waitFor();
+        assert.equal(lastStatus('PUT /targets/staff-incentive'), 409, 'staff: the stale save was not refused');
+        assert.equal(await button('Save Showroom Manager').isDisabled(), true, 'staff: Save enabled after a stale save');
+        assert.equal(await threshold.inputValue(), '95', 'staff: a stale save dropped the draft');
+        await button('Load latest').click();
+        await closeDialog('Discard and load latest');
+        await waitEnabled(button('Edit'));
+        await waitValue(fieldId('staff', 'kitty', 0, 'rate'), '50');
+        assert.equal(await threshold.inputValue(), '90');
+        report.checks.push({ width, page: 'staff', tabMonthGuards: 'pass', refetchKeepsDraft: 'pass', serverChangedBlocksSave: 'pass', reviewDialog: 'pass', configCarriesClassAndVersion: 'pass', saveAcceptedByContract: 'pass', linkHeldWhileSaving: 'pass', staleVersion409: 'pass' });
+
+        /* ── 6. Set Scoring ── */
+        beginFlow();
+        await goto(`/targets/scoring?month=${month}`);
+        await waitEnabled(button('Edit'));
+        const scoringLoadedVersion = scoringVersion('rso');
+        await recordOverflow(`scoring read-only ${width}`);
+        await button('Edit').click();
+        const label0 = byId(fieldId('score', 'p', 0, 'label'));
+        await label0.fill('');
+        await button('Save RSO').click();
+        await page.getByText('Enter a parameter name. Unnamed parameters are not saved.', { exact: true }).waitFor();
+        await waitFocus(fieldId('score', 'p', 0, 'label'));
+        assert.equal(count('PUT /targets/scoring'), 0, 'scoring: a blank parameter name was saved');
+        await label0.fill('Sale achievement');
+        await byId(fieldId('score', 'p', 0, 'weight')).fill('50');
+        await button('Save RSO').click();
+        await openDialog(/Active weightages total 90, not 100/);
+        await closeDialog('Save anyway');
+        await waitEnabled(button('Edit'));
+        assert.equal(count('PUT /targets/scoring'), 1);
+        savedOk('PUT /targets/scoring', 'scoring');
+        const scoringBody = lastBody('PUT /targets/scoring');
+        assert.equal(scoringBody.staff_class, 'rso');
+        assert.equal(scoringBody.config.staff_class, 'rso', 'scoring: config does not carry the loaded staff class');
+        assert.equal(scoringBody.config.expected_version, scoringLoadedVersion, 'scoring: config does not carry the loaded config_version');
+        assert.ok(Array.isArray(scoringBody.config.showroom_off) && scoringBody.config.manual && typeof scoringBody.config.manual === 'object');
+        assert.equal(scoringBody.config.params[0].weightage, '50');
+        await button('Edit').click();
+        await byId(fieldId('score', 'p', 0, 'weight')).fill('55');
+        await page.getByRole('tab', { name: 'Showroom Manager', exact: true }).click();
+        await openDialog(/Discard unsaved scoring changes\?/);
+        await closeDialog('Keep editing');
+        assert.equal(await page.getByRole('tab', { name: 'RSO', exact: true }).getAttribute('aria-selected'), 'true');
+        await monthFilter.pick(prior);
+        await openDialog(/Discard unsaved scoring changes\?/);
+        await closeDialog('Keep editing');
+        db.scoring = { ...db.scoring, slabs: [{ up_to_pct: 90, payout_pct: 95 }, { up_to_pct: null, payout_pct: 120 }] };
+        await forceRefetch();
+        await page.getByText('Saved RSO scoring changed while you were editing.', { exact: false }).waitFor();
+        assert.equal(await button('Save RSO').isDisabled(), true, 'scoring: Save enabled while the server copy changed');
+        assert.equal(await byId(fieldId('score', 'p', 0, 'weight')).inputValue(), '55');
+        await button('Cancel').click();
+        await openDialog(/Discard unsaved scoring changes\?/);
+        await closeDialog('Discard changes');
+        await waitEnabled(button('Edit'));
+        assert.equal(await byId(fieldId('score', 'slab', 0, 'payout')).inputValue(), '95');
+
+        /* Stale config_version → 409: draft kept, Save off, Load latest brings the other admin's values. */
+        await button('Edit').click();
+        await byId(fieldId('score', 'p', 0, 'weight')).fill('60');
+        db.scoring = { ...db.scoring, manual: { mystery_audit: { 1: 70 } } };
+        await button('Save RSO').click();
+        await page.getByText('Saved RSO scoring changed while you were editing.', { exact: false }).waitFor();
+        assert.equal(lastStatus('PUT /targets/scoring'), 409, 'scoring: the stale save was not refused');
+        assert.equal(await button('Save RSO').isDisabled(), true, 'scoring: Save enabled after a stale save');
+        assert.equal(await byId(fieldId('score', 'p', 0, 'weight')).inputValue(), '60', 'scoring: a stale save dropped the draft');
+        await button('Load latest').click();
+        await closeDialog('Discard and load latest');
+        await waitEnabled(button('Edit'));
+        await waitValue(fieldId('score', 'm', 'mystery_audit', 1), '70');
+
+        /* U107: the Active column and the showroom on/off cards use the shared
+           AppCheckbox. No native checkbox sits outside .app-checkbox, the
+           accessible names are unchanged, and every hit target (the label
+           that receives the click) is at least 44px at 360. */
+        const checkboxNames = ['Active: Sale achievement', 'Active: Mystery audit', 'Scoring for QA1', 'Scoring for QA2'];
+        const checkboxAudit = await page.evaluate(() => [...document.querySelectorAll('.tgx input[type="checkbox"]')].map((input) => {
+            const target = input.closest('label') || input;
+            const box = target.getBoundingClientRect();
+            const own = input.getBoundingClientRect();
+            return {
+                name: input.getAttribute('aria-label'), wrapped: Boolean(input.closest('.app-checkbox')),
+                inline: input.classList.contains('app-checkbox--inline'), disabled: input.disabled,
+                target: { width: Math.round(box.width * 100) / 100, height: Math.round(box.height * 100) / 100 },
+                box: { width: Math.round(own.width * 100) / 100, height: Math.round(own.height * 100) / 100 },
+            };
+        }));
+        report.checks.push({ width, page: 'scoring', checkboxAudit });
+        assert.deepEqual(checkboxAudit.map((item) => item.name).sort(), [...checkboxNames].sort(), `scoring: unexpected checkboxes ${JSON.stringify(checkboxAudit)}`);
+        assert.deepEqual(checkboxAudit.filter((item) => !item.wrapped).map((item) => item.name), [], 'scoring: a native checkbox sits outside .app-checkbox');
+        assert.deepEqual(checkboxAudit.filter((item) => item.inline).map((item) => item.name).sort(), ['Scoring for QA1', 'Scoring for QA2'],
+            'scoring: only the showroom cards (already a clickable label) use the inline variant');
+        for (const name of checkboxNames) {
+            const box = page.getByRole('checkbox', { name, exact: true });
+            assert.equal(await box.count(), 1, `scoring: accessible name "${name}" changed`);
+            assert.equal(await box.isDisabled(), true, `scoring: "${name}" is usable while read-only`);
+        }
+        if (width === 360) {
+            const small = checkboxAudit.filter((item) => item.target.width < 44 || item.target.height < 44);
+            assert.deepEqual(small, [], `scoring: checkbox targets under 44px at 360: ${JSON.stringify(small)}`);
+        }
+        /* The handlers still drive the draft: a click at the corner of the
+           Active label (outside the small box) turns Mystery audit off, and a
+           click on a showroom card's text turns QA2 off; the save carries both. */
+        await button('Edit').click();
+        const mysteryActive = page.getByRole('checkbox', { name: 'Active: Mystery audit', exact: true });
+        await waitEnabled(mysteryActive);
+        assert.equal(await mysteryActive.isChecked(), true);
+        await page.locator('label.app-checkbox', { has: mysteryActive }).click({ position: { x: 2, y: 2 } });
+        assert.equal(await mysteryActive.isChecked(), false, 'scoring: the Active label corner did not toggle the checkbox');
+        const qa2 = page.getByRole('checkbox', { name: 'Scoring for QA2', exact: true });
+        await page.locator('label.tgx-check-box', { has: qa2 }).getByText('Synthetic Two', { exact: true }).click();
+        assert.equal(await qa2.isChecked(), false, 'scoring: the showroom card text did not toggle its checkbox');
+        await button('Save RSO').click();
+        await openDialog(/Active weightages total 50, not 100/);
+        await closeDialog('Save anyway');
+        await waitEnabled(button('Edit'));
+        savedOk('PUT /targets/scoring', 'scoring checkboxes');
+        const toggledBody = lastBody('PUT /targets/scoring');
+        assert.equal(toggledBody.config.params.find((item) => item.param_key === 'mystery_audit')?.is_active, false, 'scoring: Active off was not saved');
+        assert.equal(toggledBody.config.params.find((item) => item.param_key === 'sale_ach')?.is_active, true, 'scoring: an untouched Active box changed');
+        assert.deepEqual(toggledBody.config.showroom_off.map(Number), [2], 'scoring: the QA2 card toggle was not saved');
+        assert.equal(await mysteryActive.isChecked(), false);
+        assert.equal(await qa2.isChecked(), false);
+
+        report.checks.push({ width, page: 'scoring', blankLabelBlocks: 'pass', weightageReview: 'pass', configCarriesClassAndVersion: 'pass', saveAcceptedByContract: 'pass', tabMonthGuards: 'pass', serverChangedBlocksSave: 'pass', cancelGuard: 'pass', staleVersion409: 'pass', appCheckbox: 'pass', checkboxNamesUnchanged: 'pass', checkboxTargets44At360: width === 360 ? 'pass' : 'not measured', checkboxHandlersSave: 'pass' });
+
+        /* ── 7. Incentive payout: ConfirmDialog finalize, one request, persistent total-change note ── */
+        beginFlow();
+        await goto(`/sales/incentive?month=${month}`);
+        await waitEnabled(button('Finalize & Save'));
+        await button('Finalize & Save').click();
+        await openDialog(/Finalize RSO incentive — [\s\S]*₹12,345/);
+        await closeDialog('Cancel');
+        assert.equal(count('POST /targets/incentive-finalize'), 0, 'payout: Cancel still finalized');
+        await button('Finalize & Save').click();
+        await dialog().waitFor();
+        await dialog().getByRole('button', { name: 'Finalize & save', exact: true }).dblclick();
+        await dialog().waitFor({ state: 'detached' });
+        assert.equal(count('POST /targets/incentive-finalize'), 1, 'payout: double-click sent more than one finalize');
+        const note = page.getByRole('status').filter({ hasText: 'Grand total changed from ₹12,345 to ₹13,000' });
+        await note.waitFor();
+        await page.waitForTimeout(1500);
+        assert.equal(await note.count(), 1, 'payout: total-change note auto-dismissed');
+        await page.screenshot({ path: path.join(output, `target-editors-payout-note-${width}.png`) });
+        await note.getByRole('button', { name: 'Dismiss', exact: true }).click();
+        await note.waitFor({ state: 'detached' });
+        report.checks.push({ width, page: 'payout', finalizeConfirm: 'pass', cancelSendsNothing: 'pass', doubleClickSingleRequest: 'pass', persistentTotalChangeNote: 'pass' });
+    }
+
+    /* ── 8. U225: the Month filter at all eight widths. From 768px the field
+       is inline and looks as before; below 768px the toolbar shows one
+       full-row "Month · <month>" button of at least 44px (no empty grid slot
+       beside it) that opens the phone drawer. A drawer pick is a draft: Close
+       drops it, Apply on a clean page changes the month. (Apply on a dirty
+       page meets the discard guard in sections 2-6.) ── */
+    const monthPages = [
+        { name: 'showroom', path: '/targets/set/showroom', ready: () => button('Edit') },
+        { name: 'rso', path: '/targets/set/rso', ready: () => button('Edit') },
+        { name: 'kitty', path: '/targets/kitty', ready: () => button('Sync this month') },
+        { name: 'incentive', path: '/targets/incentive', ready: () => button('Edit') },
+        { name: 'staff', path: '/targets/staff-incentive', ready: () => button('Edit') },
+        { name: 'scoring', path: '/targets/scoring', ready: () => button('Edit') },
+        { name: 'payout', path: '/sales/incentive', ready: () => button('Finalize & Save') },
+        { name: 'achievement', path: '/sales/achievement', ready: null },
+    ];
+    for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const item of monthPages) {
+            beginFlow();
+            await goto(`${item.path}?month=${month}`);
+            if (item.ready) await waitEnabled(item.ready());
+            await monthFilter.bar().waitFor();
+            assert.equal(await noOverflow(), true, `${item.name}: horizontal overflow at ${width}`);
+            if (monthFilter.phone()) {
+                assert.equal(await monthFilter.inline().isVisible(), false, `${item.name}: inline Month visible at ${width}`);
+                const trigger = monthFilter.trigger();
+                assert.equal((await trigger.innerText()).trim(), monthFilter.triggerName(month), `${item.name}: Month button name at ${width}`);
+                const [tb, toolbar] = await Promise.all([trigger.boundingBox(), page.locator('.tva-toolbar, .rso-incentive-toolbar').first().evaluate((bar) => {
+                    const style = getComputedStyle(bar); const rect = bar.getBoundingClientRect();
+                    return { left: rect.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth), right: rect.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth) };
+                })]);
+                assert.ok(tb.height >= 44, `${item.name}: Month button ${tb.height}px tall at ${width}`);
+                assert.ok(Math.abs(tb.x - toolbar.left) <= 1 && Math.abs(tb.x + tb.width - toolbar.right) <= 1,
+                    `${item.name}: Month button does not fill its toolbar row at ${width}`);
+            } else {
+                assert.equal(await monthFilter.inline().isVisible(), true, `${item.name}: inline Month hidden at ${width}`);
+                assert.equal(await monthFilter.trigger().isVisible(), false, `${item.name}: drawer button shown at ${width}`);
+            }
+        }
+        /* The pick itself, on a clean page. */
+        beginFlow();
+        await goto(`/targets/set/showroom?month=${month}`);
+        await waitEnabled(button('Edit'));
+        if (monthFilter.phone()) {
+            const field = await monthFilter.openDrawer();
+            assert.equal(await field.inputValue(), month);
+            await field.fill(prior);
+            await monthFilter.closeDrawer('Close');
+            assert.equal(new URL(page.url()).searchParams.get('month'), month, `Close applied the drawer draft at ${width}`);
+            assert.equal(await monthFilter.applied(), month);
+            assert.equal(await (await monthFilter.openDrawer()).inputValue(), month, `Close kept the drawer draft at ${width}`);
+            await monthFilter.closeDrawer('Close');
+            if ([360, 430].includes(width)) {
+                await monthFilter.openDrawer();
+                await page.screenshot({ path: path.join(output, `target-editors-month-drawer-${width}.png`) });
+                await monthFilter.closeDrawer('Close');
+            }
+        }
+        await monthFilter.pick(prior);
+        await page.waitForURL((current) => current.searchParams.get('month') === prior);
+        await waitEnabled(button('Edit'));
+        assert.equal(await monthFilter.applied(), prior);
+        if (monthFilter.phone()) assert.equal((await monthFilter.trigger().innerText()).trim(), monthFilter.triggerName(prior));
+        assert.equal(await dialog().count(), 0, `a clean page asked before changing the month at ${width}`);
+        report.checks.push({ width, page: 'U225 month filter', pages: monthPages.length, overflow: 'none',
+            placement: monthFilter.phone() ? 'phone drawer, full-row 44px button' : 'inline',
+            closeDropsDraft: monthFilter.phone() ? 'pass' : 'n/a (inline)', cleanPickChangesMonth: 'pass' });
+    }
+
+    assert.deepEqual(report.nativeDialogs, [], 'a native dialog fired');
+    assert.deepEqual(report.pageErrors, []);
+    assert.deepEqual(report.blockedExternal, []);
+    assert.deepEqual(report.routeErrors, [], 'a mock route failed');
+} catch (error) {
+    report.failure = error.message;
+    if (page) {
+        report.failureBody = await page.locator('body').innerText().catch(() => 'Unavailable');
+        await page.screenshot({ path: path.join(output, 'target-editors-failure.png') }).catch(() => {});
+    }
+    throw error;
+} finally {
+    await fs.writeFile(path.join(output, 'target-editors-browser.json'), JSON.stringify({ ...report, writes: writes.map((write) => `${write.signature} → ${write.status}`) }, null, 2));
+    await browser.close();
+}
+console.log(JSON.stringify({ checks: report.checks.length, overflow: report.overflow, pageErrors: report.pageErrors, nativeDialogs: report.nativeDialogs, routeErrors: report.routeErrors, evidence: output }, null, 2));

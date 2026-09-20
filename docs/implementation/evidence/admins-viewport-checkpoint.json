@@ -1,0 +1,153 @@
+[
+  {
+    "width": 360,
+    "actionTargets": [
+      {
+        "name": "Edit Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Deactivate Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Delete Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Show Fixture admin 2 details",
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 360,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 390,
+    "actionTargets": [
+      {
+        "name": "Edit Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Deactivate Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Delete Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Show Fixture admin 2 details",
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 430,
+    "actionTargets": [
+      {
+        "name": "Edit Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Deactivate Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Delete Fixture admin 2",
+        "height": 44
+      },
+      {
+        "name": "Show Fixture admin 2 details",
+        "height": 44
+      }
+    ]
+  },
+  {
+    "width": 430,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 768,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1024,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1280,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1440,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1920,
+    "fixed15": "pass",
+    "unknownStatusAndIST": "pass",
+    "identityBasedSelfGuards": "pass",
+    "sameEmailOtherAccountAllowed": "pass",
+    "roleFilterPopup": "pass",
+    "emptyNamePointerAndFirstInvalid": "pass",
+    "dirtyDiscard": "pass",
+    "overflow": "none"
+  }
+]

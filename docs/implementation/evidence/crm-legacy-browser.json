@@ -1,0 +1,321 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 390,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 430,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 768,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1024,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1280,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1440,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 1920,
+      "celebrations": "pass",
+      "statusPopup": "pass",
+      "notesAutoGrow": "pass",
+      "guardedDiscard": "pass",
+      "legacyFiveRouteEmptySmoke": "pass"
+    },
+    {
+      "width": 360,
+      "legacyFiveRoutesPopulatedAndErrorRetry": "pass",
+      "showroomPurchaseReportNavigation": "pass"
+    },
+    {
+      "width": 1440,
+      "legacyFiveRoutesPopulatedAndErrorRetry": "pass",
+      "showroomPurchaseReportNavigation": "pass"
+    },
+    {
+      "statusPendingGuard": "pass",
+      "statusFailureRollback": "pass",
+      "failedNotesRetry": "pass",
+      "discardedCorrectionsDoNotWrite": "pass",
+      "pastMonthViewOnly": "pass",
+      "missingPhotoHonest": "pass"
+    },
+    {
+      "width": 360,
+      "loadingHeight": 407.640625,
+      "emptyHeight": 407.640625,
+      "errorHeight": 407.640625,
+      "loadingTop": 762.796875,
+      "emptyTop": 762.796875,
+      "errorTop": 762.796875
+    },
+    {
+      "width": 1440,
+      "loadingHeight": 399,
+      "emptyHeight": 399,
+      "errorHeight": 399,
+      "loadingTop": 529.65625,
+      "emptyTop": 529.65625,
+      "errorTop": 529.65625
+    },
+    {
+      "rsoCannotCorrectDatesOrSeeIssues": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "writes": [
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "no_answer",
+        "celebrated": false,
+        "notes": "Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes Synthetic notes"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Failed save draft retained"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-19",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Failed save draft retained"
+      }
+    }
+  ],
+  "blockedExternal": []
+}

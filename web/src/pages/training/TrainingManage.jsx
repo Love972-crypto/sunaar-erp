@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { trainingApi } from '../../api/training.js';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { canManageTraining } from '../../utils/permissions.js';
 import { AppButton } from '../../components/shared/AppButton.jsx';
 import { AppDataTable } from '../../components/shared/AppDataTable.jsx';
 import { AppDropdown } from '../../components/shared/AppDropdown.jsx';
 import { AppFilterBar } from '../../components/shared/AppFilterBar.jsx';
 import { AppInput } from '../../components/shared/AppInput.jsx';
+import { AppSearchBar } from '../../components/shared/AppSearchBar.jsx';
 import { AppTextarea } from '../../components/shared/AppTextarea.jsx';
 import { PageContainer } from '../../components/shared/PageContainer.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
@@ -22,7 +28,7 @@ import {
     IconInfo,
     IconLock,
     IconPlus,
-    IconSearch,
+    IconRefresh,
 } from '../../components/ui/Icons.jsx';
 import {
     formatDateTime,
@@ -32,6 +38,10 @@ import {
     statusLabel,
     typeLabel,
 } from './trainingPageUtils.js';
+import { trainingLibraryPage, clearTrainingSearch } from './trainingLibraryModel.js';
+import { TRAINING_FORM_LIMITS, trainingManageFilters, trainingManageParams, trainingResourceForm,
+    trainingFormFingerprint, validateTrainingResourceForm, trainingResourcePayload,
+    decodeManagedTrainingResource, emptyTrainingManagementDraft, trainingManagementActorKey } from './trainingManageModel.js';
 import '../../styles/training-pages.css';
 
 const TYPE_OPTIONS = [
@@ -49,15 +59,29 @@ const FILTER_STATUS_OPTIONS = [
 ];
 
 const FORM_STATUS_OPTIONS = FILTER_STATUS_OPTIONS.slice(1);
-const EMPTY_FORM = { driveLink: '', title: '', topic: '', description: '', status: 'draft' };
 
-const comparableForm = (form) => JSON.stringify({
-    driveLink: form.driveLink.trim(),
-    title: form.title.trim(),
-    topic: form.topic.trim(),
-    description: form.description.trim(),
-    status: form.status,
-});
+// An actor-owned in-memory draft also owns its pending request. Navigating away
+// and back cannot launch a second save while the original request is unresolved.
+function useManagementDraft(actorKey) {
+    const key = useMemo(() => ['training', 'management-draft', actorKey], [actorKey]);
+    const { data } = useQuery({ queryKey: key, enabled: false, queryFn: emptyTrainingManagementDraft,
+        initialData: emptyTrainingManagementDraft, staleTime: Infinity, gcTime: Infinity });
+    const ownedQuery = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+    const isCurrent = () => queryClient.getQueryCache().find({ queryKey: key, exact: true }) === ownedQuery;
+    const read = () => queryClient.getQueryData(key) || emptyTrainingManagementDraft();
+    const update = patch => {
+        // Logout clears this query. A late response must not recreate its draft.
+        if (!isCurrent()) return;
+        queryClient.setQueryData(key, current => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }));
+    };
+    const setter = name => value => update(current => ({ [name]: typeof value === 'function' ? value(current[name]) : value }));
+    const begin = operation => {
+        if (read().operation) return false;
+        update({ operation });
+        return true;
+    };
+    return { state: data, read, update, setter, begin, isCurrent, finish: () => update({ operation: '' }) };
+}
 
 const SourceFileSummary = ({ file, locked = false, onChange }) => {
     const source = file || {};
@@ -90,74 +114,79 @@ const SourceFileSummary = ({ file, locked = false, onChange }) => {
 };
 
 export default function TrainingManage() {
+    const { user } = useAuth();
+    const actorKey = trainingManagementActorKey(user);
+    if (!canManageTraining(user)) return <Navigate to="/training" replace />;
+    return <TrainingManagement key={actorKey} actorKey={actorKey} />;
+}
+
+function TrainingManagement({ actorKey }) {
     const navigate = useNavigate();
+    const mounted = useRef(true);
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
     const addResourceButtonRef = useRef(null);
     const driveLinkInputRef = useRef(null);
     const titleInputRef = useRef(null);
-    const [filters, setFilters] = useState({ q: '', type: '', status: '' });
-    const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [page, setPage] = useState(1);
-    const [result, setResult] = useState({ data: [], pagination: { page: 1, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } });
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
-    const [reloadKey, setReloadKey] = useState(0);
-
-    const [drawerMode, setDrawerMode] = useState('');
-    const [selected, setSelected] = useState(null);
-    const [form, setForm] = useState(EMPTY_FORM);
-    const [initialForm, setInitialForm] = useState(EMPTY_FORM);
-    const [formErrors, setFormErrors] = useState({});
-    const [validatedFile, setValidatedFile] = useState(null);
-    const [validating, setValidating] = useState(false);
-    const [saving, setSaving] = useState(false);
-    const [submitAttempted, setSubmitAttempted] = useState(false);
-    const [archiveTarget, setArchiveTarget] = useState(null);
-    const [archiving, setArchiving] = useState(false);
-    const [confirmDiscard, setConfirmDiscard] = useState(false);
-
+    const failureRef = useRef(null);
+    const [params, setParams] = useSearchParams();
+    const filters = useMemo(() => trainingManageFilters(params), [params]);
+    const filterKey = JSON.stringify(filters);
+    const [draft, setDraft] = useState(filters);
+    const clearDraftRef = useRef(null);
+    const page = trainingLibraryPage(params.get('page'));
+    const management = useManagementDraft(actorKey);
+    const { drawerMode, selected, form, initialForm, formErrors, validatedFile, submitAttempted,
+        formFailure, archiveTarget, archiveFailure, conflict, latestResource, operation } = management.state;
+    const setForm = management.setter('form');
+    const setFormErrors = management.setter('formErrors');
+    const setValidatedFile = management.setter('validatedFile');
+    const setSubmitAttempted = management.setter('submitAttempted');
+    const busy = Boolean(operation);
+    const saving = operation === 'save';
+    const validating = operation === 'verify';
+    const archiving = operation === 'archive' || operation === 'review';
+    const dirty = Boolean(drawerMode) && trainingFormFingerprint(form) !== trainingFormFingerprint(initialForm);
+    const commit = (next, nextPage = 1, replace = false) => {
+        if (!management.read().operation) setParams(trainingManageParams(params, next, nextPage), { replace });
+    };
+    const setPage = next => commit(filters, next);
+    const apply = () => commit(trainingManageFilters(new URLSearchParams(draft)));
+    const query = useApiQuery(['training', 'manage', actorKey, filters, page], async ({ signal }) => {
+        const response = await trainingApi.listResources({ ...filters, status: filters.status || 'all', page, perPage: PAGINATION_PAGE_SIZE }, signal);
+        return { ...response, data: response.data.map(row => decodeManagedTrainingResource(row)) };
+    }, { retry: false, staleTime: 0 });
+    const result = query.data || { data: [], pagination: { page, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } };
+    const loading = query.isFetching;
+    const error = query.error;
+    const refreshResources = () => query.refetch();
+    const invalidateResources = () => {
+        if (!management.isCurrent()) return;
+        queryClient.invalidateQueries({ queryKey: ['training', 'manage'] });
+        queryClient.invalidateQueries({ queryKey: ['training', 'library'] });
+    };
     useEffect(() => {
-        const timer = window.setTimeout(() => setDebouncedSearch(filters.q.trim()), 250);
-        return () => window.clearTimeout(timer);
-    }, [filters.q]);
-
-    useEffect(() => { setPage(1); }, [debouncedSearch, filters.type, filters.status]);
-
-    const loadResources = useCallback(() => {
-        const controller = new AbortController();
-        setLoading(true);
-        setError('');
-        trainingApi.listResources({
-            q: debouncedSearch,
-            type: filters.type,
-            status: filters.status || 'all',
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }, controller.signal)
-            .then((response) => setResult({ ...response, data: response.data.map(normalizeResource) }))
-            .catch((requestError) => {
-                if (requestError?.name !== 'CanceledError' && requestError?.code !== 'ERR_CANCELED') {
-                    setError(friendlyError(requestError, 'Could not load training resources. Try again.'));
-                }
-            })
-            .finally(() => {
-                if (!controller.signal.aborted) setLoading(false);
-            });
-        return () => controller.abort();
-    }, [debouncedSearch, filters.status, filters.type, page, reloadKey]);
-
-    useEffect(loadResources, [loadResources]);
-
+        setDraft(clearDraftRef.current?.key === filterKey ? clearDraftRef.current.draft : JSON.parse(filterKey));
+        clearDraftRef.current = null;
+    }, [filterKey]);
     useEffect(() => {
-        if (loading || error) return;
-        const responsePage = Math.max(1, Number.parseInt(result.pagination.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(result.pagination.pages, 10) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) setPage(validPage);
-    }, [error, loading, page, result.pagination.page, result.pagination.pages]);
+        if (query.data && !loading && !error && page > result.pagination.pages) commit(filters, result.pagination.pages, true);
+    }, [error, loading, page, result.pagination.pages]);
+    useEffect(() => {
+        const onUnload = event => { if (dirty || management.read().operation) { event.preventDefault(); event.returnValue = ''; } };
+        window.addEventListener('beforeunload', onUnload);
+        return () => window.removeEventListener('beforeunload', onUnload);
+    }, [dirty]);
+    useEffect(() => { if (formFailure && !busy) failureRef.current?.focus(); }, [formFailure, busy]);
 
     useEffect(() => {
         if (drawerMode !== 'create' || !validatedFile) return undefined;
-        const frame = window.requestAnimationFrame(() => titleInputRef.current?.focus({ preventScroll: true }));
+        const frame = window.requestAnimationFrame(() => {
+            // Verification removes its source input/button. Only restore focus
+            // when it was lost; never steal it from a field the user just chose.
+            if (document.activeElement === document.body || document.activeElement === driveLinkInputRef.current) {
+                titleInputRef.current?.focus({ preventScroll: true });
+            }
+        });
         return () => window.cancelAnimationFrame(frame);
     }, [drawerMode, validatedFile]);
 
@@ -170,92 +199,81 @@ export default function TrainingManage() {
         filters.q.trim() ? {
             key: 'search',
             label: `Search: ${filters.q.trim()}`,
-            onRemove: () => setFilters((current) => ({ ...current, q: '' })),
+            onRemove: () => commit({ ...filters, q: '' }),
         } : null,
         filters.type ? {
             key: 'type',
             label: `Type: ${typeLabel(filters.type)}`,
-            onRemove: () => setFilters((current) => ({ ...current, type: '' })),
+            onRemove: () => commit({ ...filters, type: '' }),
         } : null,
         filters.status ? {
             key: 'status',
             label: `Status: ${statusLabel(filters.status)}`,
-            onRemove: () => setFilters((current) => ({ ...current, status: '' })),
+            onRemove: () => commit({ ...filters, status: '' }),
         } : null,
-    ].filter(Boolean), [filters]);
+    ].filter(Boolean), [filterKey, params, busy]);
 
     const clearFilters = () => {
-        setFilters({ q: '', type: '', status: '' });
-        setDebouncedSearch('');
-        setPage(1);
+        if (management.read().operation) return;
+        setDraft({ q: '', type: '', status: '' });
+        commit({ q: '', type: '', status: '' });
     };
 
     const openCreate = () => {
-        setDrawerMode('create');
-        setSelected(null);
-        setForm(EMPTY_FORM);
-        setInitialForm(EMPTY_FORM);
-        setValidatedFile(null);
-        setFormErrors({});
-        setSubmitAttempted(false);
+        if (management.read().operation) return;
+        management.update({ ...emptyTrainingManagementDraft(), drawerMode: 'create' });
     };
 
     const openEdit = (resource) => {
-        const nextForm = {
-            driveLink: '',
-            title: resource.title,
-            topic: resource.topic === 'General' ? '' : resource.topic,
-            description: resource.description || '',
-            status: resource.status,
-        };
-        setDrawerMode('edit');
-        setSelected(resource);
-        setForm(nextForm);
-        setInitialForm(nextForm);
-        setValidatedFile(resource);
-        setFormErrors({});
-        setSubmitAttempted(false);
+        if (management.read().operation) return;
+        const nextForm = trainingResourceForm(resource);
+        management.update({ ...emptyTrainingManagementDraft(), drawerMode: 'edit', selected: resource,
+            form: nextForm, initialForm: nextForm, validatedFile: resource });
     };
 
     const closeDrawer = () => {
-        setDrawerMode('');
-        setSelected(null);
-        setValidatedFile(null);
-        setFormErrors({});
-        setSubmitAttempted(false);
-        setConfirmDiscard(false);
+        management.update(emptyTrainingManagementDraft());
     };
 
-    const requestCloseDrawer = () => {
-        if (saving || validating) return;
-        if (comparableForm(form) !== comparableForm(initialForm)) setConfirmDiscard(true);
-        else closeDrawer();
+    /* FormDrawer owns the close path: isDirty opens its discard prompt and busy
+       blocks Cancel, Escape, the scrim and the close button while an operation
+       runs. The operation check here also covers one that started while the
+       prompt was open. */
+    const discardDrawer = () => {
+        if (!management.read().operation) closeDrawer();
     };
 
     const updateForm = (key, value) => {
+        if (management.read().operation) return;
         setForm((current) => ({ ...current, [key]: value }));
         setFormErrors((current) => ({ ...current, [key]: '' }));
         if (key === 'driveLink') setValidatedFile(null);
     };
 
     const validateForm = () => {
-        const nextErrors = {};
-        if (drawerMode === 'create' && !form.driveLink.trim()) nextErrors.driveLink = 'Google Drive link is required';
-        if (!form.title.trim()) nextErrors.title = 'Resource title is required';
-        if (!form.topic.trim()) nextErrors.topic = 'Topic is required';
+        const nextErrors = validateTrainingResourceForm(form, { create: drawerMode === 'create', verified: Boolean(validatedFile) });
         setFormErrors(nextErrors);
+        const first = Object.keys(nextErrors)[0];
+        if (first) window.requestAnimationFrame(() => document.getElementById(`training-resource-${first}`)?.focus());
         return Object.keys(nextErrors).length === 0;
     };
 
     const validateDriveLink = async () => {
-        if (!form.driveLink.trim()) {
-            setFormErrors((current) => ({ ...current, driveLink: 'Google Drive link is required' }));
+        if (management.read().operation) return;
+        if (!form.driveLink.trim() || form.driveLink.trim().length > TRAINING_FORM_LIMITS.driveLink) {
+            setFormErrors((current) => ({ ...current, driveLink: !form.driveLink.trim() ? 'Google Drive link is required' : 'Google Drive link must be 1000 characters or fewer' }));
+            driveLinkInputRef.current?.focus();
             return;
         }
-        setValidating(true);
+        if (!management.begin('verify')) return;
         setFormErrors((current) => ({ ...current, driveLink: '' }));
         try {
             const response = await trainingApi.validateDrive(form.driveLink.trim());
+            if (!management.isCurrent()) return;
+            if (!response?.data || typeof response.data !== 'object'
+                || typeof (response.data.title ?? response.data.sourceName) !== 'string'
+                || !(response.data.title ?? response.data.sourceName).trim()
+                || !['video', 'pdf', 'document'].includes(response.data.type ?? response.data.resourceType)) throw new Error('Invalid Drive metadata');
             const file = normalizeResource(response.data);
             setValidatedFile(file);
             setForm((current) => ({
@@ -263,7 +281,7 @@ export default function TrainingManage() {
                 title: current.title.trim() ? current.title : file.title,
             }));
             setSubmitAttempted(false);
-            toast.success('Drive link verified');
+            if (mounted.current) toast.success('Drive link verified');
         } catch (requestError) {
             const message = friendlyError(
                 requestError,
@@ -271,11 +289,13 @@ export default function TrainingManage() {
             );
             setFormErrors((current) => ({ ...current, driveLink: message }));
         } finally {
-            setValidating(false);
+            management.finish();
         }
     };
 
     const changeDriveLink = () => {
+        if (management.read().operation) return;
+        management.update({ formFailure: '', conflict: '', latestResource: null });
         setForm((current) => ({
             ...current,
             title: current.title.trim() === String(validatedFile?.title || '').trim()
@@ -288,35 +308,35 @@ export default function TrainingManage() {
     };
 
     const saveResource = async () => {
+        if (management.read().operation || conflict || selected?.status === 'archived') return;
         setSubmitAttempted(true);
         if (!validateForm()) return;
-        if (drawerMode === 'create' && !validatedFile) {
-            setFormErrors((current) => ({ ...current, driveLink: 'Verify the Drive link before creating the resource' }));
-            return;
-        }
-        setSaving(true);
-        const payload = {
-            title: form.title.trim(),
-            topic: form.topic.trim(),
-            description: form.description.trim(),
-            status: form.status,
-        };
-        if (drawerMode === 'create') payload.driveUrl = form.driveLink.trim();
+        if (!management.begin('save')) return;
+        management.update({ formFailure: '' });
+        const payload = trainingResourcePayload(form, drawerMode === 'edit' ? selected : null);
 
         try {
-            if (drawerMode === 'create') {
-                await trainingApi.createResource(payload);
-                toast.success('Training resource created');
-            } else {
-                await trainingApi.updateResource(selected.id, payload);
-                toast.success('Training resource updated');
+            const response = drawerMode === 'create'
+                ? await trainingApi.createResource(payload)
+                : await trainingApi.updateResource(selected.id, payload);
+            if (!management.isCurrent()) return;
+            const saved = decodeManagedTrainingResource(response.data, drawerMode === 'edit' ? selected.id : undefined);
+            if (saved.title !== payload.title || saved.topic !== payload.topic || saved.description !== payload.description || saved.status !== payload.status) {
+                throw new Error('Saved resource details did not match the request');
             }
+            if (mounted.current) toast.success(drawerMode === 'create' ? 'Training resource created' : 'Training resource updated');
             closeDrawer();
-            setReloadKey((value) => value + 1);
+            invalidateResources();
         } catch (requestError) {
-            toast.error(friendlyError(requestError, 'Could not save the resource. Try again.'));
+            if (drawerMode === 'create' && requestError?.response?.status === 409) {
+                management.update({ formFailure: 'This Drive file is already in the library. Your details are retained. Choose another source link or check the existing resource.',
+                    validatedFile: null, conflict: '', latestResource: null });
+                return;
+            }
+            management.update({ formFailure: friendlyError(requestError, 'Could not save the resource. Your changes are retained.'),
+                conflict: drawerMode === 'edit' && requestError?.response?.status === 409 ? 'edit' : '', latestResource: null });
         } finally {
-            setSaving(false);
+            management.finish();
         }
     };
 
@@ -330,18 +350,47 @@ export default function TrainingManage() {
     };
 
     const archiveResource = async () => {
-        if (!archiveTarget) return;
-        setArchiving(true);
+        if (!archiveTarget || conflict === 'archive' || !management.begin('archive')) return;
+        management.update({ archiveFailure: '' });
         try {
-            await trainingApi.updateResource(archiveTarget.id, { status: 'archived' });
-            toast.success('Training resource archived');
-            setArchiveTarget(null);
-            setReloadKey((value) => value + 1);
+            const response = await trainingApi.updateResource(archiveTarget.id, { status: 'archived', expectedRevision: archiveTarget.revision });
+            if (!management.isCurrent()) return;
+            const archived = decodeManagedTrainingResource(response.data, archiveTarget.id);
+            if (archived.status !== 'archived') throw new Error('Resource archive was not confirmed');
+            if (mounted.current) toast.success('Training resource archived');
+            management.update({ archiveTarget: null });
+            invalidateResources();
         } catch (requestError) {
-            toast.error(friendlyError(requestError, 'Could not archive the resource. Try again.'));
+            management.update({ archiveFailure: friendlyError(requestError, 'Could not archive the resource. Try again.'),
+                conflict: requestError?.response?.status === 409 ? 'archive' : '' });
         } finally {
-            setArchiving(false);
+            management.finish();
         }
+    };
+
+    const reviewResource = async () => {
+        const target = conflict === 'archive' ? archiveTarget : selected;
+        if (!target || !management.begin('review')) return;
+        try {
+            const response = await trainingApi.getResource(target.id);
+            if (!management.isCurrent()) return;
+            const latest = decodeManagedTrainingResource(response.data, target.id);
+            if (conflict === 'archive') {
+                management.update({ archiveTarget: latest.status === 'archived' ? null : latest, conflict: '',
+                    archiveFailure: 'Latest details loaded. Review the resource name and confirm again.' });
+                if (latest.status === 'archived' && mounted.current) toast.success('This resource is already archived');
+            } else management.update({ latestResource: latest, formFailure: '' });
+        } catch (requestError) {
+            management.update({ [conflict === 'archive' ? 'archiveFailure' : 'formFailure']:
+                friendlyError(requestError, 'Latest details could not load. Your changes are retained.') });
+        } finally { management.finish(); }
+    };
+    const acceptLatest = keepChanges => {
+        if (!latestResource || latestResource.status === 'archived' || management.read().operation) return;
+        const baseline = trainingResourceForm(latestResource);
+        management.update({ selected: latestResource, validatedFile: latestResource, initialForm: baseline,
+            form: keepChanges ? { ...form, status: latestResource.status === 'published' ? 'published' : form.status } : baseline,
+            latestResource: null, conflict: '', formFailure: '', formErrors: {} });
     };
 
     const availableFormStatusOptions = useMemo(() => {
@@ -416,7 +465,7 @@ export default function TrainingManage() {
                     <AppButton variant="ghost" size="sm" icon={<IconArrowL size={15} />} onClick={() => navigate('/training')}>
                         Resource library
                     </AppButton>
-                    <AppButton ref={addResourceButtonRef} icon={<IconPlus size={15} />} onClick={openCreate}>Add resource</AppButton>
+                    <AppButton ref={addResourceButtonRef} icon={<IconPlus size={15} />} onClick={openCreate} disabled={busy}>Add resource</AppButton>
                 </>
             )}
         >
@@ -425,44 +474,64 @@ export default function TrainingManage() {
                 mobileTitle="Search & filters"
                 activeCount={activeFilterCount}
                 activeFilters={activeFilters}
-                onApply={() => setPage(1)}
+                onApply={apply}
                 onReset={clearFilters}
+                actions={<>
+                    <AppButton onClick={apply} disabled={busy} className="training-manage-apply">Apply filters</AppButton>
+                    <AppButton variant="secondary" icon={<IconRefresh size={15} />} loading={loading} disabled={busy} onClick={refreshResources}>Refresh</AppButton>
+                </>}
                 keyboardShortcut="/"
-                shortcutFocusSelector=".training-manage-search .app-input"
+                shortcutFocusSelector=".training-manage-search input"
             >
-                <AppInput
+                <AppSearchBar
                     className="training-manage-search"
                     label="Search"
-                    value={filters.q}
-                    onChange={(q) => setFilters((current) => ({ ...current, q }))}
+                    value={draft.q}
+                    onChange={(q) => {
+                        if (management.read().operation) return;
+                        setDraft(current => ({ ...current, q }));
+                        if (!q && filters.q) {
+                            const cleared = clearTrainingSearch(filters, draft);
+                            clearDraftRef.current = { key: JSON.stringify(cleared.applied), draft: cleared.draft };
+                            commit(cleared.applied);
+                        }
+                    }}
+                    onSubmit={apply}
+                    maxLength={160}
+                    disabled={busy}
                     placeholder="Search title or topic"
-                    prefix={<IconSearch size={15} />}
-                    type="search"
                 />
                 <AppDropdown
                     label="Type"
-                    value={filters.type}
-                    onChange={(type) => setFilters((current) => ({ ...current, type }))}
+                    value={draft.type}
+                    onChange={(type) => setDraft((current) => ({ ...current, type }))}
+                    disabled={busy}
                     options={TYPE_OPTIONS}
                     searchable={false}
                     allowClear={false}
                 />
                 <AppDropdown
                     label="Status"
-                    value={filters.status}
-                    onChange={(status) => setFilters((current) => ({ ...current, status }))}
+                    value={draft.status}
+                    onChange={(status) => setDraft((current) => ({ ...current, status }))}
+                    disabled={busy}
                     options={FILTER_STATUS_OPTIONS}
                     searchable={false}
                     allowClear={false}
                 />
             </AppFilterBar>
+            {JSON.stringify(draft) !== filterKey && <p className="training-library-draft-note" role="status">Filters have changed. Apply them to update the resources.</p>}
+            {query.backgroundError && <div className="training-library-refresh-error" role="alert">
+                <p>Resources could not refresh. Previously loaded resources remain visible.</p>
+                <AppButton variant="secondary" onClick={refreshResources} disabled={busy}>Retry resources</AppButton>
+            </div>}
 
             <section className="training-catalogue" aria-labelledby="training-catalogue-title">
                 <header className="training-catalogue__head">
                     <div>
                         <h2 id="training-catalogue-title">All resources</h2>
                         <p>
-                            {loading && result.data.length === 0
+                            {error ? 'Resource count unavailable' : !query.data
                                 ? 'Loading resources…'
                                 : `${result.pagination.total.toLocaleString('en-IN')} ${result.pagination.total === 1 ? 'resource' : 'resources'}`}
                         </p>
@@ -474,9 +543,11 @@ export default function TrainingManage() {
                     caption="Training resources"
                     columns={columns}
                     rows={result.data}
-                    loading={loading}
+                    loading={query.loading && !error}
+                    refreshing={loading && Boolean(query.data)}
+                    density="compact"
                     error={error}
-                    onRetry={() => setReloadKey((value) => value + 1)}
+                    onRetry={refreshResources}
                     emptyTitle={activeFilterCount ? 'No matching resources' : 'No resources yet'}
                     emptyMessage={activeFilterCount
                         ? 'Try clearing a filter or searching with a different title or topic.'
@@ -510,10 +581,12 @@ export default function TrainingManage() {
                     })}
                     actions={(row) => row.status !== 'archived' ? (
                         <>
-                            <AppButton variant="ghost" size="sm" icon={<IconEdit size={13} />} onClick={() => openEdit(row)}>
+                            <AppButton variant="ghost" size="sm" icon={<IconEdit size={13} />} onClick={() => openEdit(row)} disabled={busy}>
                                 Edit
                             </AppButton>
-                            <AppButton variant="ghost" size="sm" icon={<IconArchive size={13} />} onClick={() => setArchiveTarget(row)}>
+                            <AppButton variant="ghost" size="sm" icon={<IconArchive size={13} />} disabled={busy} onClick={() => {
+                                if (!management.read().operation) management.update({ archiveTarget: row, archiveFailure: '', conflict: '' });
+                            }}>
                                 Archive
                             </AppButton>
                         </>
@@ -522,16 +595,22 @@ export default function TrainingManage() {
             </section>
 
             <FormDrawer
-                open={Boolean(drawerMode) && !confirmDiscard}
+                open={Boolean(drawerMode)}
                 className="training-resource-drawer"
                 title={drawerMode === 'create' ? 'Add Resource' : 'Edit Resource'}
                 sub={drawerMode === 'create'
                     ? 'Paste a shared Drive link, verify it, then add the staff-facing details.'
                     : 'Update how this resource appears in the staff library.'}
-                onClose={requestCloseDrawer}
+                onClose={discardDrawer}
+                isDirty={dirty}
+                busy={busy}
+                discardTitle="Discard Changes?"
+                discardMessage="Your unsaved resource details will be lost."
+                discardConfirmLabel="Discard changes"
+                discardCancelLabel="Keep editing"
                 initialFocusRef={drawerMode === 'create' ? driveLinkInputRef : titleInputRef}
                 fallbackFocusRef={addResourceButtonRef}
-                footer={(
+                footer={({ requestClose }) => (
                     <div className="entity-form-foot training-resource-foot">
                         <span
                             className={`training-resource-foot__hint ${submitAttempted && hasVisibleFormErrors ? 'is-error' : ''}`}
@@ -540,12 +619,12 @@ export default function TrainingManage() {
                             {footerHint}
                         </span>
                         <div className="entity-form-foot__actions">
-                            <AppButton variant="ghost" onClick={requestCloseDrawer} disabled={saving || validating}>Cancel</AppButton>
+                            <AppButton variant="ghost" onClick={requestClose} disabled={busy}>Cancel</AppButton>
                             <AppButton
                                 type="submit"
                                 form="training-resource-form"
                                 loading={saving}
-                                disabled={validating || (drawerMode === 'create' && !validatedFile)}
+                                disabled={busy || Boolean(conflict) || selected?.status === 'archived' || (drawerMode === 'create' && !validatedFile)}
                                 icon={<IconCheck size={14} />}
                             >
                                 {saveLabel}
@@ -555,6 +634,22 @@ export default function TrainingManage() {
                 )}
             >
                 <form id="training-resource-form" className="training-drawer-form" onSubmit={submitResourceForm} noValidate>
+                    {formFailure && <div ref={failureRef} className="training-library-refresh-error" role="alert" tabIndex={-1}>{formFailure}</div>}
+                    {conflict === 'edit' && <section className="training-resource-review" aria-label="Review changed resource">
+                        <p>This resource changed after you opened it. Your draft is retained. Review its latest details before saving.</p>
+                        {!latestResource ? <AppButton variant="secondary" loading={operation === 'review'} onClick={reviewResource}>Load latest details</AppButton> : <>
+                            <dl>
+                                <div><dt>Latest title</dt><dd>{latestResource.title}</dd></div>
+                                <div><dt>Latest topic</dt><dd>{latestResource.topic}</dd></div>
+                                <div><dt>Latest description</dt><dd>{latestResource.description || 'No description'}</dd></div>
+                                <div><dt>Latest availability</dt><dd>{statusLabel(latestResource.status)}</dd></div>
+                            </dl>
+                            {latestResource.status === 'archived' ? <p>This resource is archived and cannot be edited. Your draft remains visible for reference.</p> : <div className="training-resource-review__actions">
+                                <AppButton variant="secondary" onClick={() => acceptLatest(false)}>Use latest details</AppButton>
+                                <AppButton onClick={() => acceptLatest(true)}>Keep my changes</AppButton>
+                            </div>}
+                        </>}
+                    </section>}
                     {drawerMode === 'create' ? (
                         <section className="training-resource-step" aria-labelledby="training-source-step-title">
                             <header className="training-resource-step__head">
@@ -566,11 +661,13 @@ export default function TrainingManage() {
                             </header>
 
                             {validatedFile ? (
-                                <SourceFileSummary file={validatedFile} onChange={changeDriveLink} />
+                                <SourceFileSummary file={validatedFile} onChange={busy ? undefined : changeDriveLink} />
                             ) : (
                                 <div className="training-link-entry">
                                     <AppInput
                                         ref={driveLinkInputRef}
+                                        id="training-resource-driveLink"
+                                        maxLength={TRAINING_FORM_LIMITS.driveLink}
                                         label="Drive share link"
                                         value={form.driveLink}
                                         onChange={(value) => updateForm('driveLink', value)}
@@ -581,7 +678,7 @@ export default function TrainingManage() {
                                         autoCapitalize="none"
                                         autoCorrect="off"
                                         required
-                                        disabled={saving || validating}
+                                        disabled={busy}
                                     />
                                     <div className="training-link-entry__support">
                                         <span className="training-link-rule">
@@ -593,7 +690,7 @@ export default function TrainingManage() {
                                             size="sm"
                                             onClick={validateDriveLink}
                                             loading={validating}
-                                            disabled={!form.driveLink.trim() || saving}
+                                            disabled={!form.driveLink.trim() || busy}
                                             icon={<IconCheckCircle size={14} />}
                                         >
                                             Verify link
@@ -628,34 +725,43 @@ export default function TrainingManage() {
                             <div className="training-resource-form-grid">
                                 <AppInput
                                     ref={titleInputRef}
+                                    id="training-resource-title"
+                                    maxLength={TRAINING_FORM_LIMITS.title}
                                     label="Title"
                                     value={form.title}
                                     onChange={(value) => updateForm('title', value)}
                                     error={formErrors.title}
                                     placeholder="Resource title"
                                     required
-                                    disabled={saving}
+                                    disabled={busy}
                                 />
                                 <AppInput
+                                    id="training-resource-topic"
+                                    maxLength={TRAINING_FORM_LIMITS.topic}
                                     label="Topic"
                                     value={form.topic}
                                     onChange={(value) => updateForm('topic', value)}
                                     error={formErrors.topic}
                                     placeholder="For example: CRM follow-up"
                                     required
-                                    disabled={saving}
+                                    disabled={busy}
                                 />
                             </div>
                             <AppTextarea
+                                id="training-resource-description"
+                                maxLength={TRAINING_FORM_LIMITS.description}
+                                error={formErrors.description}
                                 label="Description"
                                 value={form.description}
                                 onChange={(value) => updateForm('description', value)}
                                 placeholder="Briefly explain what staff will learn"
                                 rows={4}
-                                disabled={saving}
+                                disabled={busy}
                             />
                             {availableFormStatusOptions.length > 1 ? (
                                 <AppDropdown
+                                    id="training-resource-status"
+                                    error={formErrors.status}
                                     label="Availability"
                                     hint={form.status === 'published'
                                         ? 'Visible to all internal staff as soon as you save.'
@@ -665,7 +771,7 @@ export default function TrainingManage() {
                                     options={availableFormStatusOptions}
                                     searchable={false}
                                     allowClear={false}
-                                    disabled={saving}
+                                    disabled={busy}
                                 />
                             ) : (
                                 <div className="training-readonly-status">
@@ -684,25 +790,15 @@ export default function TrainingManage() {
             <ConfirmDialog
                 open={Boolean(archiveTarget)}
                 title="Archive Training Resource?"
-                message={archiveTarget
-                    ? `This will remove “${archiveTarget.title}” from the staff library while keeping its engagement history.`
-                    : ''}
-                confirmLabel="Archive resource"
+                message={archiveTarget ? <>
+                    This will remove “{archiveTarget.title}” from the staff library while keeping its engagement history.
+                    {archiveFailure && <span className="training-archive-failure" role="alert">{archiveFailure}</span>}
+                </> : ''}
+                confirmLabel={conflict === 'archive' ? 'Review latest resource' : 'Archive resource'}
                 tone="danger"
                 busy={archiving}
-                onConfirm={archiveResource}
-                onCancel={() => !archiving && setArchiveTarget(null)}
-            />
-
-            <ConfirmDialog
-                open={confirmDiscard}
-                title="Discard Changes?"
-                message="Your unsaved resource details will be lost."
-                confirmLabel="Discard changes"
-                tone="danger"
-                fallbackFocusRef={addResourceButtonRef}
-                onConfirm={closeDrawer}
-                onCancel={() => setConfirmDiscard(false)}
+                onConfirm={conflict === 'archive' ? reviewResource : archiveResource}
+                onCancel={() => { if (!management.read().operation) management.update({ archiveTarget: null, archiveFailure: '', conflict: '' }); }}
             />
         </PageContainer>
     );

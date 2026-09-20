@@ -1,0 +1,24 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    {
+      "width": 360,
+      "pageFits": true,
+      "saveMappingHeight": 44
+    },
+    {
+      "width": 1440,
+      "pageFits": true,
+      "saveMappingHeight": 44
+    }
+  ],
+  "flows": [
+    "Readiness names STOCK_COVERAGE_UNVERIFIED and lists not-trading showrooms apart at 360 and 1440; each tab shows its total.",
+    "Dirty mapping drawer prompts through FormDrawer on Escape and Cancel; Keep editing preserves the draft; Save posts the reviewed mapping.",
+    "Legacy orders with no showroom or at a not-yet-trading showroom cannot be reconciled; an attributed order previews, then applies with the unchanged fingerprint.",
+    "Scope remap previews, requires acknowledging lost starting stock (re-previewed with the acknowledgement), then applies with that fingerprint at 360 and 1440.",
+    "Scope review posts NW and the canonical category; a scope holding commitments saves only after lost starting stock is acknowledged; the sidebar lists Capacity Review.",
+    "A branch manager is sent to /unauthorized without loading readiness."
+  ],
+  "failures": []
+}

@@ -3,7 +3,8 @@
    Mirrors the vendors.orders idiom (backend/src/services/vendorOrder.service.js):
      pool.connect() → BEGIN → SELECT … FOR UPDATE → stage guard →
      UPDATE with a per-stage *_at column → in-transaction history insert →
-     COMMIT → best-effort SSE broadcast.
+     COMMIT → best-effort SSE broadcast (vendor channels get a customer-free
+     projection; staff:orders is scoped to the order's showroom by the bus).
 
    A fulfilment row is keyed FY-safe by (fy_year, branch_code, order_id) and is
    created lazily by the first `sendToVendor`; an order with no row is implicitly
@@ -15,6 +16,21 @@
      (+ rejected_by_vendor / cancelled)
    Actors: inventory/admin (send, ho-receive, to-showroom, cancel, deliver),
            vendor (confirm, reject, dispatch), branch_manager (branch-receive).
+
+   Late closure (owner decision OQ-11, sixth batch — W9-06):
+     • A cancellation once the piece has left the vendor (dispatched,
+       received_at_ho, sent_to_showroom) must say what happened to it —
+       returned_to_vendor | retained_at_ho | moved_to_showroom_stock — with a
+       3–200 character reference. The row keeps the latest disposition; the
+       history row keeps it with the tags of that send cycle.
+     • An admin may mark an order done outside the workflow only with a
+       receipt reference and a note of at least 10 characters. It stays a
+       'direct_done' history event, which the exception queue lists.
+
+   Norm capacity (owner decision OQ-11): customer advance orders sit OUTSIDE
+   incoming commitments C and never use showroom replenishment allowance.
+   Nothing here takes the capacity gate or writes inventory.order_commitments;
+   a delivered piece counts in stock S only once it is an on-hand tag.
    ─────────────────────────────────────────────────────────────────── */
 
 import * as XLSX from 'xlsx';
@@ -24,6 +40,9 @@ import { ensureSchema } from './advanceOrdersStorage.service.js';
 import { sendVendorOrderEmail } from './email.service.js';
 import { optimizeImageToWebp } from '../utils/imagePipeline.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { appendReportInfoSheet } from '../utils/exportMeta.js';
+import { CURRENT_CYCLE_TAG_SQL, lockTagsTx } from './stockReceipt.service.js';
+import { ORDER_AGEING_BUCKETS, ORDER_AGEING_SLA_DAYS } from './vendorOrder.rules.js';
 import {
     assertBriefOptionsExist,
     briefSqlValues,
@@ -46,10 +65,42 @@ export const STAGE_DISPLAY = {
     cancelled:            'Cancelled',
 };
 
+/* Owner decision OQ-11 (sixth batch): what happened to a piece whose order was
+   cancelled after it left the vendor. Keys are stored; labels are shown. */
+export const ADVANCE_CANCEL_DISPOSITIONS = Object.freeze({
+    returned_to_vendor:      'Returned to vendor',
+    retained_at_ho:          'Kept at HO',
+    moved_to_showroom_stock: 'Moved to showroom stock',
+});
+/* The piece is physically out of the vendor's hands at these stages. */
+export const POST_DISPATCH_CANCEL_STAGES = Object.freeze(['dispatched', 'received_at_ho', 'sent_to_showroom']);
+export const CANCELLABLE_STAGES = Object.freeze([
+    'sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', ...POST_DISPATCH_CANCEL_STAGES,
+]);
+export const MARK_DONE_NOTE_MIN_LENGTH = 10;
+const REFERENCE_MIN_LENGTH = 3;
+const REFERENCE_MAX_LENGTH = 200;
+
 /* ─── error + broadcast helpers (mirror vendorOrder.service.js) ─── */
-export const fail = (status, message) => { const e = new Error(message); e.status = status; return e; };
-const safeBroadcast = (channels, event) => {
-    try { broadcastEvent(channels, event); } catch (err) { console.warn('[fulfilment] broadcast failed:', err.message); }
+/* A refusal with a code carries it (and its details) to the client. */
+export const fail = (status, message, code = null, details = null) => {
+    const e = new Error(message);
+    e.status = status;
+    if (code) {
+        e.code = code;
+        e.details = details || {};
+    }
+    return e;
+};
+
+/* Trimmed text, or null when nothing was given. */
+const optionalText = (value) => {
+    const text = String(value ?? '').trim();
+    return text || null;
+};
+const referenceLengthOk = (text) => text.length >= REFERENCE_MIN_LENGTH && text.length <= REFERENCE_MAX_LENGTH;
+const safeBroadcast = (channels, event, options) => {
+    try { broadcastEvent(channels, event, options); } catch (err) { console.warn('[fulfilment] broadcast failed:', err.message); }
 };
 
 const actorType = (a) => a?.account_type || 'system';
@@ -67,9 +118,19 @@ const insertHistory = async (client, { fulfilmentId, fromStage, toStage, eventTy
 /* Resolve a branch_code → core.branches.id (for dest_branch_id). */
 const resolveBranchId = async (client, branchCode) => {
     const norm = String(branchCode || '').toUpperCase().trim().replace(/^\d+\s*-\s*/, '');
-    const r = await client.query(`SELECT id FROM branches WHERE UPPER(code) = $1 LIMIT 1`, [norm]);
+    // HISTORICAL lookup: the showroom that booked this order, even if it has since closed (no is_active filter).
+    const r = await client.query(`SELECT id FROM core.branches WHERE UPPER(code) = $1 LIMIT 1`, [norm]);
     return r.rows[0]?.id ?? null;
 };
+
+/* Tag IDs attached in the order's current send cycle (tags kept from an
+   earlier, cancelled cycle are history, not pieces of this one). */
+const currentCycleTagsTx = async (client, fulfilmentId) => (await client.query(
+    `SELECT ft.tag_id FROM orders.fulfilment_tags ft
+       JOIN orders.advance_fulfilment f ON f.id = ft.fulfilment_id
+      WHERE ft.fulfilment_id=$1 AND ${CURRENT_CYCLE_TAG_SQL}
+      ORDER BY ft.entered_at, ft.id`,
+    [fulfilmentId])).rows.map((row) => row.tag_id);
 
 /* The board row backing a key. 2026-07-07: board is orders.advance_order_detail
    (new SP), keyed (branch_code, order_no). The fulfilment layer keeps its
@@ -118,11 +179,40 @@ const assertOrderAccess = (user, order, ful) => {
     throw fail(403, 'You do not have access to this order.');
 };
 
+/* Staff payload. It goes only to staff:orders, scoped by the event bus to
+   the order's showroom (see broadcastFulfilment). */
 const eventPayload = (order, ful) => ({
     fy_year: ful.fy_year, branch_code: ful.branch_code, order_id: ful.order_id,
     order_no: order?.order_no ?? ful.order_no, stage: ful.stage,
     vendor_id: ful.vendor_id, customer_name: order?.customer_name ?? null,
 });
+
+/* Vendor payload: the vendor already sees these fields on its own register;
+   customer data never travels on a vendor channel. */
+const vendorEventPayload = (order, ful) => ({
+    fy_year: ful.fy_year, branch_code: ful.branch_code, order_id: ful.order_id,
+    order_no: order?.order_no ?? ful.order_no, stage: ful.stage,
+    vendor_id: ful.vendor_id,
+});
+
+const isVendorChannel = (channel) => /^vendor:[1-9]\d*$/.test(String(channel));
+
+/* One fulfilment transition → a vendor-projected event on vendor channels
+   and the full staff event on staff channels. The staff delivery carries the
+   order's showroom (source row first, fulfilment destination second); when
+   neither is known the bus delivers it to head-office roles only. */
+const broadcastFulfilment = (channels, type, order, ful) => {
+    const list = (Array.isArray(channels) ? channels : [channels]).filter(Boolean);
+    const vendorChannels = list.filter(isVendorChannel);
+    const staffChannels = list.filter((channel) => String(channel).startsWith('staff:'));
+    if (vendorChannels.length) {
+        safeBroadcast(vendorChannels, { type, payload: vendorEventPayload(order, ful) });
+    }
+    if (staffChannels.length) {
+        safeBroadcast(staffChannels, { type, payload: eventPayload(order, ful) },
+            { branchId: order?._branch_id ?? ful?.dest_branch_id ?? null });
+    }
+};
 
 const notificationError = (err) => String(err?.message || 'Email delivery failed.')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email redacted]')
@@ -265,10 +355,8 @@ const deliverVendorNotification = async ({ fulfilment, order, vendor, kind, acto
             actor,
             metadata: { kind, photo_count: photoRows.rows.length },
         }).catch((dbErr) => console.warn('[fulfilment] sent email history could not be saved:', dbErr.message));
-        safeBroadcast(['staff:orders'], {
-            type: 'fulfilment.vendor_email_sent',
-            payload: eventPayload(order, { ...fulfilment, notification_status: 'sent' }),
-        });
+        broadcastFulfilment(['staff:orders'], 'fulfilment.vendor_email_sent', order,
+            { ...fulfilment, notification_status: 'sent' });
         return { status: 'sent', error: null };
     } catch (err) {
         const safeError = notificationError(err);
@@ -288,17 +376,26 @@ const deliverVendorNotification = async ({ fulfilment, order, vendor, kind, acto
             reason: safeError,
             metadata: { kind },
         }).catch(() => {});
-        safeBroadcast(['staff:orders'], {
-            type: 'fulfilment.vendor_email_failed',
-            payload: eventPayload(order, { ...fulfilment, notification_status: 'failed' }),
-        });
+        broadcastFulfilment(['staff:orders'], 'fulfilment.vendor_email_failed', order,
+            { ...fulfilment, notification_status: 'failed' });
         return { status: 'failed', error: safeError };
     }
 };
 
 /* ═══════════════════════ INVENTORY / HO transitions ═══════════════════════ */
 
-/** Create (or re-send) a fulfilment: assign vendor + ≤5 photos + remark. */
+/**
+ * Create (or re-send) a fulfilment: assign vendor + ≤5 photos + remark.
+ *
+ * CONTRACT — norm capacity (owner decision OQ-11): a customer advance order
+ * is a customer reservation, OUTSIDE incoming commitments C. Sending it to a
+ * vendor never takes the capacity gate (lockCapacityTx), never calls
+ * enforceOrderCapacityTx and never writes inventory.order_commitments, so it
+ * never uses a showroom's replenishment allowance. The piece counts in stock
+ * S only after it arrives, like any on-hand tag, and is listed separately.
+ * reassignVendor and markDoneDirect follow the same rule.
+ * fulfilmentDisposition.test.js pins this.
+ */
 export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [], brief: rawBrief = {} }) => {
     await ensureSchema();
     if (!isInventoryActor(actor)) throw fail(403, 'Only the inventory team can send orders to a vendor.');
@@ -349,6 +446,7 @@ export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [], 
                         gold_carat=$11, diamond_color=$12, diamond_clarity=$13, gold_color=$14,
                         diamond_carat_min=$15, diamond_carat_max=$16,
                         sent_at=NOW(), confirmed_at=NULL, rejected_at=NULL, dispatched_at=NULL, cancelled_at=NULL,
+                        cancel_disposition=NULL, cancel_disposition_reference=NULL,
                         vendor_remark=NULL, notification_status='pending', notification_attempted_at=NULL,
                         notification_sent_at=NULL, notification_error=NULL, updated_at=NOW()
                   WHERE id=$1 RETURNING *`,
@@ -407,10 +505,7 @@ export const sendToVendor = async ({ actor, key, vendorId, remark, photos = [], 
         throw err;
     } finally { client.release(); }
 
-    safeBroadcast([`vendor:${vendorId}`, 'staff:orders'], {
-        type: 'fulfilment.sent_to_vendor',
-        payload: eventPayload(order, ful),
-    });
+    broadcastFulfilment([`vendor:${vendorId}`, 'staff:orders'], 'fulfilment.sent_to_vendor', order, ful);
     await deliverVendorNotification({ fulfilment: ful, order, vendor, kind: 'assigned', actor, remark });
     return getFulfilment({ user: actor, key });
 };
@@ -474,9 +569,20 @@ export const reassignVendor = async ({ actor, key, newVendorId, reason }) => {
         throw err;
     } finally { client.release(); }
 
-    // Old vendor loses the order; the new vendor receives the saved brief.
-    safeBroadcast([`vendor:${previousVendorId}`, `vendor:${newVendorId}`, 'staff:orders'],
-        { type: 'fulfilment.reassigned', payload: eventPayload(reassignedOrder, reassignedFulfilment) });
+    // Old vendor loses the order: it hears only which order left its queue —
+    // no new vendor id, stage or customer data about an order it no longer owns.
+    safeBroadcast([`vendor:${previousVendorId}`], {
+        type: 'fulfilment.reassigned_away',
+        payload: {
+            fy_year: reassignedFulfilment.fy_year,
+            branch_code: reassignedFulfilment.branch_code,
+            order_id: reassignedFulfilment.order_id,
+            order_no: reassignedOrder?.order_no ?? reassignedFulfilment.order_no,
+        },
+    });
+    // The new vendor receives its projection; staff get the full, branch-scoped event.
+    broadcastFulfilment([`vendor:${newVendorId}`, 'staff:orders'], 'fulfilment.reassigned',
+        reassignedOrder, reassignedFulfilment);
     await deliverVendorNotification({
         fulfilment: reassignedFulfilment,
         order: reassignedOrder,
@@ -543,23 +649,90 @@ export const resendVendorEmail = async ({ actor, key }) => {
     return getFulfilment({ user: actor, key });
 };
 
+/* A physical tag belongs to one live customer order or to one reflected
+   vendor receipt, never to several, and an order never holds more tags than
+   its pieces. Runs under the fulfilment row lock, before the stage moves. */
+const assertTagsReceivableTx = async (client, ful, order, tags) => {
+    // The same per-tag locks the vendor receipt reconciliation takes.
+    await lockTagsTx(client, tags);
+    const receipts = (await client.query(
+        `SELECT to_regclass('inventory.stock_receipt_reconciliations') IS NOT NULL AS present`)).rows[0]?.present === true;
+    const claimed = await client.query(
+        `SELECT input.tag, 'advance_order' AS claim
+           FROM unnest($2::text[]) AS input(tag)
+          WHERE EXISTS (SELECT 1 FROM orders.fulfilment_tags ft
+                          JOIN orders.advance_fulfilment f ON f.id = ft.fulfilment_id
+                         WHERE ft.fulfilment_id<>$1 AND f.stage<>'cancelled' AND ${CURRENT_CYCLE_TAG_SQL}
+                           AND UPPER(BTRIM(ft.tag_id))=UPPER(BTRIM(input.tag)))
+         ${receipts ? `UNION ALL
+         SELECT input.tag, 'stock_receipt' AS claim
+           FROM unnest($2::text[]) AS input(tag)
+          WHERE EXISTS (SELECT 1 FROM inventory.stock_receipt_reconciliations x
+                         WHERE x.state='reflected' AND UPPER(BTRIM(x.stock_tag_id))=UPPER(BTRIM(input.tag)))` : ''}
+          ORDER BY 2, 1`,
+        [ful.id, tags]);
+    const held = (claim) => claimed.rows.filter((row) => row.claim === claim).map((row) => row.tag);
+    const onOrders = held('advance_order');
+    if (onOrders.length) throw fail(409, `Tag ID already on another active advance order: ${onOrders.join(', ')}.`);
+    const inStock = held('stock_receipt');
+    if (inStock.length) throw fail(409, `Tag ID already received into stock against a vendor order: ${inStock.join(', ')}.`);
+
+    const qty = Number(order?.qty);
+    if (order?.qty != null && Number.isSafeInteger(qty) && qty > 0) {
+        // Tags kept from an earlier, cancelled send cycle are history, not pieces of this cycle.
+        const existing = await client.query(
+            `SELECT ft.tag_id FROM orders.fulfilment_tags ft
+               JOIN orders.advance_fulfilment f ON f.id = ft.fulfilment_id
+              WHERE ft.fulfilment_id=$1 AND ${CURRENT_CYCLE_TAG_SQL}`,
+            [ful.id]);
+        const attached = new Set([
+            ...existing.rows.map((row) => String(row.tag_id).trim().toUpperCase()),
+            ...tags.map((tag) => tag.toUpperCase()),
+        ]);
+        if (attached.size > qty) {
+            throw fail(409, `This order is for ${qty} pcs, but ${attached.size} Tag IDs would be attached: ${tags.join(', ')}.`);
+        }
+    }
+};
+
 /** HO receiving — record Tag ID(s), stage → received_at_ho. */
 export const hoReceive = async ({ actor, key, tagIds = [], remark }) => {
     await ensureSchema();
     if (!isInventoryActor(actor)) throw fail(403, 'Only the inventory team can confirm HO receiving.');
-    const tags = [...new Set((tagIds || []).map((t) => String(t).trim()).filter(Boolean))];
+    // Case and surrounding spaces do not make a different physical tag.
+    const byIdentity = new Map();
+    for (const raw of tagIds || []) {
+        const tag = String(raw).trim();
+        if (tag && !byIdentity.has(tag.toUpperCase())) byIdentity.set(tag.toUpperCase(), tag);
+    }
+    const tags = [...byIdentity.values()];
     if (!tags.length) throw fail(400, 'Enter at least one Tag ID.');
 
     return transition(key, actor, {
         allow: ['confirmed_by_vendor', 'dispatched'],
         toStage: 'received_at_ho', stampCol: 'ho_received_at',
+        guard: (client, ful, order) => assertTagsReceivableTx(client, ful, order, tags),
         extra: async (client, ful) => {
-            for (const t of tags) {
-                await client.query(
-                    `INSERT INTO orders.fulfilment_tags (fulfilment_id, tag_id, entered_by_type, entered_by_id, entered_by_name)
-                     VALUES ($1,$2,$3,$4,$5) ON CONFLICT (fulfilment_id, tag_id) DO NOTHING`,
-                    [ful.id, t, actorType(actor), actor?.sub ?? null, actor?.full_name ?? null]);
-            }
+            // One statement. A tag already on this order in another spelling is not
+            // attached twice. A tag kept from an earlier send cycle is entered again
+            // for this cycle, so its arrival and branch confirmation start afresh.
+            await client.query(
+                `WITH incoming AS (
+                      SELECT input.tag, UPPER(BTRIM(input.tag)) AS identity FROM unnest($2::text[]) AS input(tag)),
+                 renewed AS (
+                      UPDATE orders.fulfilment_tags ft
+                         SET entered_at=NOW(), entered_by_type=$3::text, entered_by_id=$4::integer, entered_by_name=$5::text,
+                             arrival_snapshot_date=NULL, arrival_age_ho=NULL, arrival_no_daydiff=NULL, bm_confirmed_at=NULL
+                        FROM orders.advance_fulfilment f, incoming
+                       WHERE ft.fulfilment_id=$1::bigint AND f.id=ft.fulfilment_id AND NOT ${CURRENT_CYCLE_TAG_SQL}
+                         AND UPPER(BTRIM(ft.tag_id))=incoming.identity
+                      RETURNING ft.id)
+                 INSERT INTO orders.fulfilment_tags (fulfilment_id, tag_id, entered_by_type, entered_by_id, entered_by_name)
+                 SELECT $1::bigint, incoming.tag, $3::text, $4::integer, $5::text FROM incoming
+                  WHERE NOT EXISTS (SELECT 1 FROM orders.fulfilment_tags e
+                                     WHERE e.fulfilment_id=$1::bigint AND UPPER(BTRIM(e.tag_id))=incoming.identity)
+                 ON CONFLICT (fulfilment_id, tag_id) DO NOTHING`,
+                [ful.id, tags, actorType(actor), actor?.sub ?? null, actor?.full_name ?? null]);
         },
         eventType: 'tag_added', reason: remark || null, metadata: { tag_ids: tags },
         channels: (ful) => [`vendor:${ful.vendor_id}`, 'staff:orders'],
@@ -585,7 +758,15 @@ export const branchReceive = async ({ actor, key }) => {
             if (['branch_manager', 'manager', 'floor_manager'].includes(user.role) && ful.dest_branch_id && ids.includes(Number(ful.dest_branch_id))) return;
             throw fail(403, 'Only the destination branch manager can confirm receiving.');
         },
-        extra: async (client, ful) => { await client.query(`UPDATE orders.fulfilment_tags SET bm_confirmed_at=NOW() WHERE fulfilment_id=$1`, [ful.id]); },
+        /* Only this send cycle's tags arrive now; a tag kept from an earlier,
+           cancelled cycle keeps its own (or no) confirmation. */
+        extra: async (client, ful) => {
+            await client.query(
+                `UPDATE orders.fulfilment_tags ft SET bm_confirmed_at=NOW()
+                   FROM orders.advance_fulfilment f
+                  WHERE ft.fulfilment_id=$1 AND f.id=ft.fulfilment_id AND ${CURRENT_CYCLE_TAG_SQL}`,
+                [ful.id]);
+        },
         channels: (ful) => ['staff:orders'],
     });
 };
@@ -595,51 +776,137 @@ export const markDelivered = async ({ actor, key }) => {
     return transition(key, actor, { allow: ['received_at_showroom'], toStage: 'delivered', stampCol: 'delivered_at', channels: () => ['staff:orders'] });
 };
 
-export const cancel = async ({ actor, key, reason }) => {
+/**
+ * Cancel an advance order (inventory/admin).
+ *
+ * Before dispatch a reason is enough. Once the piece has left the vendor
+ * (POST_DISPATCH_CANCEL_STAGES) the owner's OQ-11 rule applies: the caller
+ * must say what happened to the piece (ADVANCE_CANCEL_DISPOSITIONS) and give
+ * a 3–200 character reference — 400 CANCEL_DISPOSITION_REQUIRED /
+ * CANCEL_DISPOSITION_REFERENCE_REQUIRED otherwise. The decision is taken on
+ * the row read FOR UPDATE, so a stage that moved since the caller looked is
+ * judged as it is now. A disposition sent for an order that is no longer past
+ * dispatch is 409 CANCEL_DISPOSITION_NOT_APPLICABLE. The history row keeps
+ * the disposition, its reference and the current send cycle's Tag IDs; the
+ * tags stay attached as history and no longer hold the physical tag.
+ */
+export const cancel = async ({ actor, key, reason, disposition = null, dispositionReference = null }) => {
     if (!isInventoryActor(actor)) throw fail(403, 'Only the inventory team can cancel.');
     if (!reason || String(reason).trim().length < 3) throw fail(400, 'A cancellation reason is required.');
+    const chosen = optionalText(disposition);
+    if (chosen && !Object.hasOwn(ADVANCE_CANCEL_DISPOSITIONS, chosen)) {
+        throw fail(400, 'Choose what happened to the piece: returned to vendor, kept at HO or moved to showroom stock.',
+            'CANCEL_DISPOSITION_INVALID', { allowed: Object.keys(ADVANCE_CANCEL_DISPOSITIONS) });
+    }
+    const reference = optionalText(dispositionReference);
+    if (reference && !referenceLengthOk(reference)) {
+        throw fail(400, `Enter the disposition reference in ${REFERENCE_MIN_LENGTH} to ${REFERENCE_MAX_LENGTH} characters.`,
+            'CANCEL_DISPOSITION_REFERENCE_INVALID', { min_length: REFERENCE_MIN_LENGTH, max_length: REFERENCE_MAX_LENGTH });
+    }
+    let closure = { disposition: null, reference: null, tags: [] };
     return transition(key, actor, {
-        allow: ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched', 'received_at_ho', 'sent_to_showroom'],
+        allow: CANCELLABLE_STAGES,
         toStage: 'cancelled', stampCol: 'cancelled_at', reason: String(reason).trim(),
+        guard: async (client, ful) => {
+            if (!POST_DISPATCH_CANCEL_STAGES.includes(ful.stage)) {
+                if (chosen || reference) {
+                    throw fail(409, `This order is "${STAGE_DISPLAY[ful.stage]}", so the piece has not left the vendor and no disposition is recorded. Refresh the order.`,
+                        'CANCEL_DISPOSITION_NOT_APPLICABLE', { stage: ful.stage });
+                }
+                return;
+            }
+            if (!chosen) {
+                throw fail(400, `This order is "${STAGE_DISPLAY[ful.stage]}". Say what happened to the piece: returned to vendor, kept at HO or moved to showroom stock.`,
+                    'CANCEL_DISPOSITION_REQUIRED', { stage: ful.stage, allowed: Object.keys(ADVANCE_CANCEL_DISPOSITIONS) });
+            }
+            if (!reference) {
+                throw fail(400, 'Enter the reference for this disposition, such as the return challan, HO stock entry or transfer number.',
+                    'CANCEL_DISPOSITION_REFERENCE_REQUIRED', { stage: ful.stage, min_length: REFERENCE_MIN_LENGTH, max_length: REFERENCE_MAX_LENGTH });
+            }
+            closure = { disposition: chosen, reference, tags: await currentCycleTagsTx(client, ful.id) };
+        },
+        extra: async (client, fresh) => {
+            await client.query(
+                `UPDATE orders.advance_fulfilment SET cancel_disposition=$2, cancel_disposition_reference=$3 WHERE id=$1`,
+                [fresh.id, closure.disposition, closure.reference]);
+        },
+        metadata: (ful) => (closure.disposition ? {
+            disposition: closure.disposition,
+            disposition_label: ADVANCE_CANCEL_DISPOSITIONS[closure.disposition],
+            disposition_reference: closure.reference,
+            cancelled_from: ful.stage,
+            tag_ids: closure.tags,
+        } : null),
         channels: (ful) => [`vendor:${ful.vendor_id}`, 'staff:orders'],
     });
 };
 
 /**
- * Admin-only shortcut for legacy orders already delivered before this system
- * existed: jump straight to 'delivered' from ANY stage (incl. pending_send).
+ * Admin-only: close an order outside the workflow, from any stage but
+ * 'delivered' (a legacy / pre-system order has no fulfilment row and is
+ * implicitly 'pending_send').
+ *
+ * Owner decision OQ-11 (sixth batch): allowed only with a receipt reference.
+ * A note of at least 10 characters says why (422 MARK_DONE_NOTE_REQUIRED,
+ * checked before any connection); a missing receipt reference is 409
+ * MARK_DONE_RECEIPT_REFERENCE_REQUIRED, naming the stage the order is at.
+ * It stays a 'direct_done' history event (with the reference, the stage it
+ * left and that cycle's Tag IDs), which the exception queue lists.
  */
-export const markDoneDirect = async ({ actor, key, note }) => {
-    await ensureSchema();
+export const markDoneDirect = async ({ actor, key, note, receiptReference = null }) => {
     if (!['super_admin', 'admin'].includes(actor?.role)) throw fail(403, 'Only an admin can directly mark an order done.');
-    const reason = (note && String(note).trim()) || 'Marked done directly (legacy / pre-system order).';
+    const reason = String(note ?? '').trim();
+    if (reason.length < MARK_DONE_NOTE_MIN_LENGTH) {
+        throw fail(422, 'Explain why this order is being closed outside the workflow.',
+            'MARK_DONE_NOTE_REQUIRED', { min_length: MARK_DONE_NOTE_MIN_LENGTH });
+    }
+    if (reason.length > 1000) throw fail(422, 'The note cannot exceed 1000 characters.', 'MARK_DONE_NOTE_TOO_LONG', { max_length: 1000 });
+    const reference = optionalText(receiptReference);
+    if (reference && !referenceLengthOk(reference)) {
+        throw fail(422, `Enter the receipt reference in ${REFERENCE_MIN_LENGTH} to ${REFERENCE_MAX_LENGTH} characters.`,
+            'RECEIPT_REFERENCE_INVALID', { min_length: REFERENCE_MIN_LENGTH, max_length: REFERENCE_MAX_LENGTH });
+    }
+    await ensureSchema();
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
         const order = await loadOrder(client, key);
         if (!order) throw fail(404, 'Advance order not found.');
         const existing = await lockFulfilment(client, key);
+        const fromStage = existing?.stage || 'pending_send';
+        if (fromStage === 'delivered') throw fail(409, 'Order is already marked delivered.');
+        if (!reference) {
+            throw fail(409, `This order is "${STAGE_DISPLAY[fromStage]}". An admin can mark it done outside the workflow only with a receipt reference, such as the delivery receipt or bill number.`,
+                'MARK_DONE_RECEIPT_REFERENCE_REQUIRED', { stage: fromStage, min_length: REFERENCE_MIN_LENGTH, max_length: REFERENCE_MAX_LENGTH });
+        }
         let ful;
+        let tags = [];
         if (!existing) {
             const destBranchId = order._branch_id ?? await resolveBranchId(client, key.branch_code);
             const ins = await client.query(
                 `INSERT INTO orders.advance_fulfilment
                     (fy_year, branch_code, order_id, order_no, cnno, stage, dest_branch_id, delivered_at,
-                     inventory_remark, created_by_type, created_by_id, created_by_name)
-                 VALUES ($1,$2,$3,$4,$5,'delivered',$6,NOW(),$7,$8,$9,$10) RETURNING *`,
+                     inventory_remark, done_receipt_reference, created_by_type, created_by_id, created_by_name)
+                 VALUES ($1,$2,$3,$4,$5,'delivered',$6,NOW(),$7,$8,$9,$10,$11) RETURNING *`,
                 [key.fy_year, key.branch_code, key.order_id, order.order_no, order.cnno, destBranchId,
-                 reason, actorType(actor), actor?.sub ?? null, actor?.full_name ?? null]);
+                 reason, reference, actorType(actor), actor?.sub ?? null, actor?.full_name ?? null]);
             ful = ins.rows[0];
         } else {
-            if (existing.stage === 'delivered') throw fail(409, 'Order is already marked delivered.');
+            tags = await currentCycleTagsTx(client, existing.id);
             const upd = await client.query(
-                `UPDATE orders.advance_fulfilment SET stage='delivered', delivered_at=NOW(), updated_at=NOW() WHERE id=$1 RETURNING *`,
-                [existing.id]);
+                `UPDATE orders.advance_fulfilment
+                    SET stage='delivered', delivered_at=NOW(), done_receipt_reference=$2, updated_at=NOW()
+                  WHERE id=$1 AND stage=$3 RETURNING *`,
+                [existing.id, reference, existing.stage]);
+            if (!upd.rowCount) throw fail(409, 'This order changed while it was being closed. Refresh and try again.');
             ful = upd.rows[0];
         }
-        await insertHistory(client, { fulfilmentId: ful.id, fromStage: existing?.stage || 'pending_send', toStage: 'delivered', eventType: 'direct_done', actor, reason });
+        await insertHistory(client, {
+            fulfilmentId: ful.id, fromStage, toStage: 'delivered', eventType: 'direct_done', actor, reason,
+            metadata: { receipt_reference: reference, from_stage: fromStage, tag_ids: tags },
+        });
         await client.query('COMMIT');
-        safeBroadcast(['staff:orders'], { type: 'fulfilment.delivered', payload: eventPayload(order, ful) });
+        broadcastFulfilment(['staff:orders'], 'fulfilment.delivered', order, ful);
         return getFulfilment({ user: actor, key });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -677,8 +944,10 @@ function assertVendorOwns(user, order, ful) {
     if (user?.role !== 'vendor' || Number(ful?.vendor_id) !== Number(user?.sub)) throw fail(403, 'Not your order.');
 }
 
-/* ═══════════════════════ generic transition core ═══════════════════════ */
-async function transition(key, actor, { allow, toStage, stampCol, reason = null, eventType = 'stage_change', metadata = null, access, extra, channels }) {
+/* ═══════════════════════ generic transition core ═══════════════════════
+   `metadata` is an object, or a function of the locked row evaluated after
+   the guard and the extra write (so a guard can supply what it read). */
+async function transition(key, actor, { allow, toStage, stampCol, reason = null, eventType = 'stage_change', metadata = null, access, guard, extra, channels }) {
     await ensureSchema();
     const client = await pool.connect();
     try {
@@ -688,15 +957,18 @@ async function transition(key, actor, { allow, toStage, stampCol, reason = null,
         const order = await loadOrder(client, key);
         (access || assertOrderAccess)(actor, order, ful);
         if (!allow.includes(ful.stage)) throw fail(409, `Cannot do that: order is "${STAGE_DISPLAY[ful.stage]}".`);
+        // A guard refuses the move before the stage changes.
+        if (guard) await guard(client, ful, order);
 
         const upd = await client.query(
             `UPDATE orders.advance_fulfilment SET stage=$2, ${stampCol}=NOW(), updated_at=NOW() WHERE id=$1 RETURNING *`,
             [ful.id, toStage]);
         const fresh = upd.rows[0];
         if (extra) await extra(client, fresh);
-        await insertHistory(client, { fulfilmentId: ful.id, fromStage: ful.stage, toStage, eventType, actor, reason, metadata });
+        const historyMetadata = typeof metadata === 'function' ? metadata(ful, order) : metadata;
+        await insertHistory(client, { fulfilmentId: ful.id, fromStage: ful.stage, toStage, eventType, actor, reason, metadata: historyMetadata });
         await client.query('COMMIT');
-        safeBroadcast((channels ? channels(fresh) : ['staff:orders']), { type: `fulfilment.${toStage}`, payload: eventPayload(order, fresh) });
+        broadcastFulfilment((channels ? channels(fresh) : ['staff:orders']), `fulfilment.${toStage}`, order, fresh);
         return getFulfilment({ user: actor, key });
     } catch (err) {
         await client.query('ROLLBACK').catch(() => {});
@@ -706,28 +978,67 @@ async function transition(key, actor, { allow, toStage, stampCol, reason = null,
 
 /* ═══════════════════════ reads ═══════════════════════ */
 
-/** Opportunistically fill tag arrival from inventory.stock_snapshots (first
- *  appearance at the destination branch; no-day-difference = AGE_HO 0). */
-const refreshTagArrival = async (fulfilmentId, destBranchId) => {
-    if (!destBranchId) return;
-    const pend = await pool.query(
-        `SELECT id, tag_id FROM orders.fulfilment_tags WHERE fulfilment_id=$1 AND arrival_snapshot_date IS NULL`, [fulfilmentId]);
-    for (const t of pend.rows) {
-        const s = await pool.query(
-            `SELECT snapshot_date, NULLIF(TRIM("AGE_HO"),'')::int AS age_ho
-               FROM inventory.stock_snapshots
-              WHERE _tag_id = $1 AND _branch_id = $2 AND "AGE_HO" ~ '^[0-9]+$'
-              ORDER BY snapshot_date ASC LIMIT 1`, [t.tag_id, destBranchId]);
-        const row = s.rows[0];
-        if (!row) continue;
-        const ageHo = Number(row.age_ho) || 0;
-        await pool.query(
-            `UPDATE orders.fulfilment_tags
-                SET arrival_snapshot_date = ($1::date - ($2 || ' days')::interval)::date,
-                    arrival_age_ho = $2, arrival_no_daydiff = ($2 = 0)
-              WHERE id = $3`,
-            [row.snapshot_date, ageHo, t.id]);
-    }
+/** Fill tag arrival from inventory.stock_snapshots for every open fulfilment
+ *  (a destination branch set, stage neither cancelled nor delivered): each
+ *  pending tag's first appearance at its order's destination branch, dated
+ *  snapshot_date - AGE_HO (no-day-difference = AGE_HO 0). Rows whose AGE_HO is
+ *  not a plain non-negative integer are ignored.
+ *
+ *  One set-based UPDATE for all open orders, run by the advance-orders cron
+ *  after each successful sync (cron/advanceOrdersDaily.js), so the detail read
+ *  (getFulfilment) performs no writes for staff or vendors.
+ *  @returns {Promise<number>} tags whose arrival was filled */
+export const refreshOpenTagArrivals = async () => {
+    await ensureSchema();
+    const { rowCount } = await pool.query(
+        `UPDATE orders.fulfilment_tags t
+            SET arrival_snapshot_date = (first_seen.snapshot_date - first_seen.age_ho)::date,
+                arrival_age_ho = first_seen.age_ho,
+                arrival_no_daydiff = (first_seen.age_ho = 0)
+           FROM (SELECT DISTINCT ON (p.id) p.id AS tag_row_id, ss.snapshot_date, ss."AGE_HO"::int AS age_ho
+                   FROM orders.fulfilment_tags p
+                   JOIN orders.advance_fulfilment f ON f.id = p.fulfilment_id
+                   JOIN inventory.stock_snapshots ss ON ss._branch_id = f.dest_branch_id AND ss._tag_id = p.tag_id
+                  WHERE p.arrival_snapshot_date IS NULL
+                    AND f.dest_branch_id IS NOT NULL
+                    AND f.stage NOT IN ('cancelled', 'delivered')
+                    AND ss."AGE_HO" ~ '^[0-9]{1,9}$'
+                  ORDER BY p.id, ss.snapshot_date) first_seen
+          WHERE t.id = first_seen.tag_row_id AND t.arrival_snapshot_date IS NULL`);
+    return rowCount ?? 0;
+};
+
+/* A tag entered before the order's latest send belongs to an earlier,
+   cancelled send cycle (CURRENT_CYCLE_TAG_SQL, evaluated on the row just
+   read). The detail lists it as history, labelled, never as a piece of the
+   current cycle. */
+const labelTagCycles = (tags, sentAt) => {
+    const sent = sentAt ? new Date(sentAt).getTime() : null;
+    return tags.map((tag) => {
+        const entered = tag.entered_at ? new Date(tag.entered_at).getTime() : null;
+        const current = sent == null || !Number.isFinite(sent) || entered == null || !Number.isFinite(entered) || entered >= sent;
+        return { ...tag, current_cycle: current };
+    });
+};
+
+/* What the viewer may do to close this order late, and what each needs. The
+   drawer draws its cancel and mark-done forms from this; the mutations
+   re-check the same rules on the row read FOR UPDATE. */
+const closurePolicy = (stage, user) => {
+    const cancellable = isInventoryActor(user) && CANCELLABLE_STAGES.includes(stage);
+    const postDispatch = POST_DISPATCH_CANCEL_STAGES.includes(stage);
+    return {
+        can_cancel: cancellable,
+        cancel_requires_disposition: cancellable && postDispatch,
+        dispositions: Object.entries(ADVANCE_CANCEL_DISPOSITIONS).map(([value, label]) => ({ value, label })),
+        /* Offered in the drawer. The service still accepts a cancelled order
+           (pre-W9-06 behaviour); the drawer re-sends a cancelled order instead. */
+        can_mark_done: ['super_admin', 'admin'].includes(user?.role) && !['delivered', 'cancelled'].includes(stage),
+        mark_done_requires_receipt_reference: true,
+        mark_done_note_min_length: MARK_DONE_NOTE_MIN_LENGTH,
+        reference_min_length: REFERENCE_MIN_LENGTH,
+        reference_max_length: REFERENCE_MAX_LENGTH,
+    };
 };
 
 /** Full detail for one order: snapshot fields + fulfilment + photos + tags + timeline. */
@@ -748,7 +1059,8 @@ export const getFulfilment = async ({ user, key }) => {
         `SELECT f.*, v.vendor_name, b.name AS dest_branch_name
            FROM orders.advance_fulfilment f
            LEFT JOIN vendors.accounts v ON v.id = f.vendor_id
-           LEFT JOIN branches b ON b.id = f.dest_branch_id
+           -- HISTORICAL join: the destination showroom recorded on this order, even if it has since closed (no is_active filter).
+           LEFT JOIN core.branches b ON b.id = f.dest_branch_id
           WHERE f.fy_year=$1 AND f.branch_code=$2 AND f.order_id=$3 LIMIT 1`,
         [key.fy_year, key.branch_code, key.order_id]);
     const fulRaw = fRes.rows[0] || null;
@@ -762,24 +1074,34 @@ export const getFulfilment = async ({ user, key }) => {
 
     let photos = [], tags = [], timeline = [];
     if (ful) {
-        if (ful.dest_branch_id) await refreshTagArrival(ful.id, ful.dest_branch_id).catch(() => {});
+        /* A read never writes: tag arrival is filled by refreshOpenTagArrivals
+           from the advance-orders cron, after each successful sync. */
         photos = (await pool.query(
             `SELECT id, mime_type, sort_order, photo_kind
                FROM orders.fulfilment_photos
               WHERE fulfilment_id=$1
               ORDER BY (photo_kind='reference') DESC, sort_order, id`,
             [ful.id])).rows;
-        tags   = (await pool.query(`SELECT id, tag_id, entered_at, entered_by_name, arrival_snapshot_date, arrival_age_ho, arrival_no_daydiff, bm_confirmed_at FROM orders.fulfilment_tags WHERE fulfilment_id=$1 ORDER BY entered_at`, [ful.id])).rows;
+        tags   = labelTagCycles(
+            (await pool.query(`SELECT id, tag_id, entered_at, entered_by_name, arrival_snapshot_date, arrival_age_ho, arrival_no_daydiff, bm_confirmed_at FROM orders.fulfilment_tags WHERE fulfilment_id=$1 ORDER BY entered_at`, [ful.id])).rows,
+            fulRaw.sent_at);
         timeline = (await pool.query(
             `SELECT id, event_type, from_stage, to_stage, actor_type, actor_name, actor_role, reason, metadata_json, created_at
                FROM orders.fulfilment_history WHERE fulfilment_id=$1 ORDER BY created_at ASC, id ASC`, [ful.id])).rows;
     }
     const referencePhoto = photos.find((photo) => photo.photo_kind === 'reference');
     const specifications = specificationsFromRow(fulRaw);
+    const stage = ful?.stage || 'pending_send';
     return projectFulfilmentDetail({
         order: ord,
         fulfilment: ful,
-        stage: ful?.stage || 'pending_send',
+        stage,
+        closure_policy: closurePolicy(stage, user),
+        cancel_disposition: fulRaw?.cancel_disposition || null,
+        cancel_disposition_label: fulRaw?.cancel_disposition ? (ADVANCE_CANCEL_DISPOSITIONS[fulRaw.cancel_disposition] || fulRaw.cancel_disposition) : null,
+        cancel_disposition_reference: fulRaw?.cancel_disposition_reference || null,
+        done_receipt_reference: fulRaw?.done_receipt_reference || null,
+        earlier_cycle_tag_count: tags.filter((tag) => tag.current_cycle === false).length,
         product_name: effectiveProduct(ord, fulRaw),
         source_product_name: ord?.source_product_name || null,
         category: fulRaw?.requested_category || null,
@@ -856,7 +1178,7 @@ const VENDOR_STAGES_BY_STATUS = Object.freeze({
 });
 const VENDOR_EXPORT_STATUSES = new Set(['confirm', 'dispatch', 'history', 'all']);
 
-const VENDOR_FULFILMENT_SELECT = `
+const VENDOR_FULFILMENT_COLUMNS = `
     SELECT f.id, f.fy_year, f.branch_code, f.order_id, f.stage, f.order_no,
            f.sent_at, f.confirmed_at, f.rejected_at, f.dispatched_at,
            f.inventory_remark,
@@ -869,13 +1191,53 @@ const VENDOR_FULFILMENT_SELECT = `
            (SELECT COUNT(*)::int FROM orders.fulfilment_photos p WHERE p.fulfilment_id = f.id) AS photo_count,
            (SELECT MIN(p.id) FROM orders.fulfilment_photos p
              WHERE p.fulfilment_id=f.id AND p.photo_kind='reference') AS reference_photo_id
-      FROM orders.advance_fulfilment f
+      FROM orders.advance_fulfilment f`;
+const VENDOR_FULFILMENT_JOINS = `
       LEFT JOIN orders.advance_order_detail o ON o.branch_code = f.branch_code AND o.order_no = f.order_no
-      LEFT JOIN branches b ON b.id = f.dest_branch_id
-     WHERE f.vendor_id = $1 AND f.stage = ANY($2::text[])
+      -- HISTORICAL join: the destination showroom recorded on each order, even if it has since closed (no is_active filter).
+      LEFT JOIN core.branches b ON b.id = f.dest_branch_id`;
+const VENDOR_FULFILMENT_ORDER = `
      ORDER BY (f.stage='sent_to_vendor') DESC,
               (f.stage='confirmed_by_vendor') DESC,
               f.sent_at DESC NULLS LAST`;
+
+const escapeLike = (text) => text.replace(/[\\%_]/g, (character) => `\\${character}`);
+
+/**
+ * Vendor register filters, shared by the paged list and the export (W6-04):
+ *   q     — order number, product or showroom (code or name), across every page
+ *   month — YYYY-MM, the IST calendar month the order was sent to the vendor
+ */
+export const normalizeVendorRegisterFilters = ({ q = '', month = '' } = {}) => {
+    const search = String(q ?? '').trim().slice(0, 100);
+    const rawMonth = String(month ?? '').trim();
+    if (rawMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth)) {
+        throw fail(400, 'Choose the month as YYYY-MM.', 'VENDOR_REGISTER_MONTH_INVALID');
+    }
+    return { q: search || null, month: rawMonth || null };
+};
+
+/* WHERE for the vendor register: always the vendor and the tab's stages
+   ($1, $2); search and month append their own parameters after them. */
+const vendorRegisterWhere = ({ vendorId, stages, filters = {} }) => {
+    const params = [vendorId, stages];
+    const where = ['f.vendor_id = $1', 'f.stage = ANY($2::text[])'];
+    let needsJoins = false;
+    if (filters.q) {
+        params.push(`%${escapeLike(filters.q)}%`);
+        const pattern = `$${params.length}`;
+        where.push(`(f.order_no ILIKE ${pattern} OR COALESCE(f.requested_product_name, o.product_name) ILIKE ${pattern}
+                     OR f.branch_code ILIKE ${pattern} OR b.name ILIKE ${pattern})`);
+        needsJoins = true;
+    }
+    if (filters.month) {
+        params.push(`${filters.month}-01`);
+        const start = `$${params.length}::date`;
+        where.push(`f.sent_at >= (${start}::timestamp AT TIME ZONE 'Asia/Kolkata')
+                AND f.sent_at < ((${start} + INTERVAL '1 month') AT TIME ZONE 'Asia/Kolkata')`);
+    }
+    return { params, whereSql: `\n     WHERE ${where.join(' AND ')}`, needsJoins };
+};
 
 const vendorIdFromUser = (user) => {
     if (user?.role !== 'vendor') throw fail(403, 'Vendor only.');
@@ -901,35 +1263,44 @@ const decorateVendorFulfilment = (row) => ({
     specifications: specificationsFromRow(row),
 });
 
-const queryVendorFulfilmentRows = async ({ vendorId, stages, limit = null, offset = null }) => {
+const queryVendorFulfilmentRows = async ({ vendorId, stages, filters = {}, limit = null, offset = null }) => {
     const paged = Number.isSafeInteger(limit) && limit > 0;
-    const sql = paged ? `${VENDOR_FULFILMENT_SELECT}\n     LIMIT $3 OFFSET $4` : VENDOR_FULFILMENT_SELECT;
-    const params = paged ? [vendorId, stages, limit, Math.max(0, Number(offset) || 0)] : [vendorId, stages];
+    const { params, whereSql } = vendorRegisterWhere({ vendorId, stages, filters });
+    let sql = `${VENDOR_FULFILMENT_COLUMNS}${VENDOR_FULFILMENT_JOINS}${whereSql}${VENDOR_FULFILMENT_ORDER}`;
+    if (paged) {
+        params.push(limit, Math.max(0, Number(offset) || 0));
+        sql += `\n     LIMIT $${params.length - 1} OFFSET $${params.length}`;
+    }
     const result = await pool.query(sql, params);
     return result.rows.map(decorateVendorFulfilment);
 };
 
-/** A vendor's own fulfilments (assigned to them), paged at the controller boundary. */
+/** A vendor's own fulfilments (assigned to them), paged at the controller
+ *  boundary. `q` and `month` (normalizeVendorRegisterFilters) search every
+ *  page; the total counts the same filtered set. */
 export const listVendorFulfilments = async ({
     user,
     status = 'confirm',
     page = 1,
     perPage = PAGINATION_PAGE_SIZE,
+    q = '',
+    month = '',
 }) => {
     const vendorId = vendorIdFromUser(user);
+    const filters = normalizeVendorRegisterFilters({ q, month });
     await ensureSchema();
     const { stages } = vendorStages(status);
     const safePage = Math.max(1, Number(page) || 1);
     const safePerPage = Math.max(1, Number(perPage) || PAGINATION_PAGE_SIZE);
     const offset = (safePage - 1) * safePerPage;
+    const count = vendorRegisterWhere({ vendorId, stages, filters });
     const [countResult, rows] = await Promise.all([
         pool.query(
             `SELECT COUNT(*)::int AS total
-               FROM orders.advance_fulfilment f
-              WHERE f.vendor_id = $1 AND f.stage = ANY($2::text[])`,
-            [vendorId, stages],
+               FROM orders.advance_fulfilment f${count.needsJoins ? VENDOR_FULFILMENT_JOINS : ''}${count.whereSql}`,
+            count.params,
         ),
-        queryVendorFulfilmentRows({ vendorId, stages, limit: safePerPage, offset }),
+        queryVendorFulfilmentRows({ vendorId, stages, filters, limit: safePerPage, offset }),
     ]);
     const total = Number(countResult.rows[0]?.total) || 0;
     return {
@@ -938,6 +1309,7 @@ export const listVendorFulfilments = async ({
         page: safePage,
         perPage: safePerPage,
         pages: Math.max(1, Math.ceil(total / safePerPage)),
+        filters: { q: filters.q, month: filters.month },
     };
 };
 
@@ -1026,12 +1398,24 @@ const istDateStamp = (value = new Date()) => {
     return `${byType.year}-${byType.month}-${byType.day}`;
 };
 
-/** Full, unpaged XLSX register containing only the signed-in vendor's safe fields. */
-export const exportVendorFulfilmentsXlsx = async ({ user, status = 'confirm' } = {}) => {
+/* Vendor-facing names of the register tabs, for the export's Report info sheet. */
+const VENDOR_STATUS_LABELS = Object.freeze({
+    confirm: 'To confirm (sent to you)',
+    dispatch: 'To dispatch (confirmed by you)',
+    history: 'History (rejected or dispatched)',
+    all: 'All (to confirm, to dispatch, rejected and dispatched)',
+});
+
+/** Full, unpaged XLSX register containing only the signed-in vendor's safe fields.
+ *  A 'Report info' sheet comes first (SEC-19). It names only what the vendor
+ *  already sees: the register tab, their own-orders scope and the time of
+ *  generation; no internal source or sync details. */
+export const exportVendorFulfilmentsXlsx = async ({ user, status = 'confirm', q = '', month = '', generatedAt = new Date() } = {}) => {
     const vendorId = vendorIdFromUser(user);
     const filter = vendorStages(status, { exportOnly: true });
+    const filters = normalizeVendorRegisterFilters({ q, month });
     await ensureSchema();
-    const rows = await queryVendorFulfilmentRows({ vendorId, stages: filter.stages });
+    const rows = await queryVendorFulfilmentRows({ vendorId, stages: filter.stages, filters });
 
     const headers = [
         'Order No', 'FY', 'Branch Code', 'Showroom', 'Product', 'Category', 'Specifications',
@@ -1076,11 +1460,210 @@ export const exportVendorFulfilmentsXlsx = async ({ user, status = 'confirm' } =
     };
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Advance Orders');
 
-    const stamp = istDateStamp();
+    appendReportInfoSheet(workbook, {
+        title: 'Vendor Advance Orders',
+        generatedAt,
+        scopeLabel: 'Advance orders assigned to your vendor account only',
+        dateBasis: (filters.month
+            ? `Orders sent to you in ${filters.month} (IST calendar month of the sent time). `
+            : 'No date filter: every assigned order in the selected status. ')
+            + 'Order and delivery dates are the showroom booking dates; sent, confirmed, rejected and dispatched times are in IST.',
+        asOf: [['Data as of', 'Live register at the time of generation']],
+        filters: [
+            ['Status', VENDOR_STATUS_LABELS[filter.status] || filter.status],
+            ['Showroom', 'All showrooms on your assigned orders'],
+            ['Search (order, product or showroom)', filters.q || 'None'],
+            ['Month sent to you (IST)', filters.month || 'All months'],
+        ],
+        coverage: `Every assigned order in the selected status${filters.q || filters.month ? ' that matches the search and month' : ''}, unpaged. `
+            + 'Orders leave this register once head office receives the goods.',
+        details: [['Orders exported', dataRows.length]],
+    });
+
+    const stamp = istDateStamp(generatedAt);
     return {
         buffer: XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
         filename: `vendor-advance-orders-${filter.status}-${stamp}.xlsx`,
         contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+};
+
+/* ─── AGEING (RCPT-06 for advance orders) ─────────────────────────────
+   GET /api/advance-orders/fulfilment/ageing?group_by=vendor|branch. Every
+   order already sent to a vendor and not yet closed is aged in whole IST
+   calendar days from the time it reached its current stage, in the same
+   buckets the vendor-order ageing uses, with the same owner SLAs where one
+   applies (OQ-17: confirm within 2 days of sending, supply within 15 days of
+   confirmation). One grouped statement; GROUPING SETS give each cell, each
+   group-stage, each stage-bucket and each stage total exactly. Orders still
+   waiting to be sent are aged on the Advance Orders queue (send due 24 hours
+   after the order first appears) and are not repeated here.
+
+   Scope: inventory and admin see every showroom; a showroom manager sees
+   the orders whose destination is one of their showrooms. */
+export const ADVANCE_AGEING_STAGES = Object.freeze([
+    Object.freeze({ key: 'sent_to_vendor', label: 'Sent, not confirmed', basis: 'sent_at', slaDays: ORDER_AGEING_SLA_DAYS.confirm_after_send }),
+    Object.freeze({ key: 'confirmed_by_vendor', label: 'Confirmed, not dispatched', basis: 'confirmed_at', slaDays: ORDER_AGEING_SLA_DAYS.deliver_after_confirm }),
+    Object.freeze({ key: 'dispatched', label: 'Dispatched, not received at HO', basis: 'dispatched_at', slaDays: null }),
+    Object.freeze({ key: 'received_at_ho', label: 'At HO, not sent to showroom', basis: 'ho_received_at', slaDays: null }),
+    Object.freeze({ key: 'sent_to_showroom', label: 'Sent, not received at showroom', basis: 'showroom_sent_at', slaDays: null }),
+    Object.freeze({ key: 'received_at_showroom', label: 'At showroom, not delivered', basis: 'showroom_received_at', slaDays: null }),
+]);
+const ADVANCE_AGEING_GROUPS = Object.freeze(['vendor', 'branch']);
+const SHOWROOM_ROLES = ['branch_manager', 'manager', 'floor_manager'];
+
+const optionalAgeingId = (value, label) => {
+    if (value == null || String(value).trim() === '') return null;
+    const raw = String(value).trim();
+    if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 2147483647) {
+        throw fail(422, `${label} must be a positive whole number.`, 'INVALID_ID');
+    }
+    return Number(raw);
+};
+
+export const normalizeAdvanceAgeingFilters = (query = {}) => {
+    const groupBy = String(query.group_by ?? '').trim() || 'vendor';
+    if (!ADVANCE_AGEING_GROUPS.includes(groupBy)) {
+        throw fail(422, 'Group ageing by vendor or branch.', 'AGEING_GROUP_INVALID', { allowed: [...ADVANCE_AGEING_GROUPS] });
+    }
+    return {
+        groupBy,
+        vendorId: optionalAgeingId(query.vendor_id, 'Vendor'),
+        branchId: optionalAgeingId(query.branch_id, 'Showroom'),
+    };
+};
+
+export const advanceOrderAgeing = async ({ user, groupBy = 'vendor', vendorId = null, branchId = null, now = new Date() } = {}) => {
+    const headOffice = isInventoryActor(user);
+    if (!headOffice && !SHOWROOM_ROLES.includes(user?.role)) throw fail(403, 'Advance-order ageing is for inventory, admin and showroom managers.');
+    if (!ADVANCE_AGEING_GROUPS.includes(groupBy)) {
+        throw fail(422, 'Group ageing by vendor or branch.', 'AGEING_GROUP_INVALID', { allowed: [...ADVANCE_AGEING_GROUPS] });
+    }
+    const scopeBranchIds = headOffice ? null
+        : (Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) : []);
+    await ensureSchema();
+
+    const params = [];
+    const bind = (value) => { params.push(value); return `$${params.length}`; };
+    const where = [`f.stage = ANY(${bind(ADVANCE_AGEING_STAGES.map((stage) => stage.key))}::text[])`];
+    if (scopeBranchIds) where.push(`f.dest_branch_id = ANY(${bind(scopeBranchIds)}::int[])`);
+    if (vendorId) where.push(`f.vendor_id = ${bind(vendorId)}`);
+    if (branchId) where.push(`f.dest_branch_id = ${bind(branchId)}`);
+    const nowParam = bind(now.toISOString());
+    const age = `GREATEST(0, ((${nowParam}::timestamptz AT TIME ZONE 'Asia/Kolkata')::date - (a.basis AT TIME ZONE 'Asia/Kolkata')::date))`;
+    const basisCases = ADVANCE_AGEING_STAGES.map((stage) => `WHEN '${stage.key}' THEN f.${stage.basis}`).join(' ');
+    const slaCases = ADVANCE_AGEING_STAGES.filter((stage) => stage.slaDays != null)
+        .map((stage) => `WHEN '${stage.key}' THEN ${Number(stage.slaDays)}`).join(' ');
+    const bucketCases = ORDER_AGEING_BUCKETS.map((bucket) => (bucket.max == null
+        ? `ELSE '${bucket.key}'`
+        : `WHEN ${age} <= ${Number(bucket.max)} THEN '${bucket.key}'`)).join(' ');
+    const { rows } = await pool.query(
+        `WITH aged AS (
+            SELECT ${groupBy === 'branch' ? 'f.dest_branch_id' : 'f.vendor_id'} AS group_id, f.stage,
+                   (CASE f.stage ${basisCases} END) AS basis
+              FROM orders.advance_fulfilment f
+             WHERE ${where.join(' AND ')}
+        ), bucketed AS (
+            SELECT a.group_id, a.stage,
+                   CASE WHEN a.basis IS NULL THEN 'undated' ${bucketCases} END AS bucket,
+                   COALESCE(a.basis IS NOT NULL AND (CASE a.stage ${slaCases} ELSE NULL END) IS NOT NULL
+                            AND ${age} > (CASE a.stage ${slaCases} ELSE NULL END), FALSE) AS overdue
+              FROM aged a
+        )
+        SELECT b.group_id, b.stage, b.bucket,
+               GROUPING(b.group_id)::int AS all_groups, GROUPING(b.bucket)::int AS all_buckets,
+               COUNT(*)::int AS orders, COUNT(*) FILTER (WHERE b.overdue)::int AS overdue
+          FROM bucketed b
+         GROUP BY GROUPING SETS ((b.group_id, b.stage, b.bucket), (b.group_id, b.stage), (b.stage, b.bucket), (b.stage))`,
+        params);
+
+    const bucketKeys = [...ORDER_AGEING_BUCKETS.map((bucket) => bucket.key), 'undated'];
+    const emptyCell = () => ({ orders: 0, overdue: 0 });
+    const blankStages = () => Object.fromEntries(ADVANCE_AGEING_STAGES.map((stage) => [stage.key, {
+        buckets: Object.fromEntries(bucketKeys.map((key) => [key, emptyCell()])),
+        total: emptyCell(),
+    }]));
+    const groups = new Map();
+    const groupFor = (groupId) => {
+        const key = groupId == null ? 'none' : String(groupId);
+        if (!groups.has(key)) groups.set(key, { id: groupId == null ? null : Number(groupId), stages: blankStages() });
+        return groups.get(key);
+    };
+    const totals = blankStages();
+    for (const row of rows) {
+        const stages = row.all_groups ? totals : groupFor(row.group_id).stages;
+        const stage = stages[row.stage];
+        if (!stage) continue;
+        const cell = { orders: Number(row.orders) || 0, overdue: Number(row.overdue) || 0 };
+        if (row.all_buckets) stage.total = cell;
+        else stage.buckets[row.bucket] = cell;
+    }
+
+    let labelled;
+    if (groupBy === 'branch') {
+        /* ROSTER read: every active showroom in scope is listed, even with no
+           order in flight. Production core.v_active_branches has no is_active
+           filter, so it is applied here. */
+        const rosterParams = [];
+        const rosterWhere = ['is_active = TRUE'];
+        if (scopeBranchIds) {
+            rosterParams.push(scopeBranchIds);
+            rosterWhere.push(`id = ANY($${rosterParams.length}::int[])`);
+        }
+        if (branchId) {
+            rosterParams.push(branchId);
+            rosterWhere.push(`id = $${rosterParams.length}`);
+        }
+        const roster = await pool.query(`SELECT id FROM core.v_active_branches WHERE ${rosterWhere.join(' AND ')}`, rosterParams);
+        for (const branch of roster.rows) groupFor(branch.id);
+        const ids = [...groups.values()].map((group) => group.id).filter((id) => id != null);
+        /* HISTORICAL lookup: names every showroom an order is bound for, including a closed one (no is_active filter). */
+        const named = ids.length
+            ? await pool.query('SELECT id, code, name, is_active FROM core.branches WHERE id = ANY($1::int[])', [ids])
+            : { rows: [] };
+        const byId = new Map(named.rows.map((branch) => [Number(branch.id), branch]));
+        labelled = [...groups.values()].map((group) => {
+            const branch = group.id == null ? null : byId.get(group.id);
+            return {
+                id: group.id,
+                code: branch?.code ?? null,
+                name: group.id == null ? 'No showroom recorded' : (branch?.name ?? null),
+                active: group.id == null ? null : branch?.is_active === true,
+                stages: group.stages,
+            };
+        }).sort((left, right) => (left.id == null) - (right.id == null) || String(left.code ?? '').localeCompare(String(right.code ?? '')));
+    } else {
+        const ids = [...groups.values()].map((group) => group.id).filter((id) => id != null);
+        const named = ids.length
+            ? await pool.query('SELECT id, vendor_name FROM vendors.accounts WHERE id = ANY($1::int[])', [ids])
+            : { rows: [] };
+        const byId = new Map(named.rows.map((vendor) => [Number(vendor.id), vendor]));
+        labelled = [...groups.values()].map((group) => ({
+            id: group.id,
+            name: group.id == null ? 'No vendor assigned' : (byId.get(group.id)?.vendor_name ?? null),
+            stages: group.stages,
+        })).sort((left, right) => String(left.name ?? '').localeCompare(String(right.name ?? '')) || (left.id ?? 0) - (right.id ?? 0));
+    }
+
+    return {
+        group_by: groupBy,
+        as_of: now.toISOString(),
+        as_of_date_ist: istDateStamp(now),
+        sla_days: { confirm_after_send: ORDER_AGEING_SLA_DAYS.confirm_after_send, deliver_after_confirm: ORDER_AGEING_SLA_DAYS.deliver_after_confirm },
+        buckets: [
+            ...ORDER_AGEING_BUCKETS.map((bucket) => ({ key: bucket.key, min: bucket.min, max: bucket.max })),
+            { key: 'undated', min: null, max: null },
+        ],
+        stages: ADVANCE_AGEING_STAGES.map((stage) => ({
+            key: stage.key, label: stage.label, age_basis: stage.basis, sla_days: stage.slaDays,
+        })),
+        filters: { vendor_id: vendorId, branch_id: branchId },
+        scope: headOffice ? 'All showrooms' : 'Your assigned showrooms only',
+        coverage: 'Advance orders already sent to a vendor and not yet delivered, rejected or cancelled. '
+            + 'Orders waiting to be sent are aged on the Advance Orders queue. '
+            + 'Customer advance orders are not counted in incoming norm commitments.',
+        groups: labelled,
+        totals: { stages: totals },
     };
 };
 

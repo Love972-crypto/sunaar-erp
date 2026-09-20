@@ -5,6 +5,12 @@
    Read access: super_admin / admin / branch_manager / manager. Google
    reviews are a showroom-management view (rating trends, reply coverage),
    not a counter-RSO task — plain 'user' is left out. Owner can widen this.
+
+   Export rights equal view rights (OQ-17): EXPORT_ROLES.reviews in
+   middleware/exportPolicy.js must match allowRead, and
+   backend/test/exportPolicy.test.js fails when they drift. The page builds
+   its CSV from GET / today; a server export here must use
+   requireExport('reviews').
    ─────────────────────────────────────────────────────────────────── */
 
 import { Router } from 'express';
@@ -23,6 +29,8 @@ const allowEdit = requireRole('super_admin', 'admin', 'branch_manager', 'manager
 router.get('/overview',     allowRead, ctrl.getOverview);
 router.get('/unassigned',   allowRead, ctrl.getUnassigned);
 router.get('/rso-options',  allowEdit, ctrl.getRsoOptions);
+/* The showroom filter's options: the viewer's active roster (W5-07, W9-01). */
+router.get('/showroom-options', allowRead, ctrl.getShowroomOptions);
 router.patch('/:id/rso',    allowEdit, ctrl.assignRso);
 router.get('/',             allowRead, ctrl.getList);
 

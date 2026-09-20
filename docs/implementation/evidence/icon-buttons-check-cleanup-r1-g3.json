@@ -1,0 +1,83 @@
+{
+  "checks": [
+    {
+      "who": "vendor",
+      "width": 1440,
+      "w": 45.203125,
+      "h": 36,
+      "labelDisplay": "none",
+      "dx": 0.0078125,
+      "dy": 0
+    },
+    {
+      "who": "vendor",
+      "width": 1440,
+      "drawerClose": {
+        "w": 44,
+        "h": 44,
+        "labelDisplay": "none",
+        "dx": 0,
+        "dy": 0
+      }
+    },
+    {
+      "who": "vendor",
+      "width": 360,
+      "w": 46,
+      "h": 44,
+      "labelDisplay": "none",
+      "dx": 0,
+      "dy": 0
+    },
+    {
+      "who": "vendor",
+      "width": 360,
+      "drawerClose": {
+        "w": 44,
+        "h": 44,
+        "labelDisplay": "none",
+        "dx": 0,
+        "dy": 0
+      }
+    },
+    {
+      "who": "admin",
+      "width": 1440,
+      "w": 48,
+      "h": 36,
+      "labelDisplay": "none",
+      "dx": 0,
+      "dy": 0
+    },
+    {
+      "who": "admin",
+      "width": 1440,
+      "thumb": {
+        "w": 56,
+        "h": 56,
+        "app": true
+      },
+      "mainExpanded": true
+    },
+    {
+      "who": "admin",
+      "width": 360,
+      "w": 48,
+      "h": 44,
+      "labelDisplay": "none",
+      "dx": 0,
+      "dy": 0
+    },
+    {
+      "who": "admin",
+      "width": 360,
+      "thumb": {
+        "w": 48,
+        "h": 48,
+        "app": true
+      },
+      "mainExpanded": true
+    }
+  ],
+  "writes": []
+}

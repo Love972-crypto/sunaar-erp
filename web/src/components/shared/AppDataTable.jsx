@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useId, useMemo, useState } from 'react';
+import { cloneElement, Fragment, isValidElement, useEffect, useId, useMemo, useState } from 'react';
 import { DataTable } from '../ui/DataTable.jsx';
 import { TableSkeleton } from '../ui/TableSkeleton.jsx';
-import { IconExpand } from '../ui/Icons.jsx';
+import { IconChevD, IconChevR, IconExpand } from '../ui/Icons.jsx';
 import { AppButton } from './AppButton.jsx';
+import { AppCheckbox } from './AppCheckbox.jsx';
 import { MobileDataCard } from './MobileDataCard.jsx';
 import { AppPagination } from './AppPagination.jsx';
 
@@ -11,6 +12,20 @@ const selectedSetFrom = (selected) => {
     if (Array.isArray(selected)) return new Set(selected);
     return new Set();
 };
+
+/* Accessible names must be text. A JSX caption, row name or expand label is
+ * never stringified (that would announce "[object Object]"); the fallback is
+ * used instead. */
+const textLabel = (value, fallback) => (
+    (typeof value === 'string' && value.trim()) || (typeof value === 'number' && Number.isFinite(value))
+        ? String(value)
+        : fallback
+);
+
+/* A column's cell class: 'is-number' for right-aligned figures plus the
+ * column's own optional className (e.g. a divider before a separate column). */
+const cellClass = (column) => [column.align === 'right' ? 'is-number' : '', column.className || '']
+    .filter(Boolean).join(' ') || undefined;
 
 const COMPACT_TABLE_QUERY = '(max-width: 47.9375rem)';
 
@@ -37,6 +52,46 @@ const useCompactTableView = () => {
     return compact;
 };
 
+/* The aria-sort values a column header may carry. */
+const ARIA_SORT_DIRECTIONS = new Set(['ascending', 'descending']);
+
+/* stickyActions — wide desktop tables keep the row actions visible: the
+ * ACTIONS column sticks to the inline end of the horizontal scroll area on a
+ * surface background. When the table is also expandable, the Details toggle
+ * joins that sticky column instead of scrolling away in its own DETAIL
+ * column. Mobile cards are unaffected.
+ *
+ * selectionLabel — optional (row, index) => string naming a row's checkbox
+ * (desktop and mobile card), e.g. "Select order VO-202609-0042". Without it
+ * the row's tagId or name is used, else "record".
+ *
+ * sortState — optional { key, direction: 'ascending' | 'descending' }. The
+ * column whose key matches carries aria-sort with that direction; every
+ * other column marked `sortable: true` carries aria-sort="none". Without
+ * sortState no column carries aria-sort.
+ *
+ * columns[].className — optional class on that column's header, body and
+ * summary cells (e.g. a divider before a column reported separately).
+ *
+ * summaryRow — optional totals row (U157):
+ *   { label, cells: { [column.key]: node }, title?, mobileCard?: { title, meta, fields } }
+ * Desktop renders it as one <tfoot> row over the same columns (the first
+ * column holds cells[firstKey] ?? label as a row header). Compact view renders
+ * one summary card after the record cards (mobileCard, else label plus the
+ * other columns that have a cell). It is not a record: it never counts toward
+ * the page, the pagination totals, selection, expansion or row navigation,
+ * and it is left out while loading, on error and when the page has no rows.
+ *
+ * mobileExpandPlacement — where the compact card's expand toggle sits:
+ *   'foot' (default) the 'Details' button in the card footer;
+ *   'head' an icon-only 44px chevron button in the card header, top-right
+ *          (design canvas, D-Main-Dashboard-mobile-39-1). It keeps the same
+ *          aria-label, aria-expanded and aria-controls as the footer button;
+ *          row actions, if any, stay in the footer.
+ *
+ * expandIconOnly — the desktop expand toggle is the same icon-only 44px
+ * chevron (design canvas) under a visually hidden 'Details' header, and a row
+ * that cannot expand shows no toggle instead of a disabled one. */
 export const AppDataTable = ({
     columns = [],
     rows = [],
@@ -55,6 +110,7 @@ export const AppDataTable = ({
     isRowSelectable = () => true,
     showSelectAll = true,
     actions,
+    stickyActions = false,
     mobileCard,
     expanded,
     defaultExpanded = [],
@@ -64,7 +120,13 @@ export const AppDataTable = ({
     expandLabel = 'profile',
     pagination,
     minRows = 5,
+    density = 'standard',
     className = '',
+    selectionLabel: selectionLabelProp,
+    sortState,
+    summaryRow,
+    mobileExpandPlacement = 'foot',
+    expandIconOnly = false,
     ...legacyTableProps
 }) => {
     const generatedPaginationContentId = useId();
@@ -124,9 +186,17 @@ export const AppDataTable = ({
 
     const renderCell = (column, row) => column.render ? column.render(row) : (row[column.key] ?? '-');
     const hasExpansion = typeof renderExpandedRow === 'function';
-    const totalColumns = columns.length + (hasSelection ? 1 : 0) + (actions ? 1 : 0) + (hasExpansion ? 1 : 0);
+    const hasStickyActions = Boolean(stickyActions && actions);
+    /* With sticky actions the expand toggle lives in the sticky actions cell. */
+    const expansionInActions = hasStickyActions && hasExpansion;
+    const hasExpansionColumn = hasExpansion && !expansionInActions;
+    const totalColumns = columns.length + (hasSelection ? 1 : 0) + (actions ? 1 : 0) + (hasExpansionColumn ? 1 : 0);
     const rootClass = [
         'app-data-table',
+        density === 'compact' ? 'app-data-table--compact' : '',
+        hasStickyActions ? 'app-data-table--sticky-actions' : '',
+        loading || error || rows.length === 0 ? 'has-state' : '',
+        loading ? 'is-loading' : '',
         refreshing ? 'is-refreshing' : '',
         hasExpansion ? 'is-expandable' : '',
         className,
@@ -142,12 +212,19 @@ export const AppDataTable = ({
         || paginationProps?.busy
         || paginationProps?.disabled
     );
+    /* Missing data is never shown as zero: while the first load runs, and
+       whenever the load failed, the record count is not known, so the footer
+       reads "—" with every page button disabled. The retry button stays the
+       only working control in the error state. Loaded-and-empty keeps the
+       real 0. */
+    const countUnknown = Boolean(error) || (loading && rows.length === 0);
     const paginationFooter = paginationProps ? (
         <AppPagination
             {...paginationProps}
             attached
             ariaControls={paginationControls}
             loading={paginationLoading}
+            unknown={countUnknown || Boolean(paginationProps.unknown)}
         />
     ) : null;
     const legacyPaginationProps = paginationProps ? {
@@ -158,31 +235,84 @@ export const AppDataTable = ({
     } : {};
 
     const expansionPanelId = (id) => (
-        `app-data-table-${generatedExpansionId}-detail-${String(id).replace(/[^a-zA-Z0-9_-]/g, '-')}`
+        `app-data-table-${generatedExpansionId}-detail-${typeof id}-${Array.from(String(id), character => character.codePointAt(0).toString(16)).join('-')}`
     );
 
     const expansionName = (row, isExpanded) => {
         const value = typeof expandLabel === 'function'
             ? expandLabel(row, isExpanded)
             : expandLabel;
-        return String(value || 'details');
+        return textLabel(value, 'details');
     };
 
-    const expansionButton = (row, index, id, isExpanded, expandable) => (
+    const fallbackSelectionLabel = (row) => `Select ${textLabel(row.tagId, '') || textLabel(row.name, '') || 'record'}`;
+    const selectionLabel = (row, index) => {
+        if (typeof selectionLabelProp !== 'function') return fallbackSelectionLabel(row);
+        return textLabel(selectionLabelProp(row, index), '') || fallbackSelectionLabel(row);
+    };
+
+    const sortDirection = sortState && ARIA_SORT_DIRECTIONS.has(sortState.direction) ? sortState.direction : null;
+    const ariaSortFor = (column) => {
+        if (!sortState) return undefined;
+        if (sortDirection && column.key === sortState.key) return sortDirection;
+        return column.sortable ? 'none' : undefined;
+    };
+
+    /* The totals row shows only beside real rows: never with a skeleton, an
+       error or an empty page, where it would read as a figure of nothing. */
+    const summary = summaryRow && typeof summaryRow === 'object' && !loading && rows.length > 0
+        ? summaryRow
+        : null;
+    const summaryCells = summary?.cells && typeof summary.cells === 'object' ? summary.cells : {};
+    const summaryLabel = summary ? textLabel(summary.label, 'Summary') : null;
+    const summaryCard = summary ? (summary.mobileCard || {
+        title: summaryCells[columns[0]?.key] ?? summary.label,
+        fields: columns.slice(1)
+            .filter((column) => summaryCells[column.key] != null)
+            .map((column) => ({
+                key: column.key,
+                label: column.header || column.label || column.key,
+                value: summaryCells[column.key],
+            })),
+    }) : null;
+
+    /* The icon-only toggle (design canvas): a line chevron, 44 x 44, named by
+       its aria-label. It sits in the card header ('head') and, with
+       expandIconOnly, in the desktop column. */
+    const iconExpansionButton = (row, index, id, isExpanded, placement) => (
         <AppButton
             variant="ghost"
             size="sm"
-            className="app-data-table__expand-button"
-            icon={<IconExpand open={isExpanded} size={13} />}
+            className={`app-data-table__expand-button app-data-table__expand-button--icon app-data-table__expand-button--${placement}`}
+            icon={isExpanded ? <IconChevD size={14} /> : <IconChevR size={14} />}
             onClick={() => updateExpansion(row, index)}
-            disabled={!expandable}
             aria-expanded={isExpanded}
             aria-controls={expansionPanelId(id)}
             aria-label={`${isExpanded ? 'Hide' : 'Show'} ${expansionName(row, isExpanded)}`}
-        >
-            {isExpanded ? 'Hide' : 'Details'}
-        </AppButton>
+        />
     );
+
+    const expansionButton = (row, index, id, isExpanded, expandable) => {
+        /* Icon only: a row that cannot expand shows no toggle at all. */
+        if (expandIconOnly) return expandable ? iconExpansionButton(row, index, id, isExpanded, 'column') : null;
+        return (
+            <AppButton
+                variant="ghost"
+                size="sm"
+                className="app-data-table__expand-button"
+                icon={<IconExpand open={isExpanded} size={13} />}
+                onClick={() => updateExpansion(row, index)}
+                disabled={!expandable}
+                aria-expanded={isExpanded}
+                aria-controls={expansionPanelId(id)}
+                aria-label={`${isExpanded ? 'Hide' : 'Show'} ${expansionName(row, isExpanded)}`}
+            >
+                {isExpanded ? 'Hide' : 'Details'}
+            </AppButton>
+        );
+    };
+    const headExpansionButton = (row, index, id, isExpanded) => iconExpansionButton(row, index, id, isExpanded, 'head');
+    const expandInHead = mobileExpandPlacement === 'head';
 
     if (error) {
         return (
@@ -220,13 +350,33 @@ export const AppDataTable = ({
         );
     }
 
+    if (density === 'compact' && !loading && rows.length === 0) {
+        return (
+            <section className={rootClass} aria-busy={paginationLoading || undefined}>
+                <div
+                    className="app-data-table__content app-data-table__compact-empty"
+                    id={paginationProps && !suppliedPaginationControls ? paginationControls : undefined}
+                    role="status"
+                    aria-label={textLabel(caption, 'Records')}
+                >
+                    <div className="app-data-table__empty">
+                        <strong>{emptyTitle}</strong>
+                        <span>{emptyMessage}</span>
+                        {emptyAction}
+                    </div>
+                </div>
+                {paginationFooter}
+            </section>
+        );
+    }
+
     return (
         <section className={rootClass} aria-busy={paginationLoading || undefined}>
             <div
                 className="app-data-table__content"
                 id={paginationProps && !suppliedPaginationControls ? paginationControls : undefined}
             >
-                <div className="app-data-table__desktop">
+                {!compactTableView && <div className="app-data-table__desktop">
                     {loading ? (
                         <TableSkeleton
                             columns={Array.from({ length: totalColumns }, (_, index) => index === 0 && hasSelection ? '' : columns[index - (hasSelection ? 1 : 0)]?.header || '')}
@@ -240,12 +390,16 @@ export const AppDataTable = ({
                                 <tr>
                                     {hasSelection && (
                                         <th className="app-data-table__selection" scope="col">
+                                            {/* CLEANUP-R3-G2-FU4: the shared checkbox (U107), not a bare
+                                                input. It keeps indeterminate as a DOM property and
+                                                re-applies it after every render, which the local ref
+                                                callback did not. No visible label, so it is named by
+                                                aria-label and centres as .app-checkbox--box-only. */}
                                             {showSelectAll && (
-                                                <input
-                                                    type="checkbox"
+                                                <AppCheckbox
                                                     checked={allSelected}
-                                                    ref={(node) => { if (node) node.indeterminate = !allSelected && someSelected; }}
-                                                    onChange={(event) => toggleAll(event.target.checked)}
+                                                    indeterminate={!allSelected && someSelected}
+                                                    onChange={(checked) => toggleAll(checked)}
                                                     aria-label="Select all eligible records on this page"
                                                 />
                                             )}
@@ -253,12 +407,16 @@ export const AppDataTable = ({
                                         </th>
                                     )}
                                     {columns.map((column) => (
-                                        <th key={column.key} scope="col" className={column.align === 'right' ? 'is-number' : ''}>
+                                        <th key={column.key} scope="col" className={cellClass(column)} aria-sort={ariaSortFor(column)}>
                                             {column.header || column.label || column.key}
                                         </th>
                                     ))}
                                     {actions && <th scope="col" className="app-data-table__actions-head">ACTIONS</th>}
-                                    {hasExpansion && <th scope="col" className="app-data-table__expand-head">DETAIL</th>}
+                                    {hasExpansionColumn && (
+                                        <th scope="col" className="app-data-table__expand-head">
+                                            {expandIconOnly ? <span className="sr-only">Details</span> : 'DETAIL'}
+                                        </th>
+                                    )}
                                 </tr>
                             </thead>
                             <tbody>
@@ -286,26 +444,28 @@ export const AppDataTable = ({
                                             ].filter(Boolean).join(' ')}>
                                                 {hasSelection && (
                                                     <td className="app-data-table__selection">
-                                                        <input
-                                                            type="checkbox"
+                                                        <AppCheckbox
                                                             checked={isSelected}
                                                             disabled={!selectable}
-                                                            onChange={(event) => toggleRow(row, index, event.target.checked)}
-                                                            aria-label={`Select ${row.tagId || row.name || 'record'}`}
+                                                            onChange={(checked) => toggleRow(row, index, checked)}
+                                                            aria-label={selectionLabel(row, index)}
                                                         />
                                                     </td>
                                                 )}
                                                 {columns.map((column) => (
-                                                    <td key={column.key} className={column.align === 'right' ? 'is-number' : ''}>
+                                                    <td key={column.key} className={cellClass(column)}>
                                                         {renderCell(column, row)}
                                                     </td>
                                                 ))}
                                                 {actions && (
                                                     <td className="app-data-table__actions">
-                                                        <div className="app-data-table__action-group">{actions(row)}</div>
+                                                        <div className="app-data-table__action-group">
+                                                            {actions(row)}
+                                                            {expansionInActions && expansionButton(row, index, id, isExpanded, expandable)}
+                                                        </div>
                                                     </td>
                                                 )}
-                                                {hasExpansion && (
+                                                {hasExpansionColumn && (
                                                     <td className="app-data-table__expand-cell">
                                                         {expansionButton(row, index, id, isExpanded, expandable)}
                                                     </td>
@@ -329,11 +489,29 @@ export const AppDataTable = ({
                                     );
                                 })}
                             </tbody>
+                            {summary && (
+                                <tfoot>
+                                    <tr className="app-data-table__summary-row" title={summary.title || undefined}>
+                                        {hasSelection && <td className="app-data-table__selection" />}
+                                        {columns.map((column, index) => (index === 0 ? (
+                                            <th key={column.key} scope="row">
+                                                {summaryCells[column.key] ?? summary.label}
+                                            </th>
+                                        ) : (
+                                            <td key={column.key} className={cellClass(column)}>
+                                                {summaryCells[column.key] ?? null}
+                                            </td>
+                                        )))}
+                                        {actions && <td className="app-data-table__actions" />}
+                                        {hasExpansionColumn && <td className="app-data-table__expand-cell" />}
+                                    </tr>
+                                </tfoot>
+                            )}
                         </table>
                     )}
-                </div>
+                </div>}
 
-                <div className="app-data-table__mobile">
+                {compactTableView && <div className="app-data-table__mobile">
                     {loading ? (
                         Array.from({ length: minRows }).map((_, index) => (
                             <div className="mobile-data-card app-data-table__mobile-skeleton" key={index} aria-hidden>
@@ -353,7 +531,8 @@ export const AppDataTable = ({
                         const selectable = isRowSelectable(row, index);
                         const expandable = hasExpansion && isRowExpandable(row, index);
                         const isExpanded = expandable && expandedIds.has(id);
-                        const card = mobileCard?.(row) || {
+                        const renderedCard = mobileCard?.(row);
+                        const card = (isValidElement(renderedCard) ? renderedCard.props : renderedCard) || {
                             title: renderCell(columns[0], row),
                             meta: columns[1] ? renderCell(columns[1], row) : null,
                             fields: columns.slice(2, 6).map((column) => ({
@@ -363,26 +542,40 @@ export const AppDataTable = ({
                             })),
                         };
                         const rowActions = actions ? actions(row) : card.actions;
-                        const cardActions = (rowActions || expandable) ? (
+                        /* A card element passed whole keeps the footer toggle. */
+                        const headExpand = expandInHead && !isValidElement(renderedCard);
+                        const footExpand = expandable && !headExpand;
+                        const cardActions = (rowActions || footExpand) ? (
                             <>
                                 {rowActions}
-                                {expandable && expansionButton(row, index, id, isExpanded, expandable)}
+                                {footExpand && expansionButton(row, index, id, isExpanded, expandable)}
                             </>
                         ) : null;
+                        const sharedCardProps = {
+                            selected: selectedIds.has(id),
+                            selectable: hasSelection,
+                            selectionDisabled: !selectable,
+                            onSelect: (checked) => toggleRow(row, index, checked),
+                            selectionLabel: selectionLabel(row, index),
+                            actions: cardActions,
+                            /* 'head': the toggle joins the title row, top-right. */
+                            ...(headExpand ? {
+                                title: (
+                                    <span className="app-data-table__mobile-head">
+                                        <span className="app-data-table__mobile-head-title">{card.title}</span>
+                                        {expandable && headExpansionButton(row, index, id, isExpanded)}
+                                    </span>
+                                ),
+                            } : {}),
+                        };
                         return (
                             <div
-                                className={`app-data-table__mobile-record${isExpanded ? ' is-expanded' : ''}`}
+                                className={`app-data-table__mobile-record${isExpanded ? ' is-expanded' : ''}${headExpand ? ' has-head-expand' : ''}`}
                                 key={id}
                             >
-                                <MobileDataCard
-                                    {...card}
-                                    selected={selectedIds.has(id)}
-                                    selectable={hasSelection}
-                                    selectionDisabled={!selectable}
-                                    onSelect={(checked) => toggleRow(row, index, checked)}
-                                    selectionLabel={`Select ${row.tagId || row.name || 'record'}`}
-                                    actions={cardActions}
-                                />
+                                {isValidElement(renderedCard)
+                                    ? cloneElement(renderedCard, sharedCardProps)
+                                    : <MobileDataCard {...card} {...sharedCardProps} />}
                                 {isExpanded && compactTableView && (
                                     <div
                                         className="app-data-table__expanded-content app-data-table__expanded-content--mobile"
@@ -396,7 +589,13 @@ export const AppDataTable = ({
                             </div>
                         );
                     })}
-                </div>
+                    {summaryCard && (
+                        <div className="app-data-table__mobile-summary" role="group" aria-label={summaryLabel}>
+                            <MobileDataCard className="app-data-table__summary-card"
+                                title={summaryCard.title} meta={summaryCard.meta} fields={summaryCard.fields || []} />
+                        </div>
+                    )}
+                </div>}
             </div>
 
             {paginationFooter}

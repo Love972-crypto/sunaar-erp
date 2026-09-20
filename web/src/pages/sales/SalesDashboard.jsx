@@ -1,92 +1,196 @@
 /* Sales Overview — the MD's console.
  *
- * Answers, in order: TOTAL kitna hua (vs last month / last year),
- * category ratio, SHOWROOM-wise (code-keyed), VENDOR contribution,
- * RSO performance (emp_code-keyed) — all for any date range.
+ * Answers, in order: TOTAL kitna hua (vs last month / last year, same
+ * showrooms), TARGET vs achievement and KITTY for the month, category ratio,
+ * SHOWROOM-wise (code-keyed), VENDOR contribution, RSO performance
+ * (emp_code-keyed) and the daily trend — all for any date range.
  *
- * Data: /sales/pulse (comparisons) + /sales/insights (totals, categories,
- * daily trend) + /sales/showrooms-range (code-keyed, cat mix) +
- * /sales/vendors + /sales/rsos (emp_code, cat mix, current branch).
+ * Data (one reporting service, shared with the Main Dashboard):
+ *   /sales/reporting-roster  showroom picker (no fact scan)
+ *   /sales/pulse             selected period, five category buckets
+ *                            (Unclassified on its own), same-showroom
+ *                            LM / LY pairs, returns, freshness
+ *   /sales/day, /sales/pulse (current month)  Today and Current MTD
+ *   /sales/pulse (one day, asOf)  FTD · For the day (OQ-01), the date chosen
+ *                            as FTD date in the filters, yesterday by default
+ *   /targets/dashboard       month of the applied `to` date: store heads,
+ *                            Kitty summary (the same payload Main reads)
+ *   /sales/insights          daily series (null days kept as gaps)
+ *   /sales/showrooms-range, /sales/vendors, /sales/rsos  paginated registers
  * All endpoints are branch-scoped server-side for non-admin roles.
  *
- * UI contract (owner mandate): compact toolbar (no space-hogging picker),
- * shared KpiCard only, every section collapsible, paginated lists, no
- * stray divider lines — rhythm comes from card gaps + consistent padding.
- * Styles: styles/sales-overview.css (.sov-* namespace).
+ * Rules kept here:
+ * - Sections load independently (owner decision OQ-18): each card has its
+ *   own skeleton, error and retry; nothing waits for a page-wide loader.
+ * - Missing data is never 0: unknown amounts read "No data".
+ * - A previous scope's rows are never shown under a new date or showroom
+ *   selection; page, search and sort changes keep them while refetching.
+ * - Achievement = Σ known actual ÷ Σ base-tier target (utils/targetReporting.js,
+ *   owner decision OQ-13), never an average of percentages.
+ * - Kitty: gross new value is the headline (OQ-13), the other monthly source
+ *   fields keep their source names, and Kitty is never added to Total Sales.
+ *   The head strip, Kitty cards, category grid, FTD card and showroom targets
+ *   are the shared parts in components/sales/DashboardParts.jsx and
+ *   ShowroomTargetTable.jsx, so both
+ *   dashboards show the same figures in the same words.
+ * - Comparisons: elapsed complete months against complete months; partial
+ *   periods, and a month still trading today, against the same elapsed days;
+ *   unequal day counts are stated.
+ *
+ * UI contract (owner mandate): compact toolbar, shared KpiCard / SectionCard
+ * / AppDataTable only, every section collapsible, paginated lists.
+ * Styles: styles/sales-overview.css (.sov-* namespace) + shared components.
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import toast from 'react-hot-toast';
+import { useNavigate } from 'react-router-dom';
 
+import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { salesApi } from '../../api/sales.js';
-import { useApiQuery, useApiQueries } from '../../hooks/useApiQuery.js';
-import { compactRs, fullRs, fullN, formatPct, prettyDate } from '../../utils/numberFormat.js';
+import { targetsApi } from '../../api/targets.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { compactRs, fullRs, fullN, formatPct, formatPctKnown, prettyDate, prettyMonth } from '../../utils/numberFormat.js';
 import { withoutAdminRso } from '../../utils/rso.js';
-import { AppPagination, KpiCard, BrandLoader, SectionCard as Section, AppSearchBar, AppDropdown } from '../../components/shared/index.js';
-import { SalesCategoryMixValues } from '../../components/sales/SalesCadenceParts.jsx';
-import { AsyncContentRegion, BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import {
-    IconRefresh,
-    IconLayers, IconReports, IconRing, IconBox,
+    AppPagination, KpiCard, SectionCard as Section, AppSearchBar, AppButton, PageContainer, useCompactView,
+} from '../../components/shared/index.js';
+import { SalesCategoryMixValues, SalesTrendLineChart } from '../../components/sales/SalesCadenceParts.jsx';
+import { ShowroomTargetTable, TARGET_HEADS } from '../../components/sales/ShowroomTargetTable.jsx';
+import {
+    DashboardCategoryGrid, FtdKpiCard, KittyOverview, TargetHeadKpi, ftdPulseParams, useFtdFilter,
+} from '../../components/sales/DashboardParts.jsx';
+import { BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
+import {
+    IconRefresh, IconLayers, IconReports, IconBox, IconRupee, IconReturn, IconStore, IconCard, IconTarget,
 } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
+import { SalesShowroomRangeSection } from './SalesShowroomRangeSection.jsx';
+import { SalesReportingFilters } from '../../components/sales/SalesReportingFilters.jsx';
+import { useSalesReportingFilters } from '../../hooks/useSalesReportingFilters.js';
+import { reportingRange, writeReportingFilters } from '../../utils/salesReporting.js';
+import { summarizeTargetHead } from '../../utils/targetReporting.js';
+import { showroomDetailLink } from './salesDetailNavigation.js';
 
-/* ─── Category palette — one source for category cues on this page ─── */
-const CATS = [
-    { slug: 'gold-plain',        label: 'Gold Plain', color: '#f59e0b' },
-    { slug: 'diamond-jewellery', label: 'Diamond',    color: '#06b6d4' },
-    { slug: 'pjws',              label: 'PJWS',       color: '#f43f5e' },
-    { slug: 'others',            label: 'Others',     color: '#8b5cf6' },
-];
-/* The API speaks two slug dialects: insights.categories uses short slugs
-   (diamond / other) while byCategory rows use canonical ones
-   (diamond-jewellery / others). Alias both to one palette. */
-const CAT_BY_SLUG = {
-    ...Object.fromEntries(CATS.map((c) => [c.slug, c])),
-    diamond: CATS[1],
-    other:   CATS[3],
-};
+/* ─── Formatting (missing is never zero) ────────────────────────────── */
+const hasNumber = value => value != null && value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value));
+const money = value => hasNumber(value) ? compactRs(value) : 'No data';
+const moneyTitle = value => hasNumber(value) ? fullRs(value) : 'No observed amount';
+const count = value => hasNumber(value) ? fullN(value) : 'No data';
+const percent = value => hasNumber(value) ? Number(value) === 0 ? '0%' : formatPct(value) : 'Not available';
+const recordsMeta = totals => `${count(totals?.bills)} bills · ${count(totals?.pieces)} source lines`;
+const windowText = window => window?.from && window?.to ? `${prettyDate(window.from)} – ${prettyDate(window.to)}` : 'Window unavailable';
+const plural = (value, word) => `${fullN(value)} ${word}${Number(value) === 1 ? '' : 's'}`;
+const signedPercent = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 
-/* ─── Date helpers ──────────────────────────────────────────────────── */
-const ymd = (d) => {
-    const x = new Date(d);
-    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-};
-const todayYMD     = () => ymd(new Date());
-const firstOfMonth = () => { const d = new Date(); d.setDate(1); return ymd(d); };
-const lastMonthRange = () => {
-    const d = new Date(); d.setDate(1); d.setDate(0);          // last day of prev month
-    const to = ymd(d); d.setDate(1);
-    return { from: ymd(d), to };
-};
-const fyStart = () => {
-    const d = new Date();
-    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-    return `${fy}-04-01`;
+/** The sales window behind a target month (1st → month end, or → today while
+ *  it runs), mirroring the server's actualWindow until the payload arrives. */
+const targetMonthWindow = (month, today) => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '')) return null;
+    const [year, monthNumber] = month.split('-').map(Number);
+    const end = new Date(0);
+    end.setUTCFullYear(year, monthNumber, 0);
+    const monthEnd = end.toISOString().slice(0, 10);
+    const from = `${month}-01`;
+    return from > today ? { from, to: null, available: false } : { from, to: monthEnd < today ? monthEnd : today, available: true };
 };
 
-const PRESETS = [
-    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
-    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonth(), to: todayYMD() }) },
-    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
-    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
-];
-const presetFor = (from, to) =>
-    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
+/* ─── Scope-safe placeholders (DASH-14) ─────────────────────────────── */
+/* A register keeps its previous rows only while the applied scope (dates +
+   showrooms) is unchanged, so paging, searching and sorting stay calm. A new
+   scope starts its own loading frame: old-scope rows never sit under the new
+   date or showroom label, and a slow old response cannot replace the new one
+   (each scope caches under its own key). */
+const sameScope = (a, b) => Boolean(a) && Boolean(b) && a.from === b.from && a.to === b.to
+    && (a.branchCodes || []).join(',') === (b.branchCodes || []).join(',');
+const keepWithinScope = scope => (previous, previousQuery) => (sameScope(previousQuery?.queryKey?.[2], scope) ? previous : undefined);
+
+/* ─── Comparisons (DASH-06 / DASH-07) ───────────────────────────────── */
+const COMPARISONS = {
+    mom: { previousKey: 'lmMtd', short: 'LM', label: 'Previous month window', unavailable: 'Comparison unavailable for multi-month ranges' },
+    yoy: { previousKey: 'lyMtd', short: 'LY', label: 'Previous year window', unavailable: 'Comparison unavailable for ranges longer than a year' },
+};
+const comparisonAvailable = pair => Boolean(pair) && pair.basis !== 'comparison-unavailable' && pair.window?.available !== false;
+const comparisonWindow = (pulse, kind) => {
+    const pair = pulse?.comparable?.[kind];
+    return pair?.window?.from ? pair.window : pulse?.[COMPARISONS[kind].previousKey]?.window;
+};
+/* An elapsed complete month compares with the complete month before (a
+   30-day month can sit against a 31-day one); the day counts say so instead
+   of hiding it. A month still trading today compares the same days. */
+const daysBasis = window => (hasNumber(window?.elapsedDays) && hasNumber(window?.comparisonDays)
+    && Number(window.elapsedDays) !== Number(window.comparisonDays)
+    ? `${fullN(window.elapsedDays)} days against ${fullN(window.comparisonDays)}` : null);
+
+/** '+50.0% = (₹900 − ₹600) ÷ ₹600 over 2 showrooms observed in both windows · vs LM 01-Jul-2026 – 31-Jul-2026'. */
+const comparisonBasis = (pulse, kind) => {
+    const pair = pulse?.comparable?.[kind];
+    const { previousKey, short } = COMPARISONS[kind];
+    const current = pair?.thisMtd?.value;
+    const previous = pair?.[previousKey]?.value;
+    const growth = pair?.growth?.value;
+    if (!comparisonAvailable(pair) || !hasNumber(current) || !hasNumber(previous) || !hasNumber(growth)) return undefined;
+    const days = daysBasis(pair.window);
+    return `${signedPercent.format(Number(growth))}% = (${fullRs(current)} − ${fullRs(previous)}) ÷ ${fullRs(previous)} over ${plural(pair.branchCount, 'showroom')} observed in both windows · vs ${short} ${windowText(comparisonWindow(pulse, kind))}${days ? ` · ${days}` : ''}`;
+};
+
+/** The previous-window card shows the comparable pair, so its percentage can
+ *  be derived from the two rupee figures on screen. */
+const previousWindowCard = (pulse, kind) => {
+    const { previousKey, unavailable } = COMPARISONS[kind];
+    const pair = pulse?.comparable?.[kind];
+    const window = comparisonWindow(pulse, kind);
+    if (!comparisonAvailable(pair)) return { value: 'Not available', title: unavailable, sub: unavailable };
+    const showrooms = Number(pair.branchCount) || 0;
+    const days = daysBasis(pair.window);
+    if (showrooms === 0) {
+        return { value: 'No data', title: 'No showroom has records in both windows',
+            sub: `${windowText(window)} · No showroom observed in both windows` };
+    }
+    const all = pulse?.[previousKey];
+    const allObserved = all?.coverage?.observedShowrooms ?? all?.totals?.branches;
+    const showAll = hasNumber(allObserved) && showrooms < Number(allObserved);
+    return {
+        value: money(pair[previousKey]?.value),
+        title: `${moneyTitle(pair[previousKey]?.value)} · same ${plural(showrooms, 'showroom')}${days ? ` · ${days}` : ''}`,
+        sub: <>
+            Same {plural(showrooms, 'showroom')} · current <span title={moneyTitle(pair.thisMtd?.value)}>{money(pair.thisMtd?.value)}</span> · {windowText(window)}
+            {days && ` · ${days}`}
+            {showAll && <span data-comparison-all="true" title={`All selected showrooms: ${moneyTitle(all?.totals?.value)}`}> · All selected showrooms {money(all?.totals?.value)}</span>}
+        </>,
+    };
+};
+
+/** Return ratio with its explicit denominator (Return value ÷ gross sale value). */
+const returnsCard = (totals) => {
+    const basis = 'Return value ÷ gross sale value';
+    if (!totals || !(Number(totals.pieces) > 0)) return { value: 'No data', title: 'No observed records', sub: `${basis} · no observed records` };
+    if (!hasNumber(totals.returnRatioPct)) {
+        const reason = Number(totals.undirectedLines) > 0
+            ? `${count(totals.undirectedLines)} source lines have no sale or return direction`
+            : hasNumber(totals.grossSaleValue) ? 'no positive gross sale value' : 'gross sale value unknown';
+        return { value: 'Not available', title: `${basis}: ${reason}`, sub: `${basis} · ${reason}` };
+    }
+    const returned = hasNumber(totals.returnValue) ? Math.abs(Number(totals.returnValue)) : null;
+    return {
+        value: formatPctKnown(totals.returnRatioPct),
+        title: `${moneyTitle(returned)} returned ÷ ${moneyTitle(totals.grossSaleValue)} gross sale value`,
+        sub: `${basis} · ${money(returned)} of ${money(totals.grossSaleValue)} · ${count(totals.returnLines)} return lines`,
+    };
+};
+
+/* ─── Target heads (DASH-02) — the shared strip, same as Main ────────── */
+const HEAD_ICONS = { sale: IconRupee, diamond: IconLayers, antique: IconBox, kitty: IconCard };
+const headLabel = head => (head.slug === 'kitty' ? 'Kitty · gross new' : head.label);
 
 /* ─── Tiny shared pieces (page-local) ───────────────────────────────── */
 
 /* Horizontal share bar — value as % of the section's max/total. */
 const ShareBar = ({ pct }) => (
     <span className="sov-sharebar" aria-hidden>
-        <span className="sov-sharebar__fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+        <span className="sov-sharebar__fill" style={{ width: `${Math.max(0, Math.min(100, Number(pct) || 0))}%` }} />
     </span>
 );
-
-/* Section + AppPagination are shared so every operational register keeps
-   the same attached footer and fixed page contract. */
 
 /* ─── Page ──────────────────────────────────────────────────────────── */
 
@@ -94,88 +198,110 @@ export const SalesDashboard = () => {
     usePageHeaderSet({
         label: 'Sales',
         title: 'Sales Overview',
-        tag: 'Total, showroom-wise, vendor contribution and RSO performance for any range.',
+        tag: 'Total, targets, showroom-wise, vendor contribution and RSO performance for any range.',
     });
 
     const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
-
-    /* Dates persist in the URL so Back from a drill page restores them. */
-    const [from, setFrom] = useState(searchParams.get('from') || firstOfMonth());
-    const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
-    const preset = presetFor(from, to);
-
-    /* Showroom filter. Uppercase branch code, '' = all showrooms.
-       Seeded from the URL so a shared link and Back-from-a-drill restore it. */
-    const [branch, setBranch] = useState((searchParams.get('branch') || '').toUpperCase());
+    const reporting = useSalesReportingFilters();
+    /* FTD (OQ-01): one IST business date, chosen in the filters (URL `ftd`). */
+    const ftd = useFtdFilter({ filters: reporting.filters, today: reporting.today });
+    const { user } = useAuth();
+    /* The 'user' (RSO) role's sales payloads are its own sales (server scope). */
+    const ownSales = user?.role === 'user';
+    const { from, to, branchCodes } = reporting.filters;
+    const branchKey = branchCodes.join(',');
+    const enabled = !reporting.error;
+    const currentMonth = reportingRange('mtd', reporting.today);
+    const selectedIsCurrentMonth = from === currentMonth.from && to === currentMonth.to;
+    /* Targets and Kitty are whole-month figures: the month of the applied `to`. */
+    const targetMonth = String(to || '').slice(0, 7);
+    const scope = useMemo(() => ({ from, to, branchCodes }), [from, to, branchKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    /* Phones get the Main Dashboard's single Kitty card (D-Main-Dashboard-mobile-39-6);
+       the breakpoint is the shared one, never a fourth copy. */
+    const compact = useCompactView();
 
     const [showroomPage, setShowroomPage] = useState(1);
+    const [showroomQ, setShowroomQ] = useState('');
+    const [showroomDQ, setShowroomDQ] = useState('');
+    const [showroomSort, setShowroomSort] = useState('value_desc');
     const [vendPage, setVendPage]         = useState(1);
     const [rsPage, setRsPage]             = useState(1);
     const [rsQ, setRsQ]           = useState('');
     const [rsDQ, setRsDQ]         = useState('');
-    const [lastSyncAt, setLastSyncAt] = useState(null);
-
-    useEffect(() => {
-        setSearchParams({ from, to, ...(branch ? { branch } : {}) }, { replace: true });
-    }, [from, to, branch, setSearchParams]);
+    const [manualRefresh, setManualRefresh] = useState(false);
 
     /* Debounce the RSO search into rsDQ (part of the query key below). */
     useEffect(() => { const t = setTimeout(() => setRsDQ(rsQ.trim()), 250); return () => clearTimeout(t); }, [rsQ]);
-    /* New date range → both paginated lists snap back to page 1. */
-    useEffect(() => { setShowroomPage(1); setVendPage(1); setRsPage(1); }, [from, to, branch]);
+    /* New date range or showrooms → every paginated list snaps back to page 1. */
+    useEffect(() => { setShowroomPage(1); setVendPage(1); setRsPage(1); }, [from, to, branchKey]);
     useEffect(() => { setRsPage(1); }, [rsDQ]);
+    useEffect(() => {
+        if (!showroomQ.trim()) { setShowroomDQ(''); return undefined; }
+        const timer = setTimeout(() => setShowroomDQ(showroomQ.trim()), 300);
+        return () => clearTimeout(timer);
+    }, [showroomQ]);
+    useEffect(() => { setShowroomPage(1); }, [showroomDQ, showroomSort]);
 
     /* ── data (React Query: cached 60s, instant on revisit; stale data
-       revalidates in the background). Keys vary by range/page/search so each
-       variant caches independently. ── */
-    /* `branch` is in EVERY key. Miss one and React Query serves the previous
-       showroom's payload from its own cache — no request, no error. */
-    const branchCode = branch || undefined;
-    const coreQ = useApiQueries([
-        { key: ['sales', 'pulse',     { from, to, branch }], fetcher: () => salesApi.pulse({ from, to, branchCode }) },
-        { key: ['sales', 'overview',  { from, to, branch }], fetcher: () => salesApi.overview({ from, to, branchCode }) },
-    ], { refetchInterval: 60_000 });   // auto-refresh while viewing
-    const [pulse, overview] = coreQ.results;
+       revalidates in the background). The complete showroom selection is in
+       EVERY key. Miss one and React Query serves the previous showroom's
+       payload from its own cache — no request, no error. Each section owns
+       its query so one slow or failed report never blanks its siblings. ── */
+    const live = { enabled, refetchInterval: 60_000 };
+    /* The picker reads the authorized roster without a selection, so it never
+       reloads (or disables itself) when the applied showrooms change. Whether
+       the applied selection is valid comes from every report's `selection`. */
+    const rosterQ = useApiQuery(['sales', 'reporting-roster', { branchCodes: [] }],
+        () => salesApi.reportingRoster({}), { enabled });
+    const pulseQ = useApiQuery(['sales', 'pulse', { from, to, branchCodes }],
+        () => salesApi.pulse({ from, to, branchCodes }), live);
+    const mtdQ = useApiQuery(['sales', 'pulse', { ...currentMonth, branchCodes }],
+        () => salesApi.pulse({ ...currentMonth, branchCodes }), { ...live, enabled: enabled && !selectedIsCurrentMonth });
+    const dayQ = useApiQuery(['sales', 'day', { date: reporting.today, branchCodes }],
+        () => salesApi.day({ date: reporting.today, branchCodes }), live);
+    /* FTD: that one day with asOf, so the server returns `ftd` beside it. */
+    const ftdScope = ftdPulseParams(ftd.date, branchCodes);
+    const ftdQ = useApiQuery(['sales', 'pulse', ftdScope], () => salesApi.pulse(ftdScope),
+        { ...live, enabled: enabled && !ftd.error });
+    const overviewQ = useApiQuery(['sales', 'overview', { from, to, branchCodes }],
+        () => salesApi.overview({ from, to, branchCodes }), live);
+    const targetsQ = useApiQuery(['targets', 'dashboard', { month: targetMonth, branchCodes }],
+        () => targetsApi.dashboard(targetMonth, branchCodes), { ...live, retry: 0 });
+
     const showroomsQ = useApiQuery(
-        ['sales', 'showrooms', { from, to, branch, page: showroomPage, perPage: PAGINATION_PAGE_SIZE }],
+        ['sales', 'showrooms', { from, to, branchCodes, q: showroomDQ, sortBy: showroomSort, page: showroomPage, perPage: PAGINATION_PAGE_SIZE }],
         () => salesApi.showroomsByRange({
             from,
             to,
             page: showroomPage,
             perPage: PAGINATION_PAGE_SIZE,
-            branchCode,
+            branchCodes,
+            q: showroomDQ || undefined,
+            sortBy: showroomSort,
         }),
-        { placeholderData: (prev) => prev, refetchInterval: 60_000 },
+        { ...live, placeholderData: keepWithinScope(scope) },
     );
     const showrooms = showroomsQ.data;
     const busyShowrooms = showroomsQ.isFetching;
-    const busyCore = coreQ.isFetching || busyShowrooms;
 
     const vendorsQ = useApiQuery(
-        ['sales', 'vendors', { from, to, branch, page: vendPage, perPage: PAGINATION_PAGE_SIZE }],
-        () => salesApi.vendors({ from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE, sortBy: 'value', branchCode }),
-        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
+        ['sales', 'vendors', { from, to, branchCodes, page: vendPage, perPage: PAGINATION_PAGE_SIZE }],
+        () => salesApi.vendors({ from, to, page: vendPage, perPage: PAGINATION_PAGE_SIZE, sortBy: 'value', branchCodes }),
+        { enabled, placeholderData: keepWithinScope(scope) },   // same scope: keep the current page visible while the next loads
     );
     const vend = vendorsQ.data;
     const busyVend = vendorsQ.isFetching;
 
     const rsosQ = useApiQuery(
-        ['sales', 'rsos', { from, to, branch, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ }],
-        () => salesApi.rsos({ from, to, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ, sortBy: 'value', withMix: 1, withBranch: 1, branchCode })
+        ['sales', 'rsos', { from, to, branchCodes, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ }],
+        () => salesApi.rsos({ from, to, page: rsPage, perPage: PAGINATION_PAGE_SIZE, q: rsDQ, sortBy: 'value', withMix: 1, withBranch: 1, branchCodes })
             /* ADMIN (shared counter login) is not an RSO — guard covers any API
                build that hasn't excluded it server-side yet. */
             .then((r) => ({ ...r, rows: withoutAdminRso(r.rows) })),
-        { placeholderData: (prev) => prev },
+        { enabled, placeholderData: keepWithinScope(scope) },
     );
     const rs = rsosQ.data;
     const busyRs = rsosQ.isFetching;
-
-    /* Surface load failures the way the old loaders did (toast on error). */
-    useEffect(() => { if (coreQ.error)    toast.error(coreQ.error); }, [coreQ.error]);
-    useEffect(() => { if (showroomsQ.error) toast.error(showroomsQ.error); }, [showroomsQ.error]);
-    useEffect(() => { if (vendorsQ.error) toast.error(vendorsQ.error); }, [vendorsQ.error]);
-    useEffect(() => { if (rsosQ.error)    toast.error(rsosQ.error); }, [rsosQ.error]);
 
     useEffect(() => {
         if (!showrooms || busyShowrooms) return;
@@ -202,84 +328,79 @@ export const SalesDashboard = () => {
         if (rsPage !== validPage) setRsPage(validPage);
     }, [busyRs, rs, rsPage]);
 
-    /* Last refreshed = when the core data last updated. */
-    useEffect(() => { if (overview) setLastSyncAt(new Date()); }, [overview]);
-
-    const refreshAll = () => { coreQ.refetchAll(); showroomsQ.refetch(); vendorsQ.refetch(); rsosQ.refetch(); };
-
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
+    const coreQueries = [pulseQ, dayQ, ...(ftd.error ? [] : [ftdQ]), ...(selectedIsCurrentMonth ? [] : [mtdQ])];
+    const allQueries = [rosterQ, ...coreQueries, overviewQ, targetsQ, showroomsQ, vendorsQ, rsosQ];
+    /* Loading shows on the button only for a manual refresh, never for the
+       60-second background revalidation. */
+    const refreshAll = async () => {
+        if (manualRefresh) return;
+        setManualRefresh(true);
+        try { await Promise.allSettled(allQueries.map(query => query.refetch())); }
+        finally { setManualRefresh(false); }
+    };
 
     /* ── derived ── */
-    const totals = overview?.totals;
-    const g      = pulse?.growth;
+    const roster = rosterQ.data;
+    const pulse = pulseQ.data;
+    const todaySnapshot = dayQ.data;
+    const mtdPulse = selectedIsCurrentMonth ? pulse : mtdQ.data;
+    const mtdQuery = selectedIsCurrentMonth ? pulseQ : mtdQ;
+    const overview = overviewQ.data;
+    const targets = targetsQ.data;
+    const invalidSelection = [pulse, overview, todaySnapshot, mtdPulse, targets]
+        .some(report => report?.selection?.valid === false);
 
-    /* Showroom picker options come from overview.branches, which the API
-       builds from core.v_active_branches — the master roster, not from
-       transaction data. So a showroom that has not sold yet still appears,
-       a newly registered one appears the moment it is added, and nothing
-       here is hardcoded. The list stays complete while one is selected. */
-    const showroomOptions = useMemo(() => [
-        { value: '', label: 'All showrooms' },
-        ...(overview?.branches || [])
-            .filter((b) => b.code && b.code !== '—')
-            .map((b) => ({
-                value: String(b.code).toUpperCase(),
-                label: b.name ? `${b.code} · ${b.name}` : b.code,
-            })),
-    ], [overview?.branches]);
+    const totals = pulse?.thisMtd?.totals;
+    const coverage = pulse?.thisMtd?.coverage;
+    const rangeObserved = Number(totals?.pieces) > 0;
+    const comparable = pulse?.comparable;
+    const coverageLabel = coverage
+        ? `${count(coverage.observedShowrooms)} of ${count(coverage.eligibleShowrooms)} trading showrooms have observed records. Complete synchronization is unverified.`
+        : 'Sales figures reflect observed records. Complete synchronization is unverified.';
 
-    const branchRow   = (overview?.branches || []).find((b) => b.code === branch) || null;
-    const branchLabel = branchRow ? (branchRow.name ? `${branch} · ${branchRow.name}` : branch) : branch;
-
-    /* A selected showroom with zero sales is one of two very different
-       things, and the roster tells us which. */
-    const branchNotOpenYet = !!(branch && branchRow && !branchRow.activeSince);
-    const branchNoSales    = !!(branch && branchRow && branchRow.activeSince && !branchRow.traded);
-
-    /* Growth pills: the API nulls these out and sets basis='new-showroom'
-       when the comparison window predates the showroom, so a branch that
-       opened mid-window never renders a +209,401% arrow. */
-    const momNew = g?.momBasis === 'new-showroom';
-    const yoyNew = g?.yoyBasis === 'new-showroom';
-
+    const headlineDeltas = ['mom', 'yoy'].filter(kind => comparisonAvailable(comparable?.[kind])).map(kind => ({
+        kind, value: comparable[kind].growth?.value,
+        label: `vs ${COMPARISONS[kind].short} · same ${plural(comparable[kind].branchCount, 'showroom')}`,
+    }));
+    const comparisonNotes = ['mom', 'yoy'].filter(kind => comparable?.[kind] && !comparisonAvailable(comparable[kind]))
+        .map(kind => COMPARISONS[kind].unavailable);
     const avgTicketMoM = useMemo(() => {
-        /* Same new-showroom guard as the value/pieces/bills deltas — this
-           one is computed client-side, so it needs the check explicitly or
-           it would be the last place a degenerate base still shows up. */
-        if (pulse?.growth?.momBasis === 'new-showroom') return null;
-        const a = pulse?.thisMtd?.totals?.avgTicket, b = pulse?.lmMtd?.totals?.avgTicket;
-        if (!a || !b) return null;
-        return ((a - b) / b) * 100;
-    }, [pulse]);
+        if (!comparisonAvailable(comparable?.mom)) return null;
+        const current = comparable?.mom?.thisMtd?.avgTicket;
+        const previous = comparable?.mom?.lmMtd?.avgTicket;
+        return hasNumber(current) && hasNumber(previous) && Number(previous) !== 0
+            ? ((current - previous) / previous) * 100 : null;
+    }, [comparable]);
+    const previousMonthCard = previousWindowCard(pulse, 'mom');
+    const previousYearCard = previousWindowCard(pulse, 'yoy');
+    const returns = returnsCard(totals);
 
-    const catRows = useMemo(() => (overview?.categories || []).map((c) => ({
-        ...c,
-        meta: c.slug === 'diamond'
-            ? `${fullN(c.dmdCarat, 1)} ct`
-            : `${fullN(c.netWeight, 0)} g`,
-    })), [overview]);
+    const stores = useMemo(() => (Array.isArray(targets?.stores) ? targets.stores : []), [targets]);
+    const heads = useMemo(() => TARGET_HEADS.map(head => ({ ...head, label: headLabel(head) })), []);
+    const kittyHead = useMemo(() => summarizeTargetHead(stores, null, 'kitty'), [stores]);
+    const actualWindow = targets?.actualWindow ?? targetMonthWindow(targetMonth, reporting.today);
+    const targetWindowLabel = actualWindow?.available === false
+        ? 'actuals not available · the month has not started'
+        : actualWindow?.from && actualWindow?.to ? `actuals ${windowText(actualWindow)} · IST` : 'actual window not reported';
+    const spansMonths = from.slice(0, 7) !== to.slice(0, 7);
+    const differsFromRange = !spansMonths && actualWindow?.available !== false
+        && (actualWindow?.from !== from || actualWindow?.to !== to);
+    const ownSalesViewer = targets?.storeScope?.viewerSalesScope === 'own_sales';
+    const storeScopeLabel = targets?.storeScope?.label || 'Showroom total (all RSOs)';
+    const targetsErrorMessage = 'Target figures are unavailable right now. Sales figures on this page are unaffected.';
 
-    const maxShowroom = useMemo(
-        () => Math.max(1, ...(showrooms?.rows || []).map((r) => Number(r.value) || 0)),
-        [showrooms],
-    );
+    /* Status chips in the shared filters: freshness, the target month, coverage. */
+    const updatedAt = [pulseQ, dayQ, ftdQ, mtdQuery, overviewQ, targetsQ]
+        .map(query => query.updatedAt).filter(Boolean)
+        .reduce((latest, at) => Math.max(latest, at), 0) || null;
+    const statusChips = !enabled ? [] : [
+        { key: 'targets', label: `Targets · ${prettyMonth(targetMonth)}`, title: 'Target vs Achievement, Kitty and showroom targets cover this whole month' },
+        ...(hasNumber(coverage?.eligibleShowrooms) && hasNumber(coverage?.observedShowrooms) && Number(coverage.observedShowrooms) < Number(coverage.eligibleShowrooms)
+            ? [{ key: 'coverage', tone: 'warning', label: `${fullN(coverage.observedShowrooms)} of ${fullN(coverage.eligibleShowrooms)} open showrooms sent sales`,
+                title: 'A showroom without records is not counted as zero' }]
+            : []),
+    ];
 
-    /* TOTAL footer for the showroom grid (owner mandate: decision numbers
-       carry a TOTAL row). Mix aggregates by_category across showrooms. */
-    const showroomTotals = useMemo(() => {
-        const rows = showrooms?.rows;
-        if (!rows?.length) return null;
-        const sum = (k) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
-        const value = sum('value'), pieces = sum('pieces'), bills = sum('bills');
-        const byCat = {};
-        rows.forEach((r) => (r.by_category || []).forEach((m) => {
-            byCat[m.slug] = (byCat[m.slug] || 0) + (Number(m.value) || 0);
-        }));
-        const mix = Object.entries(byCat).map(([slug, v]) => ({
-            slug, value: v, pct: value ? +((v / value) * 100).toFixed(1) : 0,
-        }));
-        return { value, pieces, bills, avgTicket: bills ? value / bills : 0, mix };
-    }, [showrooms]);
     const maxVendor = useMemo(
         () => Math.max(1, ...(vend?.rows || []).map((r) => Number(r.value) || 0)),
         [vend],
@@ -289,280 +410,199 @@ export const SalesDashboard = () => {
         [rs],
     );
 
-    const daily = overview?.dailyTrend || [];
-    const maxDaily = Math.max(1, ...daily.map((d) => Number(d.value) || 0));
+    /* Every calendar day stays a slot: a day with no records is a labelled gap,
+       a day whose amount is unknown is labelled as such, a net-negative day
+       sits below the zero baseline. */
+    const daily = useMemo(() => (overview?.dailyTrend || []).map(day => (day.value == null
+        ? { ...day, missingLabel: day.observed === false || !(Number(day.pieces) > 0) ? 'No records' : 'Amount unknown' }
+        : day)), [overview]);
+    const recordedDays = daily.filter(day => Number(day.pieces) > 0).length;
 
-    const openBranch = (code) => navigate(`/sales/branch/${encodeURIComponent(code)}?from=${from}&to=${to}`);
+    const openBranch = (code) => navigate(showroomDetailLink(code, { from, to, branchCodes }));
     const openRso    = (row)  => {
         const slug = row.emp_code ? `${row.name}-${row.emp_code}` : row.name;
-        navigate(`/sales/rso/${encodeURIComponent(slug)}?from=${from}&to=${to}`);
+        navigate(`/sales/rso/${encodeURIComponent(slug)}?${writeReportingFilters(new URLSearchParams(), { from, to, branchCodes })}`);
     };
 
     const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)}`;
+    const failedCore = coreQueries.filter(query => query.error);
+    const staleCore = coreQueries.find(query => query.backgroundError);
 
     /* ── render ── */
     return (
-        <div className="page sov">
+        <PageContainer as="div" className="page sov sales-page">
 
-            {/* ── Toolbar — one slim row: presets · custom dates · refresh ── */}
-            <div className="sov-toolbar" role="group" aria-label="Date range">
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
+            <SalesReportingFilters value={ftd.value} onApply={ftd.onApply} onReset={ftd.onReset}
+                renderFields={ftd.renderFields} additionalActiveCount={ftd.additionalActiveCount}
+                showrooms={roster?.roster || []} loading={!roster && rosterQ.loading && enabled}
+                error={!roster ? rosterQ.error : null} onRetry={rosterQ.refetch}
+                freshness={!enabled || invalidSelection || !pulse ? undefined : pulse.freshness ?? null}
+                updatedAt={updatedAt} statusChips={invalidSelection ? [] : statusChips}
+                actions={<AppButton variant="secondary" size="sm" icon={<IconRefresh size={15} />} disabled={!enabled}
+                    loading={manualRefresh} onClick={refreshAll}>Refresh reports</AppButton>} />
 
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from} max={todayYMD()}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__shop">
-                    <AppDropdown
-                        value={branch}
-                        onChange={setBranch}
-                        options={showroomOptions}
-                        allowClear={false}
-                        searchable
-                        placeholder="All showrooms"
-                        aria-label="Filter by showroom"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    {lastSyncAt && (
-                        <span className="sov-toolbar__sync" title="Last refreshed">
-                            {lastSyncAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busyCore ? 'is-busy' : ''}`}
-                        onClick={refreshAll}
-                        disabled={busyCore}
-                        aria-label="Refresh"
-                        title="Refresh"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                </div>
-            </div>
-
-            {/* ONE Brand loader for the whole page, gated on data EXISTENCE —
-               gating on `busyCore` flashes ₹0 KPIs on the first paint. The
-               vendor/RSO sections below use skeletons, never a 2nd loader. */}
-            {!overview ? (
-                <BrandLoader label="Loading sales overview…" className="sov-pageloader" />
+            {reporting.error ? (
+                <p className="showroom-performance__context" role="alert">{reporting.error.message} Correct the reporting dates to load this report.</p>
+            ) : invalidSelection ? (
+                <Section title="Showroom selection unavailable">
+                    <p role="alert">One or more selected showrooms are unavailable or outside your access. Choose authorized showrooms to view the report.</p>
+                    <AppButton variant="secondary" onClick={() => reporting.apply({ from, to, branchCodes: [] })}>Clear showroom selection</AppButton>
+                </Section>
             ) : (
             <>
-            {/* ── KPI row — the MD's first four answers ── */}
+            <p className="showroom-performance__context">{coverageLabel} Source lines include returns. Kitty is reported separately and is not included in sales.</p>
+
+            {failedCore.length > 0 && (
+                <p className="showroom-performance__context" role="alert">
+                    Some sales figures could not load. Cards without figures read Not available; nothing is shown as ₹0.{' '}
+                    <AppButton variant="secondary" size="sm" loading={failedCore.some(query => query.isFetching)}
+                        onClick={() => failedCore.forEach(query => query.refetch())}>Retry sales figures</AppButton>
+                </p>
+            )}
+            {!failedCore.length && staleCore && (
+                <p className="showroom-performance__context" role="status">
+                    Could not refresh the sales figures. Showing the last loaded figures.{' '}
+                    <AppButton variant="text" size="sm" onClick={() => staleCore.refetch()}>Try again</AppButton>
+                </p>
+            )}
+
+            {/* ── Headline KPIs: selected period from pulse, the same payload Main reads ── */}
             <div className="sov-kpis">
-                <KpiCard
-                    accent="indigo"
-                    icon={<IconReports size={16} />}
-                    label="Total Sale"
-                    value={compactRs(totals?.value)}
-                    title={fullRs(totals?.value)}
-                    sub={`${fullN(totals?.bills)} bills · ${fullN(totals?.pieces)} pcs`}
-                    /* A new showroom gets NO growth pill rather than a
-                       meaningless one — the API already nulls the value, and
-                       DeltaPill drops non-finite input, so this is belt and
-                       braces. The reason is carried on the LM / LY cards. */
-                    deltas={[
-                        ...(momNew ? [] : [{ value: g?.mom?.value, label: 'vs LM' }]),
-                        ...(yoyNew ? [] : [{ value: g?.yoy?.value, label: 'vs LY' }]),
-                    ]}
-                />
-                <KpiCard
-                    accent="violet"
-                    icon={<IconRing size={16} />}
-                    label="Avg Ticket"
-                    value={compactRs(totals?.avgTicket)}
-                    title={fullRs(totals?.avgTicket)}
-                    /* totals.branches counts showrooms that SOLD in the window,
-                       which read "7 showrooms" directly above an 8-row grid
-                       because KHO never sells. Report both, honestly. */
-                    sub={branch
-                        ? `${fullN(totals?.rsos)} RSOs · ${branchLabel}`
-                        : `${fullN(totals?.rsos)} RSOs · ${fullN(totals?.showroomsTrading ?? totals?.branches)} of ${fullN(totals?.showrooms ?? totals?.branches)} showrooms traded`}
-                    deltas={avgTicketMoM == null ? [] : [{ value: avgTicketMoM, label: 'vs LM' }]}
-                />
-                <KpiCard
-                    accent="blue"
-                    icon={<IconLayers size={16} />}
-                    label="Last Month · same dates"
-                    value={compactRs(pulse?.lmMtd?.totals?.value)}
-                    title={fullRs(pulse?.lmMtd?.totals?.value)}
-                    /* Headline MoM compares a changing branch set (7 branches
-                       vs 5 in Aug-2026 = +37.6%); like-for-like over the
-                       branches present in BOTH windows is +34.2%. Show the
-                       honest one whenever it exists. */
-                    sub={pulse?.comparable?.mom?.branchCount > 0
-                            && pulse.comparable.mom.basis !== 'new-showroom'
-                            && pulse.comparable.mom.growth?.value != null
-                        ? `like-for-like ${formatPct(pulse.comparable.mom.growth.value)} (${pulse.comparable.mom.branchCount} showroom${pulse.comparable.mom.branchCount === 1 ? '' : 's'})`
-                        : momNew
-                            ? 'No comparable period — showroom opened later'
-                            : pulse?.lmMtd?.totals
-                                ? `${fullN(pulse.lmMtd.totals.bills)} bills · ${fullN(pulse.lmMtd.totals.pieces)} pcs`
-                                : ''}
-                />
-                <KpiCard
-                    accent="emerald"
-                    icon={<IconBox size={16} />}
-                    label="Last Year · same dates"
-                    value={compactRs(pulse?.lyMtd?.totals?.value)}
-                    title={fullRs(pulse?.lyMtd?.totals?.value)}
-                    /* comparable.yoy is an unconditional object, so the old
-                       truthiness test always passed and a brand-new showroom
-                       printed "like-for-like — (0 showrooms)". Require a real
-                       branch overlap AND a base that is not new. */
-                    sub={pulse?.comparable?.yoy?.branchCount > 0
-                            && pulse.comparable.yoy.basis !== 'new-showroom'
-                            && pulse.comparable.yoy.growth?.value != null
-                        ? `like-for-like ${formatPct(pulse.comparable.yoy.growth.value)} (${pulse.comparable.yoy.branchCount} showroom${pulse.comparable.yoy.branchCount === 1 ? '' : 's'})`
-                        : yoyNew
-                            ? 'No comparable period — showroom opened later'
-                            : pulse?.lyMtd?.totals
-                                ? `${fullN(pulse.lyMtd.totals.bills)} bills · ${fullN(pulse.lyMtd.totals.pieces)} pcs`
-                                : ''}
-                />
+                <KpiCard icon={<IconReports size={16} />} label="Today · IST" loading={dayQ.loading}
+                    value={dayQ.error ? 'Not available' : money(todaySnapshot?.totals?.value)}
+                    title={dayQ.error ? 'Today’s sales could not load' : moneyTitle(todaySnapshot?.totals?.value)}
+                    sub={`${prettyDate(todaySnapshot?.date || reporting.today)} · ${dayQ.error ? 'could not load' : recordsMeta(todaySnapshot?.totals)}`} />
+                <FtdKpiCard query={ftdQ} date={ftd.date} dateError={ftd.error} ownSales={ownSales} icon={<IconReports size={16} />} />
+                <KpiCard icon={<IconReports size={16} />} label="Current MTD · IST" loading={mtdQuery.loading}
+                    value={mtdQuery.error ? 'Not available' : money(mtdPulse?.thisMtd?.totals?.value)}
+                    title={mtdQuery.error ? 'Month-to-date sales could not load' : moneyTitle(mtdPulse?.thisMtd?.totals?.value)}
+                    sub={mtdQuery.error ? 'Could not load' : `${windowText(mtdPulse?.thisMtd?.window)} · ${recordsMeta(mtdPulse?.thisMtd?.totals)}`} />
+                <KpiCard icon={<IconStore size={16} />} label="Selected period · Net sale" loading={pulseQ.loading}
+                    value={pulseQ.error ? 'Not available' : money(totals?.value)}
+                    title={pulseQ.error ? 'Selected-period sales could not load' : moneyTitle(totals?.value)}
+                    deltas={headlineDeltas} deltaTitle={delta => comparisonBasis(pulse, delta.kind)}
+                    sub={pulseQ.error ? 'Could not load' : `${windowText(pulse?.thisMtd?.window)} · IST · ${recordsMeta(totals)}${comparisonNotes.length ? ` · ${comparisonNotes.join(' · ')}` : ''}`} />
+                <KpiCard icon={<IconRupee size={16} />} label="Average Ticket" loading={pulseQ.loading}
+                    value={pulseQ.error ? 'Not available' : money(totals?.avgTicket)}
+                    title={pulseQ.error ? 'Selected-period sales could not load' : moneyTitle(totals?.avgTicket)}
+                    sub={coverage ? `${count(coverage.observedShowrooms)} of ${count(coverage.showrooms)} selected showrooms have records` : 'Showroom coverage not reported'}
+                    deltas={avgTicketMoM == null ? [] : [{ value: avgTicketMoM, label: `vs LM · same ${plural(comparable.mom.branchCount, 'showroom')}` }]} />
+                <KpiCard icon={<IconLayers size={16} />} label={COMPARISONS.mom.label} loading={pulseQ.loading}
+                    value={pulseQ.error ? 'Not available' : previousMonthCard.value}
+                    title={pulseQ.error ? 'Comparison could not load' : previousMonthCard.title}
+                    sub={pulseQ.error ? 'Could not load' : previousMonthCard.sub} data-comparison="mom" />
+                <KpiCard icon={<IconBox size={16} />} label={COMPARISONS.yoy.label} loading={pulseQ.loading}
+                    value={pulseQ.error ? 'Not available' : previousYearCard.value}
+                    title={pulseQ.error ? 'Comparison could not load' : previousYearCard.title}
+                    sub={pulseQ.error ? 'Could not load' : previousYearCard.sub} data-comparison="yoy" />
+                <KpiCard icon={<IconReturn size={16} />} label="Return ratio" loading={pulseQ.loading}
+                    value={pulseQ.error ? 'Not available' : returns.value}
+                    title={pulseQ.error ? 'Selected-period sales could not load' : returns.title}
+                    sub={pulseQ.error ? 'Could not load' : returns.sub} />
             </div>
 
-            {/* ── Category ratio ── */}
+            {/* ── Target vs Achievement head strip (DASH-02): /targets/dashboard,
+               the same service, heads and basis as the Main Dashboard ── */}
+            <Section
+                id="sov-targets"
+                title="Target vs Achievement"
+                sub={`Targets · ${prettyMonth(targetMonth)} (whole month) · ${targetWindowLabel}`}
+                right={<AppButton variant="secondary" size="sm" icon={<IconTarget size={14} />}
+                    onClick={() => navigate(`/sales/achievement?month=${encodeURIComponent(targetMonth)}`)}>Open achievement</AppButton>}
+                loading={targetsQ.loading}
+                skeleton={<div className="sov-kpis">{TARGET_HEADS.map(head => <KpiCard key={head.slug} loading label={headLabel(head)} />)}</div>}
+                error={targetsQ.error} errorTitle="Targets could not load" errorMessage={targetsErrorMessage}
+                onRetry={targetsQ.refetch} retryLabel="Retry targets" retrying={targetsQ.isFetching}
+                backgroundError={targetsQ.backgroundError} updatedAt={targetsQ.updatedAt}
+            >
+                {ownSalesViewer && (
+                    <p className="showroom-performance__context">
+                        <strong>{storeScopeLabel}</strong> · target actuals cover every RSO in your showroom; the sales cards above show your own sales.
+                    </p>
+                )}
+                {(spansMonths || differsFromRange) && (
+                    <p className="showroom-performance__context" data-testid="target-window-note">
+                        {spansMonths
+                            ? `The selected range spans more than one month. Targets and Kitty cover only ${prettyMonth(targetMonth)}, the month of the end date.`
+                            : `Sales cards above cover ${windowText({ from, to })}; target actuals cover ${windowText(actualWindow)}.`}
+                    </p>
+                )}
+                <p className="showroom-performance__context">
+                    Achievement = total actual ÷ total base-tier target over showrooms with a positive target and actual records, never an average of percentages. Complete source coverage is unverified.
+                </p>
+                <div className="sov-kpis" role="group" aria-label={`Head targets · ${prettyMonth(targetMonth)}`}>
+                    {heads.map(({ slug, label }) => {
+                        const Icon = HEAD_ICONS[slug] || IconTarget;
+                        return (
+                            <TargetHeadKpi key={slug} stores={stores} slug={slug} label={label} month={targetMonth}
+                                icon={<Icon size={16} />} data-target-head={slug} />
+                        );
+                    })}
+                </div>
+            </Section>
+
+            {/* ── Kitty (DASH-05): beside sales, never inside them ── */}
+            <Section
+                id="sov-kitty"
+                title="Kitty"
+                sub={`Gross new value · ${prettyMonth(targetMonth)} · monthly source · not added to Total Sales`}
+                loading={targetsQ.loading} skeletonRows={4}
+                error={targetsQ.error} errorTitle="Kitty figures could not load" errorMessage={targetsErrorMessage}
+                onRetry={targetsQ.refetch} retryLabel="Retry Kitty" retrying={targetsQ.isFetching}
+                backgroundError={targetsQ.backgroundError} updatedAt={targetsQ.updatedAt}
+            >
+                <KittyOverview targets={targets} kittyHead={kittyHead} month={targetMonth} compact={compact} />
+            </Section>
+
+            {/* ── Showroom targets: the shared expandable table ── */}
+            <Section
+                id="sov-showroom-targets"
+                title="Showroom Targets"
+                sub={`${prettyMonth(targetMonth)} · expand a showroom for head targets, Kitty and drill-down`}
+                error={targetsQ.error} errorTitle="Showroom targets could not load" errorMessage={targetsErrorMessage}
+                onRetry={targetsQ.refetch} retryLabel="Retry showroom targets" retrying={targetsQ.isFetching}
+                backgroundError={targetsQ.backgroundError} updatedAt={targetsQ.updatedAt}
+            >
+                <ShowroomTargetTable stores={stores} month={targetMonth} actualWindow={actualWindow} loading={targetsQ.loading}
+                    scopeLabel={ownSalesViewer ? storeScopeLabel : undefined} branchCodes={branchCodes} />
+            </Section>
+
+            {/* ── Category ratio: pulse.thisMtd.buckets, five buckets (DASH-08 / DASH-12 / DASH-26, W8-06) ── */}
             <Section
                 id="sov-cats"
                 title="Category Mix"
-                sub={rangeLabel}
+                sub={`${rangeLabel} · IST`} subTone="provenance"
+                loading={pulseQ.loading} skeletonRows={4}
+                error={pulseQ.error} errorTitle="Category mix could not load" onRetry={pulseQ.refetch} retrying={pulseQ.isFetching}
+                backgroundError={pulseQ.backgroundError} updatedAt={pulseQ.updatedAt}
+                empty={Boolean(pulse) && !rangeObserved}
+                emptyTitle="No observed category sales"
+                emptyMessage="No sales records were observed for this selection and range."
             >
-                <div className="sov-cats">
-                    {catRows.map((c) => (
-                        <div key={c.slug} className="sov-cats__row">
-                            <span className="sov-cats__dot" style={{ background: CAT_BY_SLUG[c.slug]?.color }} aria-hidden />
-                            <span className="sov-cats__name">{c.label}</span>
-                            <span className="sov-cats__bar">
-                                <span
-                                    className="sov-cats__fill"
-                                    style={{ width: `${c.pct}%`, background: CAT_BY_SLUG[c.slug]?.color }}
-                                />
-                            </span>
-                            <span className="sov-cats__val" title={fullRs(c.value)}>{compactRs(c.value)}</span>
-                            <span className="sov-cats__pct">{formatPct(c.pct)}</span>
-                            <span className="sov-cats__meta">{fullN(c.pieces)} pcs · {c.meta}</span>
-                        </div>
-                    ))}
-                </div>
+                {pulse && rangeObserved && <>
+                    <p className="showroom-performance__context">Observed invoice source values, including signed returns. Unclassified holds records with no main category, a bucket of its own, never dropped. Weights are grams, and carats for Diamond.</p>
+                    <DashboardCategoryGrid report={pulse.thisMtd} totals={totals} />
+                </>}
             </Section>
 
-            {/* ── Showroom-wise (code-keyed) ── */}
-            <Section
-                id="sov-showrooms"
-                title="Showroom Performance"
-                sub={branch
-                    ? `${branchLabel} · ${rangeLabel}`
-                    : `${showrooms?.total ?? 0} showrooms · ${rangeLabel}`}
-                footer={(
-                    <AppPagination
-                        page={showrooms ? showrooms.page : showroomPage}
-                        pageCount={showrooms ? showrooms.pages : 0}
-                        totalRecords={showrooms ? showrooms.total : 0}
-                        onChange={setShowroomPage}
-                        loading={busyShowrooms}
-                        ariaControls="sov-showrooms-table"
-                        ariaLabel="Showroom performance pagination"
-                    />
-                )}
-            >
-                <div id="sov-showrooms-table" className="sov-table sov-table--showrooms" role="table" aria-label="Showroom performance">
-                    <div className="sov-tr sov-tr--head" role="row">
-                        <span role="columnheader">Showroom</span>
-                        <span role="columnheader" className="num">Sale</span>
-                        <span role="columnheader" className="num">Share</span>
-                        <span role="columnheader" className="num hide-md">Pieces</span>
-                        <span role="columnheader" className="num hide-md">Bills</span>
-                        <span role="columnheader" className="num hide-sm">Avg ticket</span>
-                        <span role="columnheader" className="hide-sm">Category mix</span>
-                    </div>
-                    {(showrooms?.rows || []).map((r) => (
-                        <button
-                            type="button"
-                            key={r.branch_code}
-                            className="sov-tr sov-tr--click"
-                            role="row"
-                            onClick={() => openBranch(r.branch_code)}
-                            title={`Open ${r.branch_name}`}
-                        >
-                            <span className="sov-entity" role="cell">
-                                <span className="sov-code">{r.branch_code}</span>
-                                <span className="sov-entity__name">{r.branch_name}</span>
-                            </span>
-                            <span className="num strong" role="cell" title={fullRs(r.value)}>{compactRs(r.value)}</span>
-                            <span className="num" role="cell">
-                                <ShareBar pct={(r.value / maxShowroom) * 100} />
-                                {formatPct(r.ratio_pct)}
-                            </span>
-                            <span className="num hide-md" role="cell">{fullN(r.pieces)}</span>
-                            <span className="num hide-md" role="cell">{fullN(r.bills)}</span>
-                            <span className="num hide-sm" role="cell">{compactRs(r.avg_ticket)}</span>
-                            <span className="hide-sm" role="cell">
-                                <SalesCategoryMixValues byCategory={r.by_category} />
-                            </span>
-                        </button>
-                    ))}
-                    {!busyShowrooms && (showrooms?.rows?.length ?? 0) === 0 && (
-                        <div className="sov-empty">
-                            {branchNotOpenYet
-                                ? `${branchLabel} is registered but has not started trading yet.`
-                                : branchNoSales || branch
-                                    ? `No sales for ${branchLabel} in this range.`
-                                    : 'No showroom sales in this range.'}
-                        </div>
-                    )}
-                    {/* A "Page total" row that duplicates the single row above
-                        it is noise, and its Share cell is hardcoded to 100%. */}
-                    {showroomTotals && (showrooms?.rows?.length ?? 0) > 1 && (
-                        <div className="sov-tr sov-tr--total" role="row">
-                            <span className="sov-entity" role="cell">
-                                <span className="sov-totallabel">Page total</span>
-                            </span>
-                            <span className="num strong" role="cell" title={fullRs(showroomTotals.value)}>
-                                {compactRs(showroomTotals.value)}
-                            </span>
-                            <span className="num" role="cell">100%</span>
-                            <span className="num hide-md" role="cell">{fullN(showroomTotals.pieces)}</span>
-                            <span className="num hide-md" role="cell">{fullN(showroomTotals.bills)}</span>
-                            <span className="num hide-sm" role="cell" title={fullRs(showroomTotals.avgTicket)}>
-                                {compactRs(showroomTotals.avgTicket)}
-                            </span>
-                            <span className="hide-sm" role="cell">
-                                <SalesCategoryMixValues byCategory={showroomTotals.mix} />
-                            </span>
-                        </div>
-                    )}
-                </div>
-            </Section>
+            <SalesShowroomRangeSection from={from} to={to} branchCodes={branchCodes}
+                data={showrooms} busy={busyShowrooms} error={showroomsQ.error}
+                page={showroomPage} onPage={setShowroomPage} onRetry={showroomsQ.refetch}
+                onOpenBranch={openBranch} query={showroomQ} onQuery={setShowroomQ}
+                appliedQuery={showroomDQ} backgroundError={showroomsQ.backgroundError}
+                sortBy={showroomSort} onSort={setShowroomSort} />
 
             {/* ── Vendor contribution ── */}
             <Section
                 id="sov-vendors"
                 title="Vendor Contribution"
-                sub={vend ? `${vend.total} vendors · sold in range` : 'loading…'}
+                sub={vend ? `${fullN(vend.total)} vendors · sold in range` : vendorsQ.error ? 'Vendors unavailable' : 'Loading vendors'}
+                loading={!vend && vendorsQ.loading} skeleton={<BarListSkeleton rows={8} />}
+                error={vendorsQ.error} errorTitle="Vendor contribution could not load" onRetry={vendorsQ.refetch} retrying={busyVend}
+                backgroundError={vendorsQ.backgroundError} updatedAt={vendorsQ.updatedAt}
+                empty={Boolean(vend) && (vend.rows || []).length === 0}
+                emptyTitle="No vendor sales"
+                emptyMessage="No vendor has observed sales for this selection and range."
                 footer={(
                     <AppPagination
                         page={vend ? vend.page : vendPage}
@@ -575,14 +615,6 @@ export const SalesDashboard = () => {
                     />
                 )}
             >
-                {/* Section-level load → skeleton (page loader may still be
-                   the only BrandLoader; never two at once). */}
-                <AsyncContentRegion
-                    busy={busyVend}
-                    ready={!!vend}
-                    minHeight={300}
-                    skeleton={<BarListSkeleton rows={8} />}
-                >
                 {vend && (
                 <div id="sov-vendors-table" className={`sov-table sov-table--vendors ${busyVend ? 'is-busy' : ''}`} role="table" aria-label="Vendor contribution">
                     <div className="sov-tr sov-tr--head" role="row">
@@ -599,28 +631,27 @@ export const SalesDashboard = () => {
                                 <span className="sov-rank">{(vend.page - 1) * vend.perPage + i + 1}</span>
                                 <span className="sov-entity__name" title={r.name}>{r.name}</span>
                             </span>
-                            <span className="num strong" role="cell" title={fullRs(r.value)}>{compactRs(r.value)}</span>
+                            <span className="num strong" role="cell" title={moneyTitle(r.value)}>{money(r.value)}</span>
                             <span className="num" role="cell">
-                                <ShareBar pct={(r.value / maxVendor) * 100} />
-                                {formatPct(r.pct)}
+                                <ShareBar pct={((Number(r.value) || 0) / maxVendor) * 100} />
+                                {percent(r.pct)}
                             </span>
-                            <span className="num hide-md" role="cell">{fullN(r.pieces)}</span>
-                            <span className="num hide-md" role="cell">{fullN(r.bills)}</span>
+                            <span className="num hide-md" role="cell">{count(r.pieces)}</span>
+                            <span className="num hide-md" role="cell">{count(r.bills)}</span>
                             <span className="num hide-sm" role="cell">
-                                {r.dmdCarat > 0 ? `${fullN(r.dmdCarat, 1)} ct` : `${fullN(r.netWeight, 0)} g`}
+                                {hasNumber(r.dmdCarat) && r.dmdCarat > 0 ? `${fullN(r.dmdCarat, 1)} ct` : hasNumber(r.netWeight) ? `${fullN(r.netWeight, 0)} g` : 'No weight data'}
                             </span>
                         </div>
                     ))}
                 </div>
                 )}
-                </AsyncContentRegion>
             </Section>
 
             {/* ── RSO performance (emp_code-keyed) ── */}
             <Section
                 id="sov-rsos"
                 title="RSO Performance"
-                sub={rs ? `${rs.total} RSOs · by emp code` : 'loading…'}
+                sub={rs ? `${fullN(rs.total)} RSOs · by emp code` : rsosQ.error ? 'RSOs unavailable' : 'Loading RSOs'}
                 right={
                     <div className="sov-rso-tools">
                         <AppSearchBar
@@ -631,6 +662,12 @@ export const SalesDashboard = () => {
                         />
                     </div>
                 }
+                loading={!rs && rsosQ.loading} skeleton={<BarListSkeleton rows={10} />}
+                error={rsosQ.error} errorTitle="RSO performance could not load" onRetry={rsosQ.refetch} retrying={busyRs}
+                backgroundError={rsosQ.backgroundError} updatedAt={rsosQ.updatedAt}
+                empty={Boolean(rs) && !rsDQ && (rs.rows || []).length === 0}
+                emptyTitle="No RSO sales"
+                emptyMessage="No RSO has observed sales for this selection and range."
                 footer={(
                     <AppPagination
                         page={rs ? rs.page : rsPage}
@@ -643,12 +680,6 @@ export const SalesDashboard = () => {
                     />
                 )}
             >
-                <AsyncContentRegion
-                    busy={busyRs}
-                    ready={!!rs}
-                    minHeight={340}
-                    skeleton={<BarListSkeleton rows={10} />}
-                >
                 {rs && (
                 <div id="sov-rsos-table" className={`sov-table sov-table--rsos ${busyRs ? 'is-busy' : ''}`} role="table" aria-label="RSO performance">
                     <div className="sov-tr sov-tr--head" role="row">
@@ -667,7 +698,7 @@ export const SalesDashboard = () => {
                             className="sov-tr sov-tr--click"
                             role="row"
                             onClick={() => openRso(r)}
-                            title={`Open ${r.name}`}
+                            title={`Open ${r.name} in the applied showroom and date selection`}
                         >
                             <span className="sov-entity" role="cell">
                                 <span className="sov-code sov-code--emp">{r.emp_code || '—'}</span>
@@ -678,50 +709,45 @@ export const SalesDashboard = () => {
                                     ? <span className="sov-code sov-code--soft" title={r.currentBranch.name}>{r.currentBranch.code}</span>
                                     : <span className="sov-muted">—</span>}
                             </span>
-                            <span className="num strong" role="cell" title={fullRs(r.value)}>{compactRs(r.value)}</span>
+                            <span className="num strong" role="cell" title={moneyTitle(r.value)}>{money(r.value)}</span>
                             <span className="num" role="cell">
-                                <ShareBar pct={(r.value / maxRso) * 100} />
-                                {formatPct(r.pct)}
+                                <ShareBar pct={((Number(r.value) || 0) / maxRso) * 100} />
+                                {percent(r.pct)}
                             </span>
-                            <span className="num hide-md" role="cell">{fullN(r.bills)}</span>
-                            <span className="num hide-sm" role="cell">{compactRs(r.avgTicket)}</span>
+                            <span className="num hide-md" role="cell">{count(r.bills)}</span>
+                            <span className="num hide-sm" role="cell">{money(r.avgTicket)}</span>
                             <span className="hide-sm" role="cell">
                                 <SalesCategoryMixValues byCategory={r.byCategory} />
                             </span>
                         </button>
                     ))}
-                    {!busyRs && rs && rs.rows?.length === 0 && (
+                    {!busyRs && rs && rsDQ && rs.rows?.length === 0 && (
                         <div className="sov-empty">No RSOs match “{rsDQ}”.</div>
                     )}
                 </div>
                 )}
-                </AsyncContentRegion>
             </Section>
 
-            {/* ── Daily trend ── */}
+            {/* ── Daily trend (DASH-20): signed line with labelled gaps ── */}
             <Section
                 id="sov-daily"
                 title="Daily Trend"
-                sub={`${daily.length} days · hover for detail`}
-                defaultOpen={daily.length > 1}
+                sub={overview ? `${plural(daily.length, 'day')} · ${fullN(recordedDays)} with records · ${fullN(daily.length - recordedDays)} without` : overviewQ.error ? 'Daily trend unavailable' : 'Loading daily trend'}
+                defaultOpen={from !== to}
+                loading={overviewQ.loading} skeletonRows={6}
+                error={overviewQ.error} errorTitle="Daily trend could not load" onRetry={overviewQ.refetch} retrying={overviewQ.isFetching}
+                backgroundError={overviewQ.backgroundError} updatedAt={overviewQ.updatedAt}
+                empty={Boolean(overview) && daily.length === 0}
+                emptyTitle="No days in this range"
             >
-                <div className="sov-daily" role="img" aria-label="Daily sales bar chart">
-                    {daily.slice().reverse().map((d) => (
-                        <div
-                            key={d.date}
-                            className="sov-daily__col"
-                            title={`${prettyDate(d.date)} — ${compactRs(d.value)} · ${fullN(d.bills)} bills · ${fullN(d.pieces)} pcs`}
-                        >
-                            <span className="sov-daily__val">{compactRs(d.value, 1)}</span>
-                            <span className="sov-daily__bar" style={{ height: `${Math.max(3, (d.value / maxDaily) * 100)}%` }} />
-                            <span className="sov-daily__day">{String(d.date).slice(8)}</span>
-                        </div>
-                    ))}
-                </div>
+                {overview && daily.length > 0 && (
+                    <SalesTrendLineChart data={daily} xKey="date" xLabel={prettyDate} headTitle="Daily net sale"
+                        preserveMissing missingLabel="No records" pieceLabel="source lines" />
+                )}
             </Section>
             </>
             )}
-        </div>
+        </PageContainer>
     );
 };
 

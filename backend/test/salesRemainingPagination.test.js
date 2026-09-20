@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { stubReportingConnection, paginationRoster } from './helpers/reportingConnection.js';
 import {
     getBranchesList,
     getRsos,
@@ -49,6 +50,7 @@ const listMetadata = (payload) => ({
 
 test('sales RSO list fixes omitted, 10, 50, and 200 requests at 15 while preserving filters, scope, mix, and current branch', async () => {
     const originalQuery = pool.query;
+    const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
 
     pool.query = async (sql, params = []) => {
@@ -132,7 +134,7 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 15 while preserv
             assert.deepEqual(res.payload.rows[0].currentBranch, {
                 code: 'BR7',
                 name: 'Branch Seven',
-                lastSaleDate: RANGE.to,
+                lastSaleDate: RANGE.to, basis:'latest_observed_sale_in_selected_range',
             });
             assert.deepEqual(res.payload.rows[0].byCategory, [
                 { slug: 'gold-plain', value: 1000, pieces: 10, pct: 100 },
@@ -141,7 +143,7 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 15 while preserv
                 { slug: 'others', value: 0, pieces: 0, pct: 0 },
             ]);
 
-            const baseParams = [RANGE.from, RANGE.to, 'gold-plain', [7, 8], 'BR7', '%Alice%'];
+            const baseParams = [RANGE.from, RANGE.to, 'gold-plain', [7, 8], [7], '%Alice%'];
             const countCall = calls.find(({ sql }) => /SELECT COUNT\(DISTINCT[\s\S]+\)::int AS total/i.test(sql));
             const grandCall = calls.find(({ sql }) => /AS grand/i.test(sql));
             const dataCall = calls.find(({ sql }) => /AS group_key/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
@@ -156,116 +158,53 @@ test('sales RSO list fixes omitted, 10, 50, and 200 requests at 15 while preserv
         }
     } finally {
         pool.query = originalQuery;
+        restoreConnection();
     }
 });
 
-test('sales branch list fixes omitted, 10, 50, and 200 requests at 15 while preserving category, search, sort, scope, mix, and cache normalization', async () => {
-    const originalQuery = pool.query;
-    const calls = [];
-    clearCache();
-
-    pool.query = async (sql, params = []) => {
-        calls.push({ sql, params });
-
-        if (/SELECT COUNT\(DISTINCT[\s\S]+\)::int AS total/i.test(sql)) {
-            return { rows: [{ total: 123 }] };
-        }
-        if (/AS grand/i.test(sql)) {
-            return { rows: [{ grand: 2000 }] };
-        }
-        if (/AS group_key/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql)) {
-            return {
-                rows: [{
-                    group_key: 'BR7',
-                    name: 'BR7 - Branch Seven',
-                    pieces: 10,
-                    bills: 2,
-                    value: 1000,
-                    avg_ticket: 500,
-                    net_weight: 5,
-                    dmd_carat: 2,
-                    discount: 0,
-                }],
-            };
-        }
-        if (/AS cat/i.test(sql) && /GROUP BY 1, 2/i.test(sql)) {
-            return {
-                rows: [{
-                    group_key: 'BR7',
-                    cat: 'diamond-jewellery',
-                    value: 1000,
-                    pieces: 10,
-                }],
-            };
-        }
-
-        throw new Error(`Unexpected SQL in sales branch pagination test: ${sql}`);
+test('sales branch list fixes page sizes at 15 while roster rows, category scope, sort, mix and normalized cache remain intact',async()=>{
+    const originalQuery=pool.query,calls=[];
+    const roster=Array.from({length:123},(_,index)=>({id:index+7,code:'BR'+String(index+7).padStart(3,'0'),name:'Branch '+(index+7),active_since:'2020-01-01'}));
+    const ids=roster.map(row=>row.id),manager={role:'manager',branch_ids:ids};
+    const restoreConnection=stubReportingConnection(pool,roster);clearCache();
+    pool.query=async(sql,params=[])=>{
+        calls.push({sql,params});
+        if(sql.includes('GROUPING SETS'))return {rows:[
+            {all_branches:1,value:1000,pieces:10,bills:2},
+            {all_branches:0,branch_id:7,value:1000,pieces:10,bills:2,net_weight:5,dmd_carat:2,discount:0}]};
+        if(sql.includes('AS cat'))return {rows:[{branch_id:7,cat:'diamond-jewellery',value:1000,pieces:10}]};
+        throw new Error('Unexpected roster query: '+sql);
     };
-
-    try {
-        for (const current of PAGE_CASES) {
-            calls.length = 0;
-            const request = {
-                user: MANAGER,
-                query: queryFor(current, {
-                    cat: 'diamond',
-                    q: ' Branch ',
-                    sortBy: 'avg_ticket',
-                    withMix: '1',
-                }),
-            };
-            const res = responseHarness();
-
-            await getBranchesList(request, res);
-
-            assert.equal(res.statusCode, 200);
-            assert.deepEqual(listMetadata(res.payload), {
-                range: RANGE,
-                page: current.page,
-                perPage: 15,
-                total: 123,
-                pages: 9,
-                sortBy: 'avg_ticket',
-                grandValue: 2000,
-            });
-            assert.deepEqual(res.payload.rows[0].byCategory, [
-                { slug: 'gold-plain', value: 0, pieces: 0, pct: 0 },
-                { slug: 'diamond-jewellery', value: 1000, pieces: 10, pct: 100 },
-                { slug: 'pjws', value: 0, pieces: 0, pct: 0 },
-                { slug: 'others', value: 0, pieces: 0, pct: 0 },
-            ]);
-
-            const baseParams = [RANGE.from, RANGE.to, 'diamond-jewellery', [7, 8], '%Branch%'];
-            const countCall = calls.find(({ sql }) => /SELECT COUNT\(DISTINCT[\s\S]+\)::int AS total/i.test(sql));
-            const grandCall = calls.find(({ sql }) => /AS grand/i.test(sql));
-            const dataCall = calls.find(({ sql }) => /AS group_key/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
-            const mixCall = calls.find(({ sql }) => /AS cat/i.test(sql) && /GROUP BY 1, 2/i.test(sql));
-
-            assert.deepEqual(countCall.params, baseParams);
-            assert.deepEqual(grandCall.params, baseParams);
-            assert.deepEqual(dataCall.params, [...baseParams, 15, current.offset]);
-            assert.match(dataCall.sql, /ORDER BY avg_ticket DESC/i);
-            assert.deepEqual(mixCall.params, [...baseParams, ['BR7']]);
-
-            if (current.page === 2) {
-                const queryCount = calls.length;
-                const cachedRes = responseHarness();
-                await getBranchesList({
-                    ...request,
-                    query: { ...request.query, perPage: '200' },
-                }, cachedRes);
-                assert.equal(cachedRes.payload.perPage, 15);
-                assert.equal(calls.length, queryCount);
+    try{
+        for(const current of PAGE_CASES){
+            calls.length=0;
+            const request={user:manager,query:queryFor(current,{cat:'diamond',q:' Branch ',sortBy:'avg_ticket',withMix:'1'})};
+            const res=responseHarness();await getBranchesList(request,res);
+            assert.equal(res.statusCode,200);
+            assert.deepEqual(listMetadata(res.payload),{range:RANGE,page:current.page,perPage:15,total:123,pages:9,sortBy:'avg_ticket',grandValue:1000});
+            assert.equal(res.payload.rows.length,15);
+            assert.equal(res.payload.rows[0].key,roster[current.offset].code);
+            if(current.page===1){
+                assert.equal(res.payload.rows[0].value,1000);
+                assert.equal(res.payload.rows[0].byCategory.find(row=>row.slug==='diamond-jewellery').value,1000);
+                assert.equal(res.payload.rows[1].coverageState,'missing');assert.equal(res.payload.rows[1].value,null);
+            }
+            const dataCall=calls.find(call=>call.sql.includes('GROUPING SETS'));
+            assert.deepEqual(dataCall.params,[RANGE.from,RANGE.to,'diamond-jewellery',ids,ids]);
+            assert.match(dataCall.sql,/core\.v_active_branches/);
+            assert.match(dataCall.sql,/unique_bill_id/);
+            if(current.page===2){
+                const count=calls.length,cached=responseHarness();
+                await getBranchesList({...request,query:{...request.query,perPage:'200'}},cached);
+                assert.equal(cached.payload.perPage,15);assert.equal(calls.length,count);
             }
         }
-    } finally {
-        clearCache();
-        pool.query = originalQuery;
-    }
+    }finally{clearCache();pool.query=originalQuery;restoreConnection();}
 });
 
 test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 15 while preserving search, sort, scope, totals, offsets, and cache normalization', async () => {
     const originalQuery = pool.query;
+    const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
     clearCache();
 
@@ -274,6 +213,11 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 15 while 
 
         if (/SELECT \*/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql)) {
             return { rows: [] };
+        }
+        if (/authorized network/.test(sql)) {
+            return { rows: [{ total: 150, total_value: 2000, total_bills: 20, total_pieces: 40,
+                observed_showrooms: 140, eligible_showrooms: 145, missing_showrooms: 5,
+                registered_showrooms: 3, not_open_showrooms: 2 }] };
         }
         if (/COUNT\(\*\)::int\s+AS total/i.test(sql)) {
             return {
@@ -314,23 +258,30 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 15 while 
 
             assert.equal(res.statusCode, 200);
             assert.deepEqual(res.payload, {
+                range: RANGE,
                 total: 123,
                 page: current.page,
                 perPage: 15,
+                pages: 9,
                 rangeTotal: { value: 2000, bills: 20, pieces: 40 },
+                filteredTotal: { value: 1500, bills: 12, pieces: 30 },
+                coverage: { basis: 'observed_records', completeness: 'unverified', showrooms: 150,
+                    observedShowrooms: 140, eligibleShowrooms: 145, missingShowrooms: 5,
+                    registeredShowrooms: 3, notOpenShowrooms: 2 },
                 rows: [],
+                metadata: { source: 'sales.v_transactions', readConsistency: 'repeatable_read_request',
+                    billIdentity: 'fy/branch_id/invoice_no', monetaryBasis: 'signed_source_line_amount', monetaryUnit: 'INR',
+                    unknownAmounts: 'any_unknown_line_amount_makes_the_aggregate_unknown', completeness: 'unverified' },
             });
 
             const searchedCall = calls.find(({ sql }) => /COUNT\(\*\)::int\s+AS total/i.test(sql));
-            const grandCall = calls.find(({ sql }) => /FROM per_branch/i.test(sql)
-                && /AS total_value/i.test(sql)
-                && !/COUNT\(\*\)::int\s+AS total/i.test(sql));
+            const grandCall = calls.find(({ sql }) => /authorized network/.test(sql));
             const dataCall = calls.find(({ sql }) => /SELECT \*/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
 
-            assert.deepEqual(searchedCall.params, [RANGE.from, RANGE.to, [7, 8], '%BR%']);
-            assert.deepEqual(grandCall.params, [RANGE.from, RANGE.to, [7, 8]]);
-            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, [7, 8], '%BR%', 15, current.offset]);
-            assert.match(dataCall.sql, /ORDER BY pieces DESC, value DESC/i);
+            assert.deepEqual(searchedCall.params, [RANGE.from, RANGE.to, [7, 8], [7, 8], '%BR%']);
+            assert.deepEqual(grandCall.params, [RANGE.from, RANGE.to, [7, 8], [7, 8]]);
+            assert.deepEqual(dataCall.params, [RANGE.from, RANGE.to, [7, 8], [7, 8], '%BR%', 15, current.offset]);
+            assert.match(dataCall.sql, /ORDER BY pieces DESC NULLS LAST, value DESC NULLS LAST/i);
 
             if (current.page === 2) {
                 const queryCount = calls.length;
@@ -346,5 +297,6 @@ test('sales showrooms-range fixes omitted, 10, 50, and 200 requests at 15 while 
     } finally {
         clearCache();
         pool.query = originalQuery;
+        restoreConnection();
     }
 });

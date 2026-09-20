@@ -1,0 +1,100 @@
+{
+  "syntheticOnly": true,
+  "checks": [],
+  "failures": [
+    {
+      "scenario": "stale-heartbeat-error",
+      "message": "Old resource failure must not change new resource status\n+ actual - expected\n\n+ 'error'\n- 'tracking'\n",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "keepalive",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "navigation"
+          },
+          "settled": true
+        },
+        {
+          "index": 3,
+          "kind": "start",
+          "id": 2,
+          "settled": true
+        }
+      ]
+    },
+    {
+      "scenario": "stale-end-chain",
+      "message": "An old end chain must not issue work for the new session",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "keepalive",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": true
+        },
+        {
+          "index": 3,
+          "kind": "start",
+          "id": 2,
+          "settled": true
+        },
+        {
+          "index": 4,
+          "kind": "heartbeat",
+          "id": 202,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ]
+    }
+  ],
+  "pageErrors": []
+}

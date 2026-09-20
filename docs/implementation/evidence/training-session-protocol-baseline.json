@@ -1,0 +1,273 @@
+{
+  "syntheticOnly": true,
+  "productSourceUnchanged": true,
+  "clock": "Controlled performance.now; real hook timers unchanged",
+  "results": [
+    {
+      "scenario": "invalid-start",
+      "desiredInvariant": "FAIL",
+      "message": "An invalid start identity cannot be acknowledged",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "foreign-pulse",
+      "desiredInvariant": "FAIL",
+      "message": "Missing or foreign-session acknowledgement cannot advance tracking",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "missing-pulse",
+      "desiredInvariant": "FAIL",
+      "message": "Missing or foreign-session acknowledgement cannot advance tracking",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "unvalidated-keepalive",
+      "desiredInvariant": "FAIL",
+      "message": "HTTP success without a matching closed session is not confirmed closure",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "keepalive",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "page_hidden"
+          },
+          "settled": true
+        }
+      ],
+      "status": "ended"
+    },
+    {
+      "scenario": "same-tick-flush",
+      "desiredInvariant": "FAIL",
+      "message": "One operation must be reserved before the first await\n\n2 !== 1\n",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "same-tick-end",
+      "desiredInvariant": "FAIL",
+      "message": "One operation must be reserved before the first await\n\n2 !== 1\n",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": false
+        },
+        {
+          "index": 2,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "closed-accepted-replay",
+      "desiredInvariant": "FAIL",
+      "message": "Already accepted active time cannot be sent again to the replacement session\n\n10 !== 0\n",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 3,
+          "kind": "heartbeat",
+          "id": 202,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    },
+    {
+      "scenario": "duplicate-ack-loses-active-time",
+      "desiredInvariant": "FAIL",
+      "message": "A second acknowledgement for one sequence cannot consume newly accumulated time\n\n0 !== 3\n",
+      "calls": [
+        {
+          "index": 0,
+          "kind": "start",
+          "id": 1,
+          "settled": true
+        },
+        {
+          "index": 1,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 1,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 2,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 2,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 3,
+          "kind": "heartbeat",
+          "id": 101,
+          "payload": {
+            "sequence": 2,
+            "activeSeconds": 10,
+            "playbackPositionSeconds": 0
+          },
+          "settled": true
+        },
+        {
+          "index": 4,
+          "kind": "end",
+          "id": 101,
+          "payload": {
+            "sequence": 3,
+            "activeSeconds": 0,
+            "playbackPositionSeconds": 0,
+            "endReason": "completed"
+          },
+          "settled": false
+        }
+      ],
+      "status": "tracking"
+    }
+  ],
+  "pageErrors": []
+}

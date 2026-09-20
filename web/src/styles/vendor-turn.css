@@ -1,347 +1,472 @@
 /* ============================================================
    Vendor Turn (.vtx) — rotation scorecard per vendor.
 
-   Same Anvatrix v2 language as Sales Overview (.sov) and the
-   drill pages (.sdx): white cards on the shell canvas, indigo
-   interaction tint, health ramp emerald→amber→rose, --fs-*
-   fluid type only (no fixed px font sizes).
+   W6-05 / UIA-22: Pearl & Platinum tokens only. No hex, no rgba,
+   no gradients, no px literals, no second font family. Colour
+   roles follow the palette contract:
+     • state    → --color-success / --color-warning / --color-danger
+                  (+ their -soft pairs) for verdicts and health
+     • category → --color-category-* (final, W10-05), through the
+                  .vtx-catdot--<slug> classes only; always paired with a
+                  text label, never colour alone
+     • age      → --color-age-* (final, W10-05), through the
+                  .vtx-age--<bucket> classes only; always labelled
+     • ink      → platinum neutrals carry text, figures and borders
+     • ice      → --color-provenance for freshness / as-of labels
 
-   Scoping contract:
-   • Page root: className="page sales-page sdx vtx".
-   • Reused global classes (.sov-toolbar/.sov-chip/.sov-date/
-     .sov-iconbtn/.sov-kpis/.sov-card/.sov-empty/.sov-sharebar/
-     .sov-tr) come from sales-overview.css + shared/section-card.css;
-     .sdx-meta/.sdx-tools/.sdx-pagerwrap come from sales-drill.css.
-   • Everything new in this file is keyed under .vtx ONLY.
+   Structure: the page is PageContainer + AppFilterBar + SectionCard +
+   AppDataTable, so layout, controls, focus rings and the phone
+   touch targets come from the shared layer. Everything here is scoped under
+   .vtx and only styles what the shared components do not:
+   the verdict pill, the filter chips, the scorecard cells and the
+   expanded per-vendor detail panel.
    ============================================================ */
 
-.vtx .vtx-pageloader { padding: 64px 0; }
-
-/* ---------- Toolbar fields ---------- */
-
-/* labelled mini-field: tiny uppercase caption over the control */
-.vtx .vtx-fld {
-    display: inline-flex;
-    flex-direction: column;
-    gap: 3px;
+.vtx {
+    /* Stock-age ramp — normal → dead, each shown with its label. The
+       theme owns the values (light and dark). */
+    --vtx-age-normal: var(--color-age-normal);
+    --vtx-age-monitor: var(--color-age-monitor);
+    --vtx-age-push: var(--color-age-push);
+    --vtx-age-clearance: var(--color-age-clearance);
+    --vtx-age-dead: var(--color-age-dead);
 }
 
-.vtx .vtx-fld__lab {
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #9aa3b5;
+/* ---------- Page rhythm ----------
+   PageContainer gives the page its max width and padding, but not the
+   vertical rhythm between the filter bar, the notices, the KPI strip and
+   the scorecard card — each migrated page owns that (.page.crx, .page.stx
+   do the same). --section-gap already steps down on tablet and phone. */
+.page.vtx {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+}
+
+/* ---------- Toolbar (AppFilterBar) ---------- */
+
+.vtx .vtx-freshness {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    color: var(--color-provenance);
+    font-family: var(--font);
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    line-height: var(--line-height-ui);
     white-space: nowrap;
 }
 
-.vtx .vtx-num { width: 92px; }
+/* square icon-only actions (reload, calculation guide) */
+.vtx .vtx-iconbtn {
+    width: var(--control-height-md);
+    min-width: var(--control-height-md);
+    min-height: var(--control-height-md);
+    padding: var(--space-0);
+}
 
-/* second toolbar line: verdict + category chips */
+/* Secondary toolbar actions (Reload, Excel). From 48rem up the wrapper and
+   group dissolve into the toolbar row, so the buttons sit inline exactly
+   as before; the "More actions" toggle and the phone-only Reload caption
+   stay hidden. The phone layout is in the responsive block below. */
+.vtx .vtx-more,
+.vtx .vtx-more__group {
+    display: contents;
+}
+
+.vtx .vtx-more__toggle,
+.vtx .vtx-more__label {
+    display: none;
+}
+
+/* Wide enough for the field's hint to wrap to two lines instead of four,
+   which used to make the desktop filter bar twice as tall as it needs. */
+.vtx .vtx-num {
+    flex: 0 1 auto;
+    max-width: calc(var(--space-24) + var(--space-8));
+}
+
+/* chip rows sit on their own line inside the filter fields / drawer */
 .vtx .vtx-chips {
     display: flex;
+    flex: 1 1 100%;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    width: 100%;
+    gap: var(--space-2);
+    min-width: 0;
 }
 
-.vtx .vtx-chips__sep {
-    width: 1px;
-    height: 18px;
-    background: rgba(18, 28, 60, 0.10);
-    margin: 0 4px;
+.vtx .vtx-chips__lab {
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+    white-space: nowrap;
 }
 
-/* coloured dot inside verdict chips */
+/* Filter chip — AppButton with aria-pressed. Active chips take their own
+   semantic tone (flat fill, no gradient, no shadow). */
+.vtx .vtx-chip {
+    --chip-tone: var(--color-text);
+    --chip-tone-soft: var(--color-surface-inset);
+    gap: var(--space-1-5);
+}
+
+.vtx .vtx-chip.is-on {
+    background: var(--chip-tone-soft);
+    border-color: var(--chip-tone);
+    color: var(--chip-tone);
+}
+
+.vtx .vtx-chip--green { --chip-tone: var(--color-success); --chip-tone-soft: var(--color-success-soft); }
+.vtx .vtx-chip--amber { --chip-tone: var(--color-warning); --chip-tone-soft: var(--color-warning-soft); }
+.vtx .vtx-chip--red   { --chip-tone: var(--color-danger);  --chip-tone-soft: var(--color-danger-soft); }
+
+/* coloured dot inside a chip — always beside its text label */
 .vtx .vtx-chipdot {
     display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    margin-right: 6px;
-    vertical-align: middle;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--color-text-muted);
+    flex: 0 0 auto;
 }
 
-.vtx .vtx-chipdot--green { background: #059669; }
-.vtx .vtx-chipdot--amber { background: #d97706; }
-.vtx .vtx-chipdot--red   { background: #e11d48; }
+.vtx .vtx-chipdot--green { background: var(--color-success); }
+.vtx .vtx-chipdot--amber { background: var(--color-warning); }
+.vtx .vtx-chipdot--red   { background: var(--color-danger); }
 
-/* verdict chips take their tone when active (instead of indigo) */
-.vtx .sov-chip.vtx-von-green.is-on { background: linear-gradient(135deg, #059669, #34d399); box-shadow: 0 4px 12px -4px rgba(5, 150, 105, 0.55); }
-.vtx .sov-chip.vtx-von-amber.is-on { background: linear-gradient(135deg, #d97706, #f59e0b); box-shadow: 0 4px 12px -4px rgba(217, 119, 6, 0.55); }
-.vtx .sov-chip.vtx-von-red.is-on   { background: linear-gradient(135deg, #e11d48, #f43f5e); box-shadow: 0 4px 12px -4px rgba(225, 29, 72, 0.55); }
-.vtx .sov-chip.is-on .vtx-chipdot  { background: #ffffff; }
+/* category swatch (chips, breakdown rows) */
+.vtx .vtx-catdot {
+    display: inline-block;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-dot);
+    background: var(--color-text-muted);
+    flex: 0 0 auto;
+}
 
-/* chip count badge (mirrors .sdx-chipcount) */
+.vtx .vtx-catdot--gold-plain        { background: var(--color-category-gold); }
+.vtx .vtx-catdot--diamond-jewellery { background: var(--color-category-diamond); }
+.vtx .vtx-catdot--pjws              { background: var(--color-category-pjws); }
+.vtx .vtx-catdot--others            { background: var(--color-category-others); }
+
 .vtx .vtx-chipcount {
-    margin-left: 6px;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: rgba(18, 28, 60, 0.08);
+    padding: var(--space-0) var(--space-1-5);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-inset);
     color: inherit;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-heading);
     font-variant-numeric: tabular-nums;
 }
 
-.vtx .sov-chip.is-on .vtx-chipcount { background: rgba(255, 255, 255, 0.22); }
+/* ---------- Page-level notices ---------- */
 
-/* radiogroup wrapper for the single-select category chips and the
-   pieces/weight basis switch — purely a grouping box so the chips inside
-   keep their own spacing and wrap with the rest of the toolbar line. */
-.vtx .vtx-chipgroup {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+/* The root gap owns the space below the stale note — the shared
+   .sov-card__stale margin would double it at page level. */
+.vtx .vtx-stale {
+    margin-block-end: var(--space-0);
 }
 
-/* ---------- Data-coverage / explanatory notice ----------
-   Used when today's stock snapshot is missing a showroom (its stock is
-   absent from every sell-through denominator on the page), and for the
-   weight-mode explainers. Amber = "your numbers are affected"; the
-   --info variant is indigo and purely explanatory. */
+/* Data-coverage / explanatory notice. Warning = "your numbers are
+   affected"; the --info variant is provenance-toned and explanatory. */
 .vtx .vtx-coverage {
     display: flex;
     align-items: flex-start;
-    gap: 8px;
-    margin: 10px 0 0;
-    padding: 10px 12px;
-    border: 1px solid rgba(217, 119, 6, 0.28);
-    border-radius: var(--r-md, 10px);
-    background: rgba(245, 158, 11, 0.08);
-    color: #7c4a03;
-    font-size: var(--fs-xs);
-    line-height: 1.45;
+    gap: var(--space-2);
+    margin: var(--space-2) var(--space-0) var(--space-0);
+    padding: var(--space-2) var(--space-3);
+    border: var(--app-border-width) solid var(--color-warning);
+    border-radius: var(--r-control);
+    background: var(--color-warning-soft);
+    color: var(--color-text);
+    font-family: var(--font);
+    font-size: var(--fs-caption);
+    line-height: var(--line-height-body);
 }
 
-.vtx .vtx-coverage svg { flex: none; margin-top: 1px; }
+.vtx .vtx-coverage svg { flex: none; }
 
 .vtx .vtx-coverage--info {
-    border-color: rgba(79, 70, 229, 0.24);
-    background: rgba(79, 70, 229, 0.06);
-    color: #3730a3;
+    border-color: var(--color-provenance);
+    background: var(--color-provenance-soft);
+    color: var(--color-text);
 }
 
-/* ---------- Verdict pill (emerald / amber / rose) ---------- */
+/* The margin above belongs to the copies that sit inside a section body;
+   a page-level notice is a root flex child and takes the root gap. */
+.vtx > .vtx-coverage {
+    margin-block-start: var(--space-0);
+}
+
+/* KPI strip: five tiles fit in one row on wide screens. */
+@media (min-width: 80rem) {
+    .vtx .vtx-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
+/* ---------- Section tools + result meta ---------- */
+
+.vtx .vtx-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.vtx .vtx-sort {
+    min-width: var(--space-24);
+    flex: 1 1 auto;
+}
+
+.vtx .vtx-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin-block-end: var(--space-2);
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    color: var(--color-text-muted);
+    line-height: var(--line-height-ui);
+}
+
+.vtx .vtx-meta strong {
+    color: var(--color-text);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Verdict pill ---------- */
 
 .vtx .vtx-pill {
+    --pill-tone: var(--color-text-muted);
+    --pill-fill: var(--color-surface-inset);
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 3px 10px;
-    border-radius: 999px;
+    gap: var(--space-1-5);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--pill-fill);
+    color: var(--pill-tone);
     font-family: var(--font);
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
     white-space: nowrap;
 }
 
 .vtx .vtx-pill__dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-pill);
     background: currentColor;
     flex: 0 0 auto;
 }
 
-.vtx .vtx-pill--green { color: #047857; background: rgba(5, 150, 105, 0.12); }
-.vtx .vtx-pill--amber { color: #b45309; background: rgba(217, 119, 6, 0.13); }
-.vtx .vtx-pill--red   { color: #be123c; background: rgba(225, 29, 72, 0.12); }
+.vtx .vtx-pill--green { --pill-tone: var(--color-success); --pill-fill: var(--color-success-soft); }
+.vtx .vtx-pill--amber { --pill-tone: var(--color-warning); --pill-fill: var(--color-warning-soft); }
+.vtx .vtx-pill--red   { --pill-tone: var(--color-danger);  --pill-fill: var(--color-danger-soft); }
 
-/* ---------- Scorecard grid table ---------- */
+/* ---------- Scorecard (AppDataTable) ---------- */
 
-/* Vendor | Verdict | Turn %/mo | Sell-through | Rotation | In stock·Dead |
-   Stuck ₹ | Window ₹ | chevron */
-.vtx {
-    --vtx-cols:
-        minmax(168px, 1.6fr) 86px 86px minmax(104px, 1fr)
-        72px 104px 92px 96px 26px;
-}
-
-.vtx .vtx-table { display: flex; flex-direction: column; }
-.vtx .vtx-table.is-busy { opacity: 0.55; pointer-events: none; }
-
-.vtx .vtx-table .sov-tr { grid-template-columns: var(--vtx-cols); }
-
-/* sortable column-header buttons */
+/* Sortable header button inside the shared <th>. */
 .vtx .vtx-th {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0;
-    border: 0;
-    background: none;
-    font-family: var(--font);
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.10em;
+    padding: var(--space-0);
+    min-height: var(--space-5);
+    color: var(--color-text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    color: #8a93a8;
-    cursor: pointer;
-    transition: color 0.15s ease;
+    text-align: inherit;
 }
 
-.vtx .vtx-th:hover { color: #4f46e5; }
-.vtx .vtx-th.is-on { color: #4f46e5; font-weight: 600; }
-.vtx .vtx-th__dir { font-size: 0.6em; line-height: 1; }
-.vtx .sov-tr--head .num .vtx-th { justify-content: flex-end; }
-
-/* expandable row wrapper — zebra when closed, soft card when open */
-.vtx .vtx-rowwrap {
-    border: 1px solid transparent;
-    border-radius: 12px;
-    transition: border-color 0.15s ease, background 0.15s ease;
+.vtx .vtx-th.is-on {
+    color: var(--color-text);
+    font-weight: var(--font-weight-heading);
+    text-decoration: underline;
+    text-underline-offset: var(--space-1);
 }
 
-.vtx .vtx-rowwrap:nth-child(even):not(.is-open) > .sov-tr {
-    background: rgba(99, 102, 241, 0.035);
-}
+.vtx .app-data-table__table th.is-number .vtx-th { justify-content: flex-end; }
 
-.vtx .vtx-rowwrap > .sov-tr--click:hover { background: rgba(99, 102, 241, 0.09); }
+.vtx .vtx-table .app-data-table__table td { vertical-align: top; }
 
-.vtx .vtx-rowwrap.is-open {
-    background: #fbfcfe;
-    border-color: rgba(99, 102, 241, 0.30);
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
-}
-
-.vtx .vtx-rowwrap.is-open > .sov-tr { background: transparent; }
-
-.vtx .vtx-rowwrap > .sov-tr--click:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: -2px;
+.vtx .vtx-table .app-data-table__table td.is-number {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 /* vendor cell */
 .vtx .vtx-vendor {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: var(--space-1);
     min-width: 0;
     text-align: left;
 }
 
 .vtx .vtx-vendor strong {
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    letter-spacing: 0.02em;
-    color: #1b2030;
-    white-space: nowrap;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .vtx .vtx-vendor small {
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    color: #9aa3b5;
-    white-space: nowrap;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* numeric sub-line under a cell value (pcs, dead %, …) */
 .vtx .vtx-sub {
     display: block;
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    color: #9aa3b5;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
     white-space: nowrap;
 }
 
-.vtx .vtx-sub--hot { color: #be123c; font-weight: 600; }
-
-/* turn headline cell */
-.vtx .vtx-turnval { font-size: var(--fs-md); font-weight: 600; color: #101426; font-variant-numeric: tabular-nums; }
-.vtx .vtx-turnval small { font-size: var(--fs-2xs); font-weight: 400; color: #9aa3b5; margin-left: 2px; }
-
-/* chevron cell */
-.vtx .vtx-chev {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: #8a93a8;
-    transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1), color 0.15s ease;
+.vtx .vtx-sub--hot {
+    color: var(--color-danger);
+    font-weight: var(--font-weight-heading);
 }
 
-.vtx .vtx-rowwrap.is-open .vtx-chev { transform: rotate(180deg); color: #4f46e5; }
+/* turn headline cell */
+.vtx .vtx-turnval {
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.vtx .vtx-turnval small {
+    margin-left: var(--space-1);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
+}
+
+/* share bar behind the sell-through figure */
+.vtx .vtx-sharebar {
+    display: block;
+    width: 100%;
+    height: var(--space-1);
+    margin-block-end: var(--space-1);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-inset);
+    overflow: hidden;
+}
+
+.vtx .vtx-sharebar__fill {
+    display: block;
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--color-provenance);
+}
 
 /* ---------- Expanded detail panel ---------- */
 
 .vtx .vtx-detail {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 2px 12px 14px;
+    gap: var(--space-3);
+    min-width: 0;
 }
 
 .vtx .vtx-detail__grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-    gap: 8px;
-    margin: 0;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--cols-kpi-min)), 1fr));
+    gap: var(--space-2);
+    margin: var(--space-0);
 }
 
 .vtx .vtx-metric {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 8px 10px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 10px;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    min-width: 0;
 }
 
 .vtx .vtx-metric dt {
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.06em;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .vtx .vtx-metric dd {
-    margin: 0;
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: #101426;
+    margin: var(--space-0);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
 }
 
-.vtx .vtx-metric dd small { font-weight: 400; color: #9aa3b5; }
+.vtx .vtx-metric dd small {
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
+}
+
+/* "not applicable" notes inside the detail grid (sold-out vendors etc.) */
+.vtx .vtx-na {
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+}
 
 /* sub-section caption with hairline */
 .vtx .vtx-caption {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
+    gap: var(--space-2);
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .vtx .vtx-caption::after {
-    content: '';
+    content: "";
     flex: 1;
-    height: 1px;
-    background: rgba(18, 28, 60, 0.07);
+    height: var(--app-border-width);
+    background: var(--color-border);
 }
 
-.vtx .vtx-caption b { color: #3c4357; font-weight: 600; }
+.vtx .vtx-caption b {
+    color: var(--color-text);
+    font-weight: var(--font-weight-heading);
+}
 
-/* aging stacked bar (health ramp, Dead = 365+) */
+/* ---------- Stock aging ---------- */
+
 .vtx .vtx-aging {
     display: flex;
-    height: 12px;
-    border-radius: 6px;
+    height: var(--space-3);
+    border-radius: var(--radius-pill);
     overflow: hidden;
-    background: rgba(18, 28, 60, 0.06);
+    background: var(--color-surface-inset);
 }
 
 .vtx .vtx-aging span { display: block; height: 100%; }
@@ -349,157 +474,185 @@
 .vtx .vtx-aging-legend {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 14px;
-    font-size: var(--fs-2xs);
-    color: #7a8398;
+    gap: var(--space-1) var(--space-3);
+    font-family: var(--font);
+    font-size: var(--fs-label);
+    color: var(--color-text-muted);
 }
 
 .vtx .vtx-aging-legend i {
     display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 2.5px;
-    margin-right: 5px;
+    width: var(--space-2);
+    height: var(--space-2);
+    margin-right: var(--space-1);
+    border-radius: var(--radius-dot);
 }
 
-.vtx .vtx-aging-legend strong { color: #101426; font-weight: 600; }
+.vtx .vtx-aging-legend strong {
+    color: var(--color-text);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+}
+
+.vtx .vtx-age--normal    { background: var(--vtx-age-normal); }
+.vtx .vtx-age--monitor   { background: var(--vtx-age-monitor); }
+.vtx .vtx-age--push      { background: var(--vtx-age-push); }
+.vtx .vtx-age--clearance { background: var(--vtx-age-clearance); }
+.vtx .vtx-age--dead      { background: var(--vtx-age-dead); }
 
 /* ---------- Category breakdown rows ---------- */
 
-.vtx .vtx-cats { display: flex; flex-direction: column; gap: 6px; }
+.vtx .vtx-cats {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1-5);
+}
 
 /* Category | Verdict | Turn | Sell-thru | Rotation | In stock | Window ₹ */
 .vtx .vtx-catrow {
     display: grid;
-    grid-template-columns: minmax(118px, 1fr) 86px 72px 86px 72px 76px 92px;
+    grid-template-columns:
+        minmax(var(--space-20), 1fr) max-content max-content
+        max-content max-content max-content max-content;
     align-items: center;
-    gap: 10px;
-    padding: 7px 10px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.06);
-    border-radius: 10px;
-}
-
-.vtx .vtx-catrow--head {
-    background: none;
-    border-color: transparent;
-    padding-top: 0;
-    padding-bottom: 0;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.10em;
-    text-transform: uppercase;
-    color: #8a93a8;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    min-width: 0;
 }
 
 .vtx .vtx-catrow__name {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: #1b2030;
+    gap: var(--space-2);
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-label);
+    color: var(--color-text);
     min-width: 0;
 }
 
-.vtx .vtx-catdot {
-    display: inline-block;
-    width: 10px;
-    height: 10px;
-    border-radius: 3px;
-    flex: 0 0 auto;
+.vtx .vtx-catrow .num {
+    font-size: var(--fs-body-sm);
+    color: var(--color-text-soft);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-.vtx .vtx-catrow .num { font-size: var(--fs-sm); color: #3c4357; text-align: right; font-variant-numeric: tabular-nums; }
-.vtx .vtx-catrow .num.strong { font-weight: 600; color: #101426; }
-.vtx .vtx-catrow__empty { font-size: var(--fs-xs); color: #9aa3b5; }
+.vtx .vtx-catrow .num.strong {
+    font-weight: var(--font-weight-heading);
+    color: var(--color-text);
+}
+
+.vtx .vtx-catrow__empty {
+    font-size: var(--fs-caption);
+    color: var(--color-text-muted);
+}
 
 /* no-activity category line: label + message, no metric columns */
-.vtx .vtx-catrow.is-empty { grid-template-columns: minmax(118px, auto) 1fr; }
-
-/* skeleton while the 4-category breakdown loads */
-.vtx .vtx-catskel {
-    height: 36px;
-    border-radius: 10px;
-    background: linear-gradient(90deg, rgba(18, 28, 60, 0.05) 25%, rgba(18, 28, 60, 0.09) 50%, rgba(18, 28, 60, 0.05) 75%);
-    background-size: 200% 100%;
-    animation: vtx-shimmer 1.1s ease-in-out infinite;
-}
-
-@keyframes vtx-shimmer { to { background-position: -200% 0; } }
-
-@media (prefers-reduced-motion: reduce) {
-    .vtx .vtx-catskel { animation: none; }
-    .vtx .vtx-chev { transition: none; }
-}
-
-/* ---------- Footer: rows-per-page + pager ---------- */
-
-.vtx .vtx-foot {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: var(--space-3, 12px);
-}
-
-/* ---------- Responsive column collapse (1100 / 760) ---------- */
-
-@media (max-width: 1100px) {
-    .vtx .vtx-table .hide-md,
-    .vtx .vtx-catrow .hide-md { display: none; }
-
-    /* Vendor | Verdict | Turn | Sell-through | In stock | Window | chev */
-    .vtx {
-        --vtx-cols:
-            minmax(148px, 1.5fr) 82px 80px minmax(92px, 1fr)
-            96px 92px 24px;
-    }
-
-    .vtx .vtx-catrow { grid-template-columns: minmax(108px, 1fr) 82px 70px 84px 90px; }
-}
-
-@media (max-width: 760px) {
-    .vtx .vtx-table .hide-sm,
-    .vtx .vtx-catrow .hide-sm { display: none; }
-
-    /* Vendor | Verdict | Turn | chev */
-    .vtx { --vtx-cols: minmax(118px, 1.6fr) 78px 78px 22px; }
-
-    .vtx .vtx-catrow { grid-template-columns: minmax(96px, 1fr) 78px 64px; }
-    .vtx .vtx-detail__grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
-    .vtx .vtx-num { width: 80px; }
-}
-
-/* iPhone SE class (≤374px): the ≤760 template's min width (~337px) clips
-   ~43px off every scorecard row at a 320px viewport — shrink the fixed
-   tracks + row gap so the grid genuinely fits inside the card. */
-@media (max-width: 374px) {
-    .vtx { --vtx-cols: minmax(92px, 1.6fr) 70px 64px 20px; }
-    .vtx .vtx-table .sov-tr { gap: 6px; padding-left: 8px; padding-right: 8px; }
-    .vtx .vtx-catrow { grid-template-columns: minmax(84px, 1fr) 70px 56px; }
-}
-
-/* "not applicable" notes inside the detail grid (sold-out vendors etc.) */
-.vtx .vtx-na {
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #9aa3b5;
+.vtx .vtx-catrow.is-empty {
+    grid-template-columns: minmax(var(--space-20), auto) 1fr;
 }
 
 /* Unit tag on each category breakdown row — every row is a single
    category, so it can state its own unit (g / ct / pcs) unambiguously. */
 .vtx .vtx-catunit {
-    margin-left: 6px;
-    padding: 0 5px;
-    border-radius: 3px;
-    background: rgba(18, 28, 60, 0.06);
-    color: var(--ink-faint, #6b7280);
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.04em;
+    margin-left: var(--space-1-5);
+    padding: var(--space-0) var(--space-1);
+    border-radius: var(--radius-dot);
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: lowercase;
+}
+
+/* skeleton while the 4-category breakdown loads */
+.vtx .vtx-catskel {
+    height: var(--control-height-sm);
+    border-radius: var(--r-control);
+    background: var(--color-surface-inset);
+    animation: vtx-shimmer var(--duration-slow) var(--ease-standard) infinite alternate;
+}
+
+@keyframes vtx-shimmer {
+    to { background: var(--color-canvas-subtle); }
+}
+
+/* A failed breakdown is an error, never an empty category list. */
+.vtx .vtx-catserror {
+    margin: var(--space-0);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 68.75rem) {
+    .vtx .vtx-catrow .hide-md { display: none; }
+
+    .vtx .vtx-catrow {
+        grid-template-columns:
+            minmax(var(--space-16), 1fr) max-content max-content max-content max-content;
+    }
+}
+
+@media (max-width: 47.9375rem) {
+    .vtx .vtx-catrow .hide-sm { display: none; }
+
+    .vtx .vtx-catrow {
+        grid-template-columns: minmax(var(--space-12), 1fr) max-content max-content;
+        row-gap: var(--space-1);
+    }
+
+    .vtx .vtx-num { max-width: none; flex: 1 1 100%; }
+    .vtx .vtx-tools { width: 100%; }
+    .vtx .vtx-freshness { white-space: normal; }
+
+    /* Phone: one full-width "More actions" button; opened, Reload and Excel
+       form a two-column row of full-width, labelled buttons (UIA-20). */
+    .vtx .vtx-more {
+        display: flex;
+        flex: 1 1 100%;
+        flex-direction: column;
+        gap: var(--space-2);
+        min-width: 0;
+    }
+
+    .vtx .vtx-more__toggle {
+        display: inline-flex;
+        width: 100%;
+        min-height: var(--touch-target);
+    }
+
+    .vtx .vtx-more__toggle[aria-expanded="true"] .app-button__icon {
+        transform: rotate(180deg);
+    }
+
+    .vtx .vtx-more__group {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-2);
+    }
+
+    .vtx .vtx-more__group.is-collapsed { display: none; }
+
+    .vtx .vtx-more__group .app-button,
+    .vtx .vtx-more__group .vtx-iconbtn {
+        width: 100%;
+        min-width: 0;
+        min-height: var(--touch-target);
+        padding-inline: var(--space-3);
+    }
+
+    .vtx .vtx-more__label { display: inline; }
+
+    /* (The SectionCard collapse toggle's phone touch target now comes from
+       components/shared/section-card.css, so there is no page-scoped copy.) */
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vtx .vtx-catskel { animation: none; }
 }

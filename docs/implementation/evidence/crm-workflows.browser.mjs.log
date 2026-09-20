@@ -1,0 +1,174 @@
+{
+  "checks": [
+    {
+      "width": 360,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 390,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 430,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 768,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1024,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1280,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1440,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "width": 1920,
+      "followUps": "pass",
+      "createFailureRetry": "pass",
+      "stableRequestKey": "pass",
+      "manualEvidenceHonesty": "pass",
+      "mis": "pass",
+      "billDrilldown": "pass"
+    },
+    {
+      "draftNavigation": "pass",
+      "staleVersionRecovery": "pass",
+      "clearDraftAfterSave": "pass",
+      "separateOutcomeAndTaskState": "pass",
+      "completeLeavesActiveQueue": "pass"
+    },
+    {
+      "queueColumns": "pass",
+      "filtersApply": "pass",
+      "filtersReset": "pass"
+    },
+    {
+      "contextCard": "pass",
+      "dialWritesNothing": "pass",
+      "inboundDirectionPersists": "pass",
+      "claimConflictTakeOver": "pass",
+      "changeHistoryArrows": "pass",
+      "designSteps": "pass",
+      "radioKeyboard": "pass",
+      "partialRemarksNamed": "pass"
+    },
+    {
+      "eligibleBillContext": "pass",
+      "failedBillPartUnavailable": "pass"
+    },
+    {
+      "overlapConfirmation": "pass",
+      "sourceReference": "pass",
+      "formDrawerDirtyGuard": "pass"
+    },
+    {
+      "todaysWorkTab": "pass",
+      "deepLinks": "pass",
+      "taskIntentCleared": "pass",
+      "workCountsByType": "pass",
+      "tabKeyboardAndPanels": "pass",
+      "schemeMonthRuleLabelled": "pass"
+    },
+    {
+      "routePath": "/crm/follow-ups",
+      "width": 360,
+      "loadingHeight": 192,
+      "emptyHeight": 192,
+      "errorHeight": 192
+    },
+    {
+      "routePath": "/crm/customer-mis",
+      "width": 360,
+      "loadingHeight": 407.640625,
+      "emptyHeight": 407.640625,
+      "errorHeight": 407.640625
+    },
+    {
+      "routePath": "/crm/follow-ups",
+      "width": 1440,
+      "loadingHeight": 192,
+      "emptyHeight": 192,
+      "errorHeight": 192
+    },
+    {
+      "routePath": "/crm/customer-mis",
+      "width": 1440,
+      "loadingHeight": 407,
+      "emptyHeight": 407,
+      "errorHeight": 407
+    },
+    {
+      "width": 360,
+      "callAnswersTab": "pass",
+      "standardReadOnly": "pass",
+      "retireNotRemove": "pass",
+      "reasonRequired": "pass",
+      "dirtyGuard": "pass",
+      "retryKeepsRequestKey": "pass",
+      "staleVersionReload": "pass",
+      "onlyAllowedWrites": "pass"
+    },
+    {
+      "width": 1440,
+      "callAnswersTab": "pass",
+      "standardReadOnly": "pass",
+      "retireNotRemove": "pass",
+      "reasonRequired": "pass",
+      "dirtyGuard": "pass",
+      "retryKeepsRequestKey": "pass",
+      "staleVersionReload": "pass",
+      "onlyAllowedWrites": "pass"
+    },
+    {
+      "staffControlsScoped": "pass",
+      "fullProfileLinkRestricted": "pass",
+      "staffNoTakeOver": "pass",
+      "staffNoBillSource": "pass",
+      "staffNoCallAnswerTab": "pass",
+      "serverScopeEvidence": "See separate service and guarded PostgreSQL tests"
+    }
+  ],
+  "pageErrors": []
+}

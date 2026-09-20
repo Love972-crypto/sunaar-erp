@@ -1,0 +1,2004 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "dashboardViewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    "draft vs applied filters at 8 widths",
+    "closed showroom control tooltips for a 90-character name and N selected",
+    "Sales Dashboard renders targets, KPIs, registers and trend with no body overflow at 8 widths",
+    "targets request carries month 2026-08 and branchCodes QA1,QA2; Target not set and Not available stay distinct",
+    "Kitty card and detail: gross new value, target, fields under source names, not in Total Sales, sync time",
+    "LM card ₹600 · Same 2 showrooms · all selected ₹1,000; delta title states (₹900 − ₹600) ÷ ₹600; freshness in IST",
+    "category mix: Antique / PJWS label, grams and carats, No weight data, Includes ₹100 unclassified (2 lines)",
+    "daily trend: negative day below the zero baseline labelled -₹200; missing day labelled No records",
+    "after Apply with a 1.5 s delayed scope: loading frame and no first-scope showroom, vendor or RSO row; same-scope sort keeps rows while refreshing",
+    "null-amount showroom: selected period, category and showroom row read No data; freshness reads Sync time unavailable",
+    "multi-month range: no vs LM pill, Comparison unavailable note, targets limited to the end month",
+    "Main Dashboard shows the same selected-period value (₹1.5k) and overall sale achievement (87.5%)"
+  ],
+  "requests": [
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_asc",
+        "branchCodes": "QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA3"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-04-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-04-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-04-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-04-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-04-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/insights",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/showrooms-range",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value_desc",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/vendors",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/rsos",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "withMix": "1",
+        "withBranch": "1",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/auth/me",
+      "query": {}
+    },
+    {
+      "endpoint": "/events/ticket",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/advance-orders/summary",
+      "query": {
+        "sourceStatus": "all",
+        "status": "all"
+      }
+    },
+    {
+      "endpoint": "/vendors/products",
+      "query": {
+        "status": "submitted",
+        "perPage": "1",
+        "page": "1"
+      }
+    },
+    {
+      "endpoint": "/vendors/orders/stats",
+      "query": {}
+    },
+    {
+      "endpoint": "/sales/reporting-roster",
+      "query": {
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-19",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/pulse",
+      "query": {
+        "asOf": "2026-09-18",
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/targets/dashboard",
+      "query": {
+        "month": "2026-08",
+        "branchCodes": "QA1,QA2"
+      }
+    },
+    {
+      "endpoint": "/sales/branches-trend",
+      "query": {
+        "from": "2026-08-01",
+        "to": "2026-08-31",
+        "branchCodes": "QA1,QA2"
+      }
+    }
+  ],
+  "errors": []
+}

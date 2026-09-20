@@ -95,7 +95,9 @@ export const detectAndQueueMissing = async () => {
                          WHERE s._branch_id = v.id)
                    ) AS floor_date
               FROM core.v_active_branches v
-             WHERE v.is_active
+             /* ROSTER (W2-10): the view exposes the flag without filtering
+                on it, so a closed showroom is dropped here explicitly. */
+             WHERE v.is_active = TRUE
                AND v.active_since IS NOT NULL
                AND EXISTS (SELECT 1 FROM inventory.stock_snapshots s
                             WHERE s._branch_id = v.id
@@ -177,12 +179,18 @@ const reapHealedRows = async () => {
 export const processHealQueue = async () => {
     const reaped = await reapHealedRows();
 
+    /* ROSTER (W2-10): only a showroom still on the active roster, and only
+       for a date on or after it opened, is recomputed. Same eligibility as
+       stockHealing.service.js. */
     const dueRes = await pool.query(`
-        SELECT ledger_date, _branch_id, attempt_count
-          FROM analytics.ledger_branch_heal_queue
-         WHERE status = 'pending'
-           AND next_attempt_at <= NOW()
-         ORDER BY next_attempt_at ASC
+        SELECT q.ledger_date, q._branch_id, q.attempt_count
+          FROM analytics.ledger_branch_heal_queue q
+          JOIN core.v_active_branches v ON v.id = q._branch_id AND v.is_active = TRUE
+         WHERE q.status = 'pending'
+           AND q.next_attempt_at <= NOW()
+           AND v.active_since IS NOT NULL
+           AND v.active_since <= q.ledger_date
+         ORDER BY q.next_attempt_at ASC
          LIMIT $1
     `, [MAX_HEALS_PER_CYCLE]);
 
@@ -307,33 +315,41 @@ export const listHealQueue = async ({ status = 'active', limit = 200 } = {}) => 
     const params = [];
 
     if (status === 'pending') {
-        where = `WHERE status = 'pending'`;
+        where = `AND q.status = 'pending'`;
     } else if (status === 'stuck') {
-        where = `WHERE status = 'stuck'`;
+        where = `AND q.status = 'stuck'`;
     } else if (status === 'healed') {
-        where = `WHERE status = 'healed'`;
+        where = `AND q.status = 'healed'`;
     } else if (status === 'active') {
-        where = `WHERE status IN ('pending', 'stuck')`;
+        where = `AND q.status IN ('pending', 'stuck')`;
     }
     /* status='all' → no filter */
 
+    /* ROSTER (W2-10): Sync Health lists and counts exactly the cells
+       processHealQueue may work: a showroom on the active roster, on or after
+       its opening date. A closed showroom is never shown as pending or stuck. */
+    const eligible = `JOIN core.v_active_branches v ON v.id = q._branch_id AND v.is_active = TRUE
+         WHERE v.active_since IS NOT NULL AND v.active_since <= q.ledger_date`;
+
     params.push(cap);
     const { rows } = await pool.query(`
-        SELECT ledger_date, _branch_id, status, attempt_count,
-               first_detected_at, last_attempt_at, next_attempt_at,
-               healed_at, healed_rows, last_error
-          FROM analytics.ledger_branch_heal_queue
+        SELECT q.ledger_date, q._branch_id, q.status, q.attempt_count,
+               q.first_detected_at, q.last_attempt_at, q.next_attempt_at,
+               q.healed_at, q.healed_rows, q.last_error
+          FROM analytics.ledger_branch_heal_queue q
+          ${eligible}
           ${where}
-         ORDER BY status ASC,
-                  CASE WHEN status = 'pending' THEN next_attempt_at END ASC NULLS LAST,
-                  first_detected_at DESC
+         ORDER BY q.status ASC,
+                  CASE WHEN q.status = 'pending' THEN q.next_attempt_at END ASC NULLS LAST,
+                  q.first_detected_at DESC
          LIMIT $${params.length}
     `, params);
 
     const summary = await pool.query(`
-        SELECT status, COUNT(*)::int AS n
-          FROM analytics.ledger_branch_heal_queue
-         GROUP BY status
+        SELECT q.status, COUNT(*)::int AS n
+          FROM analytics.ledger_branch_heal_queue q
+          ${eligible}
+         GROUP BY q.status
     `);
     const counts = { pending: 0, healed: 0, stuck: 0 };
     for (const r of summary.rows) counts[r.status] = Number(r.n) || 0;

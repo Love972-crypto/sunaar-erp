@@ -9,8 +9,8 @@ import { fullN, prettyDate } from '../../utils/numberFormat.js';
 import {
     AppButton,
     AppDropdown,
+    AppInput,
     AppTextarea,
-    BrandLoader,
 } from '../../components/shared/index.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
@@ -43,6 +43,20 @@ export const StagePill = ({ stage }) => {
 const INVENTORY_ROLES = ['super_admin', 'admin', 'inventory'];
 const BRANCH_MANAGER_ROLES = [...INVENTORY_ROLES, 'branch_manager', 'manager', 'floor_manager'];
 const ADMIN_ROLES = ['super_admin', 'admin'];
+
+/* Owner decision OQ-11 (sixth batch). The server sends closure_policy with the
+   detail and re-checks every rule on the locked row; these mirror it only for
+   the moment before the detail has loaded. */
+const CANCELLABLE_STAGES = ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched', 'received_at_ho', 'sent_to_showroom'];
+const POST_DISPATCH_STAGES = ['dispatched', 'received_at_ho', 'sent_to_showroom'];
+const DEFAULT_DISPOSITIONS = [
+    { value: 'returned_to_vendor', label: 'Returned to vendor' },
+    { value: 'retained_at_ho', label: 'Kept at HO' },
+    { value: 'moved_to_showroom_stock', label: 'Moved to showroom stock' },
+];
+const MARK_DONE_NOTE_MIN = 10;
+const REFERENCE_MIN = 3;
+const REFERENCE_MAX = 200;
 const LIVE_EVENTS = [
     'fulfilment.sent_to_vendor',
     'fulfilment.confirmed_by_vendor',
@@ -141,11 +155,46 @@ const specificationRows = (category, specs = {}) => {
     return rows;
 };
 
-const actionIsDirty = ({ form, vendorId, reason, remark, tags, sendDirty }) => {
+const actionIsDirty = ({ form, vendorId, reason, remark, tags, sendDirty, disposition, reference }) => {
     if (!form) return false;
     if (form === 'send') return sendDirty;
-    return Boolean(vendorId || reason.trim() || remark.trim() || tags.trim());
+    return Boolean(vendorId || reason.trim() || remark.trim() || tags.trim() || disposition || reference.trim());
 };
+
+const referenceValid = (value) => {
+    const length = value.trim().length;
+    return length >= REFERENCE_MIN && length <= REFERENCE_MAX;
+};
+
+/* Layout-matched placeholder while the order detail loads: the status row,
+   the two detail sections and the photo strip, in the drawer's own blocks. */
+const DrawerSkeleton = () => (
+    <div className="aox-drawer-content" role="status" aria-busy="true" aria-live="polite">
+        <span className="sr-only">Loading order</span>
+        <div className="aox-drawer-status" aria-hidden="true">
+            <div className="sk-row"><div className="sk-cell" /></div>
+        </div>
+        {['source', 'brief'].map((section) => (
+            <section key={section} className="aox-detail-section" aria-hidden="true">
+                <div className="sk-row"><div className="sk-cell" /></div>
+                <dl className="aox-detail-grid">
+                    {[0, 1, 2, 3].map((cell) => (
+                        <div key={cell} className={cell === 0 ? 'aox-detail-grid__wide' : undefined}>
+                            <dt><div className="sk-row"><div className="sk-cell sk-cell-w3" /></div></dt>
+                            <dd><div className="sk-cell sk-cell-w2" /></dd>
+                        </div>
+                    ))}
+                </dl>
+            </section>
+        ))}
+        <section className="aox-detail-section" aria-hidden="true">
+            <div className="sk-row"><div className="sk-cell" /></div>
+            <div className="aox-photo-grid">
+                {[0, 1, 2].map((photo) => <div key={photo} className="sk-cell" />)}
+            </div>
+        </section>
+    </div>
+);
 
 export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
     const vendorView = isVendor(user);
@@ -199,11 +248,13 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
     const [reason, setReason] = useState('');
     const [remark, setRemark] = useState('');
     const [tags, setTags] = useState('');
+    const [disposition, setDisposition] = useState('');
+    const [reference, setReference] = useState('');
     const [sendDirty, setSendDirty] = useState(false);
     const [discardIntent, setDiscardIntent] = useState(null);
     const [lightboxIndex, setLightboxIndex] = useState(null);
 
-    const dirty = actionIsDirty({ form, vendorId, reason, remark, tags, sendDirty });
+    const dirty = actionIsDirty({ form, vendorId, reason, remark, tags, sendDirty, disposition, reference });
 
     const resetAction = () => {
         setForm(null);
@@ -211,6 +262,8 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
         setReason('');
         setRemark('');
         setTags('');
+        setDisposition('');
+        setReference('');
         setSendDirty(false);
     };
 
@@ -364,10 +417,24 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
     const canSendToShowroom = isInventory(user) && stage === 'received_at_ho';
     const canReceiveAtShowroom = isBranchManager(user) && stage === 'sent_to_showroom';
     const canDeliver = isInventory(user) && stage === 'received_at_showroom';
-    const canCancel = isInventory(user) && !['delivered', 'cancelled'].includes(stage);
+    /* closure_policy (server) decides; the fallbacks cover only the moment
+       before the detail has loaded. A pending order has nothing to cancel. */
+    const closure = detail?.closure_policy || null;
+    const canCancel = closure ? closure.can_cancel === true : isInventory(user) && CANCELLABLE_STAGES.includes(stage);
+    const needsDisposition = closure
+        ? closure.cancel_requires_disposition === true
+        : POST_DISPATCH_STAGES.includes(stage);
+    const dispositionOptions = closure?.dispositions?.length ? closure.dispositions : DEFAULT_DISPOSITIONS;
+    const canMarkDone = closure
+        ? closure.can_mark_done === true
+        : ADMIN_ROLES.includes(user?.role) && !['delivered', 'cancelled'].includes(stage);
+    const markDoneNoteMin = closure?.mark_done_note_min_length || MARK_DONE_NOTE_MIN;
+    const stageLabel = STAGE_META[stage]?.label || stage;
     const canConfirm = vendorView && stage === 'sent_to_vendor';
     const canDispatch = vendorView && stage === 'confirmed_by_vendor';
     const canRetryEmail = isInventory(user) && notificationStatus === 'failed' && Boolean(fulfilment);
+    const currentTags = (detail?.tags || []).filter((tag) => tag.current_cycle !== false);
+    const earlierTags = (detail?.tags || []).filter((tag) => tag.current_cycle === false);
 
     const localSubmit = () => {
         if (form === 'reassign') return runAction(
@@ -378,13 +445,21 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
             () => advanceOrdersApi.hoReceive({ key, tagIds: tags, remark }),
             'HO receiving recorded',
         );
+        /* The disposition and its reference (after dispatch, OQ-11) and the
+           receipt reference of a direct close are named fields beside the
+           order key; the api helper posts disposition_reference and
+           receipt_reference, as fulfilment.controller.js reads them. */
         if (form === 'cancel') return runAction(
-            () => advanceOrdersApi.cancelFulfilment({ key, reason }),
+            () => advanceOrdersApi.cancelFulfilment({
+                key,
+                reason,
+                ...(needsDisposition ? { disposition, dispositionReference: reference.trim() } : {}),
+            }),
             'Order cancelled',
         );
         if (form === 'markdone') return runAction(
-            () => advanceOrdersApi.markDone({ key, note: reason }),
-            'Order marked completed',
+            () => advanceOrdersApi.markDone({ key, note: reason, receiptReference: reference.trim() }),
+            'Order marked done',
         );
         if (form === 'reject') return runAction(
             () => advanceOrdersApi.vendorReject({ key, reason }),
@@ -401,6 +476,8 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
         (form === 'reassign' && (!vendorId || reason.trim().length < 3))
         || (form === 'ho' && !tags.trim())
         || (['cancel', 'reject'].includes(form) && reason.trim().length < 3)
+        || (form === 'cancel' && needsDisposition && (!disposition || !referenceValid(reference)))
+        || (form === 'markdone' && (reason.trim().length < markDoneNoteMin || !referenceValid(reference)))
     );
 
     const primaryAction = () => {
@@ -468,20 +545,20 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                 {form === 'reassign' ? 'Change vendor'
                     : form === 'ho' ? 'Confirm received'
                         : form === 'cancel' ? 'Cancel order'
-                            : form === 'markdone' ? 'Mark completed'
+                            : form === 'markdone' ? 'Mark done'
                                 : form === 'reject' ? 'Reject order'
                                     : 'Confirm dispatch'}
             </AppButton>
         </div>
     ) : !form ? primaryAction() : null;
 
-    const secondaryActions = !form && (canReassign || canCancel || canConfirm || ADMIN_ROLES.includes(user?.role)) ? (
+    const secondaryActions = !form && (canReassign || canCancel || canConfirm || canMarkDone) ? (
         <div className="aox-secondary-actions" aria-label="Other order actions">
             {canReassign && <AppButton variant="secondary" size="sm" onClick={() => setForm('reassign')}>Change vendor</AppButton>}
             {canConfirm && <AppButton variant="secondary" size="sm" onClick={() => setForm('reject')}>Reject order</AppButton>}
             {canCancel && <AppButton variant="danger" size="sm" onClick={() => setForm('cancel')}>Cancel order</AppButton>}
-            {ADMIN_ROLES.includes(user?.role) && !['delivered', 'cancelled'].includes(stage) && (
-                <AppButton variant="secondary" size="sm" onClick={() => setForm('markdone')}>Mark legacy done</AppButton>
+            {canMarkDone && (
+                <AppButton variant="secondary" size="sm" onClick={() => setForm('markdone')}>Mark done outside workflow</AppButton>
             )}
         </div>
     ) : null;
@@ -525,8 +602,64 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                     <AppTextarea label="Receiving Remark" value={remark} onChange={setRemark} rows={3} />
                 </>
             )}
-            {form === 'cancel' && <AppTextarea label="Cancellation Reason" required value={reason} onChange={setReason} rows={3} />}
-            {form === 'markdone' && <AppTextarea label="Completion Note" value={reason} onChange={setReason} rows={3} />}
+            {form === 'cancel' && (
+                <>
+                    <AppTextarea label="Cancellation Reason" required value={reason} onChange={setReason} rows={3} />
+                    {needsDisposition && (
+                        <>
+                            <p role="note" data-testid="aox-disposition-notice">
+                                This order is <strong>{stageLabel}</strong>, so the piece has left the vendor.
+                                Record what happened to it and the reference that proves it.
+                            </p>
+                            <AppDropdown
+                                label="What Happened To The Piece"
+                                required
+                                value={disposition}
+                                onChange={setDisposition}
+                                options={dispositionOptions}
+                                placeholder="Choose the disposition"
+                                searchable={false}
+                            />
+                            <AppInput
+                                label="Disposition Reference"
+                                required
+                                value={reference}
+                                onChange={setReference}
+                                maxLength={REFERENCE_MAX}
+                                placeholder="Return challan, HO stock entry or transfer number"
+                                hint={`${REFERENCE_MIN} to ${REFERENCE_MAX} characters`}
+                            />
+                        </>
+                    )}
+                </>
+            )}
+            {form === 'markdone' && (
+                <>
+                    <p role="note" data-testid="aox-markdone-notice">
+                        {stage === 'pending_send'
+                            ? 'This order was never sent through the system. '
+                            : <>This order is <strong>{stageLabel}</strong>; the remaining steps are skipped. </>}
+                        Marking it done closes it outside the workflow: it needs the receipt reference and is listed in the exception queue.
+                    </p>
+                    <AppTextarea
+                        label="Why Is It Closed Outside The Workflow"
+                        required
+                        value={reason}
+                        onChange={setReason}
+                        rows={3}
+                        hint={`At least ${markDoneNoteMin} characters`}
+                    />
+                    <AppInput
+                        label="Receipt Reference"
+                        required
+                        value={reference}
+                        onChange={setReference}
+                        maxLength={REFERENCE_MAX}
+                        placeholder="Delivery receipt or bill number"
+                        hint={`${REFERENCE_MIN} to ${REFERENCE_MAX} characters`}
+                    />
+                </>
+            )}
             {form === 'reject' && <AppTextarea label="Rejection Reason" required value={reason} onChange={setReason} rows={3} />}
             {form === 'dispatch' && <AppTextarea label="Dispatch Note" value={remark} onChange={setRemark} rows={3} placeholder="Courier, tracking, or dispatch details" />}
         </section>
@@ -544,7 +677,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                 footer={footer}
             >
                 {detailQ.loading ? (
-                    <div className="aox-drawer-loading"><BrandLoader label="Loading order" /></div>
+                    <DrawerSkeleton />
                 ) : detailQ.error ? (
                     <div className="aox-drawer-error" role="alert">
                         <strong>Could Not Load Order</strong>
@@ -679,17 +812,60 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                                             )}
                                         </section>
 
+                                        {!vendorView && (detail?.cancel_disposition || detail?.done_receipt_reference) && (
+                                            <section className="aox-detail-section" data-testid="aox-closure">
+                                                <h4>{detail.cancel_disposition ? 'Cancellation' : 'Closed Outside Workflow'}</h4>
+                                                <dl className="aox-detail-grid">
+                                                    {detail.cancel_disposition && (
+                                                        <div>
+                                                            <dt>PIECE</dt>
+                                                            <dd>{detail.cancel_disposition_label || detail.cancel_disposition}</dd>
+                                                        </div>
+                                                    )}
+                                                    {detail.cancel_disposition && (
+                                                        <div>
+                                                            <dt>REFERENCE</dt>
+                                                            <dd title={detail.cancel_disposition_reference || ''}>{detail.cancel_disposition_reference || 'Not recorded'}</dd>
+                                                        </div>
+                                                    )}
+                                                    {detail.done_receipt_reference && (
+                                                        <div className="aox-detail-grid__wide">
+                                                            <dt>RECEIPT REFERENCE</dt>
+                                                            <dd title={detail.done_receipt_reference}>{detail.done_receipt_reference}</dd>
+                                                        </div>
+                                                    )}
+                                                </dl>
+                                            </section>
+                                        )}
+
                                         {!vendorView && detail?.tags?.length > 0 && (
                                             <section className="aox-detail-section">
-                                                <h4>Tag IDs</h4>
-                                                <div className="aox-tag-list">
-                                                    {detail.tags.map((tag) => (
-                                                        <span key={tag.id} className="aox-tag">
-                                                            {tag.tag_id}
-                                                            {tag.arrival_snapshot_date ? <IconCheckCircle size={12} /> : <IconClock size={12} />}
-                                                        </span>
-                                                    ))}
+                                                <div className="aox-section-heading">
+                                                    <h4>Tag IDs</h4>
+                                                    {earlierTags.length > 0 && <span>{fullN(currentTags.length)} this send</span>}
                                                 </div>
+                                                {currentTags.length > 0 ? (
+                                                    <div className="aox-tag-list">
+                                                        {currentTags.map((tag) => (
+                                                            <span key={tag.id} className="aox-tag">
+                                                                {tag.tag_id}
+                                                                {tag.arrival_snapshot_date ? <IconCheckCircle size={12} /> : <IconClock size={12} />}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <p className="aox-empty-inline">No Tag ID is attached for this send yet.</p>
+                                                )}
+                                                {earlierTags.length > 0 && (
+                                                    <>
+                                                        <p className="aox-empty-inline">From an earlier, cancelled send (history, not pieces of this order now):</p>
+                                                        <div className="aox-tag-list" data-testid="aox-earlier-tags">
+                                                            {earlierTags.map((tag) => (
+                                                                <span key={tag.id} className="aox-tag" data-cycle="earlier">{tag.tag_id}</span>
+                                                            ))}
+                                                        </div>
+                                                    </>
+                                                )}
                                             </section>
                                         )}
 
@@ -715,6 +891,12 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                                                                         ? relativeTime(item.created_at)
                                                                         : `${item.actor_name || 'System'} · ${relativeTime(item.created_at)}`}</span>
                                                                     {item.reason && <p>{item.reason}</p>}
+                                                                    {!vendorView && item.metadata_json?.disposition_label && (
+                                                                        <p>{`Piece: ${item.metadata_json.disposition_label} · Ref ${item.metadata_json.disposition_reference || 'not recorded'}`}</p>
+                                                                    )}
+                                                                    {!vendorView && item.event_type === 'direct_done' && item.metadata_json?.receipt_reference && (
+                                                                        <p>{`Closed outside the workflow · Receipt ${item.metadata_json.receipt_reference}`}</p>
+                                                                    )}
                                                                 </div>
                                                             </li>
                                                         ))}

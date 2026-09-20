@@ -1,18 +1,24 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 
+/* Category icons are neutral line shapes (owner, OQ-18, 14-Sep-2026): no gem,
+   sparkle or ring. Gold Plain = circle, Diamond = layers, PJWS = tag,
+   Others = archive — see CATEGORY_NAV_ICONS below. */
 import {
-    IconGrid, IconBox, IconGem, IconRing, IconRotate,
+    IconGrid, IconBox, IconCircle, IconLayers, IconRotate,
     IconChevR, IconChevD, IconReports, IconShield,
     IconBuilding, IconGauge, IconStore, IconUsers, IconTags,
-    IconChartBars, IconBookOpen, IconScale, IconHash, IconSparkle,
+    IconChartBars, IconBookOpen, IconScale, IconHash,
     IconArchive, IconTrendUp, IconTarget, IconCoins, IconAward,
     IconRupee, IconUserCheck, IconFunnel, IconUserX, IconReturn,
     IconCard, IconReceipt, IconClock, IconCalendar, IconBag,
     IconDots, IconTruck, IconList, IconImage, IconCheckCircle, IconCart,
     IconSend, IconStar, IconCake, IconPlay, IconPhone, IconMessage,
 } from './ui/Icons.jsx';
+import { BrandMark } from './Brand.jsx';
 import { SidebarNavBadge } from './shared/SidebarNavBadge.jsx';
+import AppButton from './shared/AppButton.jsx';
+import { useDialogFocus } from '../hooks/useDialogFocus.js';
 import {
     usePendingApprovalCount,
     useMyProductCounts,
@@ -22,6 +28,30 @@ import {
 import { canApproveVendorOrders } from '../utils/permissions.js';
 import { useVendorAdvanceCount } from '../hooks/useVendorAdvanceCount.js';
 import { useStaffAdvanceOrderActionCount } from '../hooks/useStaffAdvanceOrderActionCount.js';
+
+/* The decided category icon set (owner OQ-18, 14-Sep-2026; W10-05): one
+   neutral line icon per category, shared by every category entry below —
+   the Stock category groups and the Sales category items in NAV and in
+   INVENTORY_NAV — so the set cannot drift between menus. No gem, sparkle
+   or ring icon may appear in this file (AGENTS rule 3; web/test/
+   auth.browser.mjs checks the source statically). Antique and PJWS are one
+   category, so PJWS is one entry. */
+const CATEGORY_NAV_ICONS = Object.freeze({
+    goldPlain: IconCircle,
+    diamond:   IconLayers,
+    pjws:      IconTags,
+    others:    IconArchive,
+});
+
+/* Norm coverage has its own screen (design D-Norm-coverage-to-order-t-1).
+   Must equal NORM_COVERAGE_ROLES in pages/stock/components/NormCoverageSection.jsx
+   and the /stock/norm-coverage route guard in App.jsx. Its `match` keeps the
+   item active on every category's coverage page, not only Gold plain. */
+const NORM_COVERAGE_NAV_ROLES = ['super_admin', 'admin', 'inventory', 'manager', 'branch_manager', 'floor_manager'];
+const NORM_COVERAGE_NAV_ITEM = Object.freeze({
+    type: 'item', to: '/stock/norm-coverage/gold-plain', label: 'Norm Coverage', icon: IconScale,
+    rolesOnly: NORM_COVERAGE_NAV_ROLES, match: '/stock/norm-coverage',
+});
 
 const NAV = [
     {
@@ -62,10 +92,11 @@ const NAV = [
         children: [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconChartBars },
             { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconBookOpen, rolesOnly: ['super_admin'] },
+            NORM_COVERAGE_NAV_ITEM,
             {
                 type: 'group',
                 label: 'Gold Plain',
-                icon:  IconRing,
+                icon:  CATEGORY_NAV_ICONS.goldPlain,
                 match: ['/stock/gold-plain', '/stock/norms/gold-plain', '/stock/cat-norms/gold-plain'],
                 children: [
                     { to: '/stock/gold-plain',            label: 'Gold Plain Dashboard',     icon: IconChartBars },
@@ -76,7 +107,7 @@ const NAV = [
             {
                 type: 'group',
                 label: 'Diamond',
-                icon:  IconGem,
+                icon:  CATEGORY_NAV_ICONS.diamond,
                 match: ['/stock/diamond', '/stock/norms/diamond-jewellery', '/stock/cat-norms/diamond-jewellery'],
                 children: [
                     { to: '/stock/diamond',                       label: 'Diamond Dashboard',     icon: IconChartBars },
@@ -87,7 +118,7 @@ const NAV = [
             {
                 type: 'group',
                 label: 'PJWS',
-                icon:  IconSparkle,
+                icon:  CATEGORY_NAV_ICONS.pjws,
                 match: ['/stock/pjws', '/stock/norms/pjws', '/stock/cat-norms/pjws'],
                 children: [
                     { to: '/stock/pjws',            label: 'PJWS Dashboard',     icon: IconChartBars },
@@ -98,7 +129,7 @@ const NAV = [
             {
                 type: 'group',
                 label: 'Others',
-                icon:  IconArchive,
+                icon:  CATEGORY_NAV_ICONS.others,
                 match: ['/stock/other', '/stock/norms/others', '/stock/cat-norms/others'],
                 children: [
                     { to: '/stock/other',             label: 'Others Dashboard',     icon: IconChartBars },
@@ -120,10 +151,10 @@ const NAV = [
               rolesOnly: ['super_admin', 'admin', 'inventory'] },
             { type: 'item', to: '/sales/achievement', label: 'Achievement',      icon: IconTarget },
             { type: 'item', to: '/sales/incentive',   label: 'Incentive (₹)',    icon: IconRupee },
-            { type: 'item', to: '/sales/gold-plain',  label: 'Gold Plain Sales', icon: IconRing    },
-            { type: 'item', to: '/sales/diamond',     label: 'Diamond Sales',    icon: IconGem     },
-            { type: 'item', to: '/sales/pjws',        label: 'PJWS Sales',       icon: IconSparkle },
-            { type: 'item', to: '/sales/other',       label: 'Other Sales',      icon: IconArchive },
+            { type: 'item', to: '/sales/gold-plain',  label: 'Gold Plain Sales', icon: CATEGORY_NAV_ICONS.goldPlain },
+            { type: 'item', to: '/sales/diamond',     label: 'Diamond Sales',    icon: CATEGORY_NAV_ICONS.diamond },
+            { type: 'item', to: '/sales/pjws',        label: 'PJWS Sales',       icon: CATEGORY_NAV_ICONS.pjws },
+            { type: 'item', to: '/sales/other',       label: 'Other Sales',      icon: CATEGORY_NAV_ICONS.others },
             { type: 'item', to: '/sales/vendor-turn', label: 'Vendor Turn',      icon: IconRotate,
               rolesOnly: ['super_admin', 'admin'] },
             { type: 'item', to: '/sales/audit',       label: 'Audit Log',        icon: IconShield,
@@ -154,10 +185,18 @@ const NAV = [
         match: ['/crm', '/customer-references', '/google-reviews'],
         // Group visible to all staff so References (all staff) + Google Reviews
         // (showroom mgmt) show; the analytics children stay super_admin via
-        // their own rolesOnly. Data is row-scoped server-side regardless.
+        // their own rolesOnly, except the CRM Dashboard, which admin also
+        // opens (U254). Data is row-scoped server-side regardless.
         rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'],
         children: [
-            { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconChartBars, rolesOnly: ['super_admin'] },
+            // U254 (owner, 19-Sep-2026): the CRM Dashboard opens to admin too; equals CRM_DASHBOARD_ROLES in App.jsx.
+            { type: 'item', to: '/crm/dashboard',      label: 'CRM Dashboard',     icon: IconChartBars, rolesOnly: ['super_admin', 'admin'] },
+            // OQ-05 (W8-04): every core staff role; the server scopes the customers and masks contacts below manager.
+            { type: 'item', to: '/crm/customers',      label: 'Customer Directory', icon: IconUsers,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
+            { type: 'item', to: '/crm/customer-mis',   label: 'Customer MIS', icon: IconUsers, rolesOnly: ['super_admin'] },
+            { type: 'item', to: '/crm/follow-ups',     label: 'Customer Follow-ups', icon: IconCalendar,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/scheme-calling', label: 'Scheme Calling',    icon: IconPhone,
               rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/conversion',     label: 'Conversion Funnel', icon: IconFunnel,    rolesOnly: ['super_admin'] },
@@ -167,6 +206,9 @@ const NAV = [
               rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/celebrations',    label: 'Celebrations',      icon: IconCake,
               rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
+            // W11-01 (OQ-03): reception register imports — branch managers and above, own showrooms.
+            { type: 'item', to: '/crm/reception-visits', label: 'Reception Visits', icon: IconList,
+              rolesOnly: ['super_admin', 'admin', 'branch_manager'] },
             { type: 'item', to: '/google-reviews',      label: 'Google Reviews',    icon: IconStar,
               rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'] },
             { type: 'item', to: '/crm/data-fill',       label: 'Data Fill Rate',    icon: IconCheckCircle,
@@ -218,6 +260,12 @@ const NAV = [
             { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconCheckCircle,
               rolesOnly: ['super_admin', 'admin', 'inventory'] },
             { type: 'item', to: '/vendors/orders',    label: 'Orders',          icon: IconCart },
+            /* Same gate as the orders list: showroom staff see their own
+               showrooms' exceptions read-only, head office sees every one. */
+            { type: 'item', to: '/vendors/order-exceptions', label: 'Order Exceptions', icon: IconShield },
+            /* Same gate as the route (VENDOR_APPROVAL_ROLES). */
+            { type: 'item', to: '/vendors/capacity-review', label: 'Capacity Review', icon: IconScale,
+              rolesOnly: ['super_admin', 'admin', 'inventory'] },
         ],
     },
 ];
@@ -273,10 +321,11 @@ const INVENTORY_NAV = [
         children: [
             { type: 'item', to: '/stock/dashboard', label: 'Stock Dashboard', icon: IconChartBars },
             { type: 'item', to: '/stock/daily-ledger', label: 'Daily Ledger', icon: IconBookOpen, rolesOnly: ['super_admin'] },
+            NORM_COVERAGE_NAV_ITEM,
             {
                 type: 'group',
                 label: 'Gold Plain',
-                icon: IconRing,
+                icon: CATEGORY_NAV_ICONS.goldPlain,
                 match: ['/stock/gold-plain', '/stock/norms/gold-plain', '/stock/cat-norms/gold-plain'],
                 children: [
                     { to: '/stock/gold-plain', label: 'Gold Plain Dashboard', icon: IconChartBars },
@@ -287,7 +336,7 @@ const INVENTORY_NAV = [
             {
                 type: 'group',
                 label: 'Diamond',
-                icon: IconGem,
+                icon: CATEGORY_NAV_ICONS.diamond,
                 match: ['/stock/diamond', '/stock/norms/diamond-jewellery', '/stock/cat-norms/diamond-jewellery'],
                 children: [
                     { to: '/stock/diamond', label: 'Diamond Dashboard', icon: IconChartBars },
@@ -298,7 +347,7 @@ const INVENTORY_NAV = [
             {
                 type: 'group',
                 label: 'PJWS',
-                icon: IconSparkle,
+                icon: CATEGORY_NAV_ICONS.pjws,
                 match: ['/stock/pjws', '/stock/norms/pjws', '/stock/cat-norms/pjws'],
                 children: [
                     { to: '/stock/pjws', label: 'PJWS Dashboard', icon: IconChartBars },
@@ -309,7 +358,7 @@ const INVENTORY_NAV = [
             {
                 type: 'group',
                 label: 'Others',
-                icon: IconArchive,
+                icon: CATEGORY_NAV_ICONS.others,
                 match: ['/stock/other', '/stock/norms/others', '/stock/cat-norms/others'],
                 children: [
                     { to: '/stock/other', label: 'Others Dashboard', icon: IconChartBars },
@@ -342,6 +391,8 @@ const INVENTORY_NAV = [
             { type: 'item', to: '/vendors/products',  label: 'Catalog',     icon: IconImage },
             { type: 'item', to: '/vendors/approval-queue', label: 'Approval Queue', icon: IconCheckCircle },
             { type: 'item', to: '/vendors/orders',    label: 'Orders',      icon: IconCart },
+            { type: 'item', to: '/vendors/order-exceptions', label: 'Order Exceptions', icon: IconShield },
+            { type: 'item', to: '/vendors/capacity-review', label: 'Capacity Review', icon: IconScale },
         ],
     },
 ];
@@ -406,8 +457,13 @@ const withBadges = (nav, badgeMap) => {
     });
 };
 
-export const Sidebar = ({ open, onClose, onToggle, user }) => {
+export const Sidebar = ({ open, onClose, onToggle, user, mobile = false, fallbackFocusRef }) => {
     const loc = useLocation();
+    const sidebarRef = useRef(null);
+    useEffect(() => {
+        if (sidebarRef.current) sidebarRef.current.inert = mobile && !open;
+    }, [mobile, open]);
+    useDialogFocus({ open: mobile && open, containerRef: sidebarRef, onClose, fallbackFocusRef });
     const baseNav = user?.role === 'vendor'
         ? VENDOR_NAV
         : user?.role === 'inventory' ? INVENTORY_NAV : NAV;
@@ -507,29 +563,94 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
 
     const [openGroups, setOpenGroups] = useState(routeGroups);
 
-    /* Which top-level group is currently showing its flyout (collapsed
-     * sidebar only). One at a time. */
-    const [flyoutFor, setFlyoutFor] = useState(null);
+    /* Which top-level group is showing its flyout (collapsed rail only), one
+     * at a time: { label, pinned }. Hovering a rail icon shows an unpinned
+     * preview that closes when the pointer leaves. Click, Enter or Space pins
+     * it: focus moves to its first link, and it stays open until focus leaves
+     * the group, Escape (focus returns to the rail icon), the icon is
+     * activated again, or the route changes. */
+    const [flyout, setFlyout] = useState(null);
+    const flyoutFor = flyout?.label ?? null;
     const flyoutTimerRef = useRef(null);
+    const flyoutRef = useRef(null);
+    const headRefs = useRef(new Map());
+    /* Where keyboard focus belongs after a sidebar link navigates. */
+    const refocusRef = useRef(null);
 
     useEffect(() => {
         setOpenGroups((s) => ({ ...s, ...routeGroups }));
     }, [routeGroups]);
 
-    /* When the sidebar expands, hide any open flyout. */
+    /* When the sidebar expands, or the window narrows to the drawer layout,
+     * hide any open flyout: only the collapsed desktop rail has one. */
     useEffect(() => {
-        if (open) setFlyoutFor(null);
-    }, [open]);
+        if (open || mobile) setFlyout(null);
+    }, [open, mobile]);
 
-    /* Hide the flyout whenever the route changes (the user navigated). */
+    /* Hide the flyout whenever the route changes (the user navigated).
+     * The first visit to a lazy page suspends App's top-level <Suspense>,
+     * which hides the whole shell while the chunk loads, and the browser
+     * drops focus to <body>. Once the new route is committed, put focus back
+     * where the user left it: the rail icon for a flyout link, or the link
+     * itself in the expanded sidebar. A page that focused something of its
+     * own keeps that focus. */
     useEffect(() => {
-        setFlyoutFor(null);
+        setFlyout(null);
+        const target = refocusRef.current;
+        refocusRef.current = null;
+        if (!target || (document.activeElement && document.activeElement !== document.body)) return;
+        const node = target.head
+            ? headRefs.current.get(target.head)
+            : sidebarRef.current?.querySelector(`.sb-nav a[href="${target.to}"]`);
+        node?.focus();
     }, [loc.pathname]);
 
-    /* Hide the flyout on Escape. */
+    useEffect(() => () => {
+        if (flyoutTimerRef.current) clearTimeout(flyoutTimerRef.current);
+    }, []);
+
+    /* The flyout hangs off the rail (see shell.css), so place it beside the
+     * icon that opened it, kept inside the rail's height. Re-placed when the
+     * rail scrolls, the window resizes or a nested group inside it opens. */
+    useLayoutEffect(() => {
+        if (!flyoutFor) return undefined;
+        const nav = sidebarRef.current?.querySelector('.sb-nav');
+        const place = () => {
+            const head = headRefs.current.get(flyoutFor);
+            const panel = flyoutRef.current;
+            const railNode = sidebarRef.current;
+            if (!head || !panel || !railNode) return;
+            const railBox = railNode.getBoundingClientRect();
+            const headTop = head.getBoundingClientRect().top - railBox.top;
+            const top = Math.max(0, Math.min(headTop, railBox.height - panel.offsetHeight));
+            panel.style.setProperty('--sb-flyout-top', `${Math.round(top)}px`);
+        };
+        place();
+        nav?.addEventListener('scroll', place, { passive: true });
+        window.addEventListener('resize', place);
+        return () => {
+            nav?.removeEventListener('scroll', place);
+            window.removeEventListener('resize', place);
+        };
+    }, [flyoutFor, openGroups]);
+
+    /* A pinned flyout takes focus: its first link, as a disclosure would. */
     useEffect(() => {
-        if (!flyoutFor) return;
-        const onKey = (e) => { if (e.key === 'Escape') setFlyoutFor(null); };
+        if (!flyout?.pinned) return;
+        flyoutRef.current?.querySelector('a[href], button:not([disabled])')?.focus();
+    }, [flyout]);
+
+    /* Escape hides the flyout. When focus was inside the group (the rail icon
+     * or the flyout), it goes back to the rail icon instead of to <body>. */
+    useEffect(() => {
+        if (!flyoutFor) return undefined;
+        const onKey = (event) => {
+            if (event.key !== 'Escape') return;
+            const head = headRefs.current.get(flyoutFor);
+            const focusInside = !!head?.parentElement?.contains(document.activeElement);
+            setFlyout(null);
+            if (focusInside) head.focus();
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [flyoutFor]);
@@ -541,25 +662,51 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
 
     const isAllowed = (n) => !n.rolesOnly || n.rolesOnly.includes(user?.role);
 
-    /* Flyout open/close with a small grace period so the cursor can
-     * travel from the rail icon to the flyout panel without the menu
-     * snapping shut. */
-    const openFlyout = (label) => {
-        if (flyoutTimerRef.current) {
-            clearTimeout(flyoutTimerRef.current);
-            flyoutTimerRef.current = null;
-        }
-        if (!open) setFlyoutFor(label);
-    };
-    const scheduleCloseFlyout = () => {
-        if (flyoutTimerRef.current) clearTimeout(flyoutTimerRef.current);
-        flyoutTimerRef.current = setTimeout(() => setFlyoutFor(null), FLYOUT_GRACE_MS);
-    };
+    /* Hover preview with a small grace period so the cursor can travel from
+     * the rail icon to the flyout panel without it snapping shut. A pinned
+     * flyout (focus inside it) is never replaced or closed by the pointer. */
     const cancelCloseFlyout = () => {
         if (flyoutTimerRef.current) {
             clearTimeout(flyoutTimerRef.current);
             flyoutTimerRef.current = null;
         }
+    };
+    const previewFlyout = (label) => {
+        cancelCloseFlyout();
+        if (!open) setFlyout((cur) => (cur?.pinned ? cur : { label, pinned: false }));
+    };
+    const scheduleClosePreview = () => {
+        cancelCloseFlyout();
+        flyoutTimerRef.current = setTimeout(
+            () => setFlyout((cur) => (cur?.pinned ? cur : null)),
+            FLYOUT_GRACE_MS,
+        );
+    };
+    const toggleFlyout = (label) => {
+        cancelCloseFlyout();
+        setFlyout((cur) => (cur?.label === label && cur.pinned ? null : { label, pinned: true }));
+    };
+    /* Focus left the group (rail icon + flyout) entirely: close its flyout.
+     * relatedTarget is null when focus goes nowhere, e.g. a click on page
+     * background, which also closes it. */
+    const closeFlyoutOnFocusOut = (label) => (event) => {
+        if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget)) return;
+        setFlyout((cur) => (cur?.label === label ? null : cur));
+    };
+    /* Choosing a link in the flyout closes it; focus returns to the rail icon
+     * rather than being dropped on <body> when the flyout unmounts. */
+    const leaveFlyout = () => {
+        const head = flyoutFor ? headRefs.current.get(flyoutFor) : null;
+        setFlyout(null);
+        head?.focus();
+    };
+    const followLink = (to, inFlyout) => {
+        /* The mobile drawer closes on navigation and hands focus back to the
+           menu button itself (useDialogFocus); nothing to restore there. */
+        if (!mobile && to !== loc.pathname) refocusRef.current = inFlyout ? { head: flyoutFor } : { to };
+        closeOnMobile();
+        if (inFlyout) leaveFlyout();
+        else setFlyout(null);
     };
 
     /** Render any nav node — item OR group — possibly nested. */
@@ -569,16 +716,25 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
         if (n.type === 'item' || (!n.type && n.to)) {
             const Icon = n.icon;
             const badge = normalizeBadge(n.badge);
+            /* An item with `match` stays current on every path under it (Norm
+               Coverage for each category). NavLink only marks its own `to`
+               current, so such an item renders a Link with aria-current. */
+            const ItemLink = n.match ? Link : NavLink;
+            const matched = n.match ? matchesGroup(loc.pathname, n.match) : false;
+            const matchProps = n.match ? {
+                'aria-current': matched ? 'page' : undefined,
+                className: `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${matched ? 'is-active' : ''}`,
+            } : {
+                end: true,
+                className: ({ isActive }) => `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${isActive ? 'is-active' : ''}`,
+            };
             return (
-                <NavLink
+                <ItemLink
                     key={n.to}
                     to={n.to}
-                    end
-                    onClick={() => { closeOnMobile(); setFlyoutFor(null); }}
+                    {...matchProps}
+                    onClick={() => followLink(n.to, inFlyout)}
                     title={n.label}
-                    className={({ isActive }) =>
-                        `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${isActive ? 'is-active' : ''}`
-                    }
                 >
                     {Icon && <Icon size={depth > 0 ? 14 : 16} />}
                     <span>{n.label}</span>
@@ -589,7 +745,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                             srLabel={badge.srLabel || `${badge.count} for ${n.label}`}
                         />
                     )}
-                </NavLink>
+                </ItemLink>
             );
         }
 
@@ -598,24 +754,34 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
         const expanded = !!openGroups[n.label];
         const groupActive = matchesGroup(loc.pathname, n.match);
         const isTopLevel = depth === 0 && !inFlyout;
-        const hasFlyout = isTopLevel && !open && flyoutFor === n.label;
+        /* Collapsed desktop rail: the head opens a flyout instead of the
+           inline children, which the rail hides. */
+        const rail = isTopLevel && !open;
+        const hasFlyout = rail && flyoutFor === n.label;
+        const flyoutId = `sb-flyout-${n.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
         return (
             <div key={n.label}
                  className={`sb-group ${expanded ? 'is-open' : ''} ${groupActive ? 'is-route-active' : ''} ${depth > 0 ? 'sb-group-nested' : ''} ${hasFlyout ? 'has-flyout' : ''}`}
-                 onMouseEnter={isTopLevel ? () => openFlyout(n.label) : undefined}
-                 onMouseLeave={isTopLevel ? scheduleCloseFlyout : undefined}>
+                 onMouseEnter={isTopLevel ? () => previewFlyout(n.label) : undefined}
+                 onMouseLeave={isTopLevel ? scheduleClosePreview : undefined}
+                 onBlur={isTopLevel ? closeFlyoutOnFocusOut(n.label) : undefined}>
                 <button type="button"
+                        ref={isTopLevel ? (node) => {
+                            if (node) headRefs.current.set(n.label, node);
+                            else headRefs.current.delete(n.label);
+                        } : undefined}
                         className={depth > 0 ? 'sb-subgroup-head' : 'sb-group-head'}
                         onClick={() => {
-                            if (!open && isTopLevel) {
-                                setFlyoutFor((cur) => cur === n.label ? null : n.label);
+                            if (rail) {
+                                toggleFlyout(n.label);
                                 return;
                             }
                             toggle(n.label);
                         }}
                         title={n.label}
-                        aria-expanded={expanded || hasFlyout}>
+                        aria-expanded={rail ? hasFlyout : expanded}
+                        aria-controls={hasFlyout ? flyoutId : undefined}>
                     {Icon && <Icon size={depth > 0 ? 14 : 16} />}
                     <span>{n.label}</span>
                     {(() => {
@@ -639,24 +805,27 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                     </div>
                 )}
 
-                {/* Collapsed-sidebar flyout — appears next to the rail icon,
-                 *  bridges via padding so mouse travel between icon and
-                 *  panel doesn't close it. */}
+                {/* Collapsed-rail flyout — appears next to the rail icon; a
+                 *  transparent bridge (.sb-flyout::before) keeps pointer travel
+                 *  inside the group. A named group of ordinary links reached
+                 *  with Tab — not role="menu", whose arrow-key contract these
+                 *  links do not implement. It sits inside .sb-nav, so it is not
+                 *  another <nav> landmark. */}
                 {hasFlyout && (
                     <div
+                        ref={flyoutRef}
+                        id={flyoutId}
                         className="sb-flyout"
-                        role="menu"
+                        role="group"
                         aria-label={n.label}
-                        onMouseEnter={cancelCloseFlyout}
-                        onMouseLeave={scheduleCloseFlyout}
                     >
-                        <div className="sb-flyout-head">
+                        <div className="sb-flyout-head" aria-hidden="true">
                             {Icon && <Icon size={14} />}
                             <span>{n.label}</span>
                         </div>
-                        <nav className="sb-flyout-body">
+                        <div className="sb-flyout-body">
                             {n.children.map((c) => renderNode(c, depth + 1, true))}
-                        </nav>
+                        </div>
                     </div>
                 )}
             </div>
@@ -668,13 +837,15 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
             {/* Mobile scrim */}
             <div className={`sb-scrim ${open ? 'is-open' : ''}`} onClick={onClose} aria-hidden />
 
-            <aside className={`sb ${open ? 'is-open' : ''}`} aria-label="Primary navigation">
+            <aside ref={sidebarRef} id="primary-navigation" tabIndex={-1}
+                className={`sb ${open ? 'is-open' : ''}`} aria-label="Primary navigation"
+                role={mobile && open ? 'dialog' : undefined}
+                aria-modal={mobile && open ? true : undefined}
+                aria-hidden={mobile && !open ? true : undefined}>
                 <div className="sb-head">
-                    <div className="brand sb-brand">
-                        <div className="brand-line">Sunaar The Jeweller</div>
-                        <div className="brand-rule" aria-hidden />
-                    </div>
-                    <button
+                    <BrandMark className="sb-brand" />
+                    <AppButton
+                        variant="secondary"
                         type="button"
                         className={`sb-toggle ${open ? 'is-collapse' : 'is-expand'}`}
                         onClick={onToggle || onClose}
@@ -682,7 +853,7 @@ export const Sidebar = ({ open, onClose, onToggle, user }) => {
                         title={open ? 'Collapse sidebar' : 'Expand sidebar'}
                     >
                         <IconChevR size={14} />
-                    </button>
+                    </AppButton>
                 </div>
 
                 <nav className="sb-nav">

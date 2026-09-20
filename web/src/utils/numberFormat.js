@@ -62,6 +62,30 @@ export const formatPct = (value, precision = 1) => {
     return `${num.toFixed(precision)}%`;
 };
 
+/* formatPctKnown — zero-preserving percentage for figures where a real 0%
+ * (for example ₹0 actual against a positive target) must look different
+ * from missing data:
+ *   null / undefined / '' / non-numeric → "Not available"
+ *   0                                   → "0.0%"   (at the given precision)
+ *   0 < |pct| < smallest step           → "<0.1%" / ">-0.1%"
+ *                                          ("<1%" / ">-1%" at precision 0)
+ *   otherwise                           → "X.X%"
+ * Unlike formatPct it never turns a known zero into "—", and a known
+ * non-zero value never rounds to "0%" or "-0%". Negative values always use
+ * the ASCII hyphen-minus, the same sign toFixed and Intl.NumberFormat emit. */
+export const formatPctKnown = (value, precision = 1) => {
+    if (value === null || value === undefined) return 'Not available';
+    if (typeof value === 'string' && value.trim() === '') return 'Not available';
+    const num = Number(value);
+    if (!Number.isFinite(num)) return 'Not available';
+    const places = Math.max(0, Math.trunc(Number(precision) || 0));
+    if (num === 0) return `${(0).toFixed(places)}%`;
+    const step = 1 / (10 ** places);
+    if (num > 0 && num < step) return `<${step.toFixed(places)}%`;
+    if (num < 0 && num > -step) return `>-${step.toFixed(places)}%`;
+    return `${num.toFixed(places)}%`;
+};
+
 export const prettyMonth = (yyyyMM) => {
     if (!yyyyMM || typeof yyyyMM !== 'string') return '-';
     const m = /^(\d{4})-(\d{2})$/.exec(yyyyMM);

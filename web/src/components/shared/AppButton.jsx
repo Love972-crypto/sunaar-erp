@@ -1,4 +1,4 @@
-import { forwardRef } from 'react';
+import { forwardRef, useId } from 'react';
 
 export const AppButton = forwardRef(({
     variant = 'primary',
@@ -13,6 +13,7 @@ export const AppButton = forwardRef(({
     children,
     ...rest
 }, forwardedRef) => {
+    const labelId = useId();
     const classes = [
         'app-button',
         `app-button--${variant}`,
@@ -29,12 +30,13 @@ export const AppButton = forwardRef(({
             className={classes}
             disabled={disabled || loading}
             aria-busy={loading || undefined}
+            aria-labelledby={rest['aria-label'] || rest['aria-labelledby'] ? undefined : labelId}
             {...rest}
         >
             {loading && <span className="app-button__spinner" aria-hidden />}
-            {!loading && icon && <span className="app-button__icon" aria-hidden>{icon}</span>}
-            <span className="app-button__label">{children}</span>
-            {!loading && iconRight && <span className="app-button__icon" aria-hidden>{iconRight}</span>}
+            {icon && <span className="app-button__icon" aria-hidden>{icon}</span>}
+            <span id={labelId} className="app-button__label">{children}</span>
+            {iconRight && <span className="app-button__icon" aria-hidden>{iconRight}</span>}
         </button>
     );
 });

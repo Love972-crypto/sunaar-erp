@@ -1,0 +1,60 @@
+{
+  "checkedAt": "2026-09-13T15:01:42.637Z",
+  "fixtureOnly": true,
+  "engine": "PostgreSQL 18.6",
+  "host": "127.0.0.1",
+  "port": 55432,
+  "tests": 33,
+  "passed": 33,
+  "failed": 0,
+  "skipped": 0,
+  "command": "node --test test/crmCustomerMis.test.js test/crmCustomerMis.postgres.test.js test/customerWorkflow.test.js test/customerWorkflow.postgres.test.js test/crmCustomer.test.js test/schemeCallingService.test.js test/crmNonConversionPagination.test.js test/crmRemainingPagination.test.js",
+  "safety": "Dedicated empty owned local databases; application DB_* fallbacks explicitly overridden; DOTENV_CONFIG_PATH=NUL; no existing environment or production connection used.",
+  "workflow": [
+    "approved migration replay before/after records",
+    "simultaneous request deduplication",
+    "single winner for competing task version",
+    "branch/customer/assignee scope",
+    "manual call technical fields remain null",
+    "UPDATE/DELETE blocked by append-only triggers",
+    "history page clamp"
+  ],
+  "mis": [
+    "actual bill-grain aggregation",
+    "duplicate receipt rows do not inflate values",
+    "as-of returns",
+    "full prior-history classification",
+    "unlinked/ambiguous reconciliation",
+    "unknown purchase history",
+    "all active showrooms and opening states",
+    "customer filter denominator scope"
+  ],
+  "fixtureCorrection": "Compare concurrent create/replay serialized HTTP JSON: pg returns Date on first result and JSONB returns ISO text on replay; public JSON responses already match.",
+  "cleanup": [
+    {
+      "database": "sunaar_crm_test_20260913",
+      "remainingBusinessTables": 0
+    },
+    {
+      "database": "sunaar_mis_test_20260913",
+      "remainingBusinessTables": 0
+    }
+  ],
+  "limitations": [
+    "Synthetic source contracts only; imported production data not reconciled",
+    "No production migration applied",
+    "Provider delivery, verified lifetime status and unknown source events remain outside the fixture"
+  ],
+  "calendar": {
+    "nodeTimezone": "Pacific/Auckland",
+    "rawDateProbe": "January 1 serializes to prior UTC day before boundary conversion",
+    "serializedDateAssertions": [
+      "first/last observed purchase",
+      "MIS purchase/last movement",
+      "active_since MIS roster and directory options",
+      "unknown calendar values stay null"
+    ],
+    "timestampProbe": "TIMESTAMPTZ remains ISO instant",
+    "qualifiedDateOrdering": "Database DATE order retained before DTO text conversion"
+  }
+}

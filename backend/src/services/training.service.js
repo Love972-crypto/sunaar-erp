@@ -6,6 +6,9 @@ import {
     verifyStoredDriveResource,
 } from './trainingDrive.service.js';
 import { assertInternalTrainingActor } from './trainingMedia.service.js';
+import { withReportingSnapshot } from './reportingSnapshot.service.js';
+import { operationalPagination } from '../utils/pagination.js';
+import { appendReportInfoSheet, exportNumericId } from '../utils/exportMeta.js';
 
 const ADMIN_ROLES = new Set(['super_admin', 'admin']);
 const RESOURCE_TYPES = new Set(['video', 'pdf', 'document']);
@@ -38,10 +41,12 @@ const normalizeBranchIds = (actor) => [...new Set([
     ...(actor?.branch_id ? [actor.branch_id] : []),
 ].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
 
-const loadBranchSnapshots = async (branchIds) => {
+const loadBranchSnapshots = async (branchIds, client = pool) => {
     if (!branchIds.length) return [];
-    const { rows } = await pool.query(
+    const { rows } = await client.query(
         `SELECT id, code, COALESCE(name, location, code) AS name
+           -- HISTORICAL: names the showrooms already on the actor's token for this session's
+           -- snapshot (a record of past context, not a roster list), so no is_active filter.
            FROM core.branches
           WHERE id = ANY($1::int[])
           ORDER BY ARRAY_POSITION($1::int[], id)`,
@@ -50,11 +55,14 @@ const loadBranchSnapshots = async (branchIds) => {
     return rows.map((row) => ({ id: Number(row.id), code: row.code, name: row.name }));
 };
 
+// The transaction ID alone can wrap. Pair it with the existing UTC timestamp
+// at database precision; this is an opaque edit token, never a business ID.
+const resourceRevision = `(xmin::text || ':' || to_char(updated_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISS.US'))`;
 const resourceProjection = `
     id, drive_file_id, drive_resource_key, drive_mime_type, drive_source_revision, source_name, resource_type,
     title, topic, description, duration_seconds, status,
     created_by_account_type, created_by_account_id, created_by_name,
-    published_at, archived_at, created_at, updated_at`;
+    published_at, archived_at, created_at, updated_at, ${resourceRevision} AS resource_revision`;
 
 export const serializeTrainingResource = (row, { admin = false } = {}) => {
     if (!row) return null;
@@ -74,6 +82,7 @@ export const serializeTrainingResource = (row, { admin = false } = {}) => {
         updatedAt: row.updated_at,
     };
     if (admin) {
+        item.revision = row.resource_revision;
         item.driveFileId = row.drive_file_id;
         item.driveMimeType = row.drive_mime_type;
         item.sourceUrl = canonicalDriveUrl(
@@ -176,9 +185,9 @@ export const listTrainingResources = async (query = {}, actor) => {
 
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const listParams = [...params, perPage, (page - 1) * perPage];
-    const [countResult, listResult] = await Promise.all([
-        pool.query(`SELECT COUNT(*)::int AS total FROM training.content_items ${whereSql}`, params),
-        pool.query(
+    const [countResult, listResult] = await withReportingSnapshot(client => Promise.all([
+        client.query(`SELECT COUNT(*)::int AS total FROM training.content_items ${whereSql}`, params),
+        client.query(
             `SELECT ${resourceProjection}
                FROM training.content_items
                ${whereSql}
@@ -187,7 +196,7 @@ export const listTrainingResources = async (query = {}, actor) => {
               LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
             listParams,
         ),
-    ]);
+    ]));
     const total = Number(countResult.rows[0]?.total || 0);
     return {
         data: listResult.rows.map((row) => serializeTrainingResource(row, { admin })),
@@ -274,6 +283,14 @@ export const updateTrainingResource = async (resourceId, body, actor) => {
     const id = positiveId(resourceId, 'Resource ID');
     const current = await findTrainingResourceRecord(id);
     if (!current) throw httpError(404, 'Training resource not found.', 'TRAINING_RESOURCE_NOT_FOUND');
+    if (Object.prototype.hasOwnProperty.call(body || {}, 'expectedRevision')) {
+        if (typeof body.expectedRevision !== 'string' || !/^\d+:\d{14}\.\d{6}$/.test(body.expectedRevision)) {
+            throw httpError(422, 'Refresh this resource before saving changes.', 'INVALID_RESOURCE_REVISION');
+        }
+        if (body.expectedRevision !== current.resource_revision) {
+            throw httpError(409, 'This resource changed while you were editing it. Review the latest resource before saving.', 'TRAINING_RESOURCE_CHANGED');
+        }
+    }
     if (current.status === 'archived') {
         throw httpError(409, 'Archived resources are read-only. Create a new resource to replace it.', 'TRAINING_RESOURCE_ARCHIVED');
     }
@@ -320,8 +337,9 @@ export const updateTrainingResource = async (resourceId, body, actor) => {
                 updated_at = NOW()
           WHERE id = $5
             AND status = $6
+            AND ${resourceRevision} = $7
           RETURNING ${resourceProjection}`,
-        [title, topic, description, status, id, current.status],
+        [title, topic, description, status, id, current.status, current.resource_revision],
     );
     if (!rows[0]) {
         throw httpError(
@@ -336,39 +354,61 @@ export const updateTrainingResource = async (resourceId, body, actor) => {
 const actorOwnsSession = (row, actor) =>
     row.account_type === actor.account_type && String(row.account_id) === String(actor.sub);
 
-export const startTrainingSession = async (resourceId, actor) => {
+export const startTrainingSession = async (resourceId, actor, body = {}) => {
     assertInternalTrainingActor(actor);
-    const resource = await findTrainingResourceRecord(resourceId);
-    if (!resource || resource.status !== 'published') {
-        throw httpError(404, 'Published training resource not found.', 'TRAINING_RESOURCE_NOT_FOUND');
-    }
+    const id = positiveId(resourceId, 'Resource ID');
+    const accountId = positiveId(actor.sub, 'Account ID');
+    if (!body.client_start_key) throw httpError(428, 'Reload Training before starting a session. This page version cannot safely retry.', 'TRAINING_START_KEY_REQUIRED');
+    if (typeof body.client_start_key !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.client_start_key))
+        throw httpError(422, 'Invalid training start key. Reload this page.', 'TRAINING_START_KEY_INVALID');
+    const startKey = body.client_start_key.toLowerCase();
     const userName = cleanText(actor.full_name || actor.email || actor.emp_code || actor.role, {
         label: 'User name', required: true, max: 180,
     });
     const branchIds = normalizeBranchIds(actor);
-    const branches = await loadBranchSnapshots(branchIds);
-    const { rows } = await pool.query(
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const prior = async () => (await client.query(`SELECT ${sessionPulseProjection}
+            FROM training.engagement_sessions WHERE account_type=$1 AND account_id=$2 AND client_start_key=$3::uuid FOR UPDATE`,
+        [actor.account_type, accountId, startKey])).rows[0];
+        const replay = row => {
+            if (Number(row.content_item_id) !== id) throw httpError(409, 'This start key belongs to another training resource.', 'TRAINING_START_KEY_CONFLICT');
+            return serializeSessionPulse(row, 0, null);
+        };
+        const existing = await prior();
+        if (existing) { const result=replay(existing); await client.query('COMMIT'); return result; }
+        const resource = (await client.query(`SELECT ${resourceProjection} FROM training.content_items WHERE id=$1 FOR SHARE`, [id])).rows[0];
+        if (!resource || resource.status !== 'published') throw httpError(404, 'Published training resource not found.', 'TRAINING_RESOURCE_NOT_FOUND');
+        const branches = await loadBranchSnapshots(branchIds, client);
+        const { rows } = await client.query(
         `INSERT INTO training.engagement_sessions (
              content_item_id, content_title, content_topic, content_type,
              account_type, account_id, user_name, user_employee_code,
-             user_role, user_branch_ids, user_branches
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::int[], $11::jsonb)
-         RETURNING id, started_at`,
+             user_role, user_branch_ids, user_branches, client_start_key, started_at, last_heartbeat_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::int[], $11::jsonb, $12::uuid, clock_timestamp(), clock_timestamp())
+         ON CONFLICT (account_type, account_id, client_start_key) WHERE client_start_key IS NOT NULL DO NOTHING
+         RETURNING ${sessionPulseProjection}`,
         [
             resource.id,
             resource.title,
             resource.topic,
             resource.resource_type,
             actor.account_type,
-            positiveId(actor.sub, 'Account ID'),
+            accountId,
             userName,
             cleanText(actor.emp_code, { label: 'Employee code', max: 100 }),
             actor.role,
             branchIds,
             JSON.stringify(branches),
+            startKey,
         ],
     );
-    return { sessionId: Number(rows[0].id), startedAt: rows[0].started_at };
+        const result = replay(rows[0] || await prior());
+        await client.query('COMMIT');
+        return result;
+    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+    finally { client.release(); }
 };
 
 export const normalizeHeartbeatDelta = (value) => {
@@ -379,7 +419,7 @@ export const normalizeHeartbeatDelta = (value) => {
 
 const normalizeHeartbeatInput = (body = {}, { ending = false } = {}) => {
     const sequence = Number(body.sequence);
-    if (!Number.isSafeInteger(sequence) || sequence <= 0) {
+    if (!Number.isSafeInteger(sequence) || sequence <= 0 || sequence > 2147483647) {
         throw httpError(422, 'sequence must be a positive integer.', 'INVALID_HEARTBEAT');
     }
     const activeSeconds = normalizeHeartbeatDelta(body.activeSeconds);
@@ -402,9 +442,16 @@ const normalizeHeartbeatInput = (body = {}, { ending = false } = {}) => {
     return input;
 };
 
-const serializeSessionPulse = (row, acceptedSeconds = 0) => {
+const sessionPulseProjection = `id, content_item_id, client_start_key, started_at, active_seconds,
+    last_heartbeat_sequence, last_position_seconds, session_status, ended_at, end_reason`;
+const serializeSessionPulse = (row, acceptedSeconds = 0, acknowledgedSequence = null) => {
     const data = {
         sessionId: Number(row.id),
+        resourceId: Number(row.content_item_id),
+        clientStartKey: row.client_start_key ?? null,
+        startedAt: row.started_at,
+        acknowledgedSequence,
+        lastSequence: Number(row.last_heartbeat_sequence),
         activeSeconds: Number(row.active_seconds),
         acceptedSeconds: Number(acceptedSeconds) || 0,
         lastPositionSeconds: Number(row.last_position_seconds),
@@ -444,7 +491,7 @@ const updateSessionPulse = async (sessionId, body, actor, { ending = false } = {
     try {
         await client.query('BEGIN');
         const selected = await client.query(
-            `SELECT id, account_type, account_id, session_status,
+            `SELECT id, content_item_id, client_start_key, started_at, account_type, account_id, session_status,
                     active_seconds, last_position_seconds,
                     last_heartbeat_sequence, last_heartbeat_active_seconds,
                     last_heartbeat_at,
@@ -466,7 +513,7 @@ const updateSessionPulse = async (sessionId, body, actor, { ending = false } = {
             const acknowledgedSeconds = input.sequence === Number(current.last_heartbeat_sequence)
                 ? Number(current.last_heartbeat_active_seconds || 0)
                 : 0;
-            return serializeSessionPulse(current, acknowledgedSeconds);
+            return serializeSessionPulse(current, acknowledgedSeconds, input.sequence);
         }
 
         if (Number(current.seconds_since_last_heartbeat) >= 60) {
@@ -477,12 +524,11 @@ const updateSessionPulse = async (sessionId, body, actor, { ending = false } = {
                         ended_at = last_heartbeat_at,
                         updated_at = clock_timestamp()
                   WHERE id = $1
-                  RETURNING id, active_seconds, last_position_seconds,
-                            session_status, ended_at, end_reason`,
+                  RETURNING ${sessionPulseProjection}`,
                 [id],
             );
             await client.query('COMMIT');
-            return serializeSessionPulse(timedOut.rows[0]);
+            return serializeSessionPulse(timedOut.rows[0], 0, input.sequence);
         }
 
         const planned =
@@ -523,8 +569,7 @@ const updateSessionPulse = async (sessionId, body, actor, { ending = false } = {
                     end_reason = CASE WHEN $6 THEN $7 ELSE end_reason END,
                     updated_at = clock_timestamp()
               WHERE id = $8
-              RETURNING id, active_seconds, last_position_seconds,
-                        session_status, ended_at, end_reason`,
+              RETURNING ${sessionPulseProjection}`,
             [
                 addedSeconds,
                 nextPosition,
@@ -540,7 +585,7 @@ const updateSessionPulse = async (sessionId, body, actor, { ending = false } = {
             ? nextSequenceActiveSeconds
             : 0;
         await client.query('COMMIT');
-        return serializeSessionPulse(result.rows[0], acknowledgedSeconds);
+        return serializeSessionPulse(result.rows[0], acknowledgedSeconds, input.sequence);
     } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         throw error;
@@ -588,8 +633,13 @@ const isValidYmd = (value) => {
 export const normalizeTrainingReportFilters = (query = {}) => {
     const today = ymdInIst();
     const defaultFrom = `${today.slice(0, 7)}-01`;
-    const from = String(query.from || query.fromDate || defaultFrom).trim();
-    const to = String(query.to || query.toDate || today).trim();
+    const reportText = (value, label, fallback = '') => {
+        if (value === undefined || value === null || value === '') return fallback;
+        if (typeof value !== 'string') throw httpError(422, `${label} must be text.`, 'VALIDATION_ERROR');
+        return value.trim() || fallback;
+    };
+    const from = reportText(query.from ?? query.fromDate, 'From date', defaultFrom);
+    const to = reportText(query.to ?? query.toDate, 'To date', today);
     if (!isValidYmd(from) || !isValidYmd(to)) {
         throw httpError(422, 'Report dates must use YYYY-MM-DD.', 'INVALID_REPORT_RANGE');
     }
@@ -597,12 +647,19 @@ export const normalizeTrainingReportFilters = (query = {}) => {
 
     const resourceIdRaw = query.resourceId ?? query.resource_id;
     const branchIdRaw = query.branchId ?? query.branch_id;
-    const resourceId = resourceIdRaw ? positiveId(resourceIdRaw, 'Resource ID') : null;
-    const branchId = branchIdRaw ? positiveId(branchIdRaw, 'Branch ID') : null;
-    const type = String(query.type || query.resourceType || '').trim().toLowerCase() || null;
+    const reportId = (value, label) => {
+        if (value === undefined || value === null || value === '') return null;
+        if (!['string', 'number'].includes(typeof value) || !/^\d+$/.test(String(value).trim())) {
+            throw httpError(422, `${label} must be a positive integer.`, 'INVALID_ID');
+        }
+        return positiveId(value, label);
+    };
+    const resourceId = reportId(resourceIdRaw, 'Resource ID');
+    const branchId = reportId(branchIdRaw, 'Branch ID');
+    const type = reportText(query.type ?? query.resourceType, 'Resource type').toLowerCase() || null;
     if (type && !RESOURCE_TYPES.has(type)) throw httpError(422, 'Invalid report resource type.', 'VALIDATION_ERROR');
-    const role = cleanText(query.role, { label: 'Role', max: 60 });
-    const q = cleanText(query.q || query.user, { label: 'User search', max: 160 });
+    const role = cleanText(reportText(query.role, 'Role'), { label: 'Role', max: 60 });
+    const q = cleanText(reportText(query.q ?? query.user, 'User search'), { label: 'User search', max: 160 });
     return { from, to, resourceId, branchId, type, role, q };
 };
 
@@ -660,11 +717,9 @@ const serializeSummaryUser = (row) => ({
     totalActiveSeconds: Number(row.total_active_seconds),
 });
 
-export const getTrainingReportSummary = async (query = {}) => {
-    const filters = normalizeTrainingReportFilters(query);
+const queryTrainingReportSummary = async (filters, client) => {
     const where = reportWhere(filters);
-    const [kpiResult, resourceResult, userResult] = await Promise.all([
-        pool.query(
+    const kpiResult = await client.query(
             `SELECT COUNT(*)::int AS sessions,
                     COUNT(DISTINCT es.content_item_id)::int AS resources_viewed,
                     COUNT(DISTINCT (es.account_type || ':' || es.account_id::text))::int AS unique_viewers,
@@ -672,12 +727,12 @@ export const getTrainingReportSummary = async (query = {}) => {
                FROM training.engagement_sessions es
               WHERE ${where.sql}`,
             where.params,
-        ),
-        pool.query(
+    );
+    const resourceResult = await client.query(
             `SELECT es.content_item_id AS resource_id,
-                    (ARRAY_AGG(es.content_title ORDER BY es.started_at DESC))[1] AS title,
-                    (ARRAY_AGG(es.content_topic ORDER BY es.started_at DESC))[1] AS topic,
-                    (ARRAY_AGG(es.content_type ORDER BY es.started_at DESC))[1] AS resource_type,
+                    (ARRAY_AGG(es.content_title ORDER BY es.started_at DESC, es.id DESC))[1] AS title,
+                    (ARRAY_AGG(es.content_topic ORDER BY es.started_at DESC, es.id DESC))[1] AS topic,
+                    (ARRAY_AGG(es.content_type ORDER BY es.started_at DESC, es.id DESC))[1] AS resource_type,
                     COUNT(*)::int AS sessions,
                     COUNT(DISTINCT (es.account_type || ':' || es.account_id::text))::int AS unique_viewers,
                     COALESCE(SUM(es.active_seconds), 0)::bigint AS total_active_seconds,
@@ -687,15 +742,15 @@ export const getTrainingReportSummary = async (query = {}) => {
               GROUP BY es.content_item_id
               ORDER BY total_active_seconds DESC, sessions DESC, resource_id`,
             where.params,
-        ),
-        pool.query(
+    );
+    const userResult = await client.query(
             `SELECT es.account_type,
                     es.account_id,
-                    (ARRAY_AGG(es.user_name ORDER BY es.started_at DESC))[1] AS user_name,
-                    (ARRAY_AGG(es.user_employee_code ORDER BY es.started_at DESC))[1] AS employee_code,
-                    (ARRAY_AGG(es.user_role ORDER BY es.started_at DESC))[1] AS role,
-                    (JSONB_AGG(TO_JSONB(es.user_branch_ids) ORDER BY es.started_at DESC)->0) AS branch_ids,
-                    (JSONB_AGG(es.user_branches ORDER BY es.started_at DESC)->0) AS branches,
+                    (ARRAY_AGG(es.user_name ORDER BY es.started_at DESC, es.id DESC))[1] AS user_name,
+                    (ARRAY_AGG(es.user_employee_code ORDER BY es.started_at DESC, es.id DESC))[1] AS employee_code,
+                    (ARRAY_AGG(es.user_role ORDER BY es.started_at DESC, es.id DESC))[1] AS role,
+                    (JSONB_AGG(TO_JSONB(es.user_branch_ids) ORDER BY es.started_at DESC, es.id DESC)->0) AS branch_ids,
+                    (JSONB_AGG(es.user_branches ORDER BY es.started_at DESC, es.id DESC)->0) AS branches,
                     COUNT(*)::int AS sessions,
                     COUNT(DISTINCT es.content_item_id)::int AS resources_viewed,
                     COALESCE(SUM(es.active_seconds), 0)::bigint AS total_active_seconds
@@ -704,8 +759,7 @@ export const getTrainingReportSummary = async (query = {}) => {
               GROUP BY es.account_type, es.account_id
               ORDER BY total_active_seconds DESC, sessions DESC, es.account_type, es.account_id`,
             where.params,
-        ),
-    ]);
+    );
     const kpi = kpiResult.rows[0] || {};
     return {
         filters,
@@ -718,6 +772,11 @@ export const getTrainingReportSummary = async (query = {}) => {
         byResource: resourceResult.rows.map(serializeSummaryResource),
         byUser: userResult.rows.map(serializeSummaryUser),
     };
+};
+
+export const getTrainingReportSummary = (query = {}) => {
+    const filters = normalizeTrainingReportFilters(query);
+    return withReportingSnapshot(client => queryTrainingReportSummary(filters, client));
 };
 
 const sessionSelect = `
@@ -765,7 +824,7 @@ const serializeReportSession = (row) => ({
     endReason: row.end_reason,
 });
 
-const queryTrainingReportSessions = async (filters, { limit = null, offset = 0 } = {}) => {
+const queryTrainingReportSessions = async (filters, client, { limit = null, offset = 0 } = {}) => {
     const where = reportWhere(filters);
     const params = [...where.params];
     let pagingSql = '';
@@ -773,7 +832,7 @@ const queryTrainingReportSessions = async (filters, { limit = null, offset = 0 }
         params.push(limit, offset);
         pagingSql = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
     }
-    const { rows } = await pool.query(
+    const { rows } = await client.query(
         `SELECT ${sessionSelect}
            FROM training.engagement_sessions es
           WHERE ${where.sql}
@@ -784,25 +843,40 @@ const queryTrainingReportSessions = async (filters, { limit = null, offset = 0 }
     return rows.map(serializeReportSession);
 };
 
-export const listTrainingReportSessions = async (query = {}) => {
-    const filters = normalizeTrainingReportFilters(query);
-    const page = Math.max(1, Number(query.page) || 1);
-    const perPage = Math.min(100, Math.max(1, Number(query.perPage) || 20));
+const queryTrainingReportPage = async (filters, query, client) => {
+    const requested = operationalPagination(query);
+    const { perPage } = requested;
     const where = reportWhere(filters);
-    const [countResult, data] = await Promise.all([
-        pool.query(
-            `SELECT COUNT(*)::int AS total
-               FROM training.engagement_sessions es
-              WHERE ${where.sql}`,
-            where.params,
-        ),
-        queryTrainingReportSessions(filters, { limit: perPage, offset: (page - 1) * perPage }),
-    ]);
+    const countResult = await client.query(
+        `SELECT COUNT(*)::int AS total
+           FROM training.engagement_sessions es
+          WHERE ${where.sql}`,
+        where.params,
+    );
     const total = Number(countResult.rows[0]?.total || 0);
+    const pages = Math.max(1, Math.ceil(total / perPage));
+    const page = Math.min(requested.page, pages);
+    const data = await queryTrainingReportSessions(filters, client, { limit: perPage, offset: (page - 1) * perPage });
     return {
         data,
-        pagination: { page, perPage, total, pages: Math.max(1, Math.ceil(total / perPage)) },
+        pagination: { page, perPage, total, pages },
     };
+};
+
+export const listTrainingReportSessions = (query = {}) => {
+    const filters = normalizeTrainingReportFilters(query);
+    return withReportingSnapshot(client => queryTrainingReportPage(filters, query, client));
+};
+
+// The report screen can read totals and its current detail page atomically.
+// Legacy summary and session endpoints keep their existing response shape.
+export const getTrainingReportSnapshot = (query = {}) => {
+    const filters = normalizeTrainingReportFilters(query);
+    return withReportingSnapshot(async client => {
+        const summary = await queryTrainingReportSummary(filters, client);
+        const sessions = await queryTrainingReportPage(filters, query, client);
+        return { summary, sessions };
+    });
 };
 
 const safeSheetText = (value) => {
@@ -819,11 +893,32 @@ const branchSheetText = (row) => {
     return safeSheetText(labels.join(', ') || (row.branchIds || []).join(', '));
 };
 
-export const buildTrainingReportWorkbook = ({ summary, sessions, filters }) => {
+/* The showroom filter in words: the code and name from the session
+   snapshots already in the report (no extra lookup), else the bare ID. */
+const reportShowroomLabel = (branchId, summary, sessions) => {
+    if (!branchId) return 'All showrooms (session snapshots)';
+    const snapshots = [...(sessions || []), ...(summary?.byUser || [])].flatMap((row) => row.branches || []);
+    const match = snapshots.find((branch) => Number(branch?.id) === Number(branchId));
+    const code = String(match?.code || '').trim();
+    const name = String(match?.name || '').trim();
+    const label = code && name && code !== name ? `${code} — ${name}` : (code || name);
+    return label ? `${label} (ID ${branchId})` : `Showroom ID ${branchId}`;
+};
+
+const reportResourceLabel = (resourceId, summary, sessions) => {
+    if (!resourceId) return 'All resources';
+    const match = (summary?.byResource || []).find((row) => Number(row.resourceId) === Number(resourceId))
+        || (sessions || []).find((row) => Number(row.resourceId) === Number(resourceId));
+    const title = String(match?.title ?? match?.resourceTitle ?? '').trim();
+    return title ? `${title} (ID ${resourceId})` : `Resource ID ${resourceId}`;
+};
+
+export const buildTrainingReportWorkbook = ({ summary, sessions, filters, generatedAt = new Date() }) => {
     const workbook = XLSX.utils.book_new();
+    /* Period and filters are on the Report info sheet (first); the Summary
+       sheet carries the figures. */
     const summaryRows = [
         ['Training Engagement Report'],
-        ['Period (IST)', `${filters.from} to ${filters.to}`],
         [],
         ['KPI', 'Value'],
         ['Unique Viewers', summary.kpis.uniqueViewers],
@@ -858,7 +953,8 @@ export const buildTrainingReportWorkbook = ({ summary, sessions, filters }) => {
         'Elapsed (sec)', 'Active View/Playback (sec)', 'Last Video Position (sec)',
         'Status', 'End Reason',
     ], ...sessions.map((row) => [
-        row.sessionId,
+        /* A number cell, so the column sorts 1, 2, 10 (owner decision U139). */
+        exportNumericId(row.sessionId),
         safeSheetText(row.userName),
         safeSheetText(row.employeeCode),
         safeSheetText(row.role),
@@ -881,17 +977,35 @@ export const buildTrainingReportWorkbook = ({ summary, sessions, filters }) => {
         { wch: 15 }, { wch: 25 }, { wch: 25 }, { wch: 12 }, { wch: 18 },
     ];
     XLSX.utils.book_append_sheet(workbook, detailSheet, 'Session Details');
+
+    appendReportInfoSheet(workbook, {
+        title: 'Training Engagement Report',
+        generatedAt,
+        scopeLabel: 'All staff training sessions (Super Admin and Admin only)',
+        dateBasis: `Session start time in IST, ${filters.from} to ${filters.to} inclusive.`,
+        asOf: [['Data as of', 'Live session log at the time of generation. Sessions still open count elapsed time up to then.']],
+        filters: [
+            ['Showroom (session snapshot)', reportShowroomLabel(filters.branchId, summary, sessions)],
+            ['Resource', reportResourceLabel(filters.resourceId, summary, sessions)],
+            ['Resource type', filters.type || 'All types'],
+            ['Role', filters.role || 'All roles'],
+            ['User search', filters.q || 'None'],
+        ],
+        coverage: 'Every session that started in the period and matches the filters, unpaged. The showroom is the one '
+            + 'recorded when each session started, so a later transfer does not move past sessions.',
+        details: [['Sessions exported', sessions.length]],
+    });
     return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
 };
 
 export const exportTrainingReport = async (query = {}) => {
     const filters = normalizeTrainingReportFilters(query);
-    const [summary, sessions] = await Promise.all([
-        getTrainingReportSummary(filters),
-        queryTrainingReportSessions(filters),
-    ]);
+    const { summary, sessions } = await withReportingSnapshot(async client => ({
+        summary: await queryTrainingReportSummary(filters, client),
+        sessions: await queryTrainingReportSessions(filters, client),
+    }));
     return {
-        buffer: buildTrainingReportWorkbook({ summary, sessions, filters }),
+        buffer: buildTrainingReportWorkbook({ summary, sessions, filters, generatedAt: new Date() }),
         filename: `training-engagement-${filters.from}-to-${filters.to}.xlsx`,
     };
 };

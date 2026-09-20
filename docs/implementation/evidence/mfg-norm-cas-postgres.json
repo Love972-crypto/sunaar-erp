@@ -1,0 +1,28 @@
+{
+  "fixtureOnly": true,
+  "database": "sunaar_mfg_norm_test_20260914",
+  "host": "127.0.0.1",
+  "postgres": "18.6",
+  "testFile": "backend/test/mfgNormCas.postgres.test.js",
+  "tests": 10,
+  "passed": 10,
+  "failed": 0,
+  "skipped": 0,
+  "checks": [
+    "Missing raw revision returns428; malformed, duplicate, invalidPCS, deniedrole and scope reject before writes",
+    "Null expected revision creates an absent cell; explicit0 and exact microsecond text retained",
+    "Future timestamp advances by one microsecond without JavaScript precision loss",
+    "Concurrent null expectations create exactly one cell and one conflict",
+    "Concurrent same-version updates produce exactly one confirmation and one conflict",
+    "One stale cell rolls back every requested cell",
+    "Lost-ack retry and delayed original cannot overwrite a later reviewed write",
+    "Active roster and matching active product/category/globalMFG type are checked transactionally",
+    "Observed advisory-lock waiter precedes product locks and sees intervening configuration change",
+    "Repeated suite starts with empty owned fixture database and cleans only its fixture schemas"
+  ],
+  "limitations": [
+    "No production or upstream source was contacted",
+    "No migration, table or column is added by application implementation",
+    "This is compare-and-swap; an uncertain committed replay requires explicit conflict review, not an idempotent success claim"
+  ]
+}

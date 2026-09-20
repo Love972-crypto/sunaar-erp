@@ -1,9 +1,9 @@
-import test, { before } from 'node:test';
+import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
 import {
-    getBillHealth,
+    getBillHealth, getInsights, getGepIssued,
     getTransactions,
 } from '../src/controllers/payments.controller.js';
 import { ensureSchema as ensurePaymentsSchema } from '../src/services/paymentsStorage.service.js';
@@ -30,6 +30,8 @@ const fixedPageCases = [
     { page: 4, perPage: 200, offset: 45 },
 ];
 
+const initialConnect = pool.connect;
+after(() => { pool.connect = initialConnect; });
 before(async () => {
     const originalQuery = pool.query;
     const originalConnect = pool.connect;
@@ -49,6 +51,7 @@ before(async () => {
         pool.query = originalQuery;
         pool.connect = originalConnect;
     }
+    pool.connect = async () => ({ query: (sql, params) => /^(BEGIN|COMMIT|ROLLBACK)/.test(sql) ? Promise.resolve({rows:[]}) : pool.query(sql, params), release() {} });
 });
 
 test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 15', async () => {
@@ -69,6 +72,7 @@ test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 1
     try {
         pool.query = async (sql, params = []) => {
             calls.push({ sql, params });
+            if (/SELECT id, code, name, active_since[\s\S]+FROM core\.v_active_branches/.test(sql)) return { rows: [{id:7,code:'CHK',name:'Check',active_since:'2020-01-01'}, {id:9,code:'OTHER',name:'Other',active_since:'2020-01-01'}] };
             if (/SELECT COUNT\(\*\)::int AS total[\s\S]+FROM payments\.v_collections/i.test(sql)) {
                 return { rows: [{ total: 123 }], rowCount: 1 };
             }
@@ -100,6 +104,8 @@ test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 1
             assert.deepEqual(state.body, {
                 view: 'gep',
                 range: { from, to },
+                selection: { branchCodes: ['CHK'], valid: true },
+                metadata: { readConsistency: 'repeatable_read_request', rowIdentity: 'invoice_date/source_code/doc_id', grain: 'voucher_source_record' },
                 total: 123,
                 page: expected.page,
                 perPage: 15,
@@ -110,7 +116,7 @@ test('payments transactions fix omitted, 10, 50, and 200 page-size requests at 1
                 /SELECT COUNT\(\*\)::int AS total[\s\S]+FROM payments\.v_collections/i.test(sql));
             const dataCall = calls.find(({ sql }) =>
                 /SELECT invoice_date::text[\s\S]+FROM payments\.v_collections/i.test(sql));
-            const filterParams = [from, to, 'CHK', [7, 9], '%VIP%'];
+            const filterParams = [from, to, 'CHK', [7], '%VIP%'];
             assert.deepEqual(countCall.params, filterParams);
             assert.deepEqual(dataCall.params, filterParams);
             assert.match(dataCall.sql, new RegExp(`LIMIT 15 OFFSET ${expected.offset}`));
@@ -137,6 +143,7 @@ test('payments bill-health fixes page size while preserving scope, status filter
     const row = {
         branch_code: 'CHK',
         invoice_no: 'INV-001',
+        unique_bill_id: '2026/7/INV-001',
         match_status: 'DIFF_OTHER',
         sale_net_value: 1250,
         pay_net_value: 1200,
@@ -145,6 +152,7 @@ test('payments bill-health fixes page size while preserving scope, status filter
     try {
         pool.query = async (sql, params = []) => {
             calls.push({ sql, params });
+            if (/SELECT id, code, name, active_since[\s\S]+FROM core\.v_active_branches/.test(sql)) return { rows: [{id:7,code:'CHK',name:'Check',active_since:'2020-01-01'}, {id:9,code:'OTHER',name:'Other',active_since:'2020-01-01'}] };
             if (/SELECT match_status,[\s\S]+GROUP BY match_status/i.test(sql)) {
                 return { rows: summary, rowCount: summary.length };
             }
@@ -184,7 +192,9 @@ test('payments bill-health fixes page size while preserving scope, status filter
                 total: 123,
                 page: expected.page,
                 perPage: 15,
-                rows: [{ ...row, unique_bill_id: 'CHK/INV-001' }],
+                rows: [row],
+                selection: { branchCodes: ['CHK'], valid: true },
+                metadata: { readConsistency: 'repeatable_read_request', differenceSign: 'sales_minus_payments', billIdentity: 'fy/branch_id/invoice_no', completeness: 'unverified', summaryScope: 'selected_showrooms_and_dates_before_search_and_status' },
             });
 
             const summaryCall = calls.find(({ sql }) =>
@@ -193,18 +203,82 @@ test('payments bill-health fixes page size while preserving scope, status filter
                 /SELECT branch_code,[\s\S]+LIMIT \d+ OFFSET \d+/i.test(sql));
             const countCall = calls.find(({ sql }) =>
                 /SELECT COUNT\(\*\)::int AS total[\s\S]+FROM per_bill/i.test(sql));
-            const scopeParams = [from, to, 'CHK', [7, 9], [7, 9]];
+            const scopeParams = [from, to, [7]];
             const filteredParams = [...scopeParams, '%INVOICE%'];
             assert.deepEqual(summaryCall.params, scopeParams);
             assert.deepEqual(dataCall.params, filteredParams);
             assert.deepEqual(countCall.params, filteredParams);
             assert.match(dataCall.sql, new RegExp(`LIMIT 15 OFFSET ${expected.offset}`));
-            assert.match(dataCall.sql, /s\._branch_id = ANY\(\$4::int\[\]\)/);
-            assert.match(dataCall.sql, /p\._branch_id = ANY\(\$5::int\[\]\)/);
+            assert.match(dataCall.sql, /s\._branch_id = ANY\(\$3::int\[\]\)/);
+            assert.match(dataCall.sql, /p\._branch_id = ANY\(\$3::int\[\]\)/);
             assert.match(dataCall.sql, /WHERE match_status = 'DIFF_OTHER'/);
             assert.doesNotMatch(summaryCall.sql, /\bLIMIT\b|\bOFFSET\b/);
         }
     } finally {
         pool.query = originalQuery;
     }
+});
+
+
+test('payment controllers reject impossible/reversed dates and malformed scope before database/provider work', async () => {
+    const originalQuery = pool.query;
+    const originalError = console.error;
+    let calls = 0;
+    pool.query = async () => { calls += 1; throw new Error('Database must not be called'); };
+    console.error = () => {};
+    try {
+        for (const controller of [getInsights,getTransactions,getBillHealth,getGepIssued]) {
+            for (const query of [
+                {from:'2026-02-30',to:'2026-03-01'}, {from:'2026-09-02',to:'2026-09-01'},
+                {from:{invalid:true},to:'2026-09-01'}, {from:'2026-09-01',to:'2026-09-02',branchCodes:{invalid:true}},
+            ]) {
+                const {res,state} = responseHarness();
+                await controller({user:{role:'admin'},query},res);
+                assert.equal(state.status,400);
+            }
+        }
+        assert.equal(calls,0);
+    } finally {pool.query=originalQuery;console.error=originalError;}
+});
+
+test('failed showroom health aggregation fails the request with a safe retry message', async () => {
+    const originalQuery = pool.query;
+    const originalError = console.error;
+    pool.query = async sql => {
+        if (/SELECT id, code, name, active_since/.test(sql)) return {rows:[{id:7,code:'CHK',name:'Check',active_since:'2020-01-01'}]};
+        if (/FROM per_bill GROUP BY branch_id/.test(sql)) throw new Error('private-schema host-password fixture');
+        return {rows:[]};
+    };
+    console.error = () => {};
+    try {
+        const {res,state}=responseHarness();
+        await getInsights({user:{role:'admin'},query:{from:'2026-09-01',to:'2026-09-02'}},res);
+        assert.equal(state.status,500);
+        assert.deepEqual(state.body,{message:'Payments report is unavailable. Try again.'});
+    } finally {pool.query=originalQuery;console.error=originalError;}
+});
+
+
+test('payment read snapshots commit successful reads and roll back/release failures', async () => {
+    const originalConnect=pool.connect;
+    const originalError=console.error;
+    console.error=()=>{};
+    try {
+        for (const failed of [false,true]) {
+            const commands=[];let released=0;
+            pool.connect=async()=>({query:async sql=>{
+                commands.push(sql);
+                if (/SELECT id, code, name, active_since/.test(sql)) return {rows:[{id:7,code:'CHK',active_since:'2020-01-01'}]};
+                if (failed && /SELECT COUNT/.test(sql)) throw new Error('synthetic read failure');
+                if (/SELECT COUNT/.test(sql)) return {rows:[{total:0}]};
+                return {rows:[]};
+            },release(){released++;}});
+            const {res,state}=responseHarness();
+            await getTransactions({user:{role:'admin'},query:{from:'2026-09-01',to:'2026-09-02'}},res);
+            assert.equal(state.status,failed?500:200);
+            assert.equal(commands[0],'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+            assert.equal(commands.at(-1),failed?'ROLLBACK':'COMMIT');
+            assert.equal(released,1);
+        }
+    } finally {pool.connect=originalConnect;console.error=originalError;}
 });

@@ -1,0 +1,372 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    {
+      "name": "stable-state-frame",
+      "width": 360,
+      "height": 231.640625
+    },
+    {
+      "name": "stable-state-frame",
+      "width": 1440,
+      "height": 207
+    },
+    "draft/apply/back",
+    "equal44px desktop filters",
+    "General topic preserved",
+    "first-invalid focus",
+    "nested discard",
+    "retained refresh failure",
+    "malformed error",
+    "route-owned draft and pending request",
+    "visible503 failure",
+    "malformed save retains draft",
+    "partial create acknowledgement retains draft",
+    "metadata409 review and explicit keep",
+    "single pending write",
+    "equivalent actor refresh preserves pending draft",
+    "archive409 review",
+    "Drive re-verification",
+    "create duplicate recovery",
+    "late mutation cannot recreate cleared actor draft or toast",
+    "staff route guard"
+  ],
+  "requests": [
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Beta",
+      "type": "pdf",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Alpha",
+      "type": "pdf",
+      "status": "all",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "state-360",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "state-360",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "state-1440",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "state-1440",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "malformed",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "malformed",
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "status": "all",
+      "page": "1",
+      "perPage": "15"
+    }
+  ],
+  "mutations": [
+    {
+      "path": "/api/training/resources/1",
+      "body": {
+        "title": "Retained management draft",
+        "topic": "General",
+        "description": "Synthetic staff training. No real Drive file.",
+        "status": "published",
+        "expectedRevision": "101:20260913120000.123456"
+      }
+    },
+    {
+      "path": "/api/training/resources/1",
+      "body": {
+        "title": "Retained management draft",
+        "topic": "General",
+        "description": "Synthetic staff training. No real Drive file.",
+        "status": "published",
+        "expectedRevision": "101:20260913120000.123456"
+      }
+    },
+    {
+      "path": "/api/training/resources/1",
+      "body": {
+        "title": "Retained management draft",
+        "topic": "General",
+        "description": "Synthetic staff training. No real Drive file.",
+        "status": "published",
+        "expectedRevision": "101:20260913120000.123456"
+      }
+    },
+    {
+      "path": "/api/training/resources/1",
+      "body": {
+        "title": "Retained management draft",
+        "topic": "General",
+        "description": "Synthetic staff training. No real Drive file.",
+        "status": "published",
+        "expectedRevision": "118:20260913120000.123456"
+      }
+    },
+    {
+      "path": "/api/training/resources/1",
+      "body": {
+        "status": "archived",
+        "expectedRevision": "119:20260913120000.123456"
+      }
+    },
+    {
+      "path": "/api/training/resources/1",
+      "body": {
+        "status": "archived",
+        "expectedRevision": "120:20260913120000.123456"
+      }
+    },
+    {
+      "path": "/api/training/resources/validate-drive",
+      "body": {
+        "driveUrl": "https://drive.google.com/file/d/synthetic-only/view"
+      }
+    },
+    {
+      "path": "/api/training/resources/validate-drive",
+      "body": {
+        "driveUrl": "https://drive.google.com/file/d/synthetic-only/view"
+      }
+    },
+    {
+      "path": "/api/training/resources",
+      "body": {
+        "title": "Verified synthetic PDF",
+        "topic": "General",
+        "description": "",
+        "status": "draft",
+        "driveUrl": "https://drive.google.com/file/d/synthetic-only/view"
+      }
+    },
+    {
+      "path": "/api/training/resources",
+      "body": {
+        "title": "Verified synthetic PDF",
+        "topic": "General",
+        "description": "",
+        "status": "draft",
+        "driveUrl": "https://drive.google.com/file/d/synthetic-only/view"
+      }
+    },
+    {
+      "path": "/api/training/resources/validate-drive",
+      "body": {
+        "driveUrl": "https://drive.google.com/file/d/another-synthetic-only/view"
+      }
+    },
+    {
+      "path": "/api/training/resources",
+      "body": {
+        "title": "Verified synthetic PDF",
+        "topic": "General",
+        "description": "",
+        "status": "draft",
+        "driveUrl": "https://drive.google.com/file/d/another-synthetic-only/view"
+      }
+    },
+    {
+      "path": "/api/training/resources/2",
+      "body": {
+        "title": "Old actor pending changes",
+        "topic": "General",
+        "description": "Synthetic staff training. No real Drive file.",
+        "status": "published",
+        "expectedRevision": "102:20260913120000.123456"
+      }
+    }
+  ],
+  "errors": []
+}

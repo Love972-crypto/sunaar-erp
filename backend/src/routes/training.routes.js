@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import { requireExport } from '../middleware/exportPolicy.js';
 import * as controller from '../controllers/training.controller.js';
 
 const router = Router();
@@ -35,7 +36,11 @@ router.patch('/sessions/:id/heartbeat', controller.heartbeatSession);
 router.post('/sessions/:id/end', controller.endSession);
 
 router.get('/reports/summary', allowAdmin, controller.reportSummary);
+router.get('/reports/snapshot', allowAdmin, controller.reportSnapshot);
 router.get('/reports/sessions', allowAdmin, controller.reportSessions);
-router.get('/reports/export.xlsx', allowAdmin, controller.exportReport);
+/* The report XLSX runs requireExport('trainingReports') (SEC-16, OQ-17, U250):
+   the same admin roles as allowAdmin and /training/reports. The router-level
+   staff guard above still runs first. */
+router.get('/reports/export.xlsx', requireExport('trainingReports'), controller.exportReport);
 
 export default router;

@@ -2,15 +2,20 @@
    TARGET VS ACHIEVEMENT pages — Anvatrix language (.tgx scope).
 
    targets.css (the legacy .tva-* vocabulary) is used ONLY by the
-   six /targets pages, so this file restyles that vocabulary under
-   the .tgx page scope instead of forking markup. Shared chrome
-   (SectionCard, Pager, KpiCard, chips, date inputs) comes from
-   components/shared/* and styles/sales-overview.css (.sov-*,
-   loaded app-wide). Every selector here sits under .tgx so the
+   eight /targets + /sales/{achievement,incentive} pages, so this file
+   restyles that vocabulary under the .tgx page scope instead of
+   forking markup. Shared chrome (SectionCard, AppPagination, KpiCard,
+   AppInput, AppSearchBar, AppButton, AppDataTable) comes from
+   components/shared/*. Every selector here sits under .tgx so the
    overrides cannot leak outside the targets group.
 
-   Signature of this group: ACHIEVEMENT BARS — health-gradient
-   fills (<60% rose, 60–90% amber, ≥90% emerald) on a quiet track.
+   Colour, spacing, radius and type are Pearl & Platinum runtime tokens
+   (web/src/styles/theme.css + responsive-system.css) — no hex, no
+   gradients, no invented px. Only media-query breakpoints carry px,
+   because a media query cannot read a custom property.
+
+   Signature of this group: ACHIEVEMENT BARS — flat semantic fills
+   (<60% danger, 60–90% warning, ≥90% success) on a quiet track.
    ============================================================ */
 
 /* ---------- Page rhythm ---------- */
@@ -18,397 +23,490 @@
 .tgx {
     display: flex;
     flex-direction: column;
-    gap: clamp(12px, 1.6vw, 18px);
+    gap: var(--section-gap);
     font-family: var(--font);
-    color: #3c4357;
+    color: var(--color-text);
 }
 
 .tgx > * { min-width: 0; }
 
+/* RSO incentive configuration: one responsive form, canonical controls. */
+.rso-incentive-editor { color: var(--color-text); }
+.rso-incentive-form { display: grid; gap: var(--section-gap); min-width: 0; }
+.rso-incentive-form > * { min-width: 0; }
+.rso-incentive-toolbar {
+    display: grid; grid-template-columns: minmax(var(--space-24), var(--cols-kpi-min)) minmax(0, 1fr);
+    align-items: end; gap: var(--control-gap); padding: var(--card-pad-sm);
+    border: var(--app-border-width) solid var(--color-border); border-radius: var(--r-card);
+    background: var(--glass-fill); box-shadow: var(--shadow-card);
+}
+.rso-incentive-toolbar > .rso-incentive-tools { grid-column: 1 / -1; }
+.rso-incentive-context { display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--fs-caption); }
+.rso-incentive-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); min-width: 0; }
+.rso-incentive-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--grid-gap); }
+.rso-incentive-ladders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--grid-gap); }
+.rso-incentive-ladder { min-width: 0; padding: var(--card-pad-sm); border: var(--app-border-width) solid var(--color-border); border-radius: var(--r-card); }
+.rso-incentive-rule-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.rso-incentive-rule-heading h3 { margin: 0; font-size: var(--fs-card-title); font-weight: var(--font-weight-heading); }
+.rso-incentive-slab { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--control-gap); align-items: end; }
+.rso-incentive-slab + .rso-incentive-slab { margin-top: var(--space-4); padding-top: var(--space-4); border-top: var(--app-border-width) solid var(--color-border); }
+.rso-incentive-rules { display: grid; gap: var(--grid-gap); }
+.rso-incentive-rule { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--control-gap); min-width: 0; margin: 0; padding: var(--card-pad-sm); border: var(--app-border-width) solid var(--color-border); border-radius: var(--r-card); align-items: end; }
+.rso-incentive-rule legend { padding-inline: var(--space-2); font-size: var(--fs-caption); font-weight: var(--font-weight-label); }
+.rso-incentive-note { margin: 0; padding: var(--space-3); color: var(--color-text-soft); background: var(--color-surface-inset); border-radius: var(--r-control); font-size: var(--fs-caption); line-height: var(--line-height-body); overflow-wrap: anywhere; }
+.rso-incentive-feedback { margin: 0; padding: var(--space-3); color: var(--color-danger); background: var(--color-danger-soft); border: var(--app-border-width) solid var(--color-danger); border-radius: var(--r-control); font-size: var(--fs-body-sm); line-height: var(--line-height-body); }
+.rso-incentive-feedback p { margin: 0 0 var(--space-3); }
+.rso-incentive-state { min-height: calc(var(--space-24) * 3); }
+.rso-incentive-error { min-height: calc(var(--space-24) * 3); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); text-align: center; padding: var(--card-pad); }
+.rso-incentive-error h2, .rso-incentive-error p { margin: 0; }
+.rso-incentive-error h2 { font-size: var(--fs-section-title); }
+.rso-incentive-error p { font-size: var(--fs-body-sm); color: var(--color-text-muted); }
+.rso-incentive-savebar { position: sticky; bottom: var(--space-3); z-index: var(--z-header); display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--control-gap); align-items: center; padding: var(--card-pad-sm); border: var(--app-border-width) solid var(--glass-border); border-radius: var(--r-card); background: var(--glass-fill-strong); box-shadow: var(--shadow-glass); font-size: var(--fs-caption); }
+.rso-incentive-help { margin-top: var(--space-3); color: var(--color-text-soft); font-size: var(--fs-caption); line-height: var(--line-height-body); }
+.rso-incentive-help summary { min-height: var(--touch-target); display: list-item; align-content: center; cursor: pointer; font-weight: var(--font-weight-label); }
+.rso-incentive-help summary:focus-visible { outline: calc(var(--app-border-width) * 2) solid var(--color-focus); outline-offset: var(--space-1); }
+.rso-incentive-editor .app-input[type="month"] { min-width: 0; }
+.rso-incentive-editor .app-data-table .app-field, .rso-incentive-editor .app-data-table .ss { min-width: var(--space-24); }
+@media (max-width: 1024px) {
+    .rso-incentive-settings, .rso-incentive-rule { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rso-incentive-ladders { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+    .rso-incentive-toolbar { grid-template-columns: minmax(0, 1fr); }
+    .rso-incentive-settings, .rso-incentive-rule { grid-template-columns: minmax(0, 1fr); }
+    .rso-incentive-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+    .rso-incentive-tools .app-button { min-width: 0; white-space: normal; }
+    .rso-incentive-rule-heading { flex-direction: column; align-items: stretch; }
+    .rso-incentive-savebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .rso-incentive-savebar > span { grid-column: 1 / -1; }
+}
+
+/* ---------- Target editors: load states, feedback, field errors ----------
+   One vocabulary for the target pages: a layout-stable loading skeleton, an
+   explicit error panel with retry (never an empty/onboarding state), a danger
+   banner for failed actions or a changed server copy, and inline field errors.
+   Review-dialog list classes sit outside .tgx because ConfirmDialog renders in
+   a portal; the names are unique to these pages. */
+.tgx-state {
+    min-height: calc(var(--space-24) * 3);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-3);
+    padding: var(--card-pad);
+    border-radius: var(--r-card);
+}
+.tgx-state--loading { justify-content: flex-start; }
+.tgx-skeleton-line {
+    display: block;
+    height: var(--space-3);
+    border-radius: var(--r-pill);
+    background: linear-gradient(90deg, var(--color-surface-inset) 0%, var(--color-border) 50%, var(--color-surface-inset) 100%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s linear infinite;
+}
+.tgx-skeleton-line:nth-child(3n + 2) { width: 82%; }
+.tgx-skeleton-line:nth-child(3n) { width: 64%; }
+@media (prefers-reduced-motion: reduce) { .tgx-skeleton-line { animation: none; } }
+.tgx-state--error {
+    align-items: center;
+    text-align: center;
+    color: var(--color-text);
+    background: var(--color-danger-soft);
+    border: var(--app-border-width) solid var(--color-danger);
+}
+.tgx-state--error h2 { margin: 0; color: var(--color-danger); font-size: var(--fs-section-title); font-weight: var(--font-weight-heading); }
+.tgx-state--error p { margin: 0; max-width: 60ch; color: var(--color-text-soft); font-size: var(--fs-body-sm); line-height: var(--line-height-body); overflow-wrap: anywhere; }
+.tgx-feedback {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    margin: 0;
+    padding: var(--space-3);
+    color: var(--color-danger);
+    background: var(--color-danger-soft);
+    border: var(--app-border-width) solid var(--color-danger);
+    border-radius: var(--r-control);
+    font-size: var(--fs-body-sm);
+    line-height: var(--line-height-body);
+}
+.tgx-feedback p { flex: 1 1 16rem; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.tgx-feedback--warning { color: var(--color-text); background: var(--color-warning-soft); border-color: var(--color-warning); }
+.tgx-status-note {
+    margin: 0;
+    padding: var(--space-3);
+    color: var(--color-text-soft);
+    background: var(--color-surface-inset);
+    border-radius: var(--r-control);
+    font-size: var(--fs-caption);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
+/* Rows the save could not store, or stored differently: always listed, never
+   replaced by a toast that disappears. */
+.tgx-rows-note { display: flex; flex-direction: column; gap: var(--space-2); }
+.tgx-rows-note__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.tgx-rows-note__head strong { color: var(--color-text); font-weight: var(--font-weight-label); }
+.tgx-rows-note ul { margin: 0; padding-inline-start: var(--space-5); display: flex; flex-direction: column; gap: var(--space-1); }
+.tgx-rows-note li { overflow-wrap: anywhere; }
+/* .tgx-field-error and .tgx-month-field are gone: AppInput renders its own
+   `${id}-error` message and field wrapper, so nothing emits those classes
+   any more (W6-06, UIA-21). */
+.tgx .tgx-inline-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.tgx-review-intro { display: block; }
+.tgx-review-list {
+    display: block;
+    max-height: calc(var(--space-24) * 2.5);
+    margin-top: var(--space-2);
+    padding-inline-start: var(--space-5);
+    overflow-y: auto;
+    text-align: start;
+}
+.tgx-review-item { display: list-item; list-style: disc; margin-top: var(--space-1); overflow-wrap: anywhere; }
+
 /* legacy stacking margins are replaced by the flex gap above */
 .tgx .tva-toolbar,
-.tgx .tva-card,
-.tgx .tva-kpis { margin-bottom: 0; }
+.tgx .tva-card { margin-bottom: 0; }
 
-.tgx .tgx-loader { padding: 48px 0; }
-
-/* ---------- Toolbar — one slim white row (sov-toolbar family) ---------- */
+/* ---------- Toolbar — one slim surface row ---------- */
 
 .tgx .tva-toolbar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 12px;
-    padding: 10px 14px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
 }
 
-/* status chip: Draft (amber) / Locked (emerald) */
+/* The toolbar's month control is TargetMonthFilter: a labelled AppInput inside
+   the shared AppFilterBar (U225). Keep it compact beside the status chips
+   instead of letting the filter bar stretch the row. */
+.tgx .tva-toolbar > .tgx-month-filter { flex: 0 1 calc(var(--space-24) * 2); width: auto; min-width: 0; }
+
+/* From 768px the Month field stays inline and looks exactly as it did before
+   it moved into AppFilterBar. The aligned filter-row metrics (a fixed label
+   box, a fixed control height, a two-column desktop grid) are for list-page
+   filter rows. Below 768px AppFilterBar hides this inline copy, and the phone
+   drawer keeps the shared filter look. */
+@media (min-width: 768px) {
+    .tgx .tgx-month-filter.app-filter-bar--aligned > .app-filter-bar__desktop { display: block; }
+    .tgx .tgx-month-filter.app-filter-bar--aligned .app-filter-bar__desktop .app-field { gap: var(--app-space-2); }
+    .tgx .tgx-month-filter.app-filter-bar--aligned .app-filter-bar__desktop .app-field__label {
+        display: inline-flex;
+        height: auto;
+        min-height: 0;
+        font-size: var(--app-font-xs);
+        line-height: inherit;
+        overflow: visible;
+        white-space: normal;
+    }
+    .tgx .tgx-month-filter.app-filter-bar--aligned .app-filter-bar__desktop .app-input-shell { height: auto; min-height: var(--app-control-lg); }
+    .tgx .tva-toolbar > .tgx-month-filter.app-filter-bar--aligned .app-filter-bar__desktop .app-input-shell { min-height: var(--control-h-sm); }
+    .tgx .tgx-month-filter.app-filter-bar--aligned .app-filter-bar__desktop .app-input-shell > .app-input {
+        height: auto;
+        min-height: calc(var(--app-control-lg) - var(--app-space-1));
+    }
+}
+
+/* status chip: Draft (warning) / Locked (success) */
 .tgx .tva-status {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 11px;
+    gap: var(--space-1-5);
+    padding: var(--space-1) var(--space-3);
     border: 0;
-    border-radius: 999px;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.07em;
+    border-radius: var(--r-pill);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
 }
 
-.tgx .tva-status--draft  { background: rgba(245, 158, 11, 0.13); color: #b45309; }
-.tgx .tva-status--locked { background: rgba(16, 185, 129, 0.13); color: #047857; }
+.tgx .tva-status--draft  { background: var(--color-warning-soft); color: var(--color-warning); }
+.tgx .tva-status--locked { background: var(--color-success-soft); color: var(--color-success); }
 
-/* ---------- Buttons (scoped restyle of shared AppButton) ---------- */
+/* Shared AppButton owns button appearance across target screens. */
 
-.tgx .app-button {
-    border-radius: 10px;
-    font-family: var(--font);
-    letter-spacing: 0.04em;
-}
-
-.tgx .app-button--primary {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    color: #ffffff;
-    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
-}
-
-.tgx .app-button--primary:not(:disabled):hover {
-    background: linear-gradient(135deg, #4338ca, #6d28d9);
-    border-color: transparent;
-    box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.65);
-}
-
-.tgx .app-button--secondary {
-    background: #ffffff;
-    border-color: rgba(18, 28, 60, 0.12);
-    color: #3c4357;
-}
-
-.tgx .app-button--secondary:not(:disabled):hover {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.35);
-    color: #4f46e5;
-}
-
-.tgx .app-button--ghost { color: #3c4357; }
-
-.tgx .app-button--ghost:not(:disabled):hover {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.25);
-    color: #4f46e5;
-}
-
-/* destructive actions (Clear all) — rose */
-.tgx .app-button.tgx-btn-danger { color: #e11d48; }
+/* destructive actions (Clear all) */
+.tgx .app-button.tgx-btn-danger { color: var(--color-danger); }
 
 .tgx .app-button.tgx-btn-danger:not(:disabled):hover {
-    background: rgba(225, 29, 72, 0.08);
-    border-color: rgba(225, 29, 72, 0.30);
-    color: #be123c;
+    background: var(--color-danger-soft);
+    border-color: var(--color-danger);
+    color: var(--color-danger);
 }
 
-/* link-buttons inside cards (+ add / Show / ✕) */
-.tgx .tva-linkbtn {
-    border-radius: 6px;
-    color: #4f46e5;
-    font-family: var(--font);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.04em;
-}
-
-.tgx .tva-linkbtn:hover { color: #4338ca; background: rgba(99, 102, 241, 0.08); }
-.tgx .tva-linkbtn--danger { color: #e11d48; }
-.tgx .tva-linkbtn--danger:hover { color: #be123c; background: rgba(225, 29, 72, 0.08); }
-
-/* ---------- Inputs — auth.css pattern, compact editor grade ---------- */
-
-.tgx .tva-input {
-    height: 36px;
-    padding: 0 10px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 12px;
-    background: #fbfcfe;
-    font-family: var(--font);
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: #101426;
-    outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-}
-
-.tgx .tva-input:hover:not(:disabled):not(:focus) { border-color: rgba(18, 28, 60, 0.22); }
-
-.tgx .tva-input:focus {
-    background: #ffffff;
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
-    outline: none;
-}
-
-.tgx .tva-input:disabled {
-    background: rgba(18, 28, 60, 0.035);
-    border-color: rgba(18, 28, 60, 0.08);
-    color: #7a8398;
-}
-
-.tgx .tva-input::placeholder { color: #9aa3b5; font-weight: 300; }
-
-/* table-inline numbers: right-aligned, tabular */
-.tgx input.tva-input[type="number"] {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-}
-
-.tgx select.tva-input { padding-right: 26px; }
-
-/* search boxes */
-.tgx .tva-search,
-.tgx .tva-card__head .tva-search {
-    flex: 0 1 auto;
-    width: clamp(150px, 22vw, 230px);
-    max-width: 100%;
-    text-align: left;
-    font-weight: 400;
-    font-size: var(--fs-xs);
-}
-
-/* ---------- Header tools / tab chips / pager row ---------- */
+/* ---------- Header tools / class tabs ---------- */
 
 .tgx .tgx-tools {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-2);
+}
+
+.tgx .tgx-tools .app-searchbar { width: min(100%, var(--cols-card-min)); }
+
+/* Secondary actions collapse behind one "More actions" button on phones and
+   stay inline from 768px up, so a toolbar never becomes an endless stack. */
+.tgx .tgx-more { display: contents; }
+.tgx .tgx-more__toggle { display: none; }
+.tgx .tgx-more__group { display: contents; }
+
+/* Class tabs (payout, staff incentive, scoring) — chips, not a second primary
+   action: the selected tab is a secondary button, never the page's primary. */
+.tgx .tva-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 var(--space-3);
+    border-bottom: 0;
+}
+
+/* D-tokens-6 (OQ-18): the selected class tab is the canvas's filled segment
+   (.qt.on) in ink — gold stays for primary actions, the active sidebar item
+   and focus only. */
+.tgx .tva-tabs .app-button[aria-selected="true"] {
+    background: var(--color-text);
+    border-color: var(--color-text);
+    color: var(--color-text-inverse);
+}
+
+/* The same filled segment for the Achievement page's view toggle. It is a
+   role=group of AppButtons marking the chosen view with aria-pressed, not a
+   tablist, so it needs its own selector: the retired .is-on rule in
+   TargetDashboard.css was the only thing painting it, and deleting that rule
+   (CLEANUP-R3-G1) left the chosen view as a plain white secondary button
+   against D-tokens-6. Keyed on the attribute TargetDashboard.jsx really sets. */
+.tgx .tgx-tabs .app-button[aria-pressed="true"] {
+    background: var(--color-text);
+    border-color: var(--color-text);
+    color: var(--color-text-inverse);
+}
+
+/* The panel the tablist controls keeps the page's own vertical rhythm. */
+.tgx .tva-tabpanel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+    min-width: 0;
 }
 
 .tgx .tgx-tabs {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 2px 0 12px;
+    gap: var(--space-1-5);
+    padding: var(--space-1) 0 var(--space-3);
 }
 
-.tgx .tgx-pgr {
-    display: flex;
+/* Sticky primary save bar — the editors' one primary action stays reachable
+   in the thumb zone instead of scrolling away with the card header. */
+.tgx .tgx-savebar {
+    position: sticky;
+    bottom: var(--space-3);
+    z-index: var(--z-page-sticky);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--control-gap);
     align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 10px 14px;
-    padding-top: 12px;
+    padding: var(--card-pad-sm);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    background: var(--glass-fill-strong);
+    box-shadow: var(--shadow-glass);
+    font-size: var(--fs-caption);
 }
+
+.tgx .tgx-savebar__state { min-width: 0; color: var(--color-text-soft); overflow-wrap: anywhere; }
 
 /* ── RSO leaderboard (Achievement page) — top & bottom by sale % ── */
 .tgx .tgx-leader-cols {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 10px 22px;
+    grid-template-columns: repeat(auto-fit, minmax(var(--cols-card-min), 1fr));
+    gap: var(--space-2) var(--space-5);
 }
 .tgx .tgx-leader-cap {
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.12em;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    padding: 2px 0 8px;
+    padding: var(--space-1) 0 var(--space-2);
 }
-.tgx .tgx-leader-cap--top    { color: #047857; }
-.tgx .tgx-leader-cap--bottom { color: #be123c; }
+.tgx .tgx-leader-cap--top    { color: var(--color-success); }
+.tgx .tgx-leader-cap--bottom { color: var(--color-danger); }
 .tgx .tgx-leader-row {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 7px 8px;
-    border-radius: 9px;
+    gap: var(--space-2);
+    padding: var(--space-1-5) var(--space-2);
+    border-radius: var(--r-control);
 }
-.tgx .tgx-leader-rank { flex: 0 0 18px; }
+.tgx .tgx-leader-rank { flex: 0 0 var(--space-4); }
 .tgx .tgx-leader-row .tgx-code--emp { flex: 0 0 auto; }   /* chip sizes to its code, never overlaps */
 .tgx .tgx-leader-name { flex: 1 1 auto; }                 /* takes the slack; truncates only if needed */
 .tgx .tgx-leader-amt {
     flex: 0 0 auto;
     margin-left: auto;                                    /* ₹ + pill hug the right edge */
-    font-size: var(--fs-sm);
-    font-weight: 600;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 .tgx .tgx-leader-row .tva-pill { flex: 0 0 auto; }
-.tgx .tgx-leader-row:nth-child(even) { background: rgba(99, 102, 241, 0.035); }
+.tgx .tgx-leader-row:nth-child(even) { background: var(--color-surface-muted); }
 .tgx .tgx-leader-rank {
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    color: #9aa3b5;
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    color: var(--color-text-faint);
     text-align: center;
     font-variant-numeric: tabular-nums;
 }
 .tgx .tgx-leader-name {
     min-width: 0;
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: #1b2030;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-label);
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.tgx .tgx-leader-name em { color: #8a93a8; font-style: normal; font-weight: 400; }
+.tgx .tgx-leader-name em { color: var(--color-text-muted); font-style: normal; font-weight: var(--font-weight-body); }
 .tgx .tgx-leader-bar { min-width: 0; }
 
 @media (max-width: 374px) {
-    .tgx .tgx-leader-row { gap: 6px; padding: 7px 4px; }
-    .tgx .tgx-leader-rank { flex-basis: 14px; }
+    .tgx .tgx-leader-row { gap: var(--space-1-5); padding: var(--space-1-5) var(--space-1); }
+    .tgx .tgx-leader-rank { flex-basis: var(--space-3); }
 }
 
 /* ── Incentive breakdown — share bars (by head / by showroom) ── */
 .tgx .tgx-bd-cols {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-    gap: 18px 30px;
+    grid-template-columns: repeat(auto-fit, minmax(var(--cols-card-min), 1fr));
+    gap: var(--space-4) var(--space-6);
 }
 .tgx .tgx-bd-col { min-width: 0; }
 /* Icon-prefixed SectionCard title + single-column bar list (separate cards) */
-.tgx .tgx-sc-ttl { display: inline-flex; align-items: center; gap: 7px; }
-.tgx .tgx-sc-ttl svg { color: #6b7280; flex: 0 0 auto; }
+.tgx .tgx-sc-ttl { display: inline-flex; align-items: center; gap: var(--space-1-5); }
+.tgx .tgx-sc-ttl svg { color: var(--color-text-muted); flex: 0 0 auto; }
 .tgx .tgx-bd-list { width: 100%; }   /* full card width — no dead space on the right */
+/* Breakdown vs grand total reconciliation disclosure. */
+.tgx .tgx-bd-note {
+    margin: var(--space-3) 0 0;
+    padding: var(--space-3);
+    border-radius: var(--r-control);
+    background: var(--color-warning-soft);
+    color: var(--color-text);
+    font-size: var(--fs-caption);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
 
 /* Expandable showroom row — collapsed = share bar, expanded = head split */
-.tgx .tgx-shroom { border-bottom: 1px solid rgba(18, 28, 60, 0.05); }
+.tgx .tgx-shroom { border-bottom: var(--app-border-width) solid var(--color-border); }
 .tgx .tgx-shroom:last-child { border-bottom: 0; }
 .tgx .tgx-shroom__head {
     display: grid;
-    grid-template-columns: minmax(86px, 132px) minmax(40px, 1fr) auto 42px 20px;
+    grid-template-columns:
+        minmax(calc(var(--space-20) + var(--space-1-5)), calc(var(--space-24) + var(--space-8) + var(--space-1)))
+        minmax(var(--space-10), 1fr) auto var(--space-10) var(--space-5);
     align-items: center;
-    gap: 10px 12px;
+    gap: var(--space-2) var(--space-3);
     width: 100%;
+    min-height: var(--touch-target);
     border: 0;
     background: none;
     cursor: pointer;
-    padding: 9px 6px;
+    padding: var(--space-2) var(--space-1-5);
     text-align: left;
     font: inherit;
     color: inherit;
-    border-radius: 9px;
-    transition: background 0.14s ease;
+    border-radius: var(--r-control);
+    transition: background var(--duration-fast) var(--ease-standard);
 }
 .tgx .tgx-shroom__head:hover,
-.tgx .tgx-shroom.is-open > .tgx-shroom__head { background: rgba(99, 102, 241, 0.05); }
-.tgx .tgx-shroom__chev { display: inline-flex; justify-content: flex-end; color: #9aa3b5; }
+.tgx .tgx-shroom.is-open > .tgx-shroom__head { background: var(--color-row-hover); }
+.tgx .tgx-shroom__chev { display: inline-flex; justify-content: flex-end; color: var(--color-text-faint); }
 .tgx .tgx-shroom__body { overflow: hidden; }
 .tgx .tgx-shroom__heads {
     display: grid;
-    gap: 1px;
-    margin: 2px 0 10px 16px;
-    padding: 6px 0 4px 18px;
-    border-left: 2px solid rgba(99, 102, 241, 0.16);
+    gap: var(--app-border-width);
+    margin: var(--space-1) 0 var(--space-2) var(--space-4);
+    padding: var(--space-1-5) 0 var(--space-1) var(--space-4);
+    border-left: calc(var(--app-border-width) * 2) solid var(--color-border-strong);
 }
 @media (max-width: 374px) {
-    .tgx .tgx-shroom__head { grid-template-columns: minmax(60px, 1fr) auto 36px 18px; gap: 7px; }
+    .tgx .tgx-shroom__head { grid-template-columns: minmax(var(--space-16), 1fr) auto var(--space-8) var(--space-4); gap: var(--space-1-5); }
     .tgx .tgx-shroom__head .tgx-bd-track { display: none; }
-    .tgx .tgx-shroom__heads { margin-left: 6px; padding-left: 12px; }
+    .tgx .tgx-shroom__heads { margin-left: var(--space-1-5); padding-left: var(--space-3); }
 }
 .tgx .tgx-bd-cap {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.1em;
+    gap: var(--space-1-5);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    color: #8a93a8;
-    padding: 0 2px 9px;
-    border-bottom: 1px solid rgba(18, 28, 60, 0.06);
-    margin-bottom: 4px;
+    color: var(--color-text-muted);
+    padding: 0 var(--space-1) var(--space-2);
+    border-bottom: var(--app-border-width) solid var(--color-border);
+    margin-bottom: var(--space-1);
 }
-.tgx .tgx-bd-cap svg { color: #a6adbd; flex: 0 0 auto; }
+.tgx .tgx-bd-cap svg { color: var(--color-text-faint); flex: 0 0 auto; }
 .tgx .tgx-bd-row {
     display: grid;
-    grid-template-columns: minmax(86px, 132px) minmax(40px, 1fr) auto 42px;
+    grid-template-columns:
+        minmax(calc(var(--space-20) + var(--space-1-5)), calc(var(--space-24) + var(--space-8) + var(--space-1)))
+        minmax(var(--space-10), 1fr) auto var(--space-10);
     align-items: center;
-    gap: 10px;
-    padding: 6px 2px;
+    gap: var(--space-2);
+    padding: var(--space-1-5) var(--space-1);
 }
 .tgx .tgx-bd-label {
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: #1b2030;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-label);
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 .tgx .tgx-bd-track {
-    height: 8px;
-    border-radius: 5px;
-    background: rgba(18, 28, 60, 0.07);
+    height: var(--space-2);
+    border-radius: var(--r-pill);
+    background: var(--color-canvas-strong);
     overflow: hidden;
     min-width: 0;
 }
-.tgx .tgx-bd-fill { display: block; height: 100%; border-radius: 5px; }
+.tgx .tgx-bd-fill { display: block; height: 100%; border-radius: var(--r-pill); background: var(--color-text-muted); }
 .tgx .tgx-bd-val {
-    font-size: var(--fs-sm);
-    font-weight: 600;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
     text-align: right;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 .tgx .tgx-bd-pct {
-    font-size: var(--fs-xs);
-    color: #7a8398;
+    font-size: var(--fs-caption);
+    color: var(--color-text-muted);
     text-align: right;
     font-variant-numeric: tabular-nums;
 }
 .tgx .tgx-bd-meta {
     grid-column: 2 / -1;
-    font-size: var(--fs-2xs);
-    color: #9aa3b5;
+    font-size: var(--fs-label);
+    color: var(--color-text-muted);
     white-space: nowrap;
-    margin-top: -3px;
-}
-.tgx .tgx-bd-pager {
-    display: flex;
-    justify-content: center;
-    margin-top: 12px;
-    padding-top: 10px;
-    border-top: 1px solid rgba(18, 28, 60, 0.06);
 }
 @media (max-width: 374px) {
-    .tgx .tgx-bd-cols { grid-template-columns: 1fr; gap: 16px; }
-    .tgx .tgx-bd-row { grid-template-columns: minmax(72px, 1fr) auto 38px; gap: 8px; }
+    .tgx .tgx-bd-cols { grid-template-columns: 1fr; gap: var(--space-4); }
+    .tgx .tgx-bd-row { grid-template-columns: minmax(var(--space-16), 1fr) auto var(--space-8); gap: var(--space-2); }
     .tgx .tgx-bd-track { display: none; }
-    .tgx .tgx-bd-meta { grid-column: 1 / -1; margin-top: 0; }
-}
-
-.tgx .tgx-rows {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #8a93a8;
-}
-
-.tgx .tgx-rows select {
-    height: 30px;
-    padding: 0 8px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 9px;
-    background: #fbfcfe;
-    font-family: var(--font);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    color: #101426;
-    outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.tgx .tgx-rows select:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    .tgx .tgx-bd-meta { grid-column: 1 / -1; }
 }
 
 /* ---------- KPI cards (shared KpiCard) — achievement bar in the foot ---------- */
@@ -419,14 +517,14 @@
 
 .tgx .tgx-kpi-sub > span:first-child {
     display: block;
-    margin-bottom: 7px;
+    margin-bottom: var(--space-1-5);
     font-variant-numeric: tabular-nums;
 }
 
 .tgx .tgx-kpi-of {
-    font-size: 0.55em;
-    font-weight: 600;
-    color: #9aa3b5;
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    color: var(--color-text-faint);
 }
 
 /* ---------- ACHIEVEMENT BARS — the group signature ---------- */
@@ -434,27 +532,32 @@
 .tgx .tgx-bar {
     display: block;
     width: 100%;
-    height: 7px;
-    border-radius: 5px;
-    background: rgba(18, 28, 60, 0.06);
+    height: var(--space-1-5);
+    border-radius: var(--r-pill);
+    background: var(--color-canvas-strong);
     overflow: hidden;
 }
 
 .tgx .tgx-bar__fill {
     display: block;
     height: 100%;
-    border-radius: 5px;
-    transition: width 0.4s ease;
+    border-radius: var(--r-pill);
+    transition: width var(--duration-slow) var(--ease-standard);
 }
 
-.tgx .tgx-bar__fill--good { background: linear-gradient(90deg, #10b981, #34d399); }
-.tgx .tgx-bar__fill--mid  { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
-.tgx .tgx-bar__fill--bad  { background: linear-gradient(90deg, #f43f5e, #fb7185); }
-.tgx .tgx-bar__fill--na   { background: rgba(18, 28, 60, 0.12); }
+.tgx .tgx-bar__fill--good { background: var(--color-success); }
+.tgx .tgx-bar__fill--mid  { background: var(--color-warning); }
+.tgx .tgx-bar__fill--bad  { background: var(--color-danger); }
+.tgx .tgx-bar__fill--na   { background: var(--color-border-strong); }
+
+@media (prefers-reduced-motion: reduce) {
+    .tgx .tgx-bar__fill { transition: none; }
+    .tgx .tgx-shroom__head { transition: none; }
+}
 
 /* achieved vs target value pairs */
-.tgx .tgx-ach { color: #101426; font-weight: 600; font-variant-numeric: tabular-nums; }
-.tgx .tgx-tgt { color: #7a8398; font-variant-numeric: tabular-nums; }
+.tgx .tgx-ach { color: var(--color-text); font-weight: var(--font-weight-heading); font-variant-numeric: tabular-nums; }
+.tgx .tgx-tgt { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 
 /* ---------- Code chips (RSO emp code / showroom code) ---------- */
 
@@ -463,22 +566,22 @@
     align-items: center;
     justify-content: center;
     width: fit-content;
-    min-width: 40px;
+    min-width: var(--space-10);
     max-width: 100%;
-    padding: 3px 8px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--r-control);
+    background: var(--color-surface-inset);
+    color: var(--color-text);
     font-family: var(--font);
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.tgx .tgx-code--emp { background: linear-gradient(135deg, #0ea5e9, #6366f1); }
+.tgx .tgx-code--emp { background: var(--color-provenance-soft); color: var(--color-provenance); }
 
 /* ---------- Expandable row lists (perf rows + editors) ---------- */
 
@@ -486,41 +589,40 @@
 
 .tgx .tva-rso-card {
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     background: transparent;
     overflow: hidden;
 }
 
 /* zebra + hover, no divider lines */
 .tgx .tva-rso-list > .tva-rso-card:nth-child(even):not(.is-open) {
-    background: rgba(99, 102, 241, 0.035);
+    background: var(--color-surface-muted);
 }
 
 .tgx .tva-rso-card.is-open {
-    background: #ffffff;
-    box-shadow:
-        0 0 0 1px rgba(99, 102, 241, 0.30),
-        0 10px 24px -16px rgba(49, 64, 150, 0.35);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
 }
 
 .tgx .tva-perf-head,
 .tgx .tva-rso-head,
 .tgx .tva-store-head {
     font-family: var(--font);
-    border-radius: 10px;
-    padding: 9px 12px;
+    border-radius: var(--r-control);
+    padding: var(--space-2) var(--space-3);
+    min-height: var(--touch-target);
 }
 
 .tgx .tva-perf-head:hover,
 .tgx .tva-rso-head:hover,
-.tgx .tva-store-head:hover { background: rgba(99, 102, 241, 0.09); }
+.tgx .tva-store-head:hover { background: var(--color-row-hover); }
 
 .tgx .tva-perf-name,
 .tgx .tva-rso-name {
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    letter-spacing: 0.02em;
-    color: #101426;
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
+    color: var(--color-text);
 }
 
 .tgx .tva-perf-showroom {
@@ -533,18 +635,18 @@
     display: none;
 }
 
-/* current-branch pill on RSO rows — soft indigo */
+/* current-branch pill on RSO rows */
 .tgx .tva-perf-branch,
 .tgx .tva-rso-branch {
     border: 0;
-    padding: 2px 8px;
-    border-radius: 7px;
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    line-height: 1.6;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--r-control);
+    background: var(--color-provenance-soft);
+    color: var(--color-provenance);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    line-height: var(--line-height-body);
 }
 
 .tgx .tva-perf-columns {
@@ -586,128 +688,129 @@
 
 .tgx .tva-perf-metric__val,
 .tgx .tva-rso-sum {
-    font-size: var(--fs-xs);
-    color: #7a8398;
+    font-size: var(--fs-caption);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
 }
 
-.tgx .tva-rso-chev { color: #9aa3b5; }
-.tgx .tva-perf-bar { min-width: 6rem; }
+.tgx .tva-rso-chev { color: var(--color-text-faint); }
+.tgx .tva-perf-bar { min-width: var(--space-24); }
 
-/* expanded body — tinted wash, no divider line */
+/* expanded body — quiet wash, no divider line */
 .tgx .tva-rso-body {
     border-top: 0;
-    background: rgba(99, 102, 241, 0.04);
+    background: var(--color-canvas-very-subtle);
 }
 
 /* ---------- Pills / tags / tier badges ---------- */
 
 .tgx .tva-pill {
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--r-pill);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
     font-variant-numeric: tabular-nums;
 }
 
-.tgx .tva-pill--good { background: rgba(16, 185, 129, 0.13); color: #047857; }
-.tgx .tva-pill--mid  { background: rgba(245, 158, 11, 0.14); color: #b45309; }
-.tgx .tva-pill--bad  { background: rgba(244, 63, 94, 0.12);  color: #be123c; }
-.tgx .tva-pill--na   { background: rgba(18, 28, 60, 0.05);   color: #9aa3b5; }
+.tgx .tva-pill--good { background: var(--color-success-soft); color: var(--color-success); }
+.tgx .tva-pill--mid  { background: var(--color-warning-soft); color: var(--color-warning); }
+.tgx .tva-pill--bad  { background: var(--color-danger-soft);  color: var(--color-danger); }
+.tgx .tva-pill--na   { background: var(--color-surface-inset); color: var(--color-text-muted); }
 
 .tgx .tva-tag {
     border: 0;
-    padding: 1px 6px;
-    border-radius: 6px;
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
-    font-size: var(--fs-2xs);
+    padding: 0 var(--space-1-5);
+    border-radius: var(--r-control);
+    background: var(--color-surface-inset);
+    color: var(--color-text-soft);
+    font-size: var(--fs-label);
 }
 
 .tgx .tva-tierbadge {
-    border-color: rgba(18, 28, 60, 0.10);
-    background: #ffffff;
-    color: #7a8398;
-    font-size: var(--fs-2xs);
+    border-color: var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text-muted);
+    font-size: var(--fs-label);
     font-variant-numeric: tabular-nums;
 }
 
 .tgx .tva-tierbadge.is-met {
-    background: rgba(16, 185, 129, 0.10);
-    border-color: rgba(16, 185, 129, 0.35);
-    color: #047857;
+    background: var(--color-success-soft);
+    border-color: var(--color-success);
+    color: var(--color-success);
 }
 
-.tgx .tva-tierbadge.is-active { border-color: #6366f1; color: #4f46e5; }
+/* D-tokens-18: a gold rule is --color-accent-hover, gold text --color-accent-active. */
+.tgx .tva-tierbadge.is-active { border-color: var(--color-accent-hover); color: var(--color-accent-active); }
 
 .tgx .tva-chip {
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
+    background: var(--color-surface-inset);
+    color: var(--color-text-soft);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
 }
 
 .tgx .tva-chip strong {
-    color: #101426;
-    font-weight: 600;
+    color: var(--color-text);
+    font-weight: var(--font-weight-heading);
     font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Mini head panels (expanded dashboards / payout) ---------- */
 
 .tgx .tva-mini {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 12px;
-    padding: 11px 12px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    padding: var(--space-3);
+    box-shadow: var(--shadow-card);
 }
 
 .tgx .tva-mini__label {
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    color: #8a93a8;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    color: var(--color-text-muted);
 }
 
 .tgx .tva-mini__sub {
-    font-size: var(--fs-xs);
-    color: #7a8398;
+    font-size: var(--fs-caption);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
 }
 
-.tgx .tva-mini .tgx-bar { margin-top: 8px; }
+.tgx .tva-mini .tgx-bar { margin-top: var(--space-2); }
 
 /* Kitty dynamic periods (kitty_periods_count ≥ 2) — nested window rows
    inside the kitty head card of the payout expand. */
 .tgx .tva-mini__periods {
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px dashed rgba(18, 28, 60, 0.10);
+    margin-top: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: var(--app-border-width) dashed var(--color-border-strong);
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-1);
 }
 .tgx .tva-mini__prow {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-2);
-    font-size: var(--fs-xs);
-    color: #7a8398;
+    font-size: var(--fs-caption);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
 }
-.tgx .tva-mini__pwin { flex: 0 0 auto; min-width: 5.5rem; font-weight: 600; color: #5b647a; }
-.tgx .tva-mini__pmid { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.tgx .tva-mini__pwin { flex: 0 0 auto; min-width: var(--space-16); font-weight: var(--font-weight-label); color: var(--color-text-soft); }
+.tgx .tva-mini__pmid { flex: 1 1 var(--space-24); min-width: 0; overflow-wrap: anywhere; }
 .tgx .tva-mini__prow .tva-pill { flex: 0 0 auto; margin-left: auto; }
-.tgx .tva-mini__note { margin-top: 6px; font-size: var(--fs-2xs); color: #8a93a8; }
-.tgx .tva-mini__note--warn { color: #b45309; }
+.tgx .tva-mini__note { margin-top: var(--space-1-5); font-size: var(--fs-label); color: var(--color-text-muted); }
+.tgx .tva-mini__note--warn { color: var(--color-warning); }
 
-/* Gate reasons — one readable line per rule (▼ down = amber, ▲ up = green,
-   same tones the pills already use on this page). */
-.tgx .tva-mini__gates { margin-top: 5px; display: flex; flex-direction: column; gap: 2px; }
-.tgx .tva-mini__gate { font-size: var(--fs-2xs); color: #b45309; }
-.tgx .tva-mini__gate.is-up { color: #047857; }
+/* Gate reasons — one readable line per rule (▼ down = warning, ▲ up =
+   success; the same tones the pills use on this page). */
+.tgx .tva-mini__gates { margin-top: var(--space-1); display: flex; flex-direction: column; gap: var(--space-1); }
+.tgx .tva-mini__gate { font-size: var(--fs-label); color: var(--color-warning); }
+.tgx .tva-mini__gate.is-up { color: var(--color-success); }
 
 /* ---------- Scoring breakdown (inside the RSO payout expand) ---------- */
 .tgx .tva-rso-body > .tgx-score-block {
@@ -985,139 +1088,135 @@
 /* ---------- Editor boxes (head boxes, field grids, tier rows) ---------- */
 
 .tgx .tva-head-box {
-    background: #fbfcfe;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    border-radius: 12px;
-    padding: 12px;
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    padding: var(--space-3);
 }
 
 .tgx .tva-head-box__title {
     border-bottom: 0;
     padding-bottom: 0;
-    margin-bottom: 9px;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.09em;
+    margin-bottom: var(--space-2);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    color: #8a93a8;
-}
-
-.tgx .tva-field__label {
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .tgx .tva-resolved {
-    color: #7a8398;
-    font-size: var(--fs-xs);
+    color: var(--color-text-muted);
+    font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
 }
+
+/* Shared controls inside the legacy editor boxes: an AppInput/AppDropdown
+   takes the row's slack instead of the removed fixed-width .tva-input. */
+.tgx .tva-head-box > .app-field,
+.tgx .tva-field-grid > .app-field,
+.tgx .tva-store-grid > .app-field { min-width: 0; }
+
+.tgx .tva-tier-row { flex-wrap: wrap; align-items: end; }
+.tgx .tva-tier-row > .app-field { flex: 1 1 var(--space-16); min-width: 0; }
+.tgx .tva-tier-row > .tva-tier-unit { flex: 0 0 auto; }
+.tgx .tva-tier-row > .app-button { flex: 0 0 auto; }
+
+/* Numeric editor inputs read right-to-left like the figures they set. */
+.tgx .app-input[type="number"] {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Showroom on/off checkbox cards (Set Scoring). */
+.tgx .tgx-check-box {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    cursor: pointer;
+}
+.tgx .tgx-check-box.is-readonly { cursor: default; }
+.tgx .tgx-check-box.is-off { opacity: 0.5; }
+/* The box itself needs no rule: both cards render AppCheckbox, and
+   .app-checkbox__input already gives the var(--space-5) box, the
+   --color-accent-hover tick and flex: 0 0 auto (CLEANUP-R3-G2-FU3). */
+.tgx .tgx-check-box .tva-head-box__title { margin: 0; }
+.tgx .tgx-check-box .tva-status { margin-left: auto; }
+.tgx .tgx-check-cell {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+}
+
+/* Manual achievement grid (Set Scoring): one labelled field per showroom. */
+.tgx .tgx-manual-group + .tgx-manual-group { margin-top: var(--space-4); }
+.tgx .tgx-manual-group__title { margin-bottom: var(--space-2); }
 
 /* ---------- Plain cards / notes / alerts ---------- */
 
 .tgx .tva-card {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 16px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04), 0 10px 28px -20px rgba(18, 28, 60, 0.14);
-    padding: clamp(12px, 1.8vw, 18px);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+    padding: var(--card-pad-sm);
 }
 
 .tgx .tva-card__title {
-    font-size: var(--fs-md);
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    color: #101426;
+    font-size: var(--fs-card-title);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-normal);
+    color: var(--color-text);
 }
 
-.tgx .tva-card__hint { font-size: var(--fs-xs); color: #7a8398; }
+/* Card hints and the alert-card head carry their own rhythm, so the pages no
+   longer need inline style objects for spacing. */
+.tgx .tva-card__hint { margin: var(--space-3) 0 0; font-size: var(--fs-caption); color: var(--color-text-muted); }
+.tgx .tva-card__head { margin-bottom: 0; }
+.tgx .tva-card__head:not(:last-child) { margin-bottom: var(--space-3); }
+.tgx .tva-rso-body > .tva-store-grid { padding-block: var(--space-4); }
+.tgx .tgx-tier-resolved { min-width: var(--space-16); }
+.tgx .tgx-alert-body { display: flex; flex-direction: column; gap: var(--space-3); }
 
 .tgx .tva-note {
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    border-radius: 14px;
-    background: #ffffff;
-    color: #3c4357;
-    font-size: var(--fs-sm);
-    padding: 12px 16px;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
+    font-size: var(--fs-body-sm);
+    padding: var(--space-3) var(--space-4);
     margin-bottom: 0;
 }
 
 .tgx .tva-note--info {
-    border-color: rgba(14, 165, 233, 0.30);
-    background: rgba(14, 165, 233, 0.06);
-    color: #0c4a6e;
+    border-color: var(--color-info);
+    background: var(--color-info-soft);
+    color: var(--color-text);
 }
 
 .tgx .tva-card.tva-alert {
-    border-color: rgba(245, 158, 11, 0.35);
-    background: rgba(245, 158, 11, 0.07);
+    border-color: var(--color-warning);
+    background: var(--color-warning-soft);
     box-shadow: none;
 }
 
 .tgx .tva-card.tva-alert--info {
-    border-color: rgba(14, 165, 233, 0.30);
-    background: rgba(14, 165, 233, 0.06);
+    border-color: var(--color-info);
+    background: var(--color-info-soft);
 }
+
+.tgx .tva-alert__title { color: var(--color-warning); }
+.tgx .tva-alert--info .tva-alert__title { color: var(--color-info); }
 
 .tgx .tva-empty {
-    padding: 28px 12px;
-    color: #7a8398;
-    font-size: var(--fs-sm);
+    padding: var(--space-8) var(--space-3);
+    color: var(--color-text-muted);
+    font-size: var(--fs-body-sm);
 }
 
-.tgx .tva-empty a { color: #4f46e5; font-weight: 500; }
-
-/* ---------- Tables — grid-feel rows, zebra, no divider lines ---------- */
-
-.tgx .tva-table {
-    border-collapse: separate;
-    border-spacing: 0;
-    font-family: var(--font);
-    font-size: var(--fs-sm);
-}
-
-.tgx .tva-table th,
-.tgx .tva-table td {
-    border-bottom: 0;
-    padding: 8px 10px;
-    color: #3c4357;
-}
-
-.tgx .tva-table td { font-variant-numeric: tabular-nums; }
-
-.tgx .tva-table thead th {
-    border-bottom: 0;
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.10em;
-    text-transform: uppercase;
-    color: #8a93a8;
-}
-
-.tgx .tva-table tbody tr:nth-child(even) td { background: rgba(99, 102, 241, 0.035); }
-.tgx .tva-table tbody tr:hover td { background: rgba(99, 102, 241, 0.09); }
-.tgx .tva-table tbody tr td:first-child { border-radius: 8px 0 0 8px; }
-.tgx .tva-table tbody tr td:last-child  { border-radius: 0 8px 8px 0; }
-
-.tgx .tva-table tfoot td {
-    border-top: 0;
-    font-weight: 600;
-    color: #101426;
-}
-
-/* zebra needs full-row tint → drop the sticky white first column */
-.tgx .tva-table th:first-child,
-.tgx .tva-table td:first-child {
-    position: static;
-    background: transparent;
-}
-
-/* tables sitting on tinted alert cards: neutral zebra, not indigo */
-.tgx .tva-alert .tva-table tbody tr:nth-child(even) td { background: rgba(255, 255, 255, 0.45); }
-.tgx .tva-alert .tva-table tbody tr:hover td { background: rgba(255, 255, 255, 0.75); }
+.tgx .tva-empty a { color: var(--color-accent-active); font-weight: var(--font-weight-label); }
 
 /* ---------- Payout page (no bar column in its perf head) ---------- */
 
@@ -1140,7 +1239,7 @@
         var(--space-5);
 }
 
-/* ---------- Responsive column collapse (1100 / 760) ---------- */
+/* ---------- Responsive column collapse (1100 / 767 / 760) ---------- */
 
 @media (max-width: 1100px) {
     .tgx .tva-perf-head--store,
@@ -1166,6 +1265,57 @@
 
     .tgx .tva-perf-bar { display: none; }
     .tgx .tva-perf-columns__progress { display: none; }
+}
+
+/* Phone toolbars: two full-width rows of 44px targets instead of an endless
+   stack of 36px native controls (RESPONSIVE_RULES Tier 1). */
+@media (max-width: 767px) {
+    .tgx .tva-toolbar {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: stretch;
+        padding: var(--space-3);
+    }
+
+    /* The Month filter's drawer button takes the whole first row, so it never
+       leaves an empty grid slot beside it. The drawer's own Close and Apply
+       buttons keep the shared drawer layout. */
+    .tgx .tva-toolbar > .tgx-month-filter,
+    .tgx .tva-toolbar > .tgx-toolbar-status { grid-column: 1 / -1; }
+    .tgx .tva-toolbar > .tva-toolbar__spacer { display: none; }
+    .tgx .tva-toolbar .app-button:not(.app-filter-drawer .app-button) { width: 100%; min-height: var(--touch-target); }
+
+    .tgx .tgx-toolbar-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+
+    .tgx .tgx-tools { width: 100%; }
+    .tgx .tgx-tools,
+    .tgx .sov-card__right { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); width: 100%; }
+    .tgx .tgx-tools > .app-searchbar,
+    .tgx .tgx-tools > .app-searchbar-field { grid-column: 1 / -1; width: 100%; }
+    .tgx .tgx-tools .app-button { width: 100%; min-height: var(--touch-target); }
+
+    .tgx .tgx-more__toggle { display: inline-flex; }
+    .tgx .tgx-more__group {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-2);
+    }
+    .tgx .tgx-more__group.is-collapsed { display: none; }
+
+    .tgx .tgx-savebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tgx .tgx-savebar__state { grid-column: 1 / -1; }
+    .tgx .tgx-savebar .app-button { width: 100%; }
+
+    /* Every interactive target in this group clears 44px on a phone. */
+    .tgx .app-button,
+    .tgx .tva-perf-head,
+    .tgx .tva-rso-head,
+    .tgx .tva-store-head,
+    .tgx .tgx-shroom__head { min-height: var(--touch-target); }
+    .tgx .app-searchbar input { height: var(--touch-target); }
+    .tgx .app-input-shell { min-height: var(--touch-target); }
+    .tgx .ss-trigger { min-height: var(--touch-target); }
 }
 
 @media (max-width: 760px) {
@@ -1214,13 +1364,8 @@
 
     .tgx .tva-perf-metric__val { display: none; }
 
-    .tgx .tva-rso-head { grid-template-columns: 3.4rem 1fr 1.25rem; }
-    .tgx .tva-store-head { grid-template-columns: 3.4rem 1fr 1.25rem; }
+    .tgx .tva-rso-head { grid-template-columns: var(--space-12) minmax(0, 1fr) var(--space-5); }
+    .tgx .tva-store-head { grid-template-columns: var(--space-12) minmax(0, 1fr) var(--space-5); }
     .tgx .tva-rso-branch,
     .tgx .tva-rso-sum { display: none; }
-
-    .tgx .tva-search,
-    .tgx .tva-card__head .tva-search { width: 100%; flex: 1 1 100%; }
-
-    .tgx .tgx-pgr { justify-content: center; }
 }

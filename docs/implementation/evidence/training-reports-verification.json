@@ -1,0 +1,51 @@
+{
+  "date": "2026-09-14",
+  "scope": "Training Reports paired UI",
+  "modelTests": {
+    "passed": 6,
+    "failed": 0
+  },
+  "relatedCompatibilityTests": {
+    "passed": 17,
+    "failed": 0
+  },
+  "browser": {
+    "widths": [
+      360,
+      390,
+      430,
+      768,
+      1024,
+      1280,
+      1440,
+      1920
+    ],
+    "checks": 22,
+    "pageErrors": [],
+    "writes": [],
+    "nonlocalBlocked": true,
+    "evidence": "training-reports-browser.json"
+  },
+  "static": {
+    "total": 0,
+    "errors": 0,
+    "warnings": 0,
+    "violations": 0,
+    "unresolved": 0
+  },
+  "jsx": "pass",
+  "whitespace": "pass",
+  "visualReview": [
+    "training-reports-360.png",
+    "training-reports-1440.png"
+  ],
+  "cssRecovery": "training-reports-css-recovery.json",
+  "completion": "4/4 UI items; root integration build and native Figma reference separate",
+  "sourceSha256": {
+    "web/src/pages/training/TrainingReports.jsx": "ab520e6151c34b7e199db0041de7d3534e026da15f37d9154397cce5a496170a",
+    "web/src/pages/training/trainingReportsModel.js": "d9dddedb2035815ee63fa86df73130942ff9a6f936da01b8a010ef44e15c9c4c",
+    "web/src/styles/training-pages.css": "bb2e7950fd52ff82b9829e91b0f1ee10b018ff4762bbc0859eb111072b27818f",
+    "web/test/training-reports.test.mjs": "493e84803c0a79b8115d66d5865d06c9bc2f11afb4c79e9059617cf185365e62",
+    "web/test/training-reports.browser.mjs": "f4fbfcb45e48405ec26bee5c13af607981c9af93e62401b0d274faa246a8e054"
+  }
+}

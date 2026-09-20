@@ -1,0 +1,23 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "eligiblePurchases": "pass",
+      "staleNotice": "pass",
+      "failedPartUnavailable": "pass",
+      "noEligibleBill": "pass"
+    },
+    {
+      "width": 1440,
+      "eligiblePurchases": "pass",
+      "staleNotice": "pass",
+      "failedPartUnavailable": "pass",
+      "noEligibleBill": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "unexpectedWrites": [],
+  "blockedExternal": [],
+  "detailReads": 6
+}

@@ -3,18 +3,26 @@
    Page: /vendors/approval-queue. THE action page of the vendor module.
 
    .vnx redesign (vendors-pages.css):
-     - KPI strip (Pending / Today / Avg wait / Top vendor) — shared KpiCard
-     - Toolbar (AppSearchBar + filters + sort + reload + CSV)
+     - KPI strip (Pending / Today / Avg wait / Top vendor) — shared KpiCard,
+       every figure from the server summary over the WHOLE filtered queue
+     - Toolbar (AppSearchBar + filters + sort + reload + CSV), always shown
      - SectionCard queue: card per product with photo thumb, vendor line,
        category chip (canonical palette), inline Approve / Reject / Delete
-       (delete = admin/super_admin only) + keyboard shortcuts A / R / D
-     - <BulkActionBar/> when ≥1 selected; ConfirmWithReasonDialog flows
-     - ONE BrandLoader on first load; silent refetches dim the list
+       (delete = admin/super_admin only) + keyboard shortcuts A / R / D that
+       fire only while the card itself (not a control inside it) has focus
+     - <BulkActionBar/> when ≥1 selected; reason dialogs stay open and busy
+       until the server confirms, and close only on success
+     - Bulk delete previews eligibility first (every blocking order number),
+       deletes the eligible products only and shows a result panel
+     - First load renders KPI and list skeletons inside their own boxes;
+       silent refetches dim the list; a load failure shows ONE inline error
+
+   Sort is applied by the server over the whole queue (oldest = FIFO by
+   submission time), so page 1 of "Oldest first" is the true oldest 15.
 
    Live updates: subscribes to product.submitted, product.bulk.submitted
-   (queue grows) and product.approved / .rejected / .deleted_by_staff
-   (concurrent staff actions reflect on screen). 100% of the original
-   handlers, payloads and role gates are preserved.
+   (queue grows) and product.approved / .rejected / .deleted_by_staff and
+   their bulk forms (concurrent staff actions reflect on screen).
    ─────────────────────────────────────────────────────────────── */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -30,22 +38,23 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { compactN, fullN } from '../../utils/numberFormat.js';
-import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
+import { toReportCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import {
     CATEGORY_OPTIONS,
     catLabel,
 } from '../../constants/categories.js';
 
 import {
-    AppButton, AppSearchBar, BrandLoader, BulkActionBar,
-    AppPagination, EntityFilterPopover, EntityToolbar, KpiCard, SectionCard,
+    AppButton, AppSearchBar, BulkActionBar, AppPagination, EntityEmptyState,
+    EntityFilterPopover, EntitySkeletonList, EntityToolbar, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
+import { PhotoLightbox } from '../../components/ui/PhotoLightbox.jsx';
 import ProductActivityTimeline from '../../components/vendor/ProductActivityTimeline.jsx';
-import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
+import { SafeProductImg, useProductPhotoSrc } from '../../components/vendor/SafeProductImg.jsx';
 import {
     IconBox, IconCheck, IconChevD, IconClock, IconDownload,
     IconRotate, IconShield, IconTrash, IconX,
@@ -77,6 +86,22 @@ const DELETE_PRESETS = [
     'Vendor requested withdrawal off-platform.',
 ];
 
+/* The card checkbox keeps its 16px box but gets a full touch-target hit
+   area at every width (the label is the hit box). */
+const CARD_CHECKBOX_HIT_AREA = Object.freeze({
+    minInlineSize: 'var(--touch-target)',
+    minBlockSize: 'var(--touch-target)',
+});
+
+const PREVIEW_NAME_LIMIT = 20;
+const REASON_LIST_LIMIT = 50;
+
+const DELETE_REASON_COPY = {
+    active_or_unreceived_order: 'On an active or unreceived order',
+    already_cancelled:          'Already deleted',
+    not_found:                  'No longer exists',
+};
+
 /* ─── Helpers ───────────────────────────────────────────────────────── */
 
 const fmtRelative = (iso) => {
@@ -96,59 +121,46 @@ const fmtRelative = (iso) => {
     return `${mo}mo ago`;
 };
 
+/* A known wait of zero is "<1m", never a dash; only unknown is "—". */
 const fmtWaitDuration = (ms) => {
-    if (!Number.isFinite(ms) || ms <= 0) return '—';
+    if (!Number.isFinite(ms) || ms < 0) return '—';
+    if (ms < 60_000) return '<1m';
     const hr = ms / 3_600_000;
-    if (hr < 1) return `${Math.max(1, Math.round(ms / 60_000))}m`;
+    if (hr < 1) return `${Math.round(ms / 60_000)}m`;
     if (hr < 48) return `${hr.toFixed(1)}h`;
     return `${(hr / 24).toFixed(1)}d`;
 };
 
-const isTodayYMD = (iso) => {
-    if (!iso) return false;
-    const d = new Date(iso);
-    const n = new Date();
-    return d.getFullYear() === n.getFullYear()
-        && d.getMonth() === n.getMonth()
-        && d.getDate() === n.getDate();
-};
+const isKnownNumber = (value) => value !== null && value !== undefined && value !== ''
+    && Number.isFinite(Number(value));
+
+/* Missing is not zero: an unknown measurement renders "—". */
+const fmtGrams = (value, digits) => (isKnownNumber(value) ? `${Number(value).toFixed(digits)} g` : '—');
+const knownPieces = (value) => (isKnownNumber(value) && Number(value) >= 0 ? Number(value) : null);
 
 const createBulkOperationId = () => globalThis.crypto?.randomUUID?.() || null;
 
-/* Compute summary KPIs from the rows we currently know about. When the
-   queue spans multiple pages this only reflects the visible page — KPIs
-   are deliberately marked "(this page)" so the user understands. The
-   Pending tile uses `total` (which is full-queue accurate). */
-const computeKpis = (rows, total) => {
-    const now = Date.now();
-    let today = 0;
-    let waitSum = 0;
-    let waitCount = 0;
-    const byVendor = new Map();
-    for (const r of rows) {
-        if (isTodayYMD(r.submitted_at)) today += 1;
-        if (r.submitted_at) {
-            const ms = now - new Date(r.submitted_at).getTime();
-            if (Number.isFinite(ms) && ms > 0) {
-                waitSum += ms;
-                waitCount += 1;
-            }
-        }
-        const v = r.vendor_name || '—';
-        byVendor.set(v, (byVendor.get(v) || 0) + 1);
-    }
-    let topVendor = null;
-    let topCount = 0;
-    for (const [v, c] of byVendor) {
-        if (c > topCount) { topVendor = v; topCount = c; }
-    }
-    return {
-        pending: total,
-        today,
-        avgWaitMs: waitCount ? waitSum / waitCount : 0,
-        topVendor,
-        topCount,
-    };
+const productLabel = (item) => (item?.name
+    ? `${item.name}${item.vendor_tag_id ? ` · ${item.vendor_tag_id}` : ''}`
+    : `Product #${item?.id}`);
+
+const deleteReasonText = (item) => {
+    const base = DELETE_REASON_COPY[item?.reason] || 'Cannot be deleted';
+    const orders = Array.isArray(item?.order_nos) && item.order_nos.length
+        ? item.order_nos
+        : (item?.order_no ? [item.order_no] : []);
+    return orders.length ? `${base}: ${orders.join(', ')}` : base;
+};
+
+/* A signed private photo link lasts 4-5 hours. When the page has been open
+   longer than that, open the photo through the signed-in route instead (the
+   shared photo hook fetches it as a blob with the bearer token). */
+const SIGNED_PRIVATE_PHOTO = /^(\/api\/vendors?\/products\/photos\/[1-9]\d*)\?(?:[^#]*&)?exp=(\d+)(?:&|$)/;
+const LINK_SAFETY_MS = 5 * 60 * 1000;
+const currentPhotoUrl = (url, now = Date.now()) => {
+    const match = typeof url === 'string' ? SIGNED_PRIVATE_PHOTO.exec(url) : null;
+    if (!match) return url;
+    return Number(match[2]) * 1000 - LINK_SAFETY_MS > now ? url : match[1];
 };
 
 /* ─── Approval card ─────────────────────────────────────────────────── */
@@ -160,15 +172,14 @@ const ApprovalCard = ({
     onApprove, onReject, onDelete, onOpenTimeline,
     onOpenPhoto,
 }) => {
-    const cardRef = useRef(null);
-
-    /* Keyboard shortcuts when the card is focused: A=approve, R=reject,
-       D=delete. Skip when typing into an input/textarea. */
+    /* Keyboard shortcuts: A=approve, R=reject, D=delete — only while the
+       card itself has focus. A key pressed on a control inside the card
+       (Reject, Delete, the checkbox, the photo) belongs to that control, so
+       pressing "a" on a focused Reject button can never approve. */
     const handleKey = (e) => {
-        const target = e.target;
-        const tag = (target?.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
-        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.target !== e.currentTarget) return;
+        if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+        if (busyAction) return;
         const k = (e.key || '').toLowerCase();
         if (k === 'a') { e.preventDefault(); onApprove(); }
         else if (k === 'r') { e.preventDefault(); onReject(); }
@@ -176,24 +187,28 @@ const ApprovalCard = ({
     };
 
     const submittedRel = fmtRelative(row.submitted_at);
-    const pcs = row.stock_pcs ?? 1;
-    const wt = Number(row.net_weight || 0).toFixed(2);
+    const pieces = knownPieces(row.stock_pcs);
 
     return (
         <motion.article
             layout
-            ref={cardRef}
             tabIndex={0}
             onKeyDown={handleKey}
+            aria-keyshortcuts={canDelete ? 'A R D' : 'A R'}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, x: 24, transition: { duration: 0.22 } }}
             transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
             className={`vaq-card${isOpen ? ' is-open' : ''}${isSelected ? ' is-selected' : ''}`}
             role="listitem"
+            data-product-id={row.id}
         >
             <div className="vaq-card__head">
-                <label className="vaq-checkbox" onClick={(e) => e.stopPropagation()}>
+                <label
+                    className="vaq-checkbox"
+                    style={CARD_CHECKBOX_HIT_AREA}
+                    onClick={(e) => e.stopPropagation()}
+                >
                     <input
                         type="checkbox"
                         checked={isSelected}
@@ -204,23 +219,25 @@ const ApprovalCard = ({
                     <span aria-hidden />
                 </label>
 
-                <button
-                    type="button"
+                {/* Shared AppButton (UIB-35 / W5-05); vendors-pages.css keeps the
+                    card geometry on .vaq-card__thumb and .vaq-card__main. */}
+                <AppButton
+                    variant="ghost"
                     className="vaq-card__thumb"
                     onClick={() => row.primary_photo_url
                         ? onOpenPhoto(row.primary_photo_url, row.name)
                         : onToggle()}
-                    aria-label={row.primary_photo_url ? 'Open photo' : 'Toggle details'}
+                    aria-label={row.primary_photo_url ? `Open photo of ${row.name}` : 'Toggle details'}
                 >
                     {row.primary_photo_url ? (
                         <SafeProductImg src={row.primary_photo_url} alt={row.name} />
                     ) : (
                         <span className="vaq-card__thumb-empty">No photo</span>
                     )}
-                </button>
+                </AppButton>
 
-                <button
-                    type="button"
+                <AppButton
+                    variant="ghost"
                     className="vaq-card__main"
                     onClick={onToggle}
                     aria-expanded={isOpen}
@@ -234,9 +251,11 @@ const ApprovalCard = ({
                         <span className={`vnx-cat vnx-cat--${row.master_category}`}>
                             {catLabel(row.master_category)}
                         </span>
-                        <span>{pcs} pcs</span>
+                        {pieces == null
+                            ? <span title="The vendor has not reported available pieces">— pcs</span>
+                            : <span>{fullN(pieces)} pcs</span>}
                         <span>·</span>
-                        <span>{wt} g</span>
+                        <span>{fmtGrams(row.net_weight, 2)}</span>
                         {row.master_category === 'diamond-jewellery' && row.diamond_carat != null && (
                             <>
                                 <span>·</span>
@@ -244,7 +263,7 @@ const ApprovalCard = ({
                             </>
                         )}
                     </span>
-                </button>
+                </AppButton>
 
                 <div className="vaq-card__actions" onClick={(e) => e.stopPropagation()}>
                     <AppButton
@@ -282,14 +301,15 @@ const ApprovalCard = ({
                             Delete
                         </AppButton>
                     )}
-                    <button
-                        type="button"
-                        className="vaq-card__chev"
+                    <AppButton
+                        size="sm"
+                        variant="ghost"
+                        icon={<IconChevD size={14} />}
                         onClick={onToggle}
-                        aria-label={isOpen ? 'Collapse' : 'Expand'}
-                    >
-                        <IconChevD size={14} />
-                    </button>
+                        aria-expanded={isOpen}
+                        aria-label={isOpen ? `Collapse ${row.name} details` : `Expand ${row.name} details`}
+                        title={isOpen ? 'Collapse' : 'Expand'}
+                    />
                 </div>
             </div>
 
@@ -320,7 +340,7 @@ const ApprovalCard = ({
                                     View timeline
                                 </AppButton>
                                 <span className="vaq-card__kbd-hint">
-                                    Shortcuts: <kbd>A</kbd> approve · <kbd>R</kbd> reject
+                                    Focus the card, then: <kbd>A</kbd> approve · <kbd>R</kbd> reject
                                     {canDelete ? <> · <kbd>D</kbd> delete</> : null}
                                 </span>
                             </div>
@@ -351,6 +371,7 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
 
     const photos = detail?.photos || (row.primary_photo_url ? [{ id: 'p', url: row.primary_photo_url }] : []);
     const visiblePhotos = photos.slice(0, 6);
+    const pieces = knownPieces(detail?.stock_pcs ?? row.stock_pcs);
 
     return (
         <div className="vaq-card__details">
@@ -360,15 +381,15 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
                         {loading ? 'Loading photos…' : 'No photos uploaded'}
                     </div>
                 )}
-                {visiblePhotos.map((p) => (
+                {visiblePhotos.map((p, index) => (
                     <button
                         key={p.id}
                         type="button"
                         className="vaq-card__photo-thumb"
                         onClick={() => onOpenPhoto(p.url, row.name)}
-                        aria-label="Open photo"
+                        aria-label={`Open photo ${index + 1} of ${row.name}`}
                     >
-                        <img src={p.url} alt="" />
+                        <SafeProductImg src={p.url} alt="" />
                     </button>
                 ))}
             </div>
@@ -376,8 +397,8 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
             <div className="vaq-card__specs">
                 <h4>Specifications</h4>
                 <dl>
-                    <Spec k="Gross weight" v={`${Number(row.gross_weight || 0).toFixed(3)} g`} />
-                    <Spec k="Net weight"   v={`${Number(row.net_weight   || 0).toFixed(3)} g`} />
+                    <Spec k="Gross weight" v={fmtGrams(row.gross_weight, 3)} />
+                    <Spec k="Net weight"   v={fmtGrams(row.net_weight, 3)} />
                     {row.master_category === 'diamond-jewellery' && row.diamond_carat != null && (
                         <Spec k="Diamond carat" v={`${Number(row.diamond_carat).toFixed(3)} ct`} />
                     )}
@@ -388,9 +409,9 @@ const ExpandedDetails = ({ row, onOpenPhoto }) => {
                         <Spec k="Diamond clarity" v={row.diamond_clarity} />
                     )}
                     {row.master_category === 'pjws' && row.stone_weight != null && (
-                        <Spec k="Stone weight" v={`${Number(row.stone_weight).toFixed(3)} g`} />
+                        <Spec k="Stone weight" v={fmtGrams(row.stone_weight, 3)} />
                     )}
-                    <Spec k="Stock pieces" v={`${row.stock_pcs ?? 1}`} />
+                    <Spec k="Stock pieces" v={pieces == null ? '—' : fullN(pieces)} />
                 </dl>
             </div>
 
@@ -413,6 +434,140 @@ const Spec = ({ k, v }) => (
         <dd>{v ?? '—'}</dd>
     </div>
 );
+
+/* ─── Photo preview ─────────────────────────────────────────────────── */
+
+/* The shared PhotoLightbox owns focus, Escape, aria-modal and focus return.
+   The URL is resolved through the shared product-photo hook so a signed
+   link that expired on a long-open page still opens. */
+const QueuePhotoLightbox = ({ photo, onClose }) => {
+    const requested = useMemo(() => (photo ? currentPhotoUrl(photo.url) : null), [photo]);
+    const resolved = useProductPhotoSrc(requested);
+    const src = resolved.state === 'ready'
+        ? resolved.src
+        : (resolved.state === 'failed' ? requested : null);
+    const label = photo?.alt || 'Product photo';
+    return (
+        <PhotoLightbox
+            open={Boolean(photo && src)}
+            onClose={onClose}
+            photos={photo && src ? [{ url: src, alt: label, caption: label }] : []}
+            index={0}
+            onIndexChange={() => {}}
+        />
+    );
+};
+
+/* ─── Bulk delete review ────────────────────────────────────────────── */
+
+const ReviewStat = ({ label, value }) => (
+    <div className="vp-stat">
+        <div className="vp-stat__label">{label}</div>
+        <div className="vp-stat__row">
+            <div className="vp-stat__value">{fullN(value)}</div>
+        </div>
+    </div>
+);
+
+const ReviewList = ({ title, items, renderLead, renderDetail, emptyText, moreCount = 0 }) => (
+    <section className="vp-bulk-photo__skipped" aria-label={title}>
+        <strong className="vp-bulk-photo__section-label">{title}</strong>
+        {items.length === 0 ? (
+            <p className="vp-bulk-photo__hint">{emptyText}</p>
+        ) : (
+            <div className="vp-bulk-photo__skipped-list" role="list">
+                {items.map((item) => (
+                    <div key={item.id} className="vp-bulk-photo__skipped-row" role="listitem">
+                        <span title={renderLead(item)}>{renderLead(item)}</span>
+                        <span>{renderDetail(item)}</span>
+                    </div>
+                ))}
+                {moreCount > 0 && (
+                    <div className="vp-bulk-photo__more">… {fullN(moreCount)} more</div>
+                )}
+            </div>
+        )}
+    </section>
+);
+
+const DeleteReviewBody = ({ review }) => {
+    if (!review) return null;
+    if (review.status === 'loading') {
+        return (
+            <div className="vp-bulk-photo" aria-busy="true">
+                <p className="vp-bulk-photo__hint" role="status">
+                    Checking which of the {fullN(review.ids.length)} selected products can be deleted…
+                </p>
+                <EntitySkeletonList count={3} />
+            </div>
+        );
+    }
+    if (review.status === 'error') {
+        return (
+            <div role="alert">
+                <EntityEmptyState title="Could not check the selection" hint={review.error} />
+            </div>
+        );
+    }
+    const preview = review.preview || { eligible: [], ineligible: [] };
+    const eligible = Array.isArray(preview.eligible) ? preview.eligible : [];
+    const ineligible = Array.isArray(preview.ineligible) ? preview.ineligible : [];
+
+    if (review.status === 'done') {
+        const deleted = Array.isArray(review.result?.deleted) ? review.result.deleted : [];
+        const known = new Map([...eligible, ...ineligible].map((item) => [item.id, item]));
+        const kept = (Array.isArray(review.result?.skipped) ? review.result.skipped : [])
+            .map((item) => ({ ...known.get(item.id), ...item, name: item.name ?? known.get(item.id)?.name }));
+        return (
+            <div className="vp-bulk-photo">
+                <div className="vp-bulk-photo__stats">
+                    <ReviewStat label="Deleted" value={deleted.length} />
+                    <ReviewStat label="Kept" value={kept.length} />
+                </div>
+                {deleted.length < eligible.length && (
+                    <p className="vp-bulk-photo__hint" role="status">
+                        {fullN(eligible.length - deleted.length)} product{eligible.length - deleted.length === 1 ? '' : 's'} changed after the check and {eligible.length - deleted.length === 1 ? 'was' : 'were'} kept. The reasons are listed below.
+                    </p>
+                )}
+                <ReviewList
+                    title={`Kept (${fullN(kept.length)})`}
+                    items={kept.slice(0, REASON_LIST_LIMIT)}
+                    moreCount={kept.length - REASON_LIST_LIMIT}
+                    renderLead={productLabel}
+                    renderDetail={deleteReasonText}
+                    emptyText="Every eligible product was deleted."
+                />
+            </div>
+        );
+    }
+
+    return (
+        <div className="vp-bulk-photo">
+            <div className="vp-bulk-photo__stats">
+                <ReviewStat label="Selected" value={preview.requested ?? review.ids.length} />
+                <ReviewStat label="Can delete" value={eligible.length} />
+                <ReviewStat label="Will be kept" value={ineligible.length} />
+            </div>
+            <ReviewList
+                title={eligible.length > PREVIEW_NAME_LIMIT
+                    ? `Will be deleted — first ${PREVIEW_NAME_LIMIT} of ${fullN(eligible.length)}`
+                    : `Will be deleted (${fullN(eligible.length)})`}
+                items={eligible.slice(0, PREVIEW_NAME_LIMIT)}
+                renderLead={(item) => item.vendor_tag_id || `#${item.id}`}
+                renderDetail={(item) => `${item.name || `Product #${item.id}`}${item.vendor_name ? ` · ${item.vendor_name}` : ''}`}
+                emptyText="None of the selected products can be deleted right now."
+            />
+            <ReviewList
+                title={`Will be kept (${fullN(ineligible.length)})`}
+                items={ineligible.slice(0, REASON_LIST_LIMIT)}
+                moreCount={ineligible.length - REASON_LIST_LIMIT}
+                renderLead={productLabel}
+                renderDetail={deleteReasonText}
+                emptyText="Every selected product can be deleted."
+            />
+        </div>
+    );
+};
 
 /* ─── Page ──────────────────────────────────────────────────────────── */
 
@@ -443,6 +598,11 @@ export const VendorApprovalQueue = () => {
     const [selectionSnapshot, setSelectionSnapshot] = useState(null);
     const [selectingAll, setSelectingAll] = useState(false);
     const [bulkApproving, setBulkApproving] = useState(false);
+    /* One bulk request at a time: 'reject' | 'preview' | 'delete'. The ref
+       blocks a second submit before React re-renders the disabled state. */
+    const [bulkBusy, setBulkBusy] = useState(null);
+    const bulkBusyRef = useRef(null);
+    const pendingSingleRef = useRef(new Set());
     const [busyAction, setBusyAction] = useState({});   // { [id]: 'approve'|'reject'|'delete' }
     const [lastReason, setLastReason] = useState({});   // { [id]: 'reason text' }
     const [exitingIds, setExitingIds] = useState(() => new Set());
@@ -451,7 +611,11 @@ export const VendorApprovalQueue = () => {
     const [rejectOne, setRejectOne] = useState(null);     // product object
     const [deleteOne, setDeleteOne] = useState(null);
     const [approveConfirm, setApproveConfirm] = useState(null); // { ids, operationId }
-    const [bulkConfirm, setBulkConfirm] = useState(null); // { kind: 'reject'|'delete', ids: [...] }
+    const [bulkReject, setBulkReject] = useState(null);   // { ids }
+    /* { ids, status: 'loading'|'ready'|'error'|'done', preview, result, error } */
+    const [deleteReview, setDeleteReview] = useState(null);
+    const [deleteReasonOpen, setDeleteReasonOpen] = useState(false);
+    const deleteReviewTokenRef = useRef(0);
     const [timelineFor, setTimelineFor] = useState(null); // product id
     const [photoView, setPhotoView] = useState(null);     // { url, alt }
 
@@ -469,36 +633,35 @@ export const VendorApprovalQueue = () => {
     const vendors = vendorsQ.data?.data || [];
 
     /* ─── Load queue (React Query) ─── Status is omitted → backend defaults
-       to ['submitted'] for approval roles. That IS the queue. Key carries
-       every param so each variant caches independently; placeholderData
-       keeps the page visible (and never null-flashed) during the silent
-       refetches the SSE handler + mutations trigger below. */
+       to ['submitted'] for approval roles. That IS the queue. The server
+       sorts the whole filtered queue and returns a summary over every page
+       (summary=1). The key carries every param so each variant caches
+       independently; placeholderData keeps the page visible (never
+       null-flashed) during the silent refetches below. */
+    const queueParams = {
+        q: dQ,
+        vendor_id: vendorF,
+        master_category: catF,
+        sort: sortBy,
+        summary: 1,
+        page,
+        perPage: PAGINATION_PAGE_SIZE,
+    };
     const queueQ = useApiQuery(
-        ['vendors', 'approval-queue', {
-            q: dQ,
-            vendor_id: vendorF,
-            master_category: catF,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }],
-        () => vendorProductApi.listAll({
-            q: dQ,
-            vendor_id: vendorF,
-            master_category: catF,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }),
+        ['vendors', 'approval-queue', queueParams],
+        () => vendorProductApi.listAll(queueParams),
         { placeholderData: (prev) => prev },
     );
     const data = queueQ.data ?? {
         data: [],
+        summary: null,
         pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
     };
     const busy = queueQ.isFetching;
     const loadError = queueQ.error;
-    /* All existing call sites (SSE handler, mutations, animateRemove, Retry)
-       call load() to revalidate — React Query keeps the cached rows on
-       screen meanwhile, so the old `{ silent: true }` behaviour is implicit. */
+    /* SSE handler, mutations and Retry call load() to revalidate — React
+       Query keeps the cached rows on screen meanwhile. A load failure is
+       shown once, inline in the queue card (no duplicate toast). */
     const load = () => queueQ.refetch();
     const approvalSelectionFilters = useMemo(() => ({
         q: dQ,
@@ -518,22 +681,19 @@ export const VendorApprovalQueue = () => {
         approvalSelectionKeyRef.current = approvalSelectionKey;
     }, [approvalSelectionKey]);
 
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (queueQ.error) toast.error(queueQ.error); }, [queueQ.error]);
-
-    /* A search/filter edit changes the meaning of "all matching". Clear
-       immediately so hidden selections cannot survive under new filter copy. */
+    /* A search / filter / sort edit changes what the page shows. Clear the
+       selection immediately so hidden selections cannot survive it. */
     useEffect(() => {
         setSelected(new Set());
         setSelectionSnapshot(null);
-    }, [q, dQ, vendorF, catF]);
+    }, [q, dQ, vendorF, catF, sortBy]);
 
-    /* Filter change → snap back to page 1 (page is in the key,
+    /* Filter or sort change → snap back to page 1 (page is in the key,
        so the refetch itself is automatic). */
     useEffect(() => {
         setPage(1);
         /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [dQ, vendorF, catF]);
+    }, [dQ, vendorF, catF, sortBy]);
 
     /* A mutation or live update can remove the final row from the last page.
        Reconcile only after the response settles so placeholder data cannot
@@ -556,6 +716,7 @@ export const VendorApprovalQueue = () => {
         'product.deleted_by_staff',
         'product.bulk.approved',
         'product.bulk.rejected',
+        'product.bulk.deleted',
     ], (envelope) => {
         const type = envelope?.type;
         if (type === 'product.submitted' && envelope?.payload?.vendor_id) {
@@ -568,33 +729,25 @@ export const VendorApprovalQueue = () => {
         load();
     });
 
-    /* ─── Sort visible rows client-side. Backend orders by created_at
-         DESC; we re-sort here so the user's choice applies to the page
-         they actually see. */
-    const sortedRows = useMemo(() => {
-        const rows = [...(data.data || [])];
-        if (sortBy === 'oldest') {
-            rows.sort((a, b) => new Date(a.submitted_at || a.created_at || 0) - new Date(b.submitted_at || b.created_at || 0));
-        } else if (sortBy === 'newest') {
-            rows.sort((a, b) => new Date(b.submitted_at || b.created_at || 0) - new Date(a.submitted_at || a.created_at || 0));
-        } else if (sortBy === 'vendor') {
-            rows.sort((a, b) => String(a.vendor_name || '').localeCompare(String(b.vendor_name || '')));
-        } else if (sortBy === 'pieces') {
-            rows.sort((a, b) => (b.stock_pcs ?? 0) - (a.stock_pcs ?? 0));
-        }
-        return rows;
-    }, [data.data, sortBy]);
-
+    /* Rows arrive in the server's order for the chosen sort. */
+    const rows = useMemo(() => data.data || [], [data.data]);
     const total = data.pagination?.total ?? 0;
-    const kpis = useMemo(() => computeKpis(data.data || [], total), [data.data, total]);
+
+    const changeSort = (next) => {
+        if (!SORT_OPTIONS.some((option) => option.value === next) || next === sortBy) return;
+        setSortBy(next);
+        setPage(1);
+        setSelected(new Set());
+        setSelectionSnapshot(null);
+    };
 
     /* ─── Selection helpers ─── */
     const pageSelectRef = useRef(null);
     const visiblePageIds = useMemo(
-        () => sortedRows
+        () => rows
             .filter((row) => !exitingIds.has(row.id))
             .map((row) => row.id),
-        [sortedRows, exitingIds],
+        [rows, exitingIds],
     );
     const selectablePageIds = useMemo(
         () => selectionSnapshot
@@ -646,7 +799,7 @@ export const VendorApprovalQueue = () => {
     }, [selected.size, selectionSnapshot]);
 
     const selectAllMatching = async () => {
-        if (!total || searchSettling || selectingAll || bulkApproving) return;
+        if (!total || searchSettling || selectingAll || bulkApproving || bulkBusyRef.current) return;
         const requestedKey = approvalSelectionKey;
         setSelectingAll(true);
         try {
@@ -688,12 +841,23 @@ export const VendorApprovalQueue = () => {
         });
     };
 
+    const invalidateQueue = () => {
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
+        queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+    };
+
     /* ─── Mutations (single) ─── */
     const setActionFor = (id, kind) => {
         setBusyAction((cur) => ({ ...cur, [id]: kind }));
     };
     const clearActionFor = (id) => {
         setBusyAction((cur) => { const next = { ...cur }; delete next[id]; return next; });
+    };
+    const beginSingle = (id, kind) => {
+        if (pendingSingleRef.current.has(id)) return false;
+        pendingSingleRef.current.add(id);
+        setActionFor(id, kind);
+        return true;
     };
 
     const animateRemove = (id) => {
@@ -708,13 +872,12 @@ export const VendorApprovalQueue = () => {
             setExitingIds((cur) => { const next = new Set(cur); next.delete(id); return next; });
             /* Approve/reject/delete removed an item — refresh the queue and
                let other vendor pages (counts/catalog) revalidate too. */
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+            invalidateQueue();
         }, 260);
     };
 
     const doApprove = async (id) => {
-        setActionFor(id, 'approve');
+        if (!beginSingle(id, 'approve')) return;
         try {
             await vendorProductApi.approve(id);
             toast.success('Approved.');
@@ -722,11 +885,14 @@ export const VendorApprovalQueue = () => {
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Approve failed.'));
             clearActionFor(id);
+        } finally {
+            pendingSingleRef.current.delete(id);
         }
     };
 
+    /* Resolves true only when the server confirmed; the dialog closes then. */
     const doReject = async (id, reason) => {
-        setActionFor(id, 'reject');
+        if (!beginSingle(id, 'reject')) return false;
         try {
             await vendorProductApi.reject(id, reason);
             toast.success('Rejected.');
@@ -735,38 +901,56 @@ export const VendorApprovalQueue = () => {
                 setLastReason((cur) => { const next = { ...cur }; delete next[id]; return next; });
             }, 800);
             setTimeout(() => animateRemove(id), 800);
+            return true;
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Reject failed.'));
             clearActionFor(id);
+            return false;
+        } finally {
+            pendingSingleRef.current.delete(id);
         }
     };
 
     const doDelete = async (id, reason) => {
-        setActionFor(id, 'delete');
+        if (!beginSingle(id, 'delete')) return false;
         try {
             await vendorProductApi.deleteByStaff(id, reason);
             toast.success('Deleted.');
             animateRemove(id);
+            return true;
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Delete failed.'));
             clearActionFor(id);
+            return false;
+        } finally {
+            pendingSingleRef.current.delete(id);
         }
     };
 
     /* ─── Bulk mutations ─── */
+    const beginBulk = (kind) => {
+        if (bulkBusyRef.current) return false;
+        bulkBusyRef.current = kind;
+        setBulkBusy(kind);
+        return true;
+    };
+    const endBulk = () => {
+        bulkBusyRef.current = null;
+        setBulkBusy(null);
+    };
+
     const doBulkApprove = async (ids, operationId) => {
-        if (!ids.length || bulkApproving) return;
+        if (!ids.length || bulkApproving || bulkBusyRef.current) return;
         setBulkApproving(true);
-        const t = toast.loading(`Approving ${ids.length}…`);
+        const t = toast.loading(`Approving ${fullN(ids.length)}…`);
         try {
             const res = await vendorProductApi.approveBulk(ids, operationId);
-            const ok = res?.approved?.length ?? ids.length;
+            const ok = res?.approved?.length ?? 0;
             const skipped = res?.skipped?.length ?? 0;
-            toast.success(`${ok} approved${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
+            toast.success(`${fullN(ok)} approved${skipped ? ` · ${fullN(skipped)} skipped` : ''}.`, { id: t });
             setApproveConfirm(null);
             clearSelection();
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+            invalidateQueue();
         } catch (err) {
             toast.error(
                 getApiErrorMessage(err, 'Could not approve selected products. Try again.'),
@@ -778,32 +962,73 @@ export const VendorApprovalQueue = () => {
     };
 
     const doBulkReject = async (ids, reason) => {
-        const t = toast.loading(`Rejecting ${ids.length}…`);
+        if (!ids?.length || !beginBulk('reject')) return false;
+        const t = toast.loading(`Rejecting ${fullN(ids.length)}…`);
         try {
             const res = await vendorProductApi.rejectBulk(ids, reason);
-            const ok = res?.rejected?.length ?? ids.length;
+            const ok = res?.rejected?.length ?? 0;
             const skipped = res?.skipped?.length ?? 0;
-            toast.success(`${ok} rejected${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
+            toast.success(`${fullN(ok)} rejected${skipped ? ` · ${fullN(skipped)} skipped (no longer waiting)` : ''}.`, { id: t });
             clearSelection();
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+            invalidateQueue();
+            return true;
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Bulk reject failed.'), { id: t });
+            return false;
+        } finally {
+            endBulk();
         }
     };
 
-    const doBulkDelete = async (ids, reason) => {
-        const t = toast.loading(`Deleting ${ids.length}…`);
+    /* Delete step 1: preview eligibility for the selection. */
+    const loadDeleteReview = async (ids) => {
+        if (!ids?.length || !beginBulk('preview')) return;
+        const token = deleteReviewTokenRef.current + 1;
+        deleteReviewTokenRef.current = token;
+        setDeleteReasonOpen(false);
+        setDeleteReview({ ids, status: 'loading', preview: null, result: null, error: null });
         try {
-            const res = await vendorProductApi.deleteBulk(ids, reason);
-            const ok = res?.deleted?.length ?? ids.length;
-            const skipped = res?.skipped?.length ?? 0;
-            toast.success(`${ok} deleted${skipped ? ` · ${skipped} skipped` : ''}.`, { id: t });
+            const preview = await vendorProductApi.resolveDeleteSelection(ids);
+            if (deleteReviewTokenRef.current !== token) return;
+            setDeleteReview({ ids, status: 'ready', preview, result: null, error: null });
+        } catch (err) {
+            if (deleteReviewTokenRef.current !== token) return;
+            setDeleteReview({
+                ids, status: 'error', preview: null, result: null,
+                error: getApiErrorMessage(err, 'Could not check which products can be deleted. Try again.'),
+            });
+        } finally {
+            endBulk();
+        }
+    };
+
+    const closeDeleteReview = () => {
+        if (bulkBusyRef.current === 'delete') return;
+        deleteReviewTokenRef.current += 1;
+        setDeleteReasonOpen(false);
+        setDeleteReview(null);
+    };
+
+    /* Delete step 2: the server rechecks every id under its locks, deletes
+       the eligible products and returns the skipped ones with reasons. */
+    const confirmBulkDelete = async (reason) => {
+        const review = deleteReview;
+        if (review?.status !== 'ready' || !beginBulk('delete')) return;
+        const eligibleCount = review.preview?.eligible?.length ?? 0;
+        const t = toast.loading(`Deleting ${fullN(eligibleCount)}…`);
+        try {
+            const result = await vendorProductApi.deleteBulk(review.ids, reason, { mode: 'skip_ineligible' });
+            const deletedN = result?.deleted?.length ?? 0;
+            const keptN = result?.skipped?.length ?? 0;
+            toast.success(`${fullN(deletedN)} deleted${keptN ? ` · ${fullN(keptN)} kept` : ''}.`, { id: t });
+            setDeleteReasonOpen(false);
+            setDeleteReview({ ...review, status: 'done', result });
             clearSelection();
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'approval-queue'] });
-            queryClient.invalidateQueries({ queryKey: ['vendors', 'products'] });
+            invalidateQueue();
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Bulk delete failed.'), { id: t });
+        } finally {
+            endBulk();
         }
     };
 
@@ -813,10 +1038,11 @@ export const VendorApprovalQueue = () => {
         try {
             /* fetchAllPages expects { rows, pages, total } — the vendor
                product endpoint returns { data, pagination: { ... } }, so
-               we adapt with a small wrapper. */
+               we adapt with a small wrapper. The export follows the chosen
+               server sort. */
             const all = await fetchAllPages(async (args) => {
                 const r = await vendorProductApi.listAll({
-                    q: dQ, vendor_id: vendorF, master_category: catF,
+                    q: dQ, vendor_id: vendorF, master_category: catF, sort: sortBy,
                     page: args.page, perPage: args.perPage,
                 });
                 return {
@@ -830,15 +1056,30 @@ export const VendorApprovalQueue = () => {
             const cols = [
                 { key: 'vendor_name',   label: 'Vendor' },
                 { key: 'name',          label: 'Product' },
-                { key: 'vendor_tag_id', label: 'Tag' },
+                { key: 'vendor_tag_id', label: 'Tag', text: true },
                 { key: 'master_category', label: 'Category', format: (v) => catLabel(v) },
-                { key: 'stock_pcs',     label: 'Pieces' },
-                { key: 'net_weight',    label: 'Net weight (g)', format: (v) => Number(v || 0).toFixed(3) },
+                { key: 'stock_pcs',     label: 'Pieces', format: (v) => (knownPieces(v) == null ? '' : knownPieces(v)) },
+                { key: 'net_weight',    label: 'Net weight (g)', format: (v) => (isKnownNumber(v) ? Number(v).toFixed(3) : '') },
                 { key: 'submitted_at',  label: 'Submitted at',  format: (v) => v ? new Date(v).toISOString() : '' },
                 { key: 'submitted_at',  label: 'Wait time',     format: (v) => v ? fmtWaitDuration(now - new Date(v).getTime()) : '' },
             ];
             const ymd = new Date().toISOString().slice(0, 10);
-            downloadCsv(`approval-queue-${ymd}.csv`, toCsv(all.rows, cols));
+            /* SEC-19: the file states what it is and which filters made it;
+               an unfiltered vendor or category is named, never left out. */
+            const vendorNames = vendorF.map((id) => vendors.find((vendor) => String(vendor.id) === String(id))?.vendor_name || `Vendor ${id}`);
+            const meta = {
+                report: 'Vendor product approval queue',
+                scope: 'Products waiting for approval, all vendors',
+                filters: [
+                    ['Search', dQ?.trim() || 'None'],
+                    ['Vendor', vendorNames.length ? vendorNames.join(', ') : 'All vendors'],
+                    ['Category', catF.length ? catF.map((value) => catLabel(value)).join(', ') : 'All categories'],
+                    ['Sort', SORT_OPTIONS.find((option) => option.value === sortBy)?.label || sortBy],
+                ],
+                dateBasis: 'Submitted time (ISO 8601, UTC); wait time measured when the file was made',
+                coverage: 'Every product waiting in the queue that matches the filters, all pages',
+            };
+            downloadCsv(`approval-queue-${ymd}.csv`, toReportCsv(meta, all.rows, cols));
             toast.success(`${all.rows.length} rows exported.`);
         } catch (err) {
             toast.error(getApiErrorMessage(err, 'Export failed.'));
@@ -862,17 +1103,24 @@ export const VendorApprovalQueue = () => {
         },
     ], [vendors, vendorF, catF]);
 
-    /* ─── Render flags ─── loader only when nothing is cached yet (first
+    /* ─── Render flags ─── skeletons only while nothing is cached yet (first
        visit); a revisit within the cache window renders instantly. */
-    const rows = sortedRows;
-    const showLoader = queueQ.loading && !loadError;
+    const firstLoad = queueQ.loading && !loadError;
     const showError = !!loadError && rows.length === 0;
     const showEmpty = !!queueQ.data && !busy && !showError && rows.length === 0;
+
+    /* KPI tiles come from the server summary, which covers the whole
+       filtered queue, never just the visible page. Unknown stays "—". */
+    const summary = queueQ.data?.summary ?? null;
+    const pendingValue = summary?.total ?? (queueQ.data ? total : null);
+    const topVendor = summary?.top_vendor ?? null;
+    const summaryMissingSub = loadError ? 'Queue did not load' : 'Summary not available';
 
     const canOfferAllMatching = !selectionSnapshot
         && allOnPageSelected
         && !searchSettling
         && selected.size < total;
+    const bulkLocked = bulkApproving || selectingAll || !!bulkBusy;
     const bulkActions = [
         {
             key: 'approve',
@@ -880,36 +1128,46 @@ export const VendorApprovalQueue = () => {
             icon: <IconCheck size={13} />,
             variant: 'primary',
             loading: bulkApproving,
-            disabled: selectingAll,
+            disabled: selectingAll || !!bulkBusy,
             onClick: (ids) => setApproveConfirm({
                 ids: [...ids],
                 operationId: createBulkOperationId(),
             }),
         },
     ];
-    /* All-matching selection is intentionally approval-only. Existing
-       reject/delete services are per-record loops and are not safe for a
-       900-row queue operation. Page-sized manual selections keep them. */
-    if (!selectionSnapshot) {
+    /* Bulk reject is set-based up to APPROVAL_BULK_LIMIT (5000), like approve
+       and delete, so it may act on the frozen all-matching snapshot as well as
+       the visible page. Products no longer waiting are skipped and the toast
+       says how many. */
+    bulkActions.push({
+        key: 'reject',
+        label: 'Reject selected',
+        icon: <IconX size={13} />,
+        variant: 'secondary',
+        loading: bulkBusy === 'reject',
+        disabled: bulkLocked,
+        onClick: (ids) => setBulkReject({ ids: [...ids] }),
+    });
+    if (canDelete) {
         bulkActions.push({
-            key: 'reject',
-            label: 'Reject selected',
-            icon: <IconX size={13} />,
-            variant: 'secondary',
-            disabled: bulkApproving || selectingAll,
-            onClick: (ids) => setBulkConfirm({ kind: 'reject', ids }),
+            key: 'delete',
+            label: 'Delete selected',
+            icon: <IconTrash size={13} />,
+            variant: 'danger',
+            loading: bulkBusy === 'preview' || bulkBusy === 'delete',
+            disabled: bulkLocked,
+            onClick: (ids) => loadDeleteReview([...ids]),
         });
-        if (canDelete) {
-            bulkActions.push({
-                key: 'delete',
-                label: 'Delete selected',
-                icon: <IconTrash size={13} />,
-                variant: 'danger',
-                disabled: bulkApproving || selectingAll,
-                onClick: (ids) => setBulkConfirm({ kind: 'delete', ids }),
-            });
-        }
     }
+
+    const reviewPreview = deleteReview?.preview;
+    const reviewEligible = reviewPreview?.eligible?.length ?? 0;
+    const reviewIneligible = reviewPreview?.ineligible?.length ?? 0;
+    const reviewTitle = !deleteReview ? 'Delete products'
+        : deleteReview.status === 'loading' ? `Checking ${fullN(deleteReview.ids.length)} selected products`
+        : deleteReview.status === 'error' ? 'Could not check the selection'
+        : deleteReview.status === 'done' ? 'Deletion result'
+        : `Delete ${fullN(reviewEligible)} of ${fullN(reviewPreview?.requested ?? deleteReview.ids.length)} selected products?`;
 
     /* Defensive role guard — <ProtectedRoute> already gates the route,
        but redirecting from here too means a vendor who somehow lands
@@ -920,46 +1178,49 @@ export const VendorApprovalQueue = () => {
     return (
         <div className="page vnx">
 
-            {/* ONE Brand loader for the whole page, gated on first data
-               arrival — the KPI strip derives from the same response. */}
-            {!showLoader && (
-            <>
-            {/* KPI strip — shared KpiCard */}
-            <div className="vnx-kpis">
+            {/* KPI strip — shared KpiCard; skeleton values on first load keep
+               the strip's height, so nothing below it jumps. */}
+            <div className="vnx-kpis" aria-busy={firstLoad || undefined}>
                 <KpiCard
-                    accent="indigo"
+                    accent="neutral"
                     icon={<IconShield size={16} />}
                     label="Pending approval"
-                    value={compactN(kpis.pending)}
-                    title={fullN(kpis.pending)}
+                    loading={firstLoad}
+                    value={pendingValue == null ? '—' : compactN(pendingValue)}
+                    title={pendingValue == null ? undefined : fullN(pendingValue)}
                     sub="Submitted, waiting for action"
                 />
                 <KpiCard
-                    accent="blue"
+                    accent="neutral"
                     icon={<IconBox size={16} />}
                     label="Submitted today"
-                    value={compactN(kpis.today)}
-                    title={fullN(kpis.today)}
-                    sub="From the rows on this page"
+                    loading={firstLoad}
+                    value={summary?.submitted_today == null ? '—' : compactN(summary.submitted_today)}
+                    title={summary?.submitted_today == null ? undefined : fullN(summary.submitted_today)}
+                    sub={summary ? 'Whole queue · India business day' : summaryMissingSub}
                 />
                 <KpiCard
-                    accent="amber"
+                    accent="neutral"
                     icon={<IconClock size={16} />}
-                    label="Avg wait (this page)"
-                    value={fmtWaitDuration(kpis.avgWaitMs)}
-                    sub="Time since submission for visible items"
+                    label="Avg wait"
+                    loading={firstLoad}
+                    value={summary?.avg_wait_seconds == null ? '—' : fmtWaitDuration(summary.avg_wait_seconds * 1000)}
+                    sub={summary ? 'Since submission · whole queue' : summaryMissingSub}
                 />
                 <KpiCard
-                    accent="violet"
+                    accent="neutral"
                     icon={<IconBox size={16} />}
                     label="Top vendor by pending"
-                    value={kpis.topVendor || '—'}
-                    title={kpis.topVendor || undefined}
-                    sub={kpis.topVendor ? `${fullN(kpis.topCount)} pending on this page` : 'No submissions yet'}
+                    loading={firstLoad}
+                    value={topVendor ? (topVendor.name || `Vendor #${topVendor.vendor_id}`) : '—'}
+                    title={topVendor?.name || undefined}
+                    sub={topVendor
+                        ? `${fullN(topVendor.count)} pending in the queue`
+                        : (summary ? 'No submissions yet' : summaryMissingSub)}
                 />
             </div>
 
-            {/* Toolbar */}
+            {/* Toolbar — always rendered, including during the first load. */}
             <EntityToolbar
                 search={(
                     <AppSearchBar
@@ -987,7 +1248,7 @@ export const VendorApprovalQueue = () => {
                                 options: SORT_OPTIONS,
                                 onChange: (next) => {
                                     const pick = next[next.length - 1];
-                                    if (pick) setSortBy(pick);
+                                    if (pick) changeSort(pick);
                                 },
                             }]}
                         />
@@ -1006,15 +1267,13 @@ export const VendorApprovalQueue = () => {
                             icon={<IconDownload size={13} />}
                             loading={busyExport}
                             onClick={exportCsv}
-                            disabled={!total}
+                            disabled={!total || firstLoad}
                         >
                             Download CSV
                         </AppButton>
                     </>
                 )}
             />
-            </>
-            )}
 
             {/* Queue */}
             <SectionCard
@@ -1036,7 +1295,7 @@ export const VendorApprovalQueue = () => {
                         </span>
                     </label>
                 ) : null}
-                sub={showLoader ? 'loading…' : `${fullN(total)} waiting${dQ ? ` · matching “${dQ}”` : ''}`}
+                sub={firstLoad ? 'loading…' : `${fullN(total)} waiting${dQ ? ` · matching “${dQ}”` : ''}`}
                 footer={(
                     <AppPagination
                         page={queueQ.data ? data.pagination?.page : page}
@@ -1050,17 +1309,24 @@ export const VendorApprovalQueue = () => {
                 )}
             >
                 <div className="vnx-paged-region" aria-busy={busy || undefined}>
-                {showLoader && <BrandLoader label="Loading approval queue…" className="vnx-pageloader" />}
+                {firstLoad && (
+                    <>
+                        <span className="sr-only" role="status">Loading approval queue…</span>
+                        <EntitySkeletonList count={5} className="vaq-skeleton" />
+                    </>
+                )}
 
                 {showError && (
-                    <div className="vnx-empty" role="alert">
-                        <strong>Could not load the queue</strong>
-                        {getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
-                        <div style={{ marginTop: 10 }}>
-                            <AppButton size="sm" variant="secondary" icon={<IconRotate size={13} />} onClick={() => load()}>
-                                Retry
-                            </AppButton>
-                        </div>
+                    <div role="alert">
+                        <EntityEmptyState
+                            title="Could not load the queue"
+                            hint={getApiErrorMessage(loadError, 'Try again or contact support if this continues.')}
+                            action={(
+                                <AppButton size="sm" variant="secondary" icon={<IconRotate size={13} />} onClick={() => load()}>
+                                    Retry
+                                </AppButton>
+                            )}
+                        />
                     </div>
                 )}
 
@@ -1121,7 +1387,7 @@ export const VendorApprovalQueue = () => {
                                     variant="text"
                                     size="sm"
                                     loading={selectingAll}
-                                    disabled={bulkApproving}
+                                    disabled={bulkApproving || !!bulkBusy}
                                     onClick={selectAllMatching}
                                 >
                                     Select all {fullN(total)} matching approvals
@@ -1139,7 +1405,7 @@ export const VendorApprovalQueue = () => {
                 )}
             </BulkActionBar>
 
-            {/* ─── Single-item reject dialog ─── */}
+            {/* ─── Bulk approve confirm ─── */}
             <ConfirmDialog
                 open={!!approveConfirm}
                 title={`Approve ${fullN(approveConfirm?.ids?.length || 0)} products?`}
@@ -1156,6 +1422,7 @@ export const VendorApprovalQueue = () => {
                 )}
             />
 
+            {/* ─── Single-item reject dialog — closes only on success ─── */}
             <ConfirmWithReasonDialog
                 open={!!rejectOne}
                 title={`Reject "${rejectOne?.name || ''}"?`}
@@ -1165,52 +1432,110 @@ export const VendorApprovalQueue = () => {
                 confirmLabel="Reject product"
                 tone="danger"
                 busy={busyAction[rejectOne?.id] === 'reject'}
-                onCancel={() => setRejectOne(null)}
+                onCancel={() => { if (busyAction[rejectOne?.id] !== 'reject') setRejectOne(null); }}
                 onConfirm={async (reason) => {
-                    const id = rejectOne.id;
-                    setRejectOne(null);
-                    await doReject(id, reason);
+                    const id = rejectOne?.id;
+                    if (!id) return;
+                    if (await doReject(id, reason)) setRejectOne(null);
                 }}
             />
 
-            {/* ─── Single-item delete dialog (admin only) ─── */}
+            {/* ─── Single-item delete dialog (admin only) — closes only on success ─── */}
             <ConfirmWithReasonDialog
                 open={!!deleteOne}
                 title={`Delete "${deleteOne?.name || ''}"?`}
-                message="Soft-deletes the product. Audit-logged."
+                message="Soft-deletes the product. Audit-logged. A product on an active or unreceived order cannot be deleted."
                 reasonLabel="Reason for deletion"
                 presets={DELETE_PRESETS}
                 confirmLabel="Delete product"
                 tone="danger"
                 busy={busyAction[deleteOne?.id] === 'delete'}
-                onCancel={() => setDeleteOne(null)}
+                onCancel={() => { if (busyAction[deleteOne?.id] !== 'delete') setDeleteOne(null); }}
                 onConfirm={async (reason) => {
-                    const id = deleteOne.id;
-                    setDeleteOne(null);
-                    await doDelete(id, reason);
+                    const id = deleteOne?.id;
+                    if (!id) return;
+                    if (await doDelete(id, reason)) setDeleteOne(null);
                 }}
             />
 
-            {/* ─── Bulk confirm dialog ─── */}
+            {/* ─── Bulk reject dialog — busy while the request runs, closes on success ─── */}
             <ConfirmWithReasonDialog
-                open={!!bulkConfirm}
-                title={bulkConfirm?.kind === 'delete'
-                    ? `Delete ${bulkConfirm?.ids?.length || 0} products?`
-                    : `Reject ${bulkConfirm?.ids?.length || 0} products?`}
-                message={bulkConfirm?.kind === 'delete'
-                    ? 'Soft-deletes all selected products. Audit-logged.'
+                open={!!bulkReject}
+                title={`Reject ${fullN(bulkReject?.ids?.length || 0)} products?`}
+                message={selectionSnapshot
+                    ? 'This rejects the frozen matching selection. Products submitted after it was selected are not included. All selected vendors will see this note in their dashboards.'
                     : 'All selected vendors will see this note in their dashboards.'}
                 reasonLabel="Reason"
-                presets={bulkConfirm?.kind === 'delete' ? DELETE_PRESETS : REJECT_PRESETS}
-                confirmLabel={bulkConfirm?.kind === 'delete' ? 'Delete all' : 'Reject all'}
+                presets={REJECT_PRESETS}
+                confirmLabel="Reject all"
                 tone="danger"
-                onCancel={() => setBulkConfirm(null)}
+                busy={bulkBusy === 'reject'}
+                onCancel={() => { if (bulkBusyRef.current !== 'reject') setBulkReject(null); }}
                 onConfirm={async (reason) => {
-                    const { kind, ids } = bulkConfirm || {};
-                    setBulkConfirm(null);
-                    if (kind === 'reject') await doBulkReject(ids, reason);
-                    else if (kind === 'delete') await doBulkDelete(ids, reason);
+                    const ids = bulkReject?.ids || [];
+                    if (await doBulkReject(ids, reason)) setBulkReject(null);
                 }}
+            />
+
+            {/* ─── Bulk delete: eligibility review → reason → result ─── */}
+            <FormDrawer
+                open={!!deleteReview}
+                onClose={closeDeleteReview}
+                busy={bulkBusy === 'delete'}
+                title={reviewTitle}
+                sub={deleteReview?.status === 'done'
+                    ? 'Eligibility was checked again at deletion time.'
+                    : 'Only eligible products are deleted (soft delete, audit-logged). Products on active or unreceived orders are kept and listed with their order numbers.'}
+                width={560}
+                footer={deleteReview ? (
+                    <div className="entity-form-foot">
+                        <div className="entity-form-foot__actions">
+                            {deleteReview.status === 'done' ? (
+                                <AppButton variant="primary" size="md" icon={<IconCheck size={13} />} onClick={closeDeleteReview}>
+                                    Close
+                                </AppButton>
+                            ) : (
+                                <>
+                                    <AppButton variant="ghost" size="md" icon={<IconX size={13} />} onClick={closeDeleteReview}
+                                        disabled={bulkBusy === 'delete'}>
+                                        Cancel
+                                    </AppButton>
+                                    {deleteReview.status === 'error' && (
+                                        <AppButton variant="secondary" size="md" icon={<IconRotate size={13} />}
+                                            loading={bulkBusy === 'preview'}
+                                            onClick={() => loadDeleteReview(deleteReview.ids)}>
+                                            Check again
+                                        </AppButton>
+                                    )}
+                                    {deleteReview.status === 'ready' && (
+                                        <AppButton variant="danger" size="md" icon={<IconTrash size={13} />}
+                                            disabled={!reviewEligible || !!bulkBusy}
+                                            onClick={() => setDeleteReasonOpen(true)}>
+                                            {`Delete ${fullN(reviewEligible)} eligible`}
+                                        </AppButton>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    </div>
+                ) : null}
+            >
+                <DeleteReviewBody review={deleteReview} />
+            </FormDrawer>
+
+            <ConfirmWithReasonDialog
+                open={deleteReasonOpen && deleteReview?.status === 'ready'}
+                title={`Delete ${fullN(reviewEligible)} product${reviewEligible === 1 ? '' : 's'}?`}
+                message={`Soft-deletes the eligible products and records this reason in their history.${reviewIneligible
+                    ? ` ${fullN(reviewIneligible)} selected product${reviewIneligible === 1 ? '' : 's'} stay unchanged.`
+                    : ''}`}
+                reasonLabel="Reason for deletion"
+                presets={DELETE_PRESETS}
+                confirmLabel={`Delete ${fullN(reviewEligible)}`}
+                tone="danger"
+                busy={bulkBusy === 'delete'}
+                onCancel={() => { if (bulkBusyRef.current !== 'delete') setDeleteReasonOpen(false); }}
+                onConfirm={confirmBulkDelete}
             />
 
             {/* ─── Timeline drawer ─── */}
@@ -1224,31 +1549,8 @@ export const VendorApprovalQueue = () => {
                 {timelineFor && <ProductActivityTimeline productId={timelineFor} />}
             </FormDrawer>
 
-            {/* ─── Photo preview (lightweight inline scrim — avoids adding
-                  PhotoLightbox here so the page stays self-contained) ─── */}
-            {photoView && (
-                <div
-                    className="modal-scrim"
-                    onClick={() => setPhotoView(null)}
-                    role="dialog"
-                    aria-label="Photo preview"
-                >
-                    <div
-                        className="vnx-photo-modal"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <button
-                            type="button"
-                            className="modal-x"
-                            onClick={() => setPhotoView(null)}
-                            aria-label="Close"
-                        >
-                            <IconX size={16} />
-                        </button>
-                        <img src={photoView.url} alt={photoView.alt || ''} />
-                    </div>
-                </div>
-            )}
+            {/* ─── Photo preview — shared PhotoLightbox ─── */}
+            <QueuePhotoLightbox photo={photoView} onClose={() => setPhotoView(null)} />
         </div>
     );
 };

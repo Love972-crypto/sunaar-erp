@@ -1,1044 +1,245 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-
+import { useSearchParams } from 'react-router-dom';
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
-import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
-import {
-    AppButton, AppInput, AppPagination, AppSearchBar, BrandLoader, SectionCard,
-} from '../../components/shared/index.js';
-import {
-    IconPlus, IconUpload, IconDownload, IconCheck, IconX,
-    IconEdit, IconTrash, IconSearch, IconPlay, IconStop,
-} from '../../components/ui/Icons.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
-import { fullN } from '../../utils/numberFormat.js';
-import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
+import { AppButton, AppDropdown, AppInput, AppTextarea, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
+import { IconPlus, IconUpload, IconDownload, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-
-import './BranchesList.css';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
+import { businessToday } from '../../utils/salesReporting.js';
+import { orgCount, orgFullCount } from './orgReportModel.js';
+import { BRANCH_STATUS_OPTIONS, branchStatus, branchTitle, branchForm, branchFingerprint, branchRecordFingerprint, branchPayload, validateBranchForm, branchFilters, branchFilterParams, branchMapUrl, branchLinkingNotice, emptyBranchDraft, sanitizeBranchDraft } from './branchModel.js';
+import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import '../../styles/org-pages.css';
 
-/* Inline filter funnel icon — used only in this page so kept local
- * rather than added to the global Icons set. Matches stroke style of
- * other icons (1.6px, 24×24 viewBox, currentColor). */
-const IconFilter = ({ size = 14 }) => (
-    <svg width={size} height={size} viewBox="0 0 24 24"
-         fill="none" stroke="currentColor" strokeWidth="1.7"
-         strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-    </svg>
-);
-
-const EMPTY = { code: '', location: '', city: '', address: '', state: '', gmap_link: '' };
-const CODE_MAX = 20;
-const ADDRESS_MIN = 10;
-
-const validate = (b) => {
-    const e = {};
-    const code = (b.code || '').trim();
-    if (!code)                          e.code = 'Showroom code is required.';
-    else if (code.length > CODE_MAX)    e.code = `Maximum ${CODE_MAX} characters.`;
-    else if (!/^[A-Z0-9_-]+$/.test(code)) e.code = 'Only uppercase letters, numbers, dash or underscore.';
-
-    const loc = (b.location || '').trim();
-    if (!loc)                e.location = 'Location is required.';
-    else if (loc.length < 2) e.location = 'At least 2 characters.';
-
-    const city = (b.city || '').trim();
-    if (!city)                e.city = 'City is required.';
-    else if (city.length < 2) e.city = 'At least 2 characters.';
-
-    const state = (b.state || '').trim();
-    if (!state)                e.state = 'State is required.';
-    else if (state.length < 2) e.state = 'At least 2 characters.';
-
-    const addr = (b.address || '').trim();
-    if (!addr)                       e.address = 'Address is required.';
-    else if (addr.length < ADDRESS_MIN) e.address = `At least ${ADDRESS_MIN} characters — include street + landmark.`;
-
-    const map = (b.gmap_link || '').trim();
-    if (!map)                              e.gmap_link = 'Google Maps link is required.';
-    else if (!/^https?:\/\//i.test(map))   e.gmap_link = 'Must start with https://';
-    else if (map.length < 12)              e.gmap_link = 'Link looks incomplete.';
-
-    return e;
-};
-
-/* Small inline icon for "open URL in new tab" suffix on the map field.
- * Matches stroke style of the other icons in /components/ui/Icons.jsx. */
-const IconExternal = ({ size = 14 }) => (
-    <svg width={size} height={size} viewBox="0 0 24 24"
-         fill="none" stroke="currentColor" strokeWidth="1.7"
-         strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="M15 3h6v6" />
-        <path d="M10 14L21 3" />
-        <path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5" />
-    </svg>
-);
-
-/* Local textarea wrapper that mirrors AppInput's shape (label, hint,
- * error, required, aria) so the address field is visually consistent
- * with the rest of the form. */
-const AppTextarea = ({
-    id, label, value, onChange, error, hint, required = false,
-    rows = 3, maxLength, onBlur, placeholder, className = '',
-}) => {
-    const generated = useId();
-    const inputId = id || generated;
-    const hintId = hint ? `${inputId}-hint` : undefined;
-    const errorId = error ? `${inputId}-error` : undefined;
-    const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
-    return (
-        <div className={[
-            'app-field',
-            'branches-form-multiline',
-            error ? 'is-error' : '',
-            className,
-        ].filter(Boolean).join(' ')}>
-            {label && (
-                <label className="app-field__label" htmlFor={inputId}>
-                    {label}
-                    {required && <span className="branches-form-req" aria-hidden> *</span>}
-                </label>
-            )}
-            <div className="app-input-shell branches-form-textarea-shell">
-                <textarea
-                    id={inputId}
-                    className="app-input branches-form-textarea"
-                    value={value}
-                    onChange={(e) => onChange?.(e.target.value, e)}
-                    onBlur={onBlur}
-                    rows={rows}
-                    required={required}
-                    maxLength={maxLength}
-                    placeholder={placeholder}
-                    aria-invalid={error ? 'true' : undefined}
-                    aria-describedby={describedBy}
-                />
-            </div>
-            {hint && !error && <p id={hintId} className="app-field__hint">{hint}</p>}
-            {error && <p id={errorId} className="app-field__error" role="alert">{error}</p>}
-        </div>
-    );
-};
-
-/* ─── Filter popover ─────────────────────────────────────────────────
- * Single trigger that opens a popover with toggle-chip sections for
- * codes / locations / states. Replaces three side-by-side dropdowns —
- * less visual weight, fully responsive (popover on desktop, bottom
- * sheet on mobile). */
-
-const toggleInList = (list, value) => {
-    const set = new Set(list);
-    if (set.has(value)) set.delete(value); else set.add(value);
-    return [...set];
-};
-
-const FilterSection = ({ label, options, selected, onToggle, query }) => {
-    const valSet = useMemo(() => new Set(selected), [selected]);
-    const visible = useMemo(() => {
-        if (!query) return options;
-        const t = query.toLowerCase();
-        return options.filter((o) =>
-            String(o.label || '').toLowerCase().includes(t) ||
-            String(o.value || '').toLowerCase().includes(t)
-        );
-    }, [options, query]);
-
-    /* Hide the whole section when filtering hides everything in it AND
-     * no value from this dimension is currently selected. If a selected
-     * value exists we keep the section so the user can still un-toggle. */
-    if (options.length === 0) return null;
-    if (visible.length === 0 && selected.length === 0 && query) return null;
-
-    return (
-        <div className="branches-filter-section">
-            <div className="branches-filter-section-head">
-                <span className="branches-filter-section-label">{label}</span>
-                <span className="branches-filter-section-count">
-                    {query
-                        ? `${visible.length} / ${options.length}`
-                        : `${options.length}`}
-                </span>
-            </div>
-            {visible.length === 0 ? (
-                <span className="branches-filter-section-empty">No matches in this section.</span>
-            ) : (
-                <div className="branches-filter-chips" role="group" aria-label={label}>
-                    {visible.map((opt) => {
-                        const active = valSet.has(opt.value);
-                        return (
-                            <button
-                                key={opt.value}
-                                type="button"
-                                className={`branches-filter-chip${active ? ' is-active' : ''}`}
-                                onClick={() => onToggle(opt.value)}
-                                aria-pressed={active}
-                            >
-                                {opt.label}
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-        </div>
-    );
-};
-
-const BranchesFilters = ({
-    codeOptions, locOptions, stateOptions,
-    fCode, fLoc, fState,
-    setFCode, setFLoc, setFState,
-}) => {
-    const [open, setOpen] = useState(false);
-    const [popQ, setPopQ] = useState('');
-    const anchorRef = useRef(null);
-    const popoverRef = useRef(null);
-    const searchRef = useRef(null);
-    const activeCount = fCode.length + fLoc.length + fState.length;
-    const totalOptions = codeOptions.length + locOptions.length + stateOptions.length;
-    const showSearch = totalOptions > 12;
-
-    /* Reset the in-popover search every time it reopens, and focus the
-     * search input shortly after open so users can type immediately. */
-    useEffect(() => {
-        if (!open) { setPopQ(''); return; }
-        if (showSearch) {
-            const t = setTimeout(() => searchRef.current?.focus(), 60);
-            return () => clearTimeout(t);
-        }
-    }, [open, showSearch]);
-
-    /* Close on outside click or Escape. */
-    useEffect(() => {
-        if (!open) return;
-        const onDown = (e) => {
-            if (
-                anchorRef.current && !anchorRef.current.contains(e.target) &&
-                popoverRef.current && !popoverRef.current.contains(e.target)
-            ) {
-                setOpen(false);
-            }
-        };
-        const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-        document.addEventListener('mousedown', onDown);
-        document.addEventListener('keydown', onKey);
-        return () => {
-            document.removeEventListener('mousedown', onDown);
-            document.removeEventListener('keydown', onKey);
-        };
-    }, [open]);
-
-    const clearAll = () => {
-        setFCode([]);
-        setFLoc([]);
-        setFState([]);
-    };
-
-    return (
-        <div className="branches-filter-anchor" ref={anchorRef}>
-            <button
-                type="button"
-                className={`branches-filter-trigger${activeCount > 0 ? ' is-active' : ''}`}
-                onClick={() => setOpen((o) => !o)}
-                aria-expanded={open}
-                aria-haspopup="dialog"
-            >
-                <IconFilter size={13} />
-                FILTERS
-                {activeCount > 0 && <span className="branches-filter-badge">{activeCount}</span>}
-            </button>
-            <AnimatePresence>
-                {open && (
-                    <>
-                        <motion.div
-                            className="branches-filter-scrim"
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
-                            exit={{ opacity: 0 }}
-                            transition={{ duration: 0.15 }}
-                            onClick={() => setOpen(false)}
-                            aria-hidden
-                        />
-                        <motion.div
-                            ref={popoverRef}
-                            className="branches-filter-popover"
-                            role="dialog"
-                            aria-label="Filter branches"
-                            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                            transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
-                        >
-                            <div className="branches-filter-head">
-                                <h3>Filter branches</h3>
-                                <button
-                                    type="button"
-                                    className="branches-filter-close"
-                                    onClick={() => setOpen(false)}
-                                    aria-label="Close filters"
-                                >
-                                    <IconX size={14} />
-                                </button>
-                            </div>
-                            {/* Search input — only rendered when total options
-                                across all sections exceed ~12. Scales the
-                                popover to 50+ chips per section without
-                                forcing the user to scan visually. */}
-                            {showSearch && (
-                                <div className="branches-filter-search">
-                                    <span className="branches-filter-search-icon" aria-hidden>
-                                        <IconSearch size={13} />
-                                    </span>
-                                    <input
-                                        ref={searchRef}
-                                        type="text"
-                                        placeholder="Search options across all filters…"
-                                        value={popQ}
-                                        onChange={(e) => setPopQ(e.target.value)}
-                                        aria-label="Search filter options"
-                                    />
-                                    {popQ && (
-                                        <button
-                                            type="button"
-                                            className="branches-filter-search-clear"
-                                            onClick={() => { setPopQ(''); searchRef.current?.focus(); }}
-                                            aria-label="Clear search"
-                                        >
-                                            <IconX size={12} />
-                                        </button>
-                                    )}
-                                </div>
-                            )}
-                            <div className="branches-filter-body">
-                                <FilterSection
-                                    label="Showroom code"
-                                    options={codeOptions}
-                                    selected={fCode}
-                                    onToggle={(v) => setFCode((cur) => toggleInList(cur, v))}
-                                    query={popQ}
-                                />
-                                <FilterSection
-                                    label="Location"
-                                    options={locOptions}
-                                    selected={fLoc}
-                                    onToggle={(v) => setFLoc((cur) => toggleInList(cur, v))}
-                                    query={popQ}
-                                />
-                                <FilterSection
-                                    label="State"
-                                    options={stateOptions}
-                                    selected={fState}
-                                    onToggle={(v) => setFState((cur) => toggleInList(cur, v))}
-                                    query={popQ}
-                                />
-                            </div>
-                            <div className="branches-filter-foot">
-                                <button
-                                    type="button"
-                                    className="branches-filter-foot-clear"
-                                    onClick={clearAll}
-                                    disabled={activeCount === 0}
-                                >
-                                    Clear all
-                                </button>
-                                <AppButton
-                                    variant="primary"
-                                    size="sm"
-                                    onClick={() => setOpen(false)}
-                                >
-                                    Done
-                                </AppButton>
-                            </div>
-                        </motion.div>
-                    </>
-                )}
-            </AnimatePresence>
-        </div>
-    );
-};
-
-/* ─── Active filter chips row (shown below toolbar when any filter set) */
-
-const ActiveFiltersRow = ({
-    fCode, fLoc, fState,
-    setFCode, setFLoc, setFState,
-}) => {
-    const total = fCode.length + fLoc.length + fState.length;
-    if (total === 0) return null;
-    const remove = (setter) => (v) => setter((cur) => cur.filter((x) => x !== v));
-    return (
-        <div className="branches-active-filters">
-            <span className="branches-active-label">Active</span>
-            {fCode.map((v) => (
-                <span key={`c-${v}`} className="branches-active-chip">
-                    <span className="branches-active-chip-kind">Code</span>{v}
-                    <button type="button" onClick={() => remove(setFCode)(v)} aria-label={`Remove code ${v}`}>
-                        <IconX size={10} />
-                    </button>
-                </span>
-            ))}
-            {fLoc.map((v) => (
-                <span key={`l-${v}`} className="branches-active-chip">
-                    <span className="branches-active-chip-kind">Loc</span>{v}
-                    <button type="button" onClick={() => remove(setFLoc)(v)} aria-label={`Remove location ${v}`}>
-                        <IconX size={10} />
-                    </button>
-                </span>
-            ))}
-            {fState.map((v) => (
-                <span key={`s-${v}`} className="branches-active-chip">
-                    <span className="branches-active-chip-kind">State</span>{v}
-                    <button type="button" onClick={() => remove(setFState)(v)} aria-label={`Remove state ${v}`}>
-                        <IconX size={10} />
-                    </button>
-                </span>
-            ))}
-            <button
-                type="button"
-                className="branches-active-clear"
-                onClick={() => { setFCode([]); setFLoc([]); setFState([]); }}
-            >
-                Clear all
-            </button>
-        </div>
-    );
-};
-
-/* ─── Single branch row (grid table) with expandable detail ──────────
- * Row click toggles an indented sub-card (address + map). Action
- * icon-buttons stop propagation so Edit / Toggle / Delete never
- * collapse-expand the row. */
-
-const BranchRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, toggling }) => {
-    const detailId = `branch-${row.id}-detail`;
-    const active = row.is_active !== false;
-    return (
-        <div className={`orgx-rg${isOpen ? ' is-open' : ''}`}>
-            <div
-                className="orgx-gr orgx-gr--row"
-                role="row"
-                tabIndex={0}
-                aria-expanded={isOpen}
-                aria-controls={detailId}
-                onClick={onToggle}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
-                }}
-            >
-                <span role="cell"><span className="sov-code">{row.code}</span></span>
-                <span role="cell" className="orgx-cellmain">
-                    <strong title={row.location}>{row.location || '—'}</strong>
-                    {row.name && row.name !== row.location && <span title={row.name}>{row.name}</span>}
-                </span>
-                <span role="cell" className="orgx-celltext hide-sm">{row.city || '—'}</span>
-                <span role="cell" className="orgx-celltext hide-md">{row.state || '—'}</span>
-                <span role="cell" className="hide-sm">
-                    <span className={`orgx-state ${active ? 'orgx-state--on' : 'orgx-state--off'}`}>
-                        <span className="orgx-state__dot" aria-hidden />
-                        {active ? 'Active' : 'Inactive'}
-                    </span>
-                </span>
-                <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
-                    <button
-                        type="button"
-                        className="orgx-act"
-                        title="Edit branch"
-                        aria-label={`Edit ${row.code}`}
-                        onClick={() => onEdit(row)}
-                    >
-                        <IconEdit size={13} />
-                    </button>
-                    <button
-                        type="button"
-                        className="orgx-act"
-                        disabled={toggling}
-                        title={active ? 'Deactivate branch' : 'Activate branch'}
-                        aria-label={`${active ? 'Deactivate' : 'Activate'} ${row.code}`}
-                        onClick={() => onToggleActive(row)}
-                    >
-                        {active ? <IconStop size={12} /> : <IconPlay size={12} />}
-                    </button>
-                    <button
-                        type="button"
-                        className="orgx-act orgx-act--danger"
-                        title="Delete branch"
-                        aria-label={`Delete ${row.code}`}
-                        onClick={() => onDelete(row)}
-                    >
-                        <IconTrash size={13} />
-                    </button>
-                </span>
-            </div>
-            <AnimatePresence initial={false}>
-                {isOpen && (
-                    <motion.div
-                        key="xp"
-                        id={detailId}
-                        className="orgx-xp"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                    >
-                        <div className="orgx-xp__inner">
-                            <dl className="orgx-xp__grid">
-                                <div>
-                                    <dt>Address</dt>
-                                    <dd>{row.address || '—'}</dd>
-                                </div>
-                                <div>
-                                    <dt>City / State</dt>
-                                    <dd>{[row.city, row.state].filter(Boolean).join(' · ') || '—'}</dd>
-                                </div>
-                                <div>
-                                    <dt>Google Map</dt>
-                                    <dd>
-                                        {row.gmap_link ? (
-                                            <a href={row.gmap_link} target="_blank" rel="noreferrer">
-                                                Open in Maps <span aria-hidden>↗</span>
-                                            </a>
-                                        ) : '—'}
-                                    </dd>
-                                </div>
-                            </dl>
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </div>
-    );
-};
-
-/* ─── Empty state — adapts copy to whether filters are active ────────── */
-
-const BranchesEmpty = ({ hasQuery, hasFilters, onAdd }) => {
-    if (hasQuery || hasFilters) {
-        return (
-            <div className="branches-empty">
-                <p className="branches-empty-title">No branches match your filters</p>
-                <p className="branches-empty-hint">
-                    Try a shorter search term or clear one of the filters above.
-                </p>
-            </div>
-        );
-    }
-    return (
-        <div className="branches-empty">
-            <p className="branches-empty-title">No branches added yet</p>
-            <p className="branches-empty-hint">
-                Add your first showroom to start tracking sales, stock and customers.
-            </p>
-            <AppButton
-                variant="primary"
-                size="sm"
-                icon={<IconPlus size={13} />}
-                onClick={onAdd}
-            >
-                Add Branch
-            </AppButton>
-        </div>
-    );
-};
-
-/* ════════════════════════════════════════════════════════════════════ */
-
+const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
+const signature = (value) => JSON.stringify(value);
+const EMPTY_FILTERS = { q: '', code: [], location: [], state: [] };
 export const BranchesList = () => {
-    /* Push page metadata into the topbar (replaces the old inline
-     * <section className="greet"> block — main content area gets the
-     * vertical space back). */
-    usePageHeaderSet({
-        label: 'Organisation',
-        title: 'Branches',
-        tag: 'Add, edit, search and bulk-upload your showrooms.',
-    });
-
-    const [q, setQ]             = useState('');
-    const [page, setPage]       = useState(1);
-    const [facets, setFacets]   = useState({ codes: [], locations: [], states: [] });
-    const [fCode, setFCode]     = useState([]);
-    const [fLoc, setFLoc]       = useState([]);
-    const [fState, setFState]   = useState([]);
-    const [drawer, setDrawer]   = useState({ open: false, editing: null });
-    const [form, setForm]       = useState(EMPTY);
-    const [touched, setTouched] = useState({});
-    const [submitAttempted, setSubmitAttempted] = useState(false);
-    const [saving, setSaving]   = useState(false);
-
-    /* Live errors derived from form state. Field-level visibility is
-     * gated by touched[field] || submitAttempted so users don't see
-     * errors before they've interacted with the field. */
-    const errors = useMemo(() => validate(form), [form]);
-    const showErr = (k) => (touched[k] || submitAttempted) ? errors[k] : undefined;
-    const isValid = Object.keys(errors).length === 0;
-
-    /* Reset touched + submit-attempted whenever the drawer opens or
-     * closes so the next session starts clean. */
-    useEffect(() => {
-        if (!drawer.open) {
-            setTouched({});
-            setSubmitAttempted(false);
-        }
-    }, [drawer.open]);
-    const [confirm, setConfirm] = useState({ open: false, row: null });
-    const [delBusy, setDelBusy] = useState(false);
-    const [bulkOpen, setBulkOpen] = useState(false);
-
-    /* Which cards are expanded (Set of row ids). */
-    const [openIds, setOpenIds] = useState(() => new Set());
-    const toggleOpen = (id) => setOpenIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id); else next.add(id);
-        return next;
-    });
-
-    const listQ = useApiQuery(
-        ['org', 'branches', { q, page, perPage: PAGINATION_PAGE_SIZE, fCode, fLoc, fState }],
-        () => orgApi.branchesList({
-            q, page, perPage: PAGINATION_PAGE_SIZE,
-            code:     fCode,
-            location: fLoc,
-            state:    fState,
-        }),
-        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
-    );
-    const data = listQ.data ?? {
-        data: [],
-        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
-    };
-    const busy = listQ.isFetching;
-    const loadError = listQ.error;
-    const load = () => listQ.refetch();
-
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
-
-    /* A mutation or filter change can leave the controlled page beyond the
-     * new last page. Wait for the request to settle so placeholder data cannot
-     * move the page backwards, then reconcile to the server's valid page. */
-    useEffect(() => {
-        if (!listQ.data || listQ.isFetching) return;
-        const responsePage = Math.max(1, Number.parseInt(data.pagination.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(data.pagination.pages, 10) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) {
-            setPage(validPage);
-            setOpenIds(new Set());
-        }
-    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
-
-    // Pull facet values for the 3 filter dropdowns (refreshed when data changes)
-    const refreshFacets = () => orgApi.branchesFacets().then(setFacets).catch(() => {});
-    useEffect(() => { refreshFacets(); }, []);
-
-    const codeOptions  = useMemo(() => facets.codes.map((c)     => ({ value: c, label: c })), [facets.codes]);
-    const locOptions   = useMemo(() => facets.locations.map((l) => ({ value: l, label: l })), [facets.locations]);
-    const stateOptions = useMemo(() => facets.states.map((s)    => ({ value: s, label: s })), [facets.states]);
-
-    const hasFilters = fCode.length > 0 || fLoc.length > 0 || fState.length > 0;
-
-    const openAdd  = () => { setDrawer({ open: true, editing: null }); setForm(EMPTY); };
-    const openEdit = (row) => {
-        setDrawer({ open: true, editing: row });
-        setForm({
-            code:      row.code      || '',
-            location:  row.location  || '',
-            city:      row.city      || '',
-            address:   row.address   || '',
-            state:     row.state     || '',
-            gmap_link: row.gmap_link || '',
-        });
-    };
-    const close = () => { if (!saving) setDrawer({ open: false, editing: null }); };
-
-    /* Single update path used by every field. Auto-uppercases the
-     * showroom code at the source so the user's typing always reflects
-     * what the validator will check. */
-    const updateField = (k) => (value) => {
-        const next = k === 'code' ? String(value || '').toUpperCase() : value;
-        setForm((f) => ({ ...f, [k]: next }));
-    };
-    const touchField = (k) => () => setTouched((t) => t[k] ? t : { ...t, [k]: true });
-
-    const onSubmit = async (e) => {
-        e?.preventDefault?.();
-        setSubmitAttempted(true);
-        const errs = validate(form);
-        if (Object.keys(errs).length) return;
-        setSaving(true);
-        try {
-            if (drawer.editing) {
-                await orgApi.branchUpdate(drawer.editing.id, form);
-                toast.success('Branch updated.');
-            } else {
-                await orgApi.branchCreate(form);
-                toast.success('Branch added.');
-            }
-            setDrawer({ open: false, editing: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
-        } finally { setSaving(false); }
-    };
-
-    const canOpenMap = /^https?:\/\//i.test((form.gmap_link || '').trim());
-
-    const onDelete = async () => {
-        if (!confirm.row) return;
-        setDelBusy(true);
-        try {
-            await orgApi.branchDelete(confirm.row.id);
-            toast.success('Branch deleted.');
-            setConfirm({ open: false, row: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Delete failed.'));
-        } finally { setDelBusy(false); }
-    };
-
-    /* Activate / deactivate. The update endpoint validates ALL branch
-     * fields, so the toggle resends the row's own values with is_active
-     * flipped (no separate status endpoint exists). */
-    const [tglBusyId, setTglBusyId] = useState(null);
-    const onToggleActive = async (row) => {
-        if (tglBusyId) return;
-        setTglBusyId(row.id);
-        const nextActive = row.is_active === false;
-        try {
-            await orgApi.branchUpdate(row.id, {
-                code:      row.code,
-                location:  row.location,
-                city:      row.city,
-                address:   row.address,
-                state:     row.state,
-                gmap_link: row.gmap_link,
-                is_active: nextActive,
-            });
-            toast.success(`${row.code} ${nextActive ? 'activated' : 'deactivated'}.`);
-            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not update branch status.'));
-        } finally { setTglBusyId(null); }
-    };
-
-    const onBulkUpload = async (file) => {
-        try {
-            const result = await orgApi.branchesBulk(file);
-            toast.success(`Inserted ${result.inserted}, Updated ${result.updated}${result.errors?.length ? ', Errors ' + result.errors.length : ''}`);
-            if (result.errors?.length) console.warn('Bulk errors:', result.errors);
-            setBulkOpen(false);
-            queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); refreshFacets();
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Upload failed.'));
-        }
-    };
-
-    const rows = data.data || [];
-    const showSkeleton = busy && rows.length === 0 && !loadError;
-    const showError    = !!loadError && rows.length === 0;
-    const showEmpty    = !busy && !showError && rows.length === 0;
-
-    return (
-        <div className="page orgx">
-            {/* Page header is rendered in the topbar via usePageHeaderSet
-                above. No inline greet block here — main content area
-                opens up. */}
-
-            {/* Toolbar — search + single Filters trigger + action buttons.
-                The 3 old SearchableSelect filters were replaced with one
-                popover-based Filters control (see BranchesFilters): less
-                visual weight, fully responsive, becomes a bottom sheet on
-                mobile. */}
-            <div className="branches-toolbar">
-                <div className="branches-toolbar-search">
-                    <AppSearchBar
-                        placeholder="Search by code, location, city, address…"
-                        value={q}
-                        onChange={(v) => { setPage(1); setQ(v); }}
-                        width="100%"
-                    />
-                </div>
-                <div className="branches-toolbar-actions">
-                    <BranchesFilters
-                        codeOptions={codeOptions}
-                        locOptions={locOptions}
-                        stateOptions={stateOptions}
-                        fCode={fCode}
-                        fLoc={fLoc}
-                        fState={fState}
-                        setFCode={(next) => { setPage(1); setFCode(next); }}
-                        setFLoc={(next) => { setPage(1); setFLoc(next); }}
-                        setFState={(next) => { setPage(1); setFState(next); }}
-                    />
-                    <AppButton
-                        variant="secondary"
-                        size="sm"
-                        icon={<IconUpload size={13} />}
-                        onClick={() => setBulkOpen(true)}
-                    >
-                        Bulk
-                    </AppButton>
-                    <AppButton
-                        variant="secondary"
-                        size="sm"
-                        icon={<IconDownload size={13} />}
-                        onClick={() => orgApi.branchesExport()
-                            .catch((err) => toast.error(getApiErrorMessage(err, 'Export failed.')))}
-                    >
-                        Export
-                    </AppButton>
-                    <AppButton
-                        variant="primary"
-                        size="sm"
-                        icon={<IconPlus size={13} />}
-                        onClick={openAdd}
-                    >
-                        Add Branch
-                    </AppButton>
-                </div>
-            </div>
-
-            {/* Active filters row — shows what's currently filtering, with
-                inline remove per-chip + "Clear all". Only renders when
-                at least one filter is set. */}
-            <ActiveFiltersRow
-                fCode={fCode}
-                fLoc={fLoc}
-                fState={fState}
-                setFCode={(next) => { setPage(1); setFCode(next); }}
-                setFLoc={(next) => { setPage(1); setFLoc(next); }}
-                setFState={(next) => { setPage(1); setFState(next); }}
-            />
-
-            {/* List — sov-style grid table inside a SectionCard. Skeleton
-                only on first load; on subsequent refetches the existing
-                rows dim slightly so the user keeps their context. */}
-            <SectionCard
-                id="orgx-branches-list"
-                title="Branches"
-                sub={showSkeleton ? 'loading…' : showError ? 'count unavailable' : `${fullN(data.pagination.total)} showrooms`}
-                footer={(
-                    <AppPagination
-                        page={listQ.data ? data.pagination.page : page}
-                        pageCount={listQ.data ? data.pagination.pages : 0}
-                        totalRecords={listQ.data ? data.pagination.total : 0}
-                        onChange={(nextPage) => {
-                            setOpenIds(new Set());
-                            setPage(nextPage);
-                        }}
-                        loading={busy}
-                        ariaControls="orgx-branches-list"
-                        ariaLabel="Branch list pagination"
-                    />
-                )}
-            >
-                {showSkeleton && <BrandLoader label="Loading branches…" className="orgx-loader" />}
-                {showError && (
-                    <div className="branches-empty" role="alert">
-                        <p className="branches-empty-title">Could not load branches</p>
-                        <p className="branches-empty-hint">Try again. Your filters will stay in place.</p>
-                        <AppButton variant="secondary" size="sm" loading={busy} onClick={load}>Try again</AppButton>
-                    </div>
-                )}
-                {showEmpty && (
-                    <BranchesEmpty
-                        hasQuery={!!q.trim()}
-                        hasFilters={hasFilters}
-                        onAdd={openAdd}
-                    />
-                )}
-                {rows.length > 0 && (
-                    <div
-                        className={`orgx-list orgx-list--branches${busy ? ' is-busy' : ''}`}
-                        role="table"
-                        aria-label="Branches"
-                        aria-busy={busy || undefined}
-                    >
-                        <div className="orgx-gr orgx-gr--head" role="row">
-                            <span role="columnheader">Code</span>
-                            <span role="columnheader">Location</span>
-                            <span role="columnheader" className="hide-sm">City</span>
-                            <span role="columnheader" className="hide-md">State</span>
-                            <span role="columnheader" className="hide-sm">Status</span>
-                            <span role="columnheader" className="col-end">Actions</span>
-                        </div>
-                        {rows.map((row) => (
-                            <BranchRow
-                                key={row.id}
-                                row={row}
-                                isOpen={openIds.has(row.id)}
-                                onToggle={() => toggleOpen(row.id)}
-                                onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
-                                onToggleActive={onToggleActive}
-                                toggling={tglBusyId === row.id}
-                            />
-                        ))}
-                    </div>
-                )}
-            </SectionCard>
-
-            <FormDrawer
-                open={drawer.open}
-                title={drawer.editing ? 'Edit branch' : 'Add branch'}
-                sub={drawer.editing
-                    ? `Updating "${drawer.editing.code}". All fields are required.`
-                    : 'Add a new showroom. All fields are required.'}
-                onClose={close}
-                footer={
-                    <div className="branches-form-foot">
-                        {submitAttempted && !isValid && (
-                            <span className="branches-form-foot-hint" role="status">
-                                Fix the highlighted fields to save.
-                            </span>
-                        )}
-                        <div className="branches-form-foot-actions">
-                            <AppButton
-                                variant="ghost"
-                                size="md"
-                                onClick={close}
-                                disabled={saving}
-                                icon={<IconX size={13} />}
-                            >
-                                Cancel
-                            </AppButton>
-                            <AppButton
-                                variant="primary"
-                                size="md"
-                                onClick={onSubmit}
-                                loading={saving}
-                                icon={<IconCheck size={13} />}
-                                type="submit"
-                            >
-                                {saving
-                                    ? 'Saving…'
-                                    : drawer.editing ? 'Save changes' : 'Add branch'}
-                            </AppButton>
-                        </div>
-                    </div>
-                }
-            >
-                <form onSubmit={onSubmit} className="branches-form" noValidate>
-                    <AppInput
-                        label="Showroom code"
-                        required
-                        value={form.code}
-                        onChange={updateField('code')}
-                        onBlur={touchField('code')}
-                        error={showErr('code')}
-                        hint={
-                            !showErr('code') && form.code.length > 0
-                                ? `${form.code.length} / ${CODE_MAX} characters`
-                                : !showErr('code')
-                                    ? 'Short unique code (e.g., CHK). Uppercase only.'
-                                    : undefined
-                        }
-                        placeholder="e.g., CHK"
-                        maxLength={CODE_MAX}
-                        autoComplete="off"
-                        inputClassName="branches-form-code-input"
-                    />
-                    <AppInput
-                        label="Location"
-                        required
-                        value={form.location}
-                        onChange={updateField('location')}
-                        onBlur={touchField('location')}
-                        error={showErr('location')}
-                        hint={!showErr('location') ? 'Locality or area within the city.' : undefined}
-                        placeholder="Sector 22 / Lajpat Nagar"
-                        autoComplete="off"
-                    />
-                    <div className="branches-form-row">
-                        <AppInput
-                            label="City"
-                            required
-                            value={form.city}
-                            onChange={updateField('city')}
-                            onBlur={touchField('city')}
-                            error={showErr('city')}
-                            placeholder="Chandigarh"
-                            autoComplete="address-level2"
-                        />
-                        <AppInput
-                            label="State"
-                            required
-                            value={form.state}
-                            onChange={updateField('state')}
-                            onBlur={touchField('state')}
-                            error={showErr('state')}
-                            placeholder="Chandigarh"
-                            autoComplete="address-level1"
-                        />
-                    </div>
-                    <AppTextarea
-                        label="Address"
-                        required
-                        value={form.address}
-                        onChange={updateField('address')}
-                        onBlur={touchField('address')}
-                        error={showErr('address')}
-                        hint={!showErr('address')
-                            ? 'Full street address as it appears on signage.'
-                            : undefined}
-                        placeholder="Building, street, locality, city, PIN"
-                        rows={3}
-                    />
-                    <AppInput
-                        label="Google Maps link"
-                        required
-                        type="url"
-                        value={form.gmap_link}
-                        onChange={updateField('gmap_link')}
-                        onBlur={touchField('gmap_link')}
-                        error={showErr('gmap_link')}
-                        hint={!showErr('gmap_link')
-                            ? 'Paste from the Google Maps share menu.'
-                            : undefined}
-                        placeholder="https://maps.app.goo.gl/..."
-                        autoComplete="off"
-                        inputClassName="branches-form-map-input"
-                        suffix={canOpenMap ? (
-                            <a
-                                href={form.gmap_link}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="branches-form-map-open"
-                                aria-label="Open this link in Google Maps"
-                                onMouseDown={(e) => e.stopPropagation()}
-                            >
-                                <IconExternal size={14} />
-                            </a>
-                        ) : null}
-                    />
-                </form>
-            </FormDrawer>
-
-            <BulkUploadDialog
-                open={bulkOpen}
-                title="Bulk Upload - Branches"
-                acceptedColumns={['Showroom Code', 'Location', 'City', 'Address', 'State', 'Google Map Link']}
-                onClose={() => setBulkOpen(false)}
-                onDownloadTemplate={() => orgApi.branchesTemplate()}
-                onUpload={onBulkUpload}
-            />
-
-            <ConfirmDialog
-                open={confirm.open}
-                busy={delBusy}
-                title="Delete branch?"
-                message={confirm.row ? `"${confirm.row.code} - ${confirm.row.location || confirm.row.city}" will be permanently deleted.` : ''}
-                confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
-                onConfirm={onDelete}
-            />
-        </div>
-    );
+    const { user } = useAuth();
+    const actorKey = `${user?.account_type}:${user?.id}:${user?.role}`;
+    return <BranchDirectory key={actorKey} actorKey={actorKey} />;
 };
-
+function BranchDirectory({ actorKey }) {
+    usePageHeaderSet({ label: 'Organisation', title: 'Showrooms', tag: 'Manage registered showrooms, including inactive and unrecorded statuses.' });
+    const [params, setParams] = useSearchParams();
+    const filters = useMemo(() => branchFilters(params), [params]);
+    const [filterDraft, setFilterDraft] = useState(filters);
+    const clearDraftRef = useRef(null);
+    const page = positivePage(params.get('page'));
+    const pending = useRef(false);
+    const [operation, setOperation] = useState('');
+    const busy = Boolean(operation);
+    const draft = useOrgDirectoryDraft(actorKey, 'branches', emptyBranchDraft, sanitizeBranchDraft);
+    const { drawer, form, baseline } = draft.state;
+    const draftRef = useRef(draft);
+    draftRef.current = draft;
+    const [touched, setTouched] = useState({});
+    const [attempted, setAttempted] = useState(false);
+    const [formFailure, setFormFailure] = useState('');
+    const [listFailure, setListFailure] = useState('');
+    const [linkingNotice, setLinkingNotice] = useState('');
+    const [loadLatestConfirm, setLoadLatestConfirm] = useState(null);
+    const [rowAction, setRowAction] = useState(null);
+    const [actionFailure, setActionFailure] = useState('');
+    const [bulkOpen, setBulkOpen] = useState(false);
+    const [expanded, setExpanded] = useState(new Set());
+    const codeRef = useRef(null);
+    const addRef = useRef(null);
+    const failureRef = useRef(null);
+    const exportFailureRef = useRef(null);
+    const facetsQ = useApiQuery(['org', 'branches', 'facets', actorKey], orgApi.branchesFacets, { refetchOnMount: 'always' });
+    const listQ = useApiQuery(['org', 'branches', 'registry', actorKey, { ...filters, page, perPage: PAGINATION_PAGE_SIZE }],
+        async () => ({ ...(await orgApi.branchesList({ ...filters, page, perPage: PAGINATION_PAGE_SIZE })), applied: filters }), { placeholderData: (previous) => previous, refetchOnMount: 'always' });
+    const data = listQ.data;
+    const rows = data?.data || [];
+    const pagination = data?.pagination;
+    const showingPrevious = data?.applied && signature(data.applied) !== signature(filters);
+    const dirty = drawer.open && branchFingerprint(form) !== branchFingerprint(baseline);
+    const observed = drawer.editing && rows.find((row) => row.id === drawer.editing.id);
+    const serverUnavailable = Boolean(drawer.editing && data && !listQ.isFetching && !showingPrevious && !observed);
+    const serverChanged = Boolean(observed && branchRecordFingerprint(observed) !== branchRecordFingerprint(drawer.editing));
+    const actionObserved = rowAction && rows.find((row) => row.id === rowAction.row.id);
+    const actionUnavailable = Boolean(rowAction && data && !listQ.isFetching && !showingPrevious && !actionObserved);
+    const actionChanged = Boolean(actionObserved && branchRecordFingerprint(actionObserved) !== branchRecordFingerprint(rowAction.row));
+    const errors = validateBranchForm(form);
+    const statusOptions = form.is_active === '' ? [{ value: '', label: 'Not recorded · unchanged', disabled: true }, ...BRANCH_STATUS_OPTIONS] : BRANCH_STATUS_OPTIONS;
+    const setPage = useCallback((next) => { if (!pending.current) setParams(branchFilterParams(params, filters, positivePage(next)), { replace: true }); }, [params, filters, setParams]);
+    useEffect(() => { setFilterDraft(clearDraftRef.current || filters); clearDraftRef.current = null; }, [filters]);
+    /* Only unsaved changes are retained; a form left open without edits closes when the page is left. */
+    useEffect(() => () => { if (!draftRef.current.read().dirty) draftRef.current.reset(); }, []);
+    useEffect(() => { if (formFailure && !busy) failureRef.current?.focus(); }, [formFailure, busy]);
+    useEffect(() => { if (listFailure && !busy) exportFailureRef.current?.focus(); }, [listFailure, busy]);
+    useEffect(() => { if (data && !listQ.isFetching && !showingPrevious && page > positivePage(pagination?.pages)) setPage(positivePage(pagination?.pages)); }, [data, listQ.isFetching, showingPrevious, page, pagination?.pages, setPage]);
+    useEffect(() => {
+        const unload = (event) => { if (dirty || pending.current) { event.preventDefault(); event.returnValue = ''; } };
+        window.addEventListener('beforeunload', unload); return () => window.removeEventListener('beforeunload', unload);
+    }, [dirty]);
+    const begin = (name) => { if (pending.current) return false; pending.current = true; setOperation(name); return true; };
+    const finish = () => { pending.current = false; setOperation(''); };
+    const invalidate = () => { queryClient.invalidateQueries({ queryKey: ['org', 'branches'] }); queryClient.invalidateQueries({ queryKey: ['org', 'dashboard'] }); };
+    const applyFilters = (next) => { if (!pending.current) setParams(branchFilterParams(params, next), { replace: true }); };
+    const apply = () => { if (pending.current) return false; applyFilters(filterDraft); return true; };
+    const discard = () => { draft.reset(); setTouched({}); setAttempted(false); setFormFailure(''); };
+    /* The close path (Cancel, Escape, scrim, close button) is FormDrawer's own isDirty guard.
+       Only "Load latest" keeps a page-level prompt: it discards and then reopens the form on
+       the latest record, a follow-up action FormDrawer's guard cannot express. */
+    const requestLoadLatest = (row) => { if (pending.current) return; if (dirty) setLoadLatestConfirm({ action: () => openForm(row) }); else openForm(row); };
+    const openForm = (row = null) => { if (pending.current) return; const value = branchForm(row); draft.update({ drawer: { open: true, editing: row }, form: value, baseline: value }); setTouched({}); setAttempted(false); setFormFailure(''); };
+    const updateField = (key, value) => { if (!pending.current) draft.update((current) => ({ form: { ...current.form, [key]: key === 'code' ? String(value || '').toUpperCase() : value } })); };
+    const fieldError = (key) => attempted || touched[key] ? errors[key] : undefined;
+    const touch = (key) => setTouched((current) => ({ ...current, [key]: true }));
+    const onSubmit = async (event) => {
+        event?.preventDefault();
+        if (pending.current || serverChanged || serverUnavailable || (drawer.editing && (listQ.isFetching || listQ.refreshError))) return;
+        setAttempted(true);
+        const invalid = Object.keys(validateBranchForm(form));
+        if (invalid.length) { requestAnimationFrame(() => document.getElementById(`org-branches-${invalid[0]}`)?.focus()); return; }
+        if (!begin('save')) return;
+        setFormFailure('');
+        try {
+            const result = drawer.editing ? await orgApi.branchUpdate(drawer.editing.id, branchPayload(form, drawer.editing)) : await orgApi.branchCreate(branchPayload(form));
+            toast.success(drawer.editing ? 'Showroom updated.' : 'Showroom added.');
+            setLinkingNotice(branchLinkingNotice(result)); discard(); invalidate();
+        } catch (error) { setFormFailure(getApiErrorMessage(error, 'Save failed. Your changes are retained.')); }
+        finally { finish(); }
+    };
+    const openAction = (type, row) => { if (!pending.current) { setRowAction({ type, row }); setActionFailure(''); } };
+    const onRowAction = async () => {
+        if (!rowAction || pending.current) return;
+        if (actionUnavailable) { setRowAction(null); return; }
+        if (actionChanged) { setRowAction(null); openForm(actionObserved); return; }
+        if (listQ.refreshError) { await listQ.refetch(); return; }
+        if (listQ.isFetching || showingPrevious || !begin(rowAction.type)) return;
+        setActionFailure('');
+        try {
+            if (rowAction.type === 'delete') { await orgApi.branchDelete(rowAction.row.id); setLinkingNotice(''); }
+            else {
+                const result = await orgApi.branchUpdate(rowAction.row.id, { ...branchPayload(branchForm(rowAction.row), rowAction.row), is_active: !rowAction.row.is_active });
+                setLinkingNotice(branchLinkingNotice(result));
+            }
+            toast.success(rowAction.type === 'delete' ? 'Showroom deleted.' : rowAction.row.is_active ? 'Showroom marked inactive.' : 'Showroom marked active.');
+            setRowAction(null); invalidate();
+        } catch (error) { setActionFailure(getApiErrorMessage(error, 'The change could not be saved. Try again.')); }
+        finally { finish(); }
+    };
+    const onBulkUpload = async (file) => {
+        if (!begin('upload')) throw new Error('Another action is still running. Try again when it finishes.');
+        try { const result = await orgApi.branchesBulk(file); setLinkingNotice(branchLinkingNotice(result)); invalidate(); return result; }
+        finally { finish(); }
+    };
+    const onExport = async () => {
+        if (!begin('export')) return;
+        setListFailure('');
+        try {
+            const result = await fetchAllPages(async (args) => { const response = await orgApi.branchesList(args); return { rows: response.data, pagination: response.pagination }; }, filters, { perPage: PAGINATION_PAGE_SIZE });
+            /* SEC-19: the file states what it is and which filters made it;
+               the showroom code stays text (leading zeros kept). */
+            const meta = {
+                report: 'Showrooms',
+                scope: 'All showroom records, active and inactive',
+                filters: [
+                    ['Search', filters.q?.trim() || 'None'],
+                    ['Showroom code', filters.code.length ? filters.code.join(', ') : 'All showrooms'],
+                    ['Location', filters.location.length ? filters.location.join(', ') : 'All locations'],
+                    ['State', filters.state.length ? filters.state.join(', ') : 'All states'],
+                ],
+                dateBasis: 'Not date-filtered; created time as recorded',
+                coverage: 'Every record matching the filters, all pages, when the file was made',
+            };
+            downloadCsv(`branches-${businessToday()}.csv`, toReportCsv(meta, result.rows, [
+                { key: 'code', label: 'Showroom Code', text: true }, { key: 'location', label: 'Location' }, { key: 'city', label: 'City' }, { key: 'address', label: 'Address' },
+                { key: 'state', label: 'State' }, { key: 'gmap_link', label: 'Google Map Link' },
+                { key: 'is_active', label: 'Active', format: (value) => value === true ? true : value === false ? false : '' }, { key: 'created_at', label: 'Created', format: (value) => value || '' },
+            ]));
+            toast.success(`Exported ${orgFullCount(result.total)} showroom records.`);
+        } catch (error) { setListFailure(getApiErrorMessage(error, 'Export failed. No partial file was downloaded.')); }
+        finally { finish(); }
+    };
+    const activeFilters = [
+        ...(filters.q ? [{ key: 'q', label: 'Showroom search applied', onRemove: () => applyFilters({ ...filters, q: '' }) }] : []),
+        ...['code', 'location', 'state'].flatMap((key) => filters[key].map((value) => ({ key: `${key}:${value}`, label: `${key === 'code' ? 'Code' : key === 'location' ? 'Location' : 'State'}: ${value}`, onRemove: () => applyFilters({ ...filters, [key]: filters[key].filter((item) => item !== value) }) }))),
+    ];
+    const actions = (row) => {
+        const statusKnown = row.is_active === true || row.is_active === false;
+        const hasRequiredContext = !Object.keys(validateBranchForm(branchForm(row))).length;
+        return <><AppButton variant="secondary" size="sm" icon={<IconEdit size={13} />} disabled={busy || showingPrevious} onClick={() => openForm(row)} aria-label={`Edit ${row.code || 'showroom'}`}>Edit</AppButton>
+            <AppButton variant="secondary" size="sm" disabled={busy || showingPrevious || !statusKnown || !hasRequiredContext} onClick={() => openAction('status', row)} aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.code || 'showroom'}`} title={!statusKnown || !hasRequiredContext ? 'Edit this record to review missing status or required fields first.' : undefined}>{row.is_active ? 'Deactivate' : 'Activate'}</AppButton>
+            <AppButton variant="danger" size="sm" icon={<IconTrash size={13} />} disabled={busy || showingPrevious} onClick={() => openAction('delete', row)} aria-label={`Delete ${row.code || 'showroom'}`}>Delete</AppButton></>;
+    };
+    const mapLink = (value) => branchMapUrl(value) ? <a className="org-report-link" href={branchMapUrl(value)} target="_blank" rel="noopener noreferrer">Open map link <span className="sr-only">(new tab)</span></a> : <span>{value ? 'Map link unavailable · invalid address' : 'Map link not recorded'}</span>;
+    return <PageContainer className="org-report-page org-branches-page">
+        <AppFilterBar className="org-branches-filters" onApply={apply} onReset={() => applyFilters(EMPTY_FILTERS)} applyLabel="Apply showroom filters" activeFilters={activeFilters}
+            actions={<><AppButton className="org-branches-apply" variant="secondary" onClick={apply} disabled={busy}>Apply showroom filters</AppButton>
+                <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching || facetsQ.isFetching} disabled={busy} onClick={() => { listQ.refetch(); facetsQ.refetch(); }}>Refresh</AppButton>
+                <AppButton variant="secondary" icon={<IconUpload size={13} />} disabled={busy} onClick={() => setBulkOpen(true)}>Bulk upload</AppButton>
+                <AppButton variant="secondary" icon={<IconDownload size={13} />} loading={operation === 'export'} disabled={busy} onClick={onExport}>Export filtered</AppButton>
+                <AppButton ref={addRef} variant="primary" icon={<IconPlus size={13} />} disabled={busy} onClick={() => openForm()}>Add showroom</AppButton></>}>
+            <AppSearchBar label="Search showrooms" value={filterDraft.q} disabled={busy} onChange={(q) => { if (pending.current) return; setFilterDraft((current) => ({ ...current, q })); if (!q && (filters.q || page !== 1)) { clearDraftRef.current = { ...filterDraft, q: '' }; applyFilters({ ...filters, q: '' }); } }} placeholder="Code, name or address" onSubmit={apply} />
+            {[['code', 'Showroom code', 'codes'], ['location', 'Location filter', 'locations'], ['state', 'State filter', 'states']].map(([key, label, source]) =>
+                <AppDropdown key={key} label={label} multiple value={filterDraft[key]} options={[...new Set([...(facetsQ.data?.[source] || []), ...filterDraft[key]])].map((value) => ({ value, label: value }))} disabled={busy || !facetsQ.data} onChange={(value) => setFilterDraft((current) => ({ ...current, [key]: value }))} placeholder={`All ${source}`} />)}
+        </AppFilterBar>
+        <p className="org-report-note">Administrative registry includes inactive and unrecorded statuses for lifecycle management. Operational showroom lists include active showrooms.</p>
+        {signature(filterDraft) !== signature(filters) && <p className="org-report-note" role="status">Filters changed. Apply showroom filters to update the registry.</p>}
+        {showingPrevious && <p className="org-report-notice" role="status">Loading the requested filters. Previously loaded showrooms remain visible.</p>}
+        {listQ.backgroundError && <p className="org-report-notice" role="status">Refresh failed. Previously loaded showrooms remain visible; use Refresh to retry.</p>}
+        {facetsQ.refreshError && <div className="org-report-notice" role="status">Showroom filter options could not be refreshed. Current selections remain visible.<AppButton variant="secondary" loading={facetsQ.isFetching} disabled={busy} onClick={facetsQ.refetch}>Refresh filter options</AppButton></div>}
+        {listFailure && <p className="org-report-error" ref={exportFailureRef} tabIndex={-1} role="alert">{listFailure}</p>}
+        {linkingNotice && <p className="org-report-notice" role="status">{linkingNotice}</p>}
+        <SectionCard id="org-branches-list" title="Showroom registry" sub={data ? `${orgCount(pagination?.total)} matching showroom records` : 'All registered showrooms'}>
+            <AppDataTable caption="Showroom registry" rows={rows} loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(data)} error={listQ.error} onRetry={listQ.refetch}
+                columns={[{ key: 'name', label: 'Showroom', render: (row) => <span className="org-branches-identity"><strong title={branchTitle(row)}>{branchTitle(row)}</strong><span>{row.code || 'Code not recorded'}</span></span> },
+                    { key: 'location', label: 'Location', render: (row) => row.location || 'Not recorded' }, { key: 'city', label: 'City', render: (row) => row.city || 'Not recorded' },
+                    { key: 'state', label: 'State', render: (row) => row.state || 'Not recorded' }, { key: 'is_active', label: 'Status', render: (row) => branchStatus(row.is_active) }]}
+                actions={actions} getRowId={(row) => row.id} mobileCard={(row) => <MobileDataCard title={branchTitle(row)} meta={row.code || 'Code not recorded'} fields={[
+                    { label: 'Location', value: row.location || 'Not recorded' }, { label: 'City', value: row.city || 'Not recorded' }, { label: 'State', value: row.state || 'Not recorded' }, { label: 'Status', value: branchStatus(row.is_active) },
+                ]} />}
+                expanded={expanded} onExpandedChange={setExpanded} expandLabel={(row) => `${row.code || 'showroom'} details`} renderExpandedRow={(row) => <dl className="org-branches-details"><div><dt>Address</dt><dd>{row.address || 'Not recorded'}</dd></div><div><dt>Map</dt><dd>{mapLink(row.gmap_link)}</dd></div></dl>}
+                emptyTitle={activeFilters.length ? 'No Showrooms Match These Filters' : 'No Showrooms Yet'} emptyMessage="Change the filters or add a showroom to the registry."
+                pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
+        </SectionCard>
+        <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit showroom' : 'Add showroom'} sub="Keep address details current. Active status controls operational roster inclusion."
+            onClose={discard} isDirty={dirty} busy={busy} initialFocusRef={codeRef} fallbackFocusRef={addRef}
+            discardTitle="Discard showroom changes?" discardMessage="Your unsaved showroom changes will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
+            footer={({ requestClose }) => <div className="org-branches-form-actions"><AppButton variant="secondary" disabled={busy} onClick={requestClose}>Cancel</AppButton><AppButton loading={operation === 'save'} disabled={busy || serverChanged || serverUnavailable || Boolean(drawer.editing && (listQ.isFetching || listQ.refreshError))} onClick={onSubmit}>{drawer.editing ? 'Save changes' : 'Add showroom'}</AppButton></div>}>
+            <form onSubmit={onSubmit} className="org-branches-form" noValidate>
+                {dirty && <p className="org-report-note">Unsaved draft retained while you navigate in this session.</p>}
+                {serverUnavailable && <p className="org-report-notice" role="status">This showroom is no longer in the current results. Close this form and locate its latest record before saving.</p>}
+                {serverChanged && <div className="org-report-notice" role="status"><p>This showroom changed after editing began. Review the latest record before saving.</p><AppButton variant="secondary" disabled={busy} onClick={() => requestLoadLatest(observed)}>Load latest showroom</AppButton></div>}
+                {drawer.editing && listQ.refreshError && <div className="org-report-notice" role="status">Refresh the registry before saving these changes.<AppButton variant="secondary" disabled={busy} loading={listQ.isFetching} onClick={listQ.refetch}>Refresh registry</AppButton></div>}
+                <AppInput ref={codeRef} id="org-branches-code" label="Showroom code" required maxLength={20} value={form.code} disabled={busy} onChange={(value) => updateField('code', value)} onBlur={() => touch('code')} error={fieldError('code')} autoComplete="off" />
+                <AppInput id="org-branches-location" label="Location" required value={form.location} disabled={busy} onChange={(value) => updateField('location', value)} onBlur={() => touch('location')} error={fieldError('location')} />
+                {drawer.editing?.name && <p className="org-report-note">Display name retained: {drawer.editing.name}</p>}
+                <div className="org-branches-form-row">{[['city', 'City'], ['state', 'State']].map(([key, label]) => <AppInput key={key} id={`org-branches-${key}`} label={label} required value={form[key]} disabled={busy} onChange={(value) => updateField(key, value)} onBlur={() => touch(key)} error={fieldError(key)} />)}</div>
+                <AppTextarea id="org-branches-address" label="Address" required value={form.address} disabled={busy} onChange={(value) => updateField('address', value)} onBlur={() => touch('address')} error={fieldError('address')} />
+                <AppInput id="org-branches-gmap_link" label="Map link" required value={form.gmap_link} disabled={busy} onChange={(value) => updateField('gmap_link', value)} onBlur={() => touch('gmap_link')} error={fieldError('gmap_link')} hint="Use a complete http:// or https:// link." />
+                {branchMapUrl(form.gmap_link) && mapLink(form.gmap_link)}
+                {drawer.editing && <AppDropdown id="org-branches-is_active" label="Status" value={form.is_active} disabled={busy} options={statusOptions} allowClear={false} placeholder="Not recorded · unchanged" onChange={(value) => updateField('is_active', value)} />}
+                <p className="org-report-note">{drawer.editing ? 'Inactive showrooms remain in this registry and are excluded from operational showroom lists. Unrecorded status stays unchanged unless you select a status.' : 'New showrooms join the active roster. Registration does not establish a trading date.'}</p>
+                {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
+            </form>
+        </FormDrawer>
+        <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard showroom changes?" message="Your unsaved showroom changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
+            onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
+        <ConfirmDialog open={Boolean(rowAction)} busy={busy || Boolean(rowAction && listQ.isFetching)} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'}
+            title={rowAction?.type === 'delete' ? 'Delete showroom?' : rowAction?.row.is_active ? 'Deactivate showroom?' : 'Activate showroom?'}
+            confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : listQ.refreshError ? 'Refresh registry' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'} fallbackFocusRef={addRef}
+            message={<>{rowAction && `“${branchTitle(rowAction.row)}” (${rowAction.row.code}) ${rowAction.type === 'delete' ? 'will be permanently deleted. Linked business records can prevent deletion.' : rowAction.row.is_active ? 'will become inactive and leave operational showroom lists. It remains in this registry.' : 'will become active in operational showroom lists. This does not establish a trading date.'}`}
+                {actionUnavailable && <span className="org-branches-action-error" role="status">This showroom is no longer in the current results. Return to the registry and locate its latest record before continuing.</span>}
+                {actionChanged && <span className="org-branches-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
+                {listQ.refreshError && <span className="org-branches-action-error" role="status">The registry refresh failed. Refresh it before confirming this change.</span>}
+                {actionFailure && <span className="org-branches-action-error" role="alert">{actionFailure}</span>}</>}
+            onCancel={() => { if (!pending.current) setRowAction(null); }} onConfirm={onRowAction} />
+        <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Showrooms" templateNote="Showroom Code and City are required by the importer. Matching codes update existing records, including the importer-derived display name. Blank address, location, state and map values retain their stored values. Review partial results before retrying."
+            acceptedColumns={['Showroom Code', 'Location', 'City', 'Address', 'State', 'Google Map Link']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.branchesTemplate} onUpload={onBulkUpload} />
+    </PageContainer>;
+}
 export default BranchesList;

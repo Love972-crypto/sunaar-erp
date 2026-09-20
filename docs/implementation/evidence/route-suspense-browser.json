@@ -1,0 +1,28 @@
+{
+  "fixtureOnly": true,
+  "base": "http://127.0.0.1:5432",
+  "heldChunk": "/src/pages/org/RecentActivity.jsx",
+  "checks": [
+    {
+      "width": 390,
+      "heldRequests": 1,
+      "mutationsObserved": 4,
+      "shellMissing": 0,
+      "skeletonSeen": true,
+      "statusText": "Loading page",
+      "brandLoaderSeen": false
+    },
+    {
+      "width": 1440,
+      "heldRequests": 1,
+      "mutationsObserved": 5,
+      "shellMissing": 0,
+      "skeletonSeen": true,
+      "statusText": "Loading page",
+      "brandLoaderSeen": false
+    }
+  ],
+  "writes": [],
+  "errors": [],
+  "status": "pass"
+}

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import { requireExport } from '../middleware/exportPolicy.js';
 import * as ctrl from '../controllers/sales.controller.js';
 import * as whatIsSold from '../controllers/whatIsSold.controller.js';
 
@@ -20,11 +21,17 @@ router.post('/heal-queue/run-now', allowAdmin, ctrl.runHealNow);
  * server-side for non-admins. */
 const allowRead = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user');
 const allowReplenishment = requireRole('super_admin', 'admin', 'inventory');
+/* Every export route runs requireExport(dataset) from middleware/exportPolicy.js
+   instead of its view guard (SEC-16). OQ-17 makes export rights equal view
+   rights, so each dataset's roles equal the guard of the screen it exports;
+   exportPolicy.test.js checks both against web/src/App.jsx. */
 
 /* Central replenishment queue — deliberately unscoped across showrooms. */
-router.get ('/what-is-sold/export.xlsx',     allowReplenishment, whatIsSold.exportXlsx);
+router.get ('/what-is-sold/export.xlsx',     requireExport('whatIsSold'), whatIsSold.exportXlsx);
 router.get ('/what-is-sold/actions/history', allowReplenishment, whatIsSold.history);
 router.post('/what-is-sold/vendor-mapping',  allowReplenishment, whatIsSold.setVendorMapping);
+/* Read-only dry run of send-to-vendor: per-piece capacity reasons, nothing persisted. */
+router.post('/what-is-sold/capacity-preview', allowReplenishment, whatIsSold.capacityPreview);
 router.post('/what-is-sold/send-to-vendor',  allowReplenishment, whatIsSold.sendToVendor);
 router.post('/what-is-sold/actions',         allowReplenishment, whatIsSold.applyActions);
 router.get ('/what-is-sold',                 allowReplenishment, whatIsSold.list);
@@ -33,18 +40,24 @@ router.get('/insights',         allowRead, ctrl.getOverviewInsights);
 router.get('/insights/:cat',    allowRead, ctrl.getCategoryInsights);
 router.get('/pulse',            allowRead, ctrl.getPulse);
 router.get('/day',              allowRead, ctrl.getDay);
+/* Authorized active showroom roster + selection validity, without a fact scan. */
+router.get('/reporting-roster', allowRead, ctrl.getReportingRoster);
 router.get('/branches-trend',   allowRead, ctrl.getBranchesTrend);
 router.get('/rso/:name',        allowRead, ctrl.getRsoDetail);
 router.get('/branch/:code',     allowRead, ctrl.getBranchDetail);
 router.get('/rsos',             allowRead, ctrl.getRsos);
 router.get('/branches',         allowRead, ctrl.getBranchesList);
-router.get('/showrooms-range/export.xlsx', allowRead, ctrl.exportShowroomsByRangeXlsx);
+router.get('/showrooms-range/export.xlsx', requireExport('salesShowrooms'), ctrl.exportShowroomsByRangeXlsx);
 router.get('/showrooms-range',  allowRead, ctrl.getShowroomsByRange);
 router.get('/products',         allowRead, ctrl.getProducts);
 router.get('/vendors',          allowRead, ctrl.getVendors);
-router.get('/vendor-turn/export.xlsx', allowRead, ctrl.exportVendorTurnXlsx);
-router.get('/vendor-turn/breakdown',   allowRead, ctrl.getVendorTurnBreakdown);
-router.get('/vendor-turn',      allowRead, ctrl.getVendorTurn);
+/* Vendor Turn is an admin screen (App.jsx PRIV_ROLES, admin-only menu entry).
+   OQ-17 makes export rights equal view rights, so the list, the breakdown and
+   the XLSX all follow that screen (W10-07); showroom roles never had a page
+   for it and no longer reach its API either. */
+router.get('/vendor-turn/export.xlsx', requireExport('vendorTurn'), ctrl.exportVendorTurnXlsx);
+router.get('/vendor-turn/breakdown',   allowAdmin, ctrl.getVendorTurnBreakdown);
+router.get('/vendor-turn',      allowAdmin, ctrl.getVendorTurn);
 
 /* Vendor Turn 2 (VBI) retired 2026-08-19 per owner: "vendor turn 2 hata do,
    bas vendor turn par hi kaam karna hai". Its UI page was already removed
@@ -54,8 +67,10 @@ router.get('/vendor-turn',      allowRead, ctrl.getVendorTurn);
    Vendor Turn (Sir's formula, above) is now the single source of truth. */
 
 router.get('/transactions',     allowRead, ctrl.getTransactions);
-router.get('/rso-audit',         allowRead,  ctrl.getRsoAudit);
-router.get('/rso-audit/summary', allowRead,  ctrl.getRsoAuditSummary);
+// Audit history matches the existing admin-only frontend capability.
+router.get('/rso-audit',         allowAdmin, ctrl.getRsoAudit);
+router.get('/rso-audit/summary', allowAdmin, ctrl.getRsoAuditSummary);
+router.get('/rso-audit/export', requireExport('rsoAudit'), ctrl.getRsoAuditExport);
 router.post('/rso-audit/review', allowAdmin, ctrl.postRsoAuditReview);
 router.delete('/rso-audit/review', allowAdmin, ctrl.deleteRsoAuditReview);
 

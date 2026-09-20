@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { trainingApi } from '../../api/training.js';
+import { applyTrainingReceipt, createTrainingStartKey, decodeTrainingSession } from './trainingSessionProtocol.js';
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const MAX_DELTA_SECONDS = 20;
 const STALE_SESSION_MS = 60_000;
-
-const readSessionId = (response) => (
-    response?.data?.sessionId
-    ?? response?.data?.session_id
-    ?? response?.data?.id
-    ?? null
-);
 
 const safePosition = (value) => {
     const parsed = Number(value);
@@ -30,12 +24,6 @@ const pulseStatus = (response) => (
     ?? response?.data?.session_status
     ?? ''
 );
-
-const pulseAcceptedSeconds = (response, fallback) => {
-    const value = response?.data?.acceptedSeconds ?? response?.data?.accepted_seconds;
-    const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
-};
 
 const pulseIsClosed = (response) => Boolean(
     response?.data?.endedAt
@@ -77,6 +65,9 @@ export const useTrainingEngagement = ({
     const activeStartedAtRef = useRef(null);
     const pendingMillisecondsRef = useRef(0);
     const sessionIdRef = useRef(null);
+    const startKeyRef = useRef(null);
+    const receiptRef = useRef(null);
+    const submittedSecondsRef = useRef(new Map());
     const lastServerPulseAtRef = useRef(0);
     const nextSequenceRef = useRef(1);
     const startPromiseRef = useRef(null);
@@ -113,9 +104,24 @@ export const useTrainingEngagement = ({
         positionRef.current = safePosition(value);
     }, []);
 
+    const consumeReceipt = useCallback(receipt => {
+        const applied = applyTrainingReceipt(receiptRef.current, receipt, pendingMillisecondsRef.current);
+        receiptRef.current = applied.receipt;
+        pendingMillisecondsRef.current = applied.pendingMilliseconds;
+    }, []);
+
+    const recordSubmission = useCallback((sessionId, payload) => {
+        const key = `${sessionId}:${payload.sequence}`;
+        submittedSecondsRef.current.set(key, Math.max(submittedSecondsRef.current.get(key) || 0, payload.activeSeconds));
+        return () => submittedSecondsRef.current.get(key) ?? payload.activeSeconds;
+    }, []);
+
     const resetCompletedSession = useCallback((sessionId) => {
         if (sessionIdRef.current !== sessionId) return false;
         sessionIdRef.current = null;
+        startKeyRef.current = null;
+        receiptRef.current = null;
+        submittedSecondsRef.current.clear();
         lastServerPulseAtRef.current = 0;
         nextSequenceRef.current = 1;
         pendingMillisecondsRef.current = 0;
@@ -132,6 +138,9 @@ export const useTrainingEngagement = ({
     const releaseClosedSession = useCallback((sessionId) => {
         if (sessionIdRef.current !== sessionId) return;
         sessionIdRef.current = null;
+        startKeyRef.current = null;
+        receiptRef.current = null;
+        submittedSecondsRef.current.clear();
         lastServerPulseAtRef.current = 0;
         nextSequenceRef.current = 1;
         heartbeatPayloadRef.current = null;
@@ -145,6 +154,8 @@ export const useTrainingEngagement = ({
         const finalReason = pendingEndReasonRef.current || reason;
 
         const sessionId = sessionIdRef.current;
+        const requestedGeneration = generationRef.current;
+        const requestedResource = resourceIdRef.current;
         if (!sessionId) {
             if (startPromiseRef.current) deferredKeepaliveReasonRef.current = finalReason;
             return Promise.resolve(false);
@@ -168,19 +179,23 @@ export const useTrainingEngagement = ({
         keepaliveInFlightRef.current = true;
         pendingEndReasonRef.current = finalReason;
 
+        const submittedBound = recordSubmission(sessionId, payload);
         return trainingApi.endSessionKeepalive(sessionId, payload)
             .then((response) => {
-                if (!response.ok) throw new Error('Could not close the engagement session.');
+                if (requestedGeneration !== generationRef.current || sessionIdRef.current !== sessionId) return false;
+                const receipt = decodeTrainingSession(response, { resourceId: requestedResource, sessionId, sequence, submittedSeconds: submittedBound(), ending: true });
+                consumeReceipt(receipt);
                 if (resetCompletedSession(sessionId)) updateState('ended');
                 return true;
             })
             .catch(() => {
-                if (sessionIdRef.current === sessionId) {
+                if (requestedGeneration === generationRef.current && sessionIdRef.current === sessionId) {
                     keepaliveInFlightRef.current = false;
+                    updateState('error', 'Viewing activity could not be closed. Keep this page open while it retries.');
                 }
                 return false;
             });
-    }, [collectActiveMilliseconds, resetCompletedSession, updateState]);
+    }, [collectActiveMilliseconds, consumeReceipt, recordSubmission, resetCompletedSession, updateState]);
 
     const ensureSession = useCallback(() => {
         if (!readyRef.current || !resourceIdRef.current) return Promise.resolve(null);
@@ -189,26 +204,35 @@ export const useTrainingEngagement = ({
 
         const requestedResourceId = resourceIdRef.current;
         const requestedGeneration = generationRef.current;
+        const requestedStartKey = startKeyRef.current || createTrainingStartKey();
+        startKeyRef.current = requestedStartKey;
         updateState('starting');
 
-        const startPromise = trainingApi.startSession(requestedResourceId)
+        const startPromise = trainingApi.startSession(requestedResourceId, requestedStartKey)
             .then((response) => {
-                const sessionId = readSessionId(response);
-                if (!sessionId) throw new Error('Training session ID was not returned.');
+                const receipt = decodeTrainingSession(response, { resourceId: requestedResourceId, startKey: requestedStartKey });
+                const sessionId = receipt.sessionId;
 
-                if (requestedGeneration !== generationRef.current) {
+                if (requestedGeneration !== generationRef.current || !mountedRef.current) {
                     void trainingApi.endSessionKeepalive(sessionId, {
                         sequence: 1,
                         activeSeconds: 0,
                         playbackPositionSeconds: 0,
                         endReason: 'navigation',
-                    });
+                    }).catch(() => {});
+                    return null;
+                }
+
+                if (receipt.status !== 'open') {
+                    startKeyRef.current = null;
+                    updateState('ended');
                     return null;
                 }
 
                 sessionIdRef.current = sessionId;
+                receiptRef.current = null;
                 lastServerPulseAtRef.current = performance.now();
-                nextSequenceRef.current = 1;
+                nextSequenceRef.current = receipt.lastSequence + 1;
                 heartbeatPayloadRef.current = null;
                 endPayloadRef.current = null;
                 updateState('tracking');
@@ -220,7 +244,7 @@ export const useTrainingEngagement = ({
                 return sessionId;
             })
             .catch(() => {
-                if (requestedGeneration === generationRef.current) {
+                if (requestedGeneration === generationRef.current && mountedRef.current) {
                     updateState(
                         'error',
                         'Viewing activity could not be recorded. Check your connection and try again.',
@@ -242,12 +266,19 @@ export const useTrainingEngagement = ({
         includeZero = true,
         allowWhileFinishing = false,
     } = {}) => {
+        const requestedGeneration = generationRef.current;
+        const ownsLifecycle = () => mountedRef.current && requestedGeneration === generationRef.current;
+        if (!ownsLifecycle()) return false;
         if (keepaliveInFlightRef.current) return false;
         if (finishPromiseRef.current && !allowWhileFinishing) return false;
         if (heartbeatPromiseRef.current) return heartbeatPromiseRef.current;
 
         const sessionId = await ensureSession();
-        if (!sessionId || sessionId !== sessionIdRef.current) return false;
+        if (!ownsLifecycle() || !sessionId || sessionId !== sessionIdRef.current) return false;
+        // Another caller can finish awaiting the same start before this one.
+        // Coalesce before creating a payload or issuing any session work.
+        if (heartbeatPromiseRef.current) return heartbeatPromiseRef.current;
+        if (keepaliveInFlightRef.current || (finishPromiseRef.current && !allowWhileFinishing)) return false;
 
         collectActiveMilliseconds(activeRef.current);
 
@@ -266,9 +297,12 @@ export const useTrainingEngagement = ({
         }
 
         const payload = heartbeatPayloadRef.current;
+        const submittedBound = recordSubmission(sessionId, payload);
         const request = trainingApi.heartbeatSession(sessionId, payload)
             .then((response) => {
-                if (sessionIdRef.current !== sessionId) return false;
+                if (!ownsLifecycle() || sessionIdRef.current !== sessionId) return false;
+                const receipt = decodeTrainingSession(response, { resourceId: resourceIdRef.current, sessionId, sequence: payload.sequence, submittedSeconds: submittedBound() });
+                consumeReceipt(receipt);
 
                 if (pulseIsClosed(response)) {
                     releaseClosedSession(sessionId);
@@ -276,18 +310,14 @@ export const useTrainingEngagement = ({
                     return 'closed';
                 }
 
-                const acceptedSeconds = pulseAcceptedSeconds(response, payload.activeSeconds);
-                pendingMillisecondsRef.current = Math.max(
-                    0,
-                    pendingMillisecondsRef.current - (acceptedSeconds * 1000),
-                );
-                nextSequenceRef.current = payload.sequence + 1;
+                nextSequenceRef.current = Math.max(payload.sequence, receipt.lastSequence) + 1;
                 lastServerPulseAtRef.current = performance.now();
                 heartbeatPayloadRef.current = null;
                 updateState('tracking');
                 return true;
             })
             .catch(() => {
+                if (!ownsLifecycle() || sessionIdRef.current !== sessionId) return false;
                 updateState(
                     'error',
                     'Viewing activity is waiting to sync. Keep this page open and check your connection.',
@@ -302,6 +332,7 @@ export const useTrainingEngagement = ({
 
         heartbeatPromiseRef.current = request;
         const outcome = await request;
+        if (!ownsLifecycle()) return false;
         if (outcome !== 'closed') return outcome;
 
         const hasRecordableDelta = pendingMillisecondsRef.current >= 1000;
@@ -310,11 +341,14 @@ export const useTrainingEngagement = ({
         }
 
         const restartedSessionId = await ensureSession();
-        if (!restartedSessionId) return false;
+        if (!ownsLifecycle() || !restartedSessionId) return false;
         return flushHeartbeat({ includeZero, allowWhileFinishing });
-    }, [collectActiveMilliseconds, ensureSession, releaseClosedSession, updateState]);
+    }, [collectActiveMilliseconds, consumeReceipt, ensureSession, recordSubmission, releaseClosedSession, updateState]);
 
     const endSession = useCallback(async (reason = 'closed') => {
+        const requestedGeneration = generationRef.current;
+        const ownsLifecycle = () => mountedRef.current && requestedGeneration === generationRef.current;
+        if (!ownsLifecycle()) return false;
         collectActiveMilliseconds(false);
         activeRef.current = false;
         pendingEndReasonRef.current = reason;
@@ -322,6 +356,9 @@ export const useTrainingEngagement = ({
         if (finishPromiseRef.current) return finishPromiseRef.current;
 
         let activeSessionId = await ensureSession();
+        if (!ownsLifecycle()) return false;
+        if (finishPromiseRef.current) return finishPromiseRef.current;
+        if (keepaliveInFlightRef.current) return false;
         if (!activeSessionId || activeSessionId !== sessionIdRef.current) {
             pendingEndReasonRef.current = '';
             return false;
@@ -330,19 +367,20 @@ export const useTrainingEngagement = ({
         const finishRequest = (async () => {
             if (heartbeatPromiseRef.current) {
                 const heartbeatSucceeded = await heartbeatPromiseRef.current;
+                if (!ownsLifecycle()) return false;
                 if (!heartbeatSucceeded) {
                     const retrySucceeded = await flushHeartbeat({
                         includeZero: true,
                         allowWhileFinishing: true,
                     });
-                    if (!retrySucceeded) return false;
+                    if (!ownsLifecycle() || !retrySucceeded) return false;
                 }
             } else if (heartbeatPayloadRef.current) {
                 const retrySucceeded = await flushHeartbeat({
                     includeZero: true,
                     allowWhileFinishing: true,
                 });
-                if (!retrySucceeded) return false;
+                if (!ownsLifecycle() || !retrySucceeded) return false;
             }
 
             while (Math.floor(pendingMillisecondsRef.current / 1000) > MAX_DELTA_SECONDS) {
@@ -351,7 +389,7 @@ export const useTrainingEngagement = ({
                     includeZero: false,
                     allowWhileFinishing: true,
                 });
-                if (!chunkSucceeded) return false;
+                if (!ownsLifecycle() || !chunkSucceeded) return false;
                 if (pendingMillisecondsRef.current >= pendingBeforeFlush) break;
             }
 
@@ -371,15 +409,19 @@ export const useTrainingEngagement = ({
                 }
 
                 const payload = endPayloadRef.current;
+                const submittedBound = recordSubmission(activeSessionId, payload);
                 try {
                     const response = await trainingApi.endSession(activeSessionId, payload);
+                    if (!ownsLifecycle()) return false;
+                    const receipt = decodeTrainingSession(response, { resourceId: resourceIdRef.current, sessionId: activeSessionId, sequence: payload.sequence, submittedSeconds: submittedBound() });
+                    consumeReceipt(receipt);
                     const returnedReason = pulseEndReason(response);
 
                     if (!pulseIsClosed(response)) {
                         endPayloadRef.current = null;
                         nextSequenceRef.current = Math.max(
                             nextSequenceRef.current,
-                            payload.sequence + 1,
+                            payload.sequence + 1, receipt.lastSequence + 1,
                         );
                         continue;
                     }
@@ -392,13 +434,14 @@ export const useTrainingEngagement = ({
                             return true;
                         }
                         activeSessionId = await ensureSession();
-                        if (!activeSessionId) return false;
+                        if (!ownsLifecycle() || !activeSessionId) return false;
                         continue;
                     }
 
                     if (resetCompletedSession(activeSessionId)) updateState('ended');
                     return true;
                 } catch {
+                    if (!ownsLifecycle()) return false;
                     updateState(
                         'error',
                         'Viewing activity could not be closed. Keep this page open while it retries.',
@@ -416,8 +459,10 @@ export const useTrainingEngagement = ({
         return succeeded;
     }, [
         collectActiveMilliseconds,
+        consumeReceipt,
         ensureSession,
         flushHeartbeat,
+        recordSubmission,
         releaseClosedSession,
         resetCompletedSession,
         updateState,
@@ -444,6 +489,9 @@ export const useTrainingEngagement = ({
 
             generationRef.current += 1;
             sessionIdRef.current = null;
+            startKeyRef.current = null;
+            receiptRef.current = null;
+            submittedSecondsRef.current.clear();
             lastServerPulseAtRef.current = 0;
             nextSequenceRef.current = 1;
             pendingMillisecondsRef.current = 0;

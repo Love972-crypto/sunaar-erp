@@ -1,0 +1,314 @@
+{
+  "fixtureOnly": true,
+  "widths": [],
+  "checks": [
+    "conflict keeps note; explicit refresh adopts new anchor; save then succeeds",
+    "summary error retry, empty attached pager, invalid scope blocks report/export",
+    "history error retries; unconfirmed review retains note and blocks retry; incomplete export never downloads",
+    "Pending note/remount/duplicate/failure/discard 360",
+    "Pending note/remount/duplicate/failure/discard 1440",
+    "Cleared owner suppresses late outcome, draft recreation and toast",
+    "Cleared owner suppresses late export failure as well as successful outcome"
+  ],
+  "requests": [
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/review",
+      "method": "POST",
+      "query": {},
+      "body": {
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]",
+        "expected_change_id": "1",
+        "expected_review_id": null,
+        "note": "Keep my note after conflict"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-01",
+        "page": "1",
+        "perPage": "15",
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/review",
+      "method": "POST",
+      "query": {},
+      "body": {
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]",
+        "expected_change_id": "99",
+        "expected_review_id": null,
+        "note": "Keep my note after conflict"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "OUTSIDE",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-01",
+        "page": "1",
+        "perPage": "15",
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-01",
+        "page": "1",
+        "perPage": "15",
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/review",
+      "method": "POST",
+      "query": {},
+      "body": {
+        "group_id": "source:[\"2025-04-01\",\"BB\",\"SAME\",\"TAG-0\",-1]",
+        "expected_change_id": "2",
+        "expected_review_id": null,
+        "note": "Retain after unconfirmed response"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/export",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-14",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/review",
+      "method": "POST",
+      "query": {},
+      "body": {
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]",
+        "expected_change_id": "1",
+        "expected_review_id": null,
+        "note": "Retained pending note 360"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-01",
+        "page": "1",
+        "perPage": "15",
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-14",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-14",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/review",
+      "method": "POST",
+      "query": {},
+      "body": {
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]",
+        "expected_change_id": "1",
+        "expected_review_id": null,
+        "note": "Retained pending note 1440"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-01",
+        "page": "1",
+        "perPage": "15",
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2026-09-01",
+        "to": "2026-09-14",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/review",
+      "method": "POST",
+      "query": {},
+      "body": {
+        "group_id": "source:[\"2025-04-01\",\"AA\",\"SAME\",\"TAG-0\",1]",
+        "expected_change_id": "1",
+        "expected_review_id": null,
+        "note": "Old session note"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/summary",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "page": "1",
+        "perPage": "15",
+        "status": "all"
+      }
+    },
+    {
+      "path": "/api/sales/rso-audit/export",
+      "method": "GET",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2025-04-30",
+        "branchCodes": "",
+        "status": "all"
+      }
+    }
+  ],
+  "errors": [],
+  "status": "PASS"
+}

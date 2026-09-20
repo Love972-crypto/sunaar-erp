@@ -1,199 +1,65 @@
 import * as svc from '../services/reports.service.js';
-import { pool } from '../config/db.js';
+import { reportBranchOptions } from '../services/legacyBranchOfficeMappings.service.js';
+import { reportDateInputs, reportPositiveInteger } from '../utils/reportInputs.js';
+import { shapeReportResult } from '../utils/reportResult.js';
 
-const shape = (result, extras = {}) => ({
-    rowCount:    result.recordset?.length ?? 0,
-    columns:     extractColumns(result),
-    rows:        result.recordset || [],
-    executionMs: result._ms ?? null,
-    cached:      result._cached ?? false,
-    cacheAgeMs:  result._cacheAgeMs ?? null,
-    source:      result._source ?? 'mssql',
-    warning:     result._warning ?? null,
-    ...extras,
-});
-
-const extractColumns = (result) => {
-    if (!result.recordset?.columns) {
-        const first = result.recordset?.[0];
-        return first ? Object.keys(first) : [];
-    }
-    return Object.keys(result.recordset.columns);
-};
-
-/* Classify report errors for the client:
-   - validation (missing dates)   → 400
-   - transient connection drops    → 503 (client may retry)
-   - SP / SQL data errors          → 500 (real bug)            */
-const classifyErr = (err) => {
-    if (err?.status) return err.status;
-    const code = err?.code || err?.originalError?.code || '';
-    if (['ESOCKET','ECONNCLOSED','ECONNRESET','ETIMEOUT','ETIMEDOUT','EPIPE','EAI_AGAIN'].includes(code)) {
-        return 503;
-    }
-    return 500;
-};
-
-const friendlyMessage = (status, err) => {
-    if (status === 400) return 'Invalid input.';
-    if (status === 503) return 'Database is temporarily unreachable. Please retry.';
-    /* The single most common "real bug" here is the upstream stored procedure
-       going missing/renamed on JewelDB (EREQUEST "Could not find stored
-       procedure"). Say so plainly instead of a generic error so the owner
-       knows it's a SQL-Server fix, not an app retry. */
-    if (/could not find stored procedure/i.test(err?.message || '')) {
-        return 'Report data source is unavailable — the stored procedure is missing on JewelDB (SQL Server). It must be restored there before this report can run.';
-    }
-    return 'Could not run report.';
-};
-
-const handle = (fn) => async (req, res) => {
-    try {
-        const result = await fn(req);
-        res.json(shape(result));
-    } catch (err) {
-        const status = classifyErr(err);
-        console.error(`reports controller error (HTTP ${status}):`, err.message);
-        res.status(status).json({
-            message: friendlyMessage(status, err),
-            detail:  err.message,
-            code:    err.code || err.originalError?.code || null,
-        });
+const transientCodes = new Set(['ESOCKET', 'ECONNCLOSED', 'ECONNRESET', 'ETIMEOUT', 'ETIMEDOUT', 'EPIPE', 'EAI_AGAIN', 'ENOTOPEN']);
+const handle = fn => async (req, res) => {
+    try { res.json(shapeReportResult(await fn(req))); }
+    catch (err) {
+        const status = [400, 403, 409].includes(err?.status) ? err.status
+            : transientCodes.has(err?.code) || transientCodes.has(err?.originalError?.code) ? 503 : 500;
+        // Keep source diagnostics on the server; never return SQL or connection details.
+        console.error(`reports controller error (HTTP ${status}):`, err?.code || 'REPORT_FAILED');
+        res.status(status).json({ message: status === 400 ? err.message
+            : status === 403 ? 'This report selection is unavailable for your account.'
+            : status === 409 ? 'Showroom routing changed or is ambiguous. Reload the report catalog.'
+            : status === 503 ? 'The report source is temporarily unavailable. Try again.'
+            : 'Could not load this report from the source. Try again or contact support.' });
     }
 };
 
-// Parse YYYY-MM-DD → DD/MM/YYYY (for SQL Server dmy SPs).
-// Validates the shape; returns null if invalid.
-const dateParam = (q) => {
-    if (!q) return null;
-    const s = String(q).trim();
-    return svc.toSqlDate(s) || s;     // allow already DD/MM/YYYY too
-};
+export const stockAllBranches = handle(req => svc.stockAllBranches({ bypassCache: req.query?.fresh === '1' }));
+export const productOrderStatusHo = handle(req => svc.productOrderStatusHo({ bypassCache: req.query?.fresh === '1' }));
 
-// ─── 1) /stock-all-branches  (GET, no body) ───────────────────────────
-export const stockAllBranches = handle(async (req) => {
-    const bypassCache = req.query.fresh === '1';
-    return svc.stockAllBranches({ bypassCache });
+const dated = (service, { optional = false, instalments = false } = {}) => handle(async req => {
+    const { fromDate, toDate, requestedRange } = reportDateInputs(req.body, { optional });
+    const params = { fromDate, toDate };
+    if (instalments) params.prematuredInstNo = reportPositiveInteger(req.body?.prematuredInstNo,
+        { label: 'Pre-matured instalment cutoff', optional: true, defaultValue: 6 });
+    return { ...await service(params), _requestedRange: requestedRange };
 });
+export const paymentWiseCollection = dated(svc.paymentWiseCollection);
+export const rsoDailyPerformance = dated(svc.rsoDailyPerformance);
+export const tagWiseSaleDetailsHo = dated(svc.tagWiseSaleDetailsHo);
+export const saleSummaryPrevFY = dated(svc.saleSummaryPrevFY, { optional: true });
+export const newCustomerCreateDateWise = dated(svc.newCustomerCreateDateWise);
+export const rsoWiseNewPrematured = dated(svc.rsoWiseNewPrematured, { instalments: true });
 
-// ─── 1b) /product-order-status-ho  (GET, no body) ─────────────────────
-export const productOrderStatusHo = handle(async (req) => {
-    const bypassCache = req.query.fresh === '1';
-    return svc.productOrderStatusHo({ bypassCache });
-});
-
-// ─── 2) /payment-wise-collection  (POST { fromDate, toDate }) ─────────
-export const paymentWiseCollection = handle(async (req) => {
-    const fromDate = dateParam(req.body.fromDate);
-    const toDate   = dateParam(req.body.toDate);
-    if (!fromDate || !toDate) {
-        const e = new Error('fromDate and toDate are required (YYYY-MM-DD).');
-        e.status = 400; throw e;
-    }
-    return svc.paymentWiseCollection({ fromDate, toDate });
-});
-
-// ─── 3) /rso-daily-performance ────────────────────────────────────────
-export const rsoDailyPerformance = handle(async (req) => {
-    const fromDate = dateParam(req.body.fromDate);
-    const toDate   = dateParam(req.body.toDate);
-    if (!fromDate || !toDate) {
-        const e = new Error('fromDate and toDate are required.');
-        e.status = 400; throw e;
-    }
-    return svc.rsoDailyPerformance({ fromDate, toDate });
-});
-
-// ─── 4) /tag-wise-sale-details-ho ─────────────────────────────────────
-export const tagWiseSaleDetailsHo = handle(async (req) => {
-    const fromDate = dateParam(req.body.fromDate);
-    const toDate   = dateParam(req.body.toDate);
-    if (!fromDate || !toDate) {
-        const e = new Error('fromDate and toDate are required.');
-        e.status = 400; throw e;
-    }
-    return svc.tagWiseSaleDetailsHo({ fromDate, toDate });
-});
-
-// ─── 5) /sale-summary-prev-fy  (DATETIME = NULL allowed) ──────────────
-export const saleSummaryPrevFY = handle(async (req) => {
-    const fromDate = dateParam(req.body.fromDate);   // may be null
-    const toDate   = dateParam(req.body.toDate);
-    return svc.saleSummaryPrevFY({ fromDate, toDate });
-});
-
-// ─── 6) /new-customer-create-datewise ─────────────────────────────────
-export const newCustomerCreateDateWise = handle(async (req) => {
-    const fromDate = dateParam(req.body.fromDate);
-    const toDate   = dateParam(req.body.toDate);
-    if (!fromDate || !toDate) {
-        const e = new Error('fromDate and toDate are required.');
-        e.status = 400; throw e;
-    }
-    return svc.newCustomerCreateDateWise({ fromDate, toDate });
-});
-
-// ─── 7) /rso-wise-new-prematured  (POST { fromDate, toDate, prematuredInstNo }) ─
-export const rsoWiseNewPrematured = handle(async (req) => {
-    const fromDate = dateParam(req.body.fromDate);
-    const toDate   = dateParam(req.body.toDate);
-    if (!fromDate || !toDate) {
-        const e = new Error('fromDate and toDate are required.');
-        e.status = 400; throw e;
-    }
-    let prematuredInstNo = Number.parseInt(req.body.prematuredInstNo, 10);
-    if (!Number.isFinite(prematuredInstNo) || prematuredInstNo < 1) prematuredInstNo = 6;
-    return svc.rsoWiseNewPrematured({ fromDate, toDate, prematuredInstNo });
-});
-
-// ─── 8) /scheme-customer-active-group  (POST { boid }) ────────────────
-/* Only param is @BOID int. Blank/absent → null, which makes the service
-   run the SP with no parameter at all (SP's own default decides). */
-export const schemeCustomerActiveGroupHo = handle(async (req) => {
-    const raw = req.body?.boid;
-    let boid = null;
-    if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
-        boid = Number.parseInt(raw, 10);
-        if (!Number.isFinite(boid)) {
-            const e = new Error('boid must be a whole number (or left empty).');
-            e.status = 400; throw e;
+export const schemeCustomerActiveGroupHo = handle(async req => {
+    const boid = reportPositiveInteger(req.body?.boid, { label: 'Showroom source ID', optional: true });
+    if (boid !== null) {
+        const options = await reportBranchOptions(req.user);
+        if (!options.some(option => option.status === 'mapped' && option.boid === boid)) {
+            throw Object.assign(new Error('Unavailable showroom routing.'), { status: 409 });
         }
     }
-    return svc.schemeCustomerActiveGroupHo({ boid });
+    return { ...await svc.schemeCustomerActiveGroupHo({ boid }), _requestedBoid: boid };
 });
 
-// ─── /catalog  — frontend reads this to render the report list ────────
-/* The BOID hint used to be a hard-coded 5-branch string that went stale the
-   moment a showroom opened — JMI and N18 were missing from it, on the very
-   screen that tells a user which id to type. Built from data instead, so it
-   is right for every future showroom with no edit. Best-effort: on a DB
-   error the hint degrades to generic text rather than failing the catalog. */
-const boidHintText = async () => {
-    try {
-        const { rows } = await pool.query(
-            `SELECT DISTINCT split_part(dp.store_code, '-', 1)::int AS boid,
-                    UPPER(b.code) AS code
-               FROM collections.daily_performance dp
-               JOIN core.branches b ON b.id = dp._branch_id
-              WHERE dp.store_code ~ '^[0-9]+-' AND b.is_active = TRUE
-              ORDER BY 1`,
-        );
-        if (!rows.length) return 'Leave empty for ALL branches.';
-        return 'Leave empty for ALL branches. To narrow: '
-             + rows.map((r) => `${r.boid} = ${r.code}`).join(' · ') + '.';
-    } catch {
-        return 'Leave empty for ALL branches, or enter a branch-office id to narrow.';
-    }
-};
-
 export const catalog = async (req, res) => {
-    const boidHint = await boidHintText();
+    let branchOptions = [], branchOptionsError = null;
+    try { branchOptions = await reportBranchOptions(req.user); }
+    catch { branchOptionsError = 'Showroom routing is unavailable. Retry before running a showroom-specific report.'; }
+    const boidHint = 'Choose a mapped showroom, or use the source default. Missing or ambiguous routing cannot be selected.';
     res.json({
+        canRun: req.user?.role === 'super_admin',
+        branchOptions, branchOptionsError,
         reports: [
             {
                 key:    'stock-all-branches',
                 name:   'Stock — All Branches (HO)',
-                desc:   'Consolidated stock across every branch. No date input — current snapshot.',
+                desc:   'Head-office stock rows from the source snapshot. No date input; source coverage may be incomplete.',
                 method: 'GET',
                 path:   '/api/reports/stock-all-branches',
                 needsDates: false,
@@ -202,7 +68,7 @@ export const catalog = async (req, res) => {
             {
                 key:    'product-order-status-ho',
                 name:   'Product Order Status — All Branches (HO)',
-                desc:   'Open product orders across every branch with item photo, vendor, weight, size, making % and delivery date. No date input — current snapshot.',
+                desc:   'Head-office product order rows with photo, vendor, weight, size and delivery date. No date input.',
                 method: 'GET',
                 path:   '/api/reports/product-order-status-ho',
                 needsDates: false,
@@ -235,7 +101,7 @@ export const catalog = async (req, res) => {
             {
                 key:    'sale-summary-prev-fy',
                 name:   'Sale Summary — Previous FY',
-                desc:   'Previous financial year sale summary. Dates optional.',
+                desc:   'Previous financial year sale summary. Leave both dates empty for the source default; the returned reporting window is not independently confirmed.',
                 method: 'POST',
                 path:   '/api/reports/sale-summary-prev-fy',
                 needsDates: true,
@@ -244,7 +110,7 @@ export const catalog = async (req, res) => {
             {
                 key:    'new-customer-create-datewise',
                 name:   'New Customers — Date-Wise (HO)',
-                desc:   'Customers newly created in the selected date range, across all branches at HO.',
+                desc:   'Customer records created in the selected source date range. Creation date does not establish a first purchase.',
                 method: 'POST',
                 path:   '/api/reports/new-customer-create-datewise',
                 needsDates: true,
@@ -262,7 +128,7 @@ export const catalog = async (req, res) => {
             {
                 key:    'scheme-customer-active-group',
                 name:   'Scheme Customers — Active Group (HO)',
-                desc:   'Scheme-wise customer + group status across every branch — enrollment, maturity, instalments paid, draw no/date, RSO. No dates. Leave BOID empty for all branches (~40k rows, takes ~15-20s), or enter a branch-office id to narrow it.',
+                desc:   'Source scheme and customer group records. Choose a mapped showroom to narrow the request. The source default can return a large result and may take several minutes.',
                 method: 'POST',
                 path:   '/api/reports/scheme-customer-active-group',
                 needsDates: false,

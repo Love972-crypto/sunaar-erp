@@ -1,0 +1,539 @@
+{
+  "fixtureOnly": true,
+  "month": "2026-09",
+  "checks": [
+    {
+      "width": 360,
+      "page": "showroom",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": 288,
+      "errorHeight": 288
+    },
+    {
+      "width": 360,
+      "page": "rso",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 360,
+      "page": "kitty",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 360,
+      "page": "staff",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 360,
+      "page": "scoring",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 360,
+      "page": "payout",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 360,
+      "page": "rso",
+      "alertQueueFailure": "pass"
+    },
+    {
+      "width": 360,
+      "page": "showroom",
+      "blankedSaleNamedAsZero": "pass",
+      "blankedGoBackSavesNothing": "pass",
+      "blankedSaveAnywayBody": "pass"
+    },
+    {
+      "width": 360,
+      "page": "showroom",
+      "monthCopyLockLinkGuards": "pass",
+      "beforeunload": "pass",
+      "reviewDialog": "pass",
+      "saveAcceptedByContract": "pass",
+      "lockConfirmSingleRequest": "pass",
+      "serverChangedBlocksSave": "pass",
+      "reasonRequiredUnlockCopyClear": "pass",
+      "reasonRefusalInline": "pass"
+    },
+    {
+      "width": 360,
+      "page": "rso",
+      "blankedTargetNamedAsZero": "pass",
+      "blankedGoBackSavesNothing": "pass",
+      "blankedTargetSentAsClear": "pass"
+    },
+    {
+      "width": 360,
+      "page": "rso",
+      "draftAcrossPages": "pass",
+      "saveSendsAllDirtyRows": "pass",
+      "saveAcceptedByContract": "pass",
+      "monthCopyLockGuards": "pass",
+      "markInactiveConfirm": "pass",
+      "serverChangedBlocksSave": "pass",
+      "clearReasonRequired": "pass"
+    },
+    {
+      "width": 360,
+      "page": "kitty",
+      "monthSyncGuards": "pass",
+      "cutoffWarnGoBackKeepsDraft": "pass",
+      "cutoffWarnSaveAnywayClampNoted": "pass",
+      "saveAcceptedByContract": "pass",
+      "staleFingerprint409": "pass",
+      "backfillRangeValidation": "pass",
+      "backfillConfirm": "pass",
+      "linkOpensDuringSync": "pass"
+    },
+    {
+      "width": 360,
+      "page": "staff",
+      "tabMonthGuards": "pass",
+      "refetchKeepsDraft": "pass",
+      "serverChangedBlocksSave": "pass",
+      "reviewDialog": "pass",
+      "configCarriesClassAndVersion": "pass",
+      "saveAcceptedByContract": "pass",
+      "linkHeldWhileSaving": "pass",
+      "staleVersion409": "pass"
+    },
+    {
+      "width": 360,
+      "page": "scoring",
+      "checkboxAudit": [
+        {
+          "name": "Scoring for QA1",
+          "wrapped": true,
+          "inline": true,
+          "disabled": true,
+          "target": {
+            "width": 302,
+            "height": 51.27
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        },
+        {
+          "name": "Scoring for QA2",
+          "wrapped": true,
+          "inline": true,
+          "disabled": true,
+          "target": {
+            "width": 302,
+            "height": 51.27
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        },
+        {
+          "name": "Active: Sale achievement",
+          "wrapped": true,
+          "inline": false,
+          "disabled": true,
+          "target": {
+            "width": 44,
+            "height": 44
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        },
+        {
+          "name": "Active: Mystery audit",
+          "wrapped": true,
+          "inline": false,
+          "disabled": true,
+          "target": {
+            "width": 44,
+            "height": 44
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        }
+      ]
+    },
+    {
+      "width": 360,
+      "page": "scoring",
+      "blankLabelBlocks": "pass",
+      "weightageReview": "pass",
+      "configCarriesClassAndVersion": "pass",
+      "saveAcceptedByContract": "pass",
+      "tabMonthGuards": "pass",
+      "serverChangedBlocksSave": "pass",
+      "cancelGuard": "pass",
+      "staleVersion409": "pass",
+      "appCheckbox": "pass",
+      "checkboxNamesUnchanged": "pass",
+      "checkboxTargets44At360": "pass",
+      "checkboxHandlersSave": "pass"
+    },
+    {
+      "width": 360,
+      "page": "payout",
+      "finalizeConfirm": "pass",
+      "cancelSendsNothing": "pass",
+      "doubleClickSingleRequest": "pass",
+      "persistentTotalChangeNote": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "showroom",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": 288,
+      "errorHeight": 288
+    },
+    {
+      "width": 1440,
+      "page": "rso",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 1440,
+      "page": "kitty",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 1440,
+      "page": "staff",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 1440,
+      "page": "scoring",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 1440,
+      "page": "payout",
+      "failedLoadAlert": "pass",
+      "retry": "pass",
+      "editLockedAfterFailure": "pass",
+      "loadingHeight": null,
+      "errorHeight": null
+    },
+    {
+      "width": 1440,
+      "page": "rso",
+      "alertQueueFailure": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "showroom",
+      "blankedSaleNamedAsZero": "pass",
+      "blankedGoBackSavesNothing": "pass",
+      "blankedSaveAnywayBody": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "showroom",
+      "monthCopyLockLinkGuards": "pass",
+      "beforeunload": "pass",
+      "reviewDialog": "pass",
+      "saveAcceptedByContract": "pass",
+      "lockConfirmSingleRequest": "pass",
+      "serverChangedBlocksSave": "pass",
+      "reasonRequiredUnlockCopyClear": "pass",
+      "reasonRefusalInline": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "rso",
+      "blankedTargetNamedAsZero": "pass",
+      "blankedGoBackSavesNothing": "pass",
+      "blankedTargetSentAsClear": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "rso",
+      "draftAcrossPages": "pass",
+      "saveSendsAllDirtyRows": "pass",
+      "saveAcceptedByContract": "pass",
+      "monthCopyLockGuards": "pass",
+      "markInactiveConfirm": "pass",
+      "serverChangedBlocksSave": "pass",
+      "clearReasonRequired": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "kitty",
+      "monthSyncGuards": "pass",
+      "cutoffWarnGoBackKeepsDraft": "pass",
+      "cutoffWarnSaveAnywayClampNoted": "pass",
+      "saveAcceptedByContract": "pass",
+      "staleFingerprint409": "pass",
+      "backfillRangeValidation": "pass",
+      "backfillConfirm": "pass",
+      "linkOpensDuringSync": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "staff",
+      "tabMonthGuards": "pass",
+      "refetchKeepsDraft": "pass",
+      "serverChangedBlocksSave": "pass",
+      "reviewDialog": "pass",
+      "configCarriesClassAndVersion": "pass",
+      "saveAcceptedByContract": "pass",
+      "linkHeldWhileSaving": "pass",
+      "staleVersion409": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "scoring",
+      "checkboxAudit": [
+        {
+          "name": "Scoring for QA1",
+          "wrapped": true,
+          "inline": true,
+          "disabled": true,
+          "target": {
+            "width": 555,
+            "height": 52.23
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        },
+        {
+          "name": "Scoring for QA2",
+          "wrapped": true,
+          "inline": true,
+          "disabled": true,
+          "target": {
+            "width": 555,
+            "height": 52.23
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        },
+        {
+          "name": "Active: Sale achievement",
+          "wrapped": true,
+          "inline": false,
+          "disabled": true,
+          "target": {
+            "width": 44,
+            "height": 44
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        },
+        {
+          "name": "Active: Mystery audit",
+          "wrapped": true,
+          "inline": false,
+          "disabled": true,
+          "target": {
+            "width": 44,
+            "height": 44
+          },
+          "box": {
+            "width": 20,
+            "height": 20
+          }
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "page": "scoring",
+      "blankLabelBlocks": "pass",
+      "weightageReview": "pass",
+      "configCarriesClassAndVersion": "pass",
+      "saveAcceptedByContract": "pass",
+      "tabMonthGuards": "pass",
+      "serverChangedBlocksSave": "pass",
+      "cancelGuard": "pass",
+      "staleVersion409": "pass",
+      "appCheckbox": "pass",
+      "checkboxNamesUnchanged": "pass",
+      "checkboxTargets44At360": "not measured",
+      "checkboxHandlersSave": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "payout",
+      "finalizeConfirm": "pass",
+      "cancelSendsNothing": "pass",
+      "doubleClickSingleRequest": "pass",
+      "persistentTotalChangeNote": "pass"
+    },
+    {
+      "width": 360,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "phone drawer, full-row 44px button",
+      "closeDropsDraft": "pass",
+      "cleanPickChangesMonth": "pass"
+    },
+    {
+      "width": 390,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "phone drawer, full-row 44px button",
+      "closeDropsDraft": "pass",
+      "cleanPickChangesMonth": "pass"
+    },
+    {
+      "width": 430,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "phone drawer, full-row 44px button",
+      "closeDropsDraft": "pass",
+      "cleanPickChangesMonth": "pass"
+    },
+    {
+      "width": 768,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "inline",
+      "closeDropsDraft": "n/a (inline)",
+      "cleanPickChangesMonth": "pass"
+    },
+    {
+      "width": 1024,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "inline",
+      "closeDropsDraft": "n/a (inline)",
+      "cleanPickChangesMonth": "pass"
+    },
+    {
+      "width": 1280,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "inline",
+      "closeDropsDraft": "n/a (inline)",
+      "cleanPickChangesMonth": "pass"
+    },
+    {
+      "width": 1440,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "inline",
+      "closeDropsDraft": "n/a (inline)",
+      "cleanPickChangesMonth": "pass"
+    },
+    {
+      "width": 1920,
+      "page": "U225 month filter",
+      "pages": 8,
+      "overflow": "none",
+      "placement": "inline",
+      "closeDropsDraft": "n/a (inline)",
+      "cleanPickChangesMonth": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "nativeDialogs": [],
+  "blockedExternal": [],
+  "overflow": [],
+  "routeErrors": [],
+  "writes": [
+    "PUT /targets/store → 200",
+    "PUT /targets/store → 200",
+    "POST /targets/lock → 200",
+    "POST /targets/unlock → 422",
+    "POST /targets/unlock → 200",
+    "POST /targets/copy → 200",
+    "POST /targets/store/clear → 200",
+    "PUT /targets/rso → 200",
+    "POST /targets/rso/clear → 200",
+    "PUT /kitty/config → 200",
+    "PUT /kitty/config → 200",
+    "PUT /kitty/config → 409",
+    "POST /kitty/backfill → 200",
+    "POST /kitty/sync-month → 200",
+    "PUT /targets/staff-incentive → 200",
+    "PUT /targets/staff-incentive → 200",
+    "PUT /targets/staff-incentive → 409",
+    "PUT /targets/scoring → 200",
+    "PUT /targets/scoring → 409",
+    "PUT /targets/scoring → 200",
+    "POST /targets/incentive-finalize → 200",
+    "PUT /targets/store → 200",
+    "PUT /targets/store → 200",
+    "POST /targets/lock → 200",
+    "POST /targets/unlock → 422",
+    "POST /targets/unlock → 200",
+    "POST /targets/copy → 200",
+    "POST /targets/store/clear → 200",
+    "PUT /targets/rso → 200",
+    "POST /targets/rso/clear → 200",
+    "PUT /kitty/config → 200",
+    "PUT /kitty/config → 200",
+    "PUT /kitty/config → 409",
+    "POST /kitty/backfill → 200",
+    "POST /kitty/sync-month → 200",
+    "PUT /targets/staff-incentive → 200",
+    "PUT /targets/staff-incentive → 200",
+    "PUT /targets/staff-incentive → 409",
+    "PUT /targets/scoring → 200",
+    "PUT /targets/scoring → 409",
+    "PUT /targets/scoring → 200",
+    "POST /targets/incentive-finalize → 200"
+  ]
+}

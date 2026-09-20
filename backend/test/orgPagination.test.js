@@ -206,7 +206,7 @@ test('org recent activity rejects page-size overrides while preserving status sc
             assert.deepEqual(totalCall.params, [from, to, '%Carol%']);
             assert.deepEqual(dataCall.params, [from, to, '%Carol%', 15, expected.offset]);
             assert.match(totalCall.sql, /a\.last_login_at IS NULL/i);
-            assert.match(totalCall.sql, /a\.created_at::date BETWEEN \$1 AND \$2/i);
+            assert.match(totalCall.sql, /a\.created_at AT TIME ZONE 'Asia\/Kolkata'\)::date BETWEEN \$1 AND \$2/i);
         }
     } finally {
         pool.query = originalQuery;

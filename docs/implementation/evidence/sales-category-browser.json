@@ -1,0 +1,1784 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "requests": [
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/transactions",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "2",
+        "perPage": "15",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branch/AA",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/rso/Fixture%20person-42",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA",
+        "cat": "gold-plain"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "OUTSIDE"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "CC"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "EE"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "DD"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-19",
+        "cat": "gold-plain",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-18",
+        "cat": "gold-plain",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-19",
+        "to": "2026-09-19",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-18",
+        "to": "2026-09-18",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "HH"
+      }
+    }
+  ],
+  "errors": [],
+  "checks": [
+    "eight-width geometry",
+    "source exact/null values",
+    "fixed15 entity/raw pagination",
+    "null-gap/signed charts",
+    "registered/missing/zero roster",
+    "keyboard expansion",
+    "lazy raw drill",
+    "complete scoped CSV",
+    "category/showroom/RSO origin navigation",
+    "invalid selection",
+    "initial error/retry",
+    "cached refresh failure",
+    "empty contributions",
+    "unavailable amounts",
+    "loading shell",
+    "exact large raw decimal tooltip"
+  ],
+  "rawCount": 18,
+  "passed": true
+}

@@ -1,0 +1,11 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    1440
+  ],
+  "checks": [
+    "clean screenshots after authored entrance animations finish"
+  ],
+  "errors": []
+}

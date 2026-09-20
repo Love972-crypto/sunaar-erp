@@ -1,0 +1,119 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "unconfiguredEmptyCopy": "pass",
+      "noEndlessSkeleton": "pass",
+      "pagerZero": "pass",
+      "neverSyncedCopy": "pass",
+      "istLabels": "pass",
+      "overflow": "none"
+    },
+    {
+      "invalidSaveFocusesFirstInvalidField": "pass",
+      "invalidSaveSendsNothing": "pass"
+    },
+    {
+      "failedSaveFocusesInlineAlert": "pass",
+      "failedSaveRetainsValues": "pass"
+    },
+    {
+      "staleStatusNoteWithIst": "pass",
+      "staleNoteClears": "pass"
+    },
+    {
+      "dirtyLinkGuardConfirmDialog": "pass",
+      "keepEditingRetainsEdit": "pass",
+      "discardNavigates": "pass"
+    },
+    {
+      "cleanNavigationUnprompted": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "writes": [
+    "PUT /integrations/whatsapp",
+    "PUT /integrations/whatsapp"
+  ],
+  "blockedExternal": [],
+  "savedFieldKeys": [
+    [
+      "businessPortfolioId",
+      "wabaId",
+      "phoneNumberId",
+      "metaAppId",
+      "webhookCallbackUrl"
+    ],
+    [
+      "businessPortfolioId",
+      "wabaId",
+      "phoneNumberId",
+      "metaAppId",
+      "webhookCallbackUrl"
+    ]
+  ]
+}

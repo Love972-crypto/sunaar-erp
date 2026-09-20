@@ -1,625 +1,114 @@
-/* ============================================================
-   AUTH — Anvatrix visual language (scoped: .auth2)
-   Light neutral canvas + soft aurora washes + fine grid,
-   thin vibrant hairline on top, single centered card.
-   Oswald everywhere, fluid type via --fs-* tokens.
-   ============================================================ */
-
-/* ---------- Canvas ---------- */
-
+/* Quiet, immediately available authentication. Shared controls own their styling. */
 .auth2 {
-    position: relative;
     min-height: 100dvh;
     display: flex;
-    flex-direction: row;
-    align-items: stretch;
-    background: #f7f9fc;
+    color: var(--color-text);
+    background: var(--color-canvas);
     font-family: var(--font);
-    color: var(--color-neutral-900, #10201b);
-    overflow: hidden;
 }
-
-/* ---------- LEFT: Anvatrix brand hero (desktop only) ---------- */
-
-.auth2-hero {
-    position: relative;
-    flex: 1.15;
-    min-width: 0;
-    display: none;              /* mobile-first: form gets full priority */
-    flex-direction: column;
-    background:
-        radial-gradient(120% 90% at 80% -10%, rgba(124, 58, 237, 0.20) 0%, rgba(124, 58, 237, 0) 55%),
-        radial-gradient(110% 80% at 0% 110%, rgba(34, 184, 240, 0.14) 0%, rgba(34, 184, 240, 0) 55%),
-        linear-gradient(160deg, #0e0b22 0%, #151233 55%, #100d28 100%);
-    overflow: hidden;
-}
-
-/* faint grid on the dark side too — same family as the light canvas */
-.auth2-hero::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image:
-        linear-gradient(rgba(148, 163, 255, 0.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(148, 163, 255, 0.05) 1px, transparent 1px);
-    background-size: 30px 30px;
-    pointer-events: none;
-}
-
-.auth2-hero-stage {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.anvatrix-intro {
-    position: absolute;
-    inset: 0;
-}
-
-.anvatrix-intro canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-}
-
-.auth2-hero-copy {
-    position: relative;
-    z-index: 1;
-    padding: 0 clamp(28px, 4.5vw, 64px) clamp(32px, 5.5vh, 56px);
-    pointer-events: none;       /* cursor keeps interacting with the particles */
-}
-
-.auth2-hero-meta {
-    margin: 10px 0 0;
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: rgba(178, 186, 214, 0.48);
-}
-
-.auth2-hero-eyebrow {
-    margin: 0 0 10px;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.26em;
-    background: linear-gradient(90deg, #22b8f0, #8b5cf6, #f5500a);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-}
-
-.auth2-hero-title {
-    margin: 0;
-    max-width: 16ch;
-    font-size: var(--fs-4xl);
-    font-weight: 600;
-    letter-spacing: 0.015em;
-    line-height: 1.12;
-    color: #f4f5fa;
-}
-
-/* the closing phrase carries the brand gradient — one focal point */
-.auth2-hero-title-accent {
-    background: linear-gradient(90deg, #22b8f0, #8b5cf6, #f5500a);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-}
-
-.auth2-hero-sub {
-    margin: 12px 0 0;
-    max-width: 46ch;
-    font-size: var(--fs-sm);
-    font-weight: 300;
-    letter-spacing: 0.03em;
-    line-height: 1.6;
-    color: rgba(218, 223, 240, 0.74);
-}
-
-/* thin gradient rule separates the message from the meta line */
-.auth2-hero-rule {
-    display: block;
-    width: 46px;
-    height: 2px;
-    margin: 18px 0 0;
-    border-radius: 2px;
-    background: linear-gradient(90deg, #22b8f0, #8b5cf6, #f5500a);
-    opacity: 0.85;
-}
-
-/* Ground the hero's lower third — a soft indigo glow rises from the
-   bottom edge so the area under the copy never reads as empty void. */
-.auth2-hero::after {
-    content: '';
-    position: absolute;
-    left: 0; right: 0; bottom: 0;
-    height: 44%;
-    background: linear-gradient(
-        180deg,
-        rgba(14, 11, 34, 0) 0%,
-        rgba(79, 70, 229, 0.10) 58%,
-        rgba(124, 58, 237, 0.22) 100%
-    );
-    pointer-events: none;
-}
-
-@media (min-width: 1024px) {
-    .auth2-hero { display: flex; }
-}
-
-/* ---------- RIGHT: light panel that holds the card ---------- */
-
-.auth2-panel {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-}
-
-/* Thin vibrant hairline at the very top edge (Anvatrix topbar signature) */
-.auth2-topline {
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 3px;
-    z-index: 3;
-    background: linear-gradient(90deg, #2563eb 0%, #6366f1 34%, #8b5cf6 62%, #d946ef 100%);
-}
-
-/* Background layers: grid + aurora washes + diagonal planes */
-.auth2-bg {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    background-image:
-        linear-gradient(rgba(99, 102, 241, 0.045) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(99, 102, 241, 0.045) 1px, transparent 1px);
-    background-size: 30px 30px;
-}
-
-.auth2-wash {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(70px);
-}
-
-.auth2-wash--a {
-    width: 50vw; height: 50vw;
-    min-width: 400px; min-height: 400px;
-    top: -20vw; left: -16vw;
-    background: radial-gradient(circle, rgba(125, 165, 255, 0.26) 0%, rgba(125, 165, 255, 0) 62%);
-}
-
-.auth2-wash--b {
-    width: 44vw; height: 44vw;
-    min-width: 360px; min-height: 360px;
-    top: -16vw; right: -16vw;
-    background: radial-gradient(circle, rgba(147, 165, 250, 0.15) 0%, rgba(147, 165, 250, 0) 62%);
-}
-
-.auth2-wash--c {
-    width: 46vw; height: 46vw;
-    min-width: 380px; min-height: 380px;
-    bottom: -22vw; left: -10vw;
-    background: radial-gradient(circle, rgba(45, 212, 191, 0.15) 0%, rgba(45, 212, 191, 0) 62%);
-}
-
-/* Barely-there diagonal planes (large geometric shapes) */
-.auth2-plane {
-    position: absolute;
-    width: 120vmax; height: 60vmax;
-}
-
-.auth2-plane--a {
-    right: -46vmax; top: -8vmax;
-    transform: rotate(-16deg);
-    background: linear-gradient(180deg, rgba(186, 210, 255, 0.16), rgba(186, 210, 255, 0));
-}
-
-.auth2-plane--b {
-    right: -30vmax; bottom: -38vmax;
-    transform: rotate(-16deg);
-    background: linear-gradient(0deg, rgba(255, 233, 200, 0.09), rgba(255, 233, 200, 0));
-}
-
-/* ---------- Center + card ---------- */
-
+.auth2-panel { display: flex; flex: 1; min-width: 0; }
 .auth2-center {
-    position: relative;
-    z-index: 1;
+    display: flex;
     flex: 1;
-    display: flex;
+    min-width: 0;
     align-items: center;
     justify-content: center;
-    padding: clamp(16px, 4vw, 40px);
+    padding: var(--page-pad-y) var(--page-pad-x);
 }
-
 .auth2-card {
-    position: relative;
-    overflow: hidden;
-    width: min(430px, 100%);
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 20px;
-    padding: clamp(20px, 3.4vw, 28px) clamp(22px, 4.6vw, 36px) clamp(14px, 2.4vw, 20px);
-    box-shadow:
-        0 1px 2px rgba(18, 28, 60, 0.04),
-        0 12px 28px -12px rgba(18, 28, 60, 0.10),
-        0 32px 72px -28px rgba(49, 64, 150, 0.16);
+    width: 100%;
+    max-width: calc(var(--container-form) - var(--space-24));
+    min-width: 0;
+    padding: var(--card-pad);
+    border: var(--app-border-width) solid var(--glass-border);
+    border-radius: var(--r-card);
+    background: var(--glass-fill);
+    box-shadow: var(--shadow-glass);
+    backdrop-filter: blur(var(--glass-blur));
 }
-
-/* Brand hairline across the card's top edge — same gradient family as the
-   viewport topline, ties the card to the Anvatrix identity. */
-.auth2-card::before {
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, #22b8f0 0%, #6366f1 38%, #8b5cf6 64%, #f5500a 100%);
+.auth2-brand {
+    margin: 0 0 var(--space-6);
+    padding-bottom: var(--space-4);
+    border-bottom: var(--app-border-width) solid var(--color-border);
+    font-size: var(--fs-card-title);
+    font-weight: var(--font-weight-heading);
+    line-height: var(--line-height-title);
 }
-
-/* ---------- Header / brand (pure typography) ---------- */
-
-.auth2-head {
-    text-align: center;
-    margin-bottom: clamp(14px, 2.4vw, 18px);
-}
-
+.auth2-head { margin-bottom: var(--space-5); }
 .auth2-eyebrow {
-    margin: 0;
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.24em;
-    background: linear-gradient(90deg, #2563eb, #7c3aed, #c026d3);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    margin: 0 0 var(--space-2);
+    color: var(--color-text-muted);
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
 }
-
-/* Welcome heading — the card opens warm; the Sunaar brand lives in the
-   footer block with full honours. */
 .auth2-title {
-    margin: 8px 0 0;
-    font-size: var(--fs-2xl);
-    font-weight: 600;
-    letter-spacing: 0.01em;
-    color: #101426;
-    line-height: var(--line-height-title, 1.16);
-}
-
-.auth2-sub {
-    margin: 4px 0 0;
-    font-size: var(--fs-sm);
-    font-weight: 300;
-    letter-spacing: 0.015em;
-    color: #5a6478;
-}
-
-/* ---------- Form fields (scoped restyle of shared AppInput) ---------- */
-
-.auth2 .login-form-grid {
-    display: grid;
-    gap: clamp(12px, 2vw, 14px);
-}
-
-.auth2 .app-field__label {
-    display: block;
-    margin-bottom: 7px;
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #3c4357;
-}
-
-/* Shared AppInput puts the border + focus ring on the SHELL, and the
-   <input> itself is borderless — style the shell, keep the input bare.
-   overflow:hidden + inner radius keep Chrome's square autofill fill from
-   poking out of the rounded corners (the "blue line cut" artifact). */
-.auth2 .app-input-shell {
-    position: relative;
-    overflow: hidden;
-    min-height: 48px;
-    background: #f8fafd;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 12px;
-    box-shadow: none;
-    transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
-}
-
-.auth2 .app-input-shell:hover { border-color: rgba(18, 28, 60, 0.22); }
-
-.auth2 .app-input-shell:focus-within {
-    background: #ffffff;
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
-}
-
-.auth2 .app-input {
-    width: 100%;
-    min-height: 46px;
-    padding: 0 15px;
-    font-family: var(--font);
-    font-size: var(--fs-md);
-    font-weight: 400;
-    letter-spacing: 0.02em;
-    color: #101426;
-    background: transparent;
-    border: 0;
-    border-radius: 11px;
-    box-shadow: none;
-    outline: none;
-}
-
-/* Chrome autofill paints its own pale-blue fill — neutralise it so
-   autofilled fields look identical to typed ones. */
-.auth2 .app-input:-webkit-autofill,
-.auth2 .app-input:-webkit-autofill:hover,
-.auth2 .app-input:-webkit-autofill:focus {
-    -webkit-box-shadow: 0 0 0 1000px #f8fafd inset;
-    -webkit-text-fill-color: #101426;
-    caret-color: #101426;
-    transition: background-color 600000s 0s;
-}
-
-.auth2 .app-input-shell:focus-within .app-input:-webkit-autofill {
-    -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
-}
-
-.auth2 .app-input::placeholder {
-    color: #9aa3b5;
-    font-weight: 300;
-    letter-spacing: 0.02em;
-}
-
-.auth2 .app-input.has-suffix { padding-right: 46px; }
-.auth2 .app-input.has-prefix { padding-left: 42px; }
-
-/* leading field icon (mail / lock) — shared.css positions affixes
-   absolutely; we only tune the offset + colour here. */
-.auth2 .app-input__affix--start {
-    left: 14px;
-    color: #8a93a8;
-    transition: color 0.16s ease;
-}
-
-.auth2 .app-input-shell:focus-within .app-input__affix--start { color: #6366f1; }
-
-.auth2 .app-input__action {
-    position: absolute;
-    top: 50%; right: 8px;
-    transform: translateY(-50%);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px; height: 34px;
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: #7a8398;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
-}
-
-.auth2 .app-input__action:hover {
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
-}
-
-.auth2 .app-field.is-error .app-input-shell { border-color: #e11d48; }
-
-.auth2 .app-field.is-error .app-input-shell:focus-within {
-    box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.12);
-}
-
-.auth2 .app-field__error {
-    margin: 6px 0 0;
-    font-size: var(--fs-xs);
-    font-weight: 400;
-    letter-spacing: 0.02em;
-    color: #be123c;
-}
-
-.auth2 .app-field__hint {
-    margin: 6px 0 0;
-    font-size: var(--fs-xs);
-    color: #6b7488;
-}
-
-/* ---------- Forgot row ---------- */
-
-.auth2 .login-forgot-row {
-    display: flex;
-    justify-content: flex-end;
-    margin: 8px 0 clamp(14px, 2.4vw, 18px);
-}
-
-.auth2 .login-forgot-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    /* Generous hit area for touch (≥44px effective) without moving the
-       visual position — padding bleeds outward, margin pulls it back. */
-    padding: 12px 8px;
-    margin: -12px -8px;
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.03em;
-    color: #4f46e5;
-    text-decoration: none;
-    transition: color 0.15s ease;
-}
-
-.auth2 .login-forgot-link:hover { color: #4338ca; text-decoration: underline; }
-
-/* ---------- Submit button (scoped restyle of shared AppButton) ---------- */
-
-.auth2 .app-button.login-submit {
-    width: 100%;
-    height: 48px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 9px;
-    border: none;
-    border-radius: 12px;
-    font-family: var(--font);
-    font-size: var(--fs-md);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #ffffff;
-    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #9333ea 100%);
-    box-shadow:
-        0 1px 2px rgba(49, 46, 129, 0.30),
-        0 10px 24px -8px rgba(99, 102, 241, 0.55);
-    cursor: pointer;
-    transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
-}
-
-.auth2 .app-button.login-submit:hover:not(:disabled) {
-    transform: translateY(-1px);
-    filter: brightness(1.05);
-    box-shadow:
-        0 2px 4px rgba(49, 46, 129, 0.30),
-        0 14px 30px -8px rgba(99, 102, 241, 0.60);
-}
-
-.auth2 .app-button.login-submit:active:not(:disabled) {
-    transform: translateY(0) scale(0.985);
-    filter: brightness(0.97);
-}
-
-.auth2 .app-button.login-submit:focus-visible {
-    outline: none;
-    box-shadow:
-        0 0 0 4px rgba(99, 102, 241, 0.25),
-        0 10px 24px -8px rgba(99, 102, 241, 0.55);
-}
-
-.auth2 .app-button.login-submit:disabled {
-    opacity: 0.72;
-    cursor: not-allowed;
-}
-
-.auth2 .app-button__spinner {
-    width: 16px; height: 16px;
-    border: 2px solid rgba(255, 255, 255, 0.4);
-    border-top-color: #ffffff;
-    border-radius: 50%;
-    animation: auth2-spin 0.7s linear infinite;
-}
-
-@keyframes auth2-spin { to { transform: rotate(360deg); } }
-
-/* ---------- Gradient CTA (anchor variant of the submit button) ---------- */
-
-.auth2 .auth2-cta {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    height: 46px;
-    border-radius: 12px;
-    text-decoration: none;
-    font-size: var(--fs-md);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #ffffff;
-    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #9333ea 100%);
-    box-shadow:
-        0 1px 2px rgba(49, 46, 129, 0.30),
-        0 10px 24px -8px rgba(99, 102, 241, 0.55);
-    transition: transform 0.16s ease, filter 0.16s ease;
-}
-
-.auth2 .auth2-cta:hover { transform: translateY(-1px); filter: brightness(1.05); color: #ffffff; }
-
-/* ---------- Busy veil (login API in flight) ---------- */
-
-.auth2 .login-busy-veil {
-    position: absolute;
-    inset: 0;
-    z-index: 5;
-    display: grid;
-    place-items: center;
-    background: rgba(255, 255, 255, 0.80);
-    backdrop-filter: blur(6px) saturate(1.1);
-    -webkit-backdrop-filter: blur(6px) saturate(1.1);
-}
-
-/* ---------- Divider + credit + footer ---------- */
-
-.auth2 .auth2-divider {
-    height: 1px;
-    margin: clamp(14px, 2.4vw, 18px) auto 10px;
-    width: 100%;
-    background: linear-gradient(90deg, transparent, rgba(18, 28, 60, 0.10), transparent);
-}
-
-/* Footer block — Sunaar The Jeweller gets top billing (the owner's brand,
-   treated with respect); the meta line sits tight underneath. */
-.auth2 .login-made-for {
     margin: 0;
+    color: var(--color-text-strong);
+    font-size: var(--fs-2xl);
+    font-weight: var(--font-weight-heading);
+    line-height: var(--line-height-title);
+}
+.auth2-sub,
+.auth2-password-help {
+    margin: var(--space-2) 0 0;
+    color: var(--color-text-soft);
+    font-size: var(--fs-body-sm);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
+.auth2-sub strong { font-weight: var(--font-weight-label); }
+.auth2-password-help { margin: 0; }
+.auth2-form, .auth2 .login-form-grid { display: grid; gap: var(--space-4); }
+.auth2 form { min-width: 0; }
+.auth2-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.auth2-actions .app-button { min-width: 0; white-space: normal; }
+.auth2 .login-forgot-row { display: flex; justify-content: flex-end; margin-block: var(--space-2); }
+.auth2-link {
+    display: inline-flex;
+    min-height: var(--touch-target);
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--color-accent-active);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-label);
+    text-decoration: underline;
+    text-underline-offset: var(--space-1);
+}
+.auth2-link[aria-disabled="true"] { color: var(--color-text-muted); cursor: wait; }
+.auth2-link:focus-visible,
+.auth2-feedback:focus-visible { outline: calc(var(--app-border-width) * 2) solid var(--color-focus); outline-offset: var(--space-1); }
+.auth2-foot { margin-top: var(--space-3); }
+/* Stacked full-width actions (access-denied recovery). */
+.auth2-stack { display: grid; gap: var(--space-3); min-width: 0; }
+.auth2-stack .app-button { min-width: 0; white-space: normal; }
+.auth2-note {
+    margin: 0;
+    color: var(--color-text-muted);
+    font-size: var(--fs-body-sm);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
+.auth2-note strong { font-weight: var(--font-weight-label); color: var(--color-text-soft); }
+.auth2-credit {
+    margin: var(--space-5) 0 0;
+    padding-top: var(--space-4);
+    border-top: var(--app-border-width) solid var(--color-border);
+    color: var(--color-text-muted);
+    font-size: var(--fs-caption);
     text-align: center;
 }
-
-.auth2 .login-made-for__brand {
-    margin: 0;
-    font-size: var(--fs-md);
-    font-weight: 600;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: #16203a;
+.auth2-credit strong { font-weight: var(--font-weight-label); color: var(--color-text-soft); }
+.auth2-feedback {
+    margin: 0 0 var(--space-4);
+    padding: var(--space-3);
+    border: var(--app-border-width) solid var(--color-danger);
+    border-radius: var(--r-control);
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
+    font-size: var(--fs-body-sm);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
 }
-
-.auth2 .login-made-for__meta {
-    margin: 3px 0 0;
-    font-size: var(--fs-2xs);
-    font-weight: 300;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #8a93a8;
-}
-
-.auth2 .login-made-for__meta strong {
-    font-weight: 500;
-    color: #4a5266;
-}
-
-/* ---------- Responsive guards ---------- */
-
-/* Short laptop screens: tighten vertical rhythm so no scroll */
-@media (max-height: 720px) {
-    .auth2-card { padding-top: 22px; padding-bottom: 18px; }
-    .auth2-head { margin-bottom: 16px; }
-}
-
-/* Very small phones */
-@media (max-width: 360px) {
-    .auth2-center { padding: 12px; }
-    .auth2-card { border-radius: 16px; }
-}
-
-/* Ultra-wide: cap the split layout so the sign-in card never drifts to the
-   far edge of a 2560/3440 monitor (RESPONSIVE_RULES tier 4 — respect a max
-   width). The void around the centered pair stays on-brand deep indigo, so
-   the letterboxing reads as designed, not broken. */
-@media (min-width: 1920px) {
-    .auth2 {
-        justify-content: center;
-        background: linear-gradient(160deg, #0e0b22 0%, #151233 55%, #100d28 100%);
-    }
-    .auth2-hero  { max-width: 1080px; }
-    .auth2-panel { max-width: 920px; box-shadow: 0 0 80px rgba(8, 6, 24, 0.45); }
+@media (max-width: 767px) {
+    .auth2-center { align-items: flex-start; padding-top: var(--space-8); padding-bottom: var(--space-8); }
 }

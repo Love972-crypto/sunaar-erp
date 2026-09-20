@@ -203,7 +203,10 @@ const runPreflight = async (ledgerDate) => {
 
        Uses core.v_active_branches and its active_since floor, so a showroom
        registered but not yet open is NOT reported missing. See the Branch
-       Roster Contract in AGENTS.md. */
+       Roster Contract in AGENTS.md.
+       ROSTER (W2-10): the view exposes the active flag without filtering on
+       it, so a closed showroom is excluded explicitly and is never named
+       missing, logged as a partial build or queued for heal. */
     const { rows: expectedRows } = await pool.query(
         `SELECT v.id, v.code
            FROM core.v_active_branches v

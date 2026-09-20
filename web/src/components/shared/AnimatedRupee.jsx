@@ -6,6 +6,7 @@ import {
     useReducedMotion,
     animate,
 } from 'framer-motion';
+import { compactRs } from '../../utils/numberFormat.js';
 
 /* Count-up the rupee amount using the SAME unit (Cr / L / k) as the
  * final target. Prevents the unit from jumping during the tween
@@ -40,6 +41,7 @@ const EASE_IOS = [0.32, 0.72, 0, 1];
  * the full-rupee tooltip pattern. */
 export const AnimatedRupee = ({
     value,
+    animateValue = true,
     duration = 0.7,
     className,
     title,
@@ -68,7 +70,9 @@ export const AnimatedRupee = ({
         const prev = prevTarget.current;
         prevTarget.current = target;
 
-        if (reduce) {
+        if (reduce || !animateValue) {
+            controls.stop();
+            controls.set({ scale: 1 });
             mv.set(target);
             setDisplay(`₹${formatLocked(target, finalAbs)}`);
             return undefined;
@@ -87,7 +91,7 @@ export const AnimatedRupee = ({
         }
 
         return () => ctrl.stop();
-    }, [target, duration, reduce, mv, finalAbs, controls]);
+    }, [target, duration, reduce, animateValue, mv, finalAbs, controls]);
 
     return (
         <motion.span
@@ -100,7 +104,7 @@ export const AnimatedRupee = ({
                 ...style,
             }}
         >
-            {display}
+            {!animateValue ? compactRs(target) : reduce ? `₹${formatLocked(target, finalAbs)}` : display}
         </motion.span>
     );
 };

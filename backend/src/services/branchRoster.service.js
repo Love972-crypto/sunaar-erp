@@ -28,6 +28,8 @@
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
+import { lockCapacityTx } from './orderCapacity.service.js';
+import { removeUnmappedStockDuplicatesTx } from './stockStorage.service.js';
 
 /* Inline-able SQL for services that need the roster inside a larger CTE
    rather than as a JS array. $1 = int[] of allowed branch ids, or NULL for
@@ -138,6 +140,38 @@ const RELINK_PIPELINES = [
     { key: 'stock',          table: 'inventory.stock_snapshots',     match: `UPPER(TRIM(_branch_code)) = $1` },
 ];
 
+/* The stock pipeline is not a plain UPDATE. Unmapped stock rows have no
+   _branch_id, so UNIQUE (snapshot_date, _tag_id, _branch_id) cannot dedupe
+   them: a copy of one (date, tag, code), or a twin of a tag the branch already
+   holds that day, makes this UPDATE fail on that key and the showroom stays
+   unlinked. So, under the capacity gate every stock writer takes, the copies
+   and twins on this code's dates are removed first, then the rows are linked,
+   in one transaction. Any failure rolls both back. */
+const relinkStock = async (pipeline, CODE, id) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        await lockCapacityTx(client);
+        const { rows } = await client.query(
+            `SELECT DISTINCT to_char(snapshot_date, 'YYYY-MM-DD') AS snapshot_date
+               FROM inventory.stock_snapshots
+              WHERE _branch_id IS NULL AND UPPER(TRIM(_branch_code)) = $1`, [CODE]);
+        await removeUnmappedStockDuplicatesTx(client, { dates: rows.map((row) => row.snapshot_date) });
+        const result = await client.query(
+            `UPDATE ${pipeline.table} SET _branch_id = $2
+              WHERE _branch_id IS NULL AND ${pipeline.match}`,
+            [CODE, id],
+        );
+        await client.query('COMMIT');
+        return result;
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally {
+        client.release();
+    }
+};
+
 /**
  * Re-resolve orphaned rows for one branch code across every pipeline.
  * Only ever touches rows whose `_branch_id IS NULL`, so it can never
@@ -151,6 +185,10 @@ export const relinkBranch = async (code) => {
     let total = 0;
     if (!CODE) return { code: CODE, relinked, total };
 
+    /* HISTORICAL (W2-10): resolves a code to its branch for rows that have
+       already happened. A closed showroom's late-arriving rows still belong
+       to it, so this lookup deliberately ignores the active flag. Which codes
+       get relinked is the caller's roster decision (relinkAllBranches). */
     const { rows } = await pool.query(
         `SELECT id FROM core.branches WHERE UPPER(TRIM(code)) = $1 LIMIT 1`, [CODE]);
     const id = rows[0]?.id;
@@ -158,11 +196,13 @@ export const relinkBranch = async (code) => {
 
     for (const p of RELINK_PIPELINES) {
         try {
-            const r = await pool.query(
-                `UPDATE ${p.table} SET _branch_id = $2
-                  WHERE _branch_id IS NULL AND ${p.match}`,
-                [CODE, id],
-            );
+            const r = p.key === 'stock'
+                ? await relinkStock(p, CODE, id)
+                : await pool.query(
+                    `UPDATE ${p.table} SET _branch_id = $2
+                      WHERE _branch_id IS NULL AND ${p.match}`,
+                    [CODE, id],
+                );
             if (r.rowCount) { relinked[p.key] = r.rowCount; total += r.rowCount; }
         } catch (err) {
             /* One pipeline failing must not stop the others — a missing
@@ -178,6 +218,7 @@ export const relinkBranch = async (code) => {
  *  to do (the WHERE _branch_id IS NULL is index-friendly). This is what
  *  makes onboarding automatic even when nobody used the Branches screen. */
 export const relinkAllBranches = async () => {
+    /* ROSTER (W2-10): the nightly relink queue covers active showrooms only. */
     const { rows } = await pool.query(
         `SELECT code FROM core.branches WHERE is_active = TRUE ORDER BY code`);
     const out = [];
@@ -202,7 +243,11 @@ export const coverageFor = (roster, presentIds, ymd = null) => {
     return {
         eligibleShowrooms: expected.length,
         coveredShowrooms:  expected.length - missing.length,
-        missingShowrooms:  missing.map((b) => ({ id: b.id, code: b.code })),
+        /* The roster row already carries the showroom name, so the envelope
+           reports it and a caller no longer has to look it back up by id
+           (CLEANUP-R1-G4-FU6). A roster row without a name reports null,
+           never a code standing in for a name. */
+        missingShowrooms:  missing.map((b) => ({ id: b.id, code: b.code, name: b.name ?? null })),
         complete:          missing.length === 0,
     };
 };

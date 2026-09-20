@@ -1,0 +1,71 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "statusPendingGuard": "pass",
+      "statusFailureRollback": "pass",
+      "failedNotesRetry": "pass",
+      "discardedCorrectionsDoNotWrite": "pass",
+      "pastMonthViewOnly": "pass",
+      "missingPhotoHonest": "pass"
+    },
+    {
+      "width": 360,
+      "loadingHeight": 407.640625,
+      "emptyHeight": 407.640625,
+      "errorHeight": 407.640625,
+      "loadingTop": 723.796875,
+      "emptyTop": 723.796875,
+      "errorTop": 723.796875
+    },
+    {
+      "width": 1440,
+      "loadingHeight": 399,
+      "emptyHeight": 399,
+      "errorHeight": 399,
+      "loadingTop": 529.65625,
+      "emptyTop": 529.65625,
+      "errorTop": 529.65625
+    },
+    {
+      "rsoCannotCorrectDatesOrSeeIssues": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "writes": [
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-13",
+        "call_status": "no_answer",
+        "celebrated": false,
+        "notes": null
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-13",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Failed save draft retained"
+      }
+    },
+    {
+      "endpoint": "/crm/celebrations",
+      "body": {
+        "branchId": 999,
+        "custId": "00001",
+        "celebrationDate": "2026-09-13",
+        "call_status": "wished",
+        "celebrated": false,
+        "notes": "Failed save draft retained"
+      }
+    }
+  ],
+  "blockedExternal": []
+}

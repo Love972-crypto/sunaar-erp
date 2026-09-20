@@ -325,9 +325,12 @@
     background: var(--color-surface-muted);
 }
 
-.wis-table .app-data-table__table tbody tr:hover,
+.wis-table .app-data-table__table tbody tr:hover {
+    background: var(--color-row-hover);
+}
+
 .wis-table .app-data-table__table tbody tr.is-selected {
-    background: var(--color-primary-soft);
+    background: var(--color-row-selected);
 }
 
 .wis-status {
@@ -358,6 +361,13 @@
 .wis-status--confirmed {
     background: var(--color-info-soft);
     color: var(--color-info);
+}
+
+/* Dispatched by the vendor: pieces in transit to the showroom. */
+.wis-status--dispatched {
+    background: var(--color-provenance-soft);
+    color: var(--color-provenance);
+    box-shadow: inset 0 0 0 var(--app-border-width) var(--color-provenance-border);
 }
 
 .wis-status--blocked,
@@ -505,6 +515,11 @@
     gap: var(--space-1);
     border-color: var(--color-warning);
     background: var(--color-warning-soft);
+}
+
+.wis-block-reason [role="listitem"] + [role="listitem"] {
+    padding-block-start: var(--space-1);
+    border-block-start: var(--app-border-width) solid var(--color-border);
 }
 
 .wis-order-groups,
@@ -779,7 +794,6 @@
         display: grid;
         grid-template-columns: auto minmax(var(--space-0), 1fr);
         width: 100%;
-        min-height: var(--touch-target);
         align-items: center;
     }
 
@@ -826,7 +840,7 @@
 
     .wis-drawer-actions {
         display: grid;
-        grid-template-columns: repeat(2, minmax(var(--space-0), 1fr));
+        grid-template-columns: minmax(var(--space-0), 1fr);
     }
 
     .wis-order-line {

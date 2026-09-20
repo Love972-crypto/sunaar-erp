@@ -1,23 +1,39 @@
 /* ============================================================
-   VENDORS pages (.vnx) — Anvatrix visual language.
+   VENDORS pages (.vnx) — Pearl & Platinum.
 
    Scope: staff side (VendorsList, VendorOrdersDashboard,
    VendorOrdersList, VendorOrderDetail, VendorApprovalQueue,
    VendorProductReview) + vendor portal (VendorDashboard,
    VendorMyProducts). Everything lives under `.vnx` EXCEPT the
-   final "portal polish" block: FormDrawer / ConfirmDialog render
-   via createPortal on document.body (outside .vnx), so those few
-   rules are body-level and intentionally neutral-Anvatrix.
+   final "portal" block: FormDrawer / ConfirmDialog render via
+   createPortal on document.body (outside .vnx), so those few
+   rules are scoped under `.drawer`.
 
-   Recipe (same as sales-overview.css / org-pages.css):
-   white cards · border rgba(18,28,60,.07) · radius 14-16 ·
-   gradient chips · indigo zebra/hover · --fs-* tokens · Oswald.
+   Every colour, space and radius is a theme.css or
+   responsive-system.css token (W7-03). Colour roles follow the
+   owner's Pearl & Platinum decision (14-Sep-2026):
+     ink neutrals → text, borders, surfaces, data bars and the
+                    selection bar (on an ice fill, as the canvas rows)
+     gold accent  → action and focus
+     ice          → selected and expanded rows, the live-update pulse
+     semantic     → state (pills, banners, insights)
+   Shared components (AppButton, EntityToolbar filters,
+   EntityEmptyState, KpiCard) keep their shared.css look. This
+   file extends them; it never reskins them.
 
-   Category palette (single source, RULEBOOK §2):
-   gold-plain #f59e0b · diamond #06b6d4 · pjws #f43f5e · others #8b5cf6
-   Status tones: draft slate · submitted indigo · approved emerald ·
-   rejected rose · ordered violet; orders: sent amber · confirmed
-   indigo · completed emerald · cancelled slate.
+   Status pills (.vnx-pill + a tone modifier chosen in JSX). The
+   canvas order and exception chips are ok, warn, bad, neu and ice
+   only, so no status pill is gold (D-tokens-9):
+     info     ice             submitted · confirmed · Replacement
+     transit  ice, filled     dispatched (never mistaken for confirmed)
+     neutral  neu             draft · cancelled · inactive · ordered
+     warning  warn            sent to vendor · awaiting receipt
+     waiting  warn            pending approval · awaiting verification
+                              · awaiting stock proof (a sign-off step)
+     success  ok              approved · completed · active
+     danger   bad             rejected
+   Category chips use --color-category-* (Antique and PJWS are
+   one category).
    ============================================================ */
 
 /* ---------- Page scope ---------- */
@@ -25,19 +41,17 @@
 .vnx {
     display: flex;
     flex-direction: column;
-    gap: clamp(12px, 1.6vw, 18px);
-    padding-top: clamp(12px, 1.6vw, 18px);
-    padding-bottom: 28px;
+    gap: var(--section-gap);
+    padding-top: var(--section-gap);
+    padding-bottom: var(--space-7);
 }
-
-.vnx-pageloader { padding: 64px 0; }
 
 /* ---------- KPI strips ---------- */
 
 .vnx-kpis {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(216px, 1fr));
-    gap: clamp(10px, 1.4vw, 16px);
+    grid-template-columns: repeat(auto-fit, minmax(var(--cols-kpi-min), 1fr));
+    gap: var(--grid-gap);
 }
 
 /* R3-008: 2-up KPI grid on phones (canonical Home-dashboard pattern); 1-up on
@@ -49,44 +63,18 @@
     .vnx-kpis { grid-template-columns: 1fr; }
 }
 
-/* Clickable KpiCard wrapper (filter tiles / drill links). The KpiCard
-   stays THE master component; this button only adds interactivity.
-   Selection = SUBTLE (RULEBOOK §2): indigo tint + border + 3px left bar. */
-.vnx .vnx-kpibtn {
-    display: block;
-    width: 100%;
-    min-width: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    text-align: left;
-    cursor: pointer;
-    border-radius: 1rem;
-    font-family: var(--font);
-}
+/* The clickable KPI tile (filter tile, tab or drill link) is the shared
+   SelectableKpi (components/shared/SelectableKpi.jsx, .kpi-select in kpi.css). */
 
-.vnx .vnx-kpibtn .kpi { height: 100%; }
+/* D-tokens-7: the selected-tile recipe (ice fill, ink bar, never gold) now
+   lives in the shared kpi.css .kpi-select.is-on .kpi rule, so the .vnx-scoped
+   copy that used to sit here is deleted (DESIGN-R1-G5-FU2). */
 
-.vnx .vnx-kpibtn:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: 3px;
-}
-
-.vnx .vnx-kpibtn.is-on .kpi {
-    background:
-        linear-gradient(180deg, rgba(99, 102, 241, 0.10), rgba(99, 102, 241, 0.04) 78%),
-        #ffffff;
-    border-color: rgba(99, 102, 241, 0.45);
-    box-shadow:
-        inset 3px 0 0 #6366f1,
-        0 1px 2px rgba(16, 24, 40, 0.05),
-        0 14px 30px -18px rgba(16, 24, 40, 0.22);
-}
-
-/* Live-event pulse on a KPI card (vendor dashboard SSE) */
+/* Live-event pulse on a KPI card (vendor dashboard SSE). Ice, because it
+   says "this figure was just refreshed", not "act on this". */
 @keyframes vnx-kpi-pulse {
-    0%   { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.45); }
-    100% { box-shadow: 0 0 0 14px rgba(99, 102, 241, 0); }
+    0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-provenance) 45%, transparent); }
+    100% { box-shadow: 0 0 0 var(--space-3) transparent; }
 }
 .vnx .vnx-pulse { animation: vnx-kpi-pulse 1.1s var(--ease-ios, ease) 1; }
 
@@ -94,409 +82,92 @@
     .vnx .vnx-pulse { animation: none; }
 }
 
-/* ---------- Toolbar (sov-toolbar twin) ---------- */
+/* ---------- Toolbar ---------- */
 
 .vnx-toolbar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 10px 14px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
-}
-
-.vnx-toolbar__group {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
 }
 
 .vnx-toolbar__end {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-2);
     margin-left: auto;
 }
 
-.vnx-chip {
-    height: 36px;
-    padding: 0 13px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 999px;
-    background: #ffffff;
-    color: #3c4357;
-    font-family: var(--font);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.vnx-chip:hover { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
-
-.vnx-chip.is-on {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    color: #ffffff;
-    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
-}
-
-.vnx-date,
-.vnx select.vnx-date {
-    height: 36px;
-    padding: 0 10px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 9px;
-    background: #fbfcfe;
-    font-family: var(--font);
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: #101426;
-    outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.vnx-date:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
-}
-
-.vnx-toolbar__arrow { color: #9aa3b5; font-size: var(--fs-sm); }
-
-.vnx-iconbtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 9px;
-    background: #ffffff;
-    color: #3c4357;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.vnx-iconbtn:hover:not(:disabled) {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.35);
-    color: #4f46e5;
-}
-
-.vnx-iconbtn:disabled { opacity: 0.55; cursor: default; }
-.vnx-iconbtn.is-busy svg { animation: vnx-spin 0.9s linear infinite; }
-@keyframes vnx-spin { to { transform: rotate(360deg); } }
-
-/* AppDropdown trigger inside toolbars — 36px rhythm */
-.vnx .vnx-toolbar .app-dropdown__trigger,
-.vnx .vnx-toolbar .ss-trigger {
-    min-height: 36px;
-    height: 36px;
-    border-radius: 9px;
-}
-
-/* ---------- Shared AppButton reskin (in-page only) ---------- */
-
-.vnx .app-button { border-radius: 9px; }
-
-.vnx .app-button--primary {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    color: #ffffff;
-    box-shadow: 0 1px 2px rgba(49, 46, 129, 0.25), 0 8px 18px -8px rgba(99, 102, 241, 0.55);
-}
-
-.vnx .app-button--primary:not(:disabled):hover {
-    background: linear-gradient(135deg, #4338ca, #6d28d9);
-    border-color: transparent;
-    filter: brightness(1.04);
-}
-
-.vnx .app-button--secondary {
-    background: #ffffff;
-    border-color: rgba(18, 28, 60, 0.10);
-    color: #3c4357;
-}
-
-.vnx .app-button--secondary:not(:disabled):hover {
-    background: #ffffff;
-    border-color: rgba(99, 102, 241, 0.45);
-    color: #4f46e5;
-}
-
-.vnx .app-button--secondary.is-danger-subtle:not(:disabled):hover {
-    border-color: rgba(225, 29, 72, 0.45);
-    color: #be123c;
-}
-
-.vnx .app-button--ghost { color: #4a5266; }
-
-.vnx .app-button--ghost:not(:disabled):hover {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: transparent;
-    color: #4f46e5;
-}
-
-.vnx .app-button:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: 2px;
-}
-
-/* ---------- Entity toolbar / filters reskin (org recipe) ---------- */
-
-.vnx .entity-toolbar {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 10px;
-    padding: 10px 12px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04), 0 10px 28px -20px rgba(18, 28, 60, 0.14);
-}
-
+/* EntityToolbar owns the shared control height and surface. Keep local
+   geometry limited to the search slot and actual direct action controls. */
 .vnx .entity-toolbar__search {
-    flex: 0 1 340px;
-    min-width: 200px;
-    margin: 0;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .vnx .entity-toolbar__actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-left: auto;
-}
-
-.vnx .entity-toolbar .app-button,
-.vnx .entity-filter__trigger {
-    height: 36px;
-    min-height: 36px;
-    padding: 0 13px;
-    border-radius: 9px;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .vnx .entity-toolbar .app-searchbar { width: 100%; }
 
-.vnx .entity-toolbar .app-input-shell {
-    min-height: 36px;
-    background: #fbfcfe;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 10px;
-    box-shadow: none;
-    transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+@media (min-width: 48rem) {
+    /* A filter can be the first of several actions. Anchor its authored
+       popup to the full toolbar so a left-side trigger cannot crop it. */
+    .vnx .entity-toolbar__actions > .entity-filter { position: static; }
+    /* Vendor orders (W6-03) puts the filter popover inside AppFilterBar. The
+       shared aligned-row rule drops only .app-button / .app-searchbar children
+       below the label row, so this trigger sat one label height above the
+       search, date and Reload controls. Put it on the same control row. */
+    .vnx .app-filter-bar--aligned .app-filter-bar__fields:has(.app-field__label, .date-display-field > span) > .entity-filter {
+        align-self: start;
+        margin-block-start: var(--filter-label-offset);
+    }
 }
 
-.vnx .entity-toolbar .app-input {
-    min-height: 34px;
-    padding: 0 12px;
-    font-size: var(--fs-sm);
-    font-family: var(--font);
-    color: #101426;
+/* ---------- Shared control extensions ---------- */
+
+/* A secondary button that opens a destructive step (Reject, Remove) warns
+   on hover. The base, primary, ghost and focus looks stay shared.css. */
+.vnx .app-button--secondary.is-danger-subtle:not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
+    background: var(--color-danger-soft);
+    color: var(--color-danger);
 }
 
-.vnx .entity-toolbar .app-input.has-prefix { padding-left: 32px; }
-.vnx .entity-toolbar .app-input__affix--start { left: 10px; }
-.vnx .entity-toolbar .app-input-shell:hover { border-color: rgba(18, 28, 60, 0.22); }
-
-.vnx .entity-toolbar .app-input-shell:focus-within {
-    background: #ffffff;
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
-}
-
-.vnx .entity-toolbar .app-input::placeholder { color: #9aa3b5; font-weight: 300; }
-
-.vnx .entity-filter__trigger {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 9px;
+/* AppButton variant="text" — the shared control that replaced the raw
+   .vnx-link button in section headers (its rules are gone with it). The
+   box-less gold link and its hover underline come from shared.css (U109);
+   vendor section headers add the small uppercase label look. */
+.vnx .app-button--text {
     font-size: var(--fs-xs);
-    font-weight: 500;
+    font-weight: var(--font-weight-label);
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: #3c4357;
-}
-
-.vnx .entity-filter__trigger:hover {
-    background: #ffffff;
-    border-color: rgba(99, 102, 241, 0.45);
-    color: #4f46e5;
-}
-
-.vnx .entity-filter__trigger:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: 2px;
-}
-
-.vnx .entity-filter__trigger.is-active {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.40);
-    color: #4f46e5;
-}
-
-.vnx .entity-filter__badge {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
-}
-
-.vnx .entity-filter__popover {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    border-radius: 16px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.05), 0 24px 56px -24px rgba(18, 28, 60, 0.30);
-}
-
-.vnx .entity-filter__head,
-.vnx .entity-filter__foot {
-    background: #fbfcfe;
-    border-color: rgba(18, 28, 60, 0.07);
-}
-
-.vnx .entity-filter__head h3 {
-    font-size: var(--fs-2xs);
-    letter-spacing: 0.14em;
-    color: #101426;
-}
-
-.vnx .entity-filter__close:hover {
-    background: rgba(99, 102, 241, 0.08);
-    color: #4f46e5;
-}
-
-.vnx .entity-filter-section__label {
-    font-size: var(--fs-2xs);
-    letter-spacing: 0.10em;
-    color: #8a93a8;
-}
-
-.vnx .entity-filter-section__count,
-.vnx .entity-filter-section__empty { color: #9aa3b5; }
-
-.vnx .entity-filter-chip {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    color: #3c4357;
-}
-
-.vnx .entity-filter-chip:hover {
-    background: #ffffff;
-    border-color: rgba(99, 102, 241, 0.40);
-    color: #4f46e5;
-}
-
-.vnx .entity-filter-chip.is-active {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border-color: transparent;
-    color: #ffffff;
-    font-weight: 600;
-    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
-}
-
-.vnx .entity-filter__clear { font-size: var(--fs-2xs); color: #4f46e5; }
-.vnx .entity-filter__clear:not(:disabled):hover { color: #4338ca; }
-.vnx .entity-filter__clear:disabled { color: #9aa3b5; }
-
-.vnx .entity-active-filters {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 12px;
-}
-
-.vnx .entity-active-filters__label {
-    font-size: var(--fs-2xs);
-    letter-spacing: 0.10em;
-    color: #8a93a8;
-}
-
-.vnx .entity-active-filters__chip {
-    background: rgba(99, 102, 241, 0.08);
-    border: 1px solid rgba(99, 102, 241, 0.22);
-    color: #1b2030;
-    font-size: var(--fs-xs);
-}
-
-.vnx .entity-active-filters__kind { font-size: var(--fs-2xs); color: #4f46e5; }
-
-.vnx .entity-active-filters__chip button:hover {
-    background: rgba(225, 29, 72, 0.10);
-    color: #be123c;
-}
-
-.vnx .entity-active-filters__clear { font-size: var(--fs-2xs); color: #4f46e5; }
-.vnx .entity-active-filters__clear:hover { color: #4338ca; }
-
-/* Empty / error states */
-.vnx .entity-empty {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 16px;
-}
-
-/* ---------- Pills (legacy .pill-* recolor inside .vnx) ---------- */
-
-.vnx .pill {
-    font-family: var(--font);
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-}
-
-.vnx .pill-deep {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    border: 0;
-    color: #ffffff;
-}
-
-.vnx .pill-mid {
-    background: rgba(99, 102, 241, 0.12);
-    border: 1px solid rgba(99, 102, 241, 0.26);
-    color: #4338ca;
-}
-
-.vnx .pill-info {
-    background: rgba(37, 99, 235, 0.10);
-    border: 1px solid rgba(37, 99, 235, 0.26);
-    color: #1d4ed8;
-}
-
-.vnx .pill-success {
-    background: rgba(5, 150, 105, 0.12);
-    border: 1px solid rgba(5, 150, 105, 0.26);
-    color: #047857;
-}
-
-.vnx .pill-muted {
-    background: rgba(18, 28, 60, 0.06);
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    color: #7a8398;
-}
-
-.vnx .pill-danger {
-    background: rgba(225, 29, 72, 0.10);
-    border: 1px solid rgba(225, 29, 72, 0.26);
-    color: #be123c;
 }
 
 /* ---------- Status pill (.vnx-pill — one tone system) ---------- */
 
+/* Semantic tones (U135): info, neutral, warning, waiting, success, danger and
+   transit. The base look is info, and .vnx-pill--info also states it
+   explicitly so the tone never depends on the base rule. Every tone swaps
+   the two colours; the border is always the tone's own text colour at 30%. */
 .vnx-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
-    border-radius: 999px;
+    gap: var(--space-1);
+    padding: calc(var(--space-1) - var(--app-border-width)) var(--space-2);
+    border: var(--app-border-width) solid color-mix(in srgb, currentColor 30%, transparent);
+    border-radius: var(--r-pill);
+    background: var(--color-info-soft);
+    color: var(--color-info);
     font-family: var(--font);
     font-size: var(--fs-2xs);
     font-weight: 600;
@@ -505,139 +176,132 @@
     white-space: nowrap;
 }
 
-.vnx-pill--slate   { background: rgba(100, 116, 139, 0.12); border: 1px solid rgba(100, 116, 139, 0.26); color: #475569; }
-.vnx-pill--amber   { background: rgba(245, 158, 11, 0.13);  border: 1px solid rgba(245, 158, 11, 0.32);  color: #b45309; }
-.vnx-pill--indigo  { background: rgba(99, 102, 241, 0.12);  border: 1px solid rgba(99, 102, 241, 0.30);  color: #4338ca; }
-.vnx-pill--emerald { background: rgba(16, 185, 129, 0.12);  border: 1px solid rgba(16, 185, 129, 0.30);  color: #047857; }
-.vnx-pill--rose    { background: rgba(244, 63, 94, 0.10);   border: 1px solid rgba(244, 63, 94, 0.30);   color: #be123c; }
-.vnx-pill--violet  { background: rgba(139, 92, 246, 0.12);  border: 1px solid rgba(139, 92, 246, 0.30);  color: #6d28d9; }
+.vnx-pill--info    { background: var(--color-info-soft);      color: var(--color-info); }
+.vnx-pill--neutral { background: var(--color-surface-inset);  color: var(--color-text-soft); }
+.vnx-pill--warning { background: var(--color-warning-soft);   color: var(--color-warning); }
+.vnx-pill--success { background: var(--color-success-soft);   color: var(--color-success); }
+.vnx-pill--danger  { background: var(--color-danger-soft);    color: var(--color-danger); }
+/* Waiting on a sign-off (pending approval, receipt verification, stock
+   proof): the canvas warn chip. It replaced the gold accent tone
+   (D-tokens-9). The --accent alias is gone with DESIGN-R1-G5-FU4:
+   OrderPeekDrawer.jsx now maps pending_approval to waiting, and nothing
+   else in web/src spells a vnx-pill accent tone. */
+.vnx-pill--waiting { background: var(--color-warning-soft);   color: var(--color-warning); }
+/* Dispatched — in transit, nothing received yet. The one filled info pill,
+   so it never reads as Confirmed (soft info) on the same order. */
+.vnx-pill--transit { background: var(--color-info); border-color: var(--color-info); color: var(--color-text-inverse); }
 
-/* ---------- Category chip (canonical palette) ---------- */
+/* ---------- Category chip (canonical category tokens) ---------- */
 
+/* The swatch carries the category colour; the chip is a light tint of it
+   and the label is the colour mixed toward ink, so it stays readable in
+   both themes. */
 .vnx-cat {
+    --vnx-cat: var(--color-text-faint);
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 3px 9px;
-    border-radius: 999px;
+    gap: var(--space-1-5);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--r-pill);
     font-family: var(--font);
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.05em;
     white-space: nowrap;
-    background: rgba(18, 28, 60, 0.05);
-    color: #4a5266;
+    background: color-mix(in srgb, var(--vnx-cat) 10%, var(--color-surface));
+    color: color-mix(in srgb, var(--vnx-cat) 60%, var(--color-text));
 }
 
 .vnx-cat::before {
     content: '';
-    width: 7px;
-    height: 7px;
-    border-radius: 2.5px;
-    background: var(--cat, #94a3b8);
+    width: var(--space-1-5);
+    height: var(--space-1-5);
+    border-radius: var(--radius-dot);
+    background: var(--vnx-cat);
     flex: 0 0 auto;
 }
 
-.vnx-cat--gold-plain        { --cat: #f59e0b; background: rgba(245, 158, 11, 0.10); color: #92400e; }
+.vnx-cat--gold-plain        { --vnx-cat: var(--color-category-gold); }
 .vnx-cat--diamond-jewellery,
-.vnx-cat--diamond           { --cat: #06b6d4; background: rgba(6, 182, 212, 0.10);  color: #0e7490; }
+.vnx-cat--diamond           { --vnx-cat: var(--color-category-diamond); }
 .vnx-cat--pjws,
-.vnx-cat--antique           { --cat: #f43f5e; background: rgba(244, 63, 94, 0.09);  color: #be123c; }
+.vnx-cat--antique           { --vnx-cat: var(--color-category-pjws); }
 .vnx-cat--others,
-.vnx-cat--other             { --cat: #8b5cf6; background: rgba(139, 92, 246, 0.10); color: #6d28d9; }
+.vnx-cat--other             { --vnx-cat: var(--color-category-others); }
 
 /* ─── Catalog toolbar: category dropdown + weight/carat range ────────── */
 
 /* The category picker sits in the toolbar rather than the filter popover
    because it decides whether the range beside it means grams or carat. */
-.vnx .vnx-catfilter { min-width: 168px; }
-.vnx .vnx-catfilter .app-field { margin: 0; }
+.vnx .vnx-catfilter { min-width: calc(var(--control-height-md) * 4); }
+.vnx .vnx-catfilter .app-field { margin: var(--space-0); }
 
-/* AppDropdown ships as a full form field (44px+ from the base .ss-trigger
-   rules). Dropped into the toolbar as-is it towers over the 36px search bar
-   and Filters button beside it. Same treatment .vnx-toolbar already gets
-   above, and .sov-toolbar__shop / .crx-shopfilter get on their own pages. */
-.vnx .entity-toolbar .vnx-catfilter .app-dropdown__trigger,
-.vnx .entity-toolbar .vnx-catfilter .ss-trigger {
-    height: 36px;
-    min-height: 36px;
-    padding: 0 10px;
-    border-radius: 9px;
-    font-size: var(--fs-sm);
+.vnx .entity-toolbar__actions > .vnx-catfilter .app-dropdown__trigger {
+    height: var(--control-height-md);
+    min-height: var(--control-height-md);
 }
 
 .vnx .vnx-rangefilter {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 0 8px 0 10px;
-    height: 36px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 9px;
-    background: #ffffff;
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: var(--control-height-md);
 }
 
 .vnx .vnx-rangefilter__label {
     font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.06em;
+    font-weight: var(--fw-label);
+    letter-spacing: var(--ls-label);
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
     white-space: nowrap;
 }
 
-.vnx .vnx-rangefilter .app-field { margin: 0; width: 62px; }
-
-/* These two sit INSIDE the 36px pill, so they must not take the toolbar's
-   36px .app-input-shell height — that overflowed the pill by 2px. */
-.vnx .entity-toolbar .vnx-rangefilter .app-input-shell {
-    min-height: 26px;
-    border-radius: 6px;
+.vnx .vnx-rangefilter > .app-field {
+    margin: var(--space-0);
+    width: calc(var(--control-height-md) * 1.5);
+    min-width: 0;
 }
 
-.vnx .entity-toolbar .vnx-rangefilter .app-input {
-    height: 26px;
-    min-height: 26px;
-    padding: 0 6px;
-    border-radius: 6px;
-    font-size: var(--fs-xs);
+/* Each range input is a full canonical control; the semantic group no
+   longer nests those controls inside a shorter, bordered pill. */
+.vnx .vnx-rangefilter > .app-field > .app-input-shell > .app-input {
+    height: calc(var(--control-height-md) - var(--app-border-width) * 2);
+    min-height: calc(var(--control-height-md) - var(--app-border-width) * 2);
+    padding-inline: var(--space-2);
     text-align: right;
     font-variant-numeric: tabular-nums;
 }
 
 /* The spinners eat most of a 62px field — the step still works via keyboard. */
 .vnx .vnx-rangefilter .app-input::-webkit-outer-spin-button,
-.vnx .vnx-rangefilter .app-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.vnx .vnx-rangefilter .app-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: var(--space-0); }
 .vnx .vnx-rangefilter .app-input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 
-.vnx .vnx-rangefilter__dash { color: #b3bacb; font-size: var(--fs-xs); }
+.vnx .vnx-rangefilter__dash { color: var(--color-text-muted); font-size: var(--fs-xs); }
 
-.vnx .vnx-rangefilter__clear {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 0;
-    border-radius: 5px;
-    background: none;
-    color: #8a93a8;
-    cursor: pointer;
+.vnx .vnx-rangefilter > .vnx-rangefilter__clear {
+    flex: 0 0 var(--control-height-md);
+    width: var(--control-height-md);
+    min-width: var(--control-height-md);
+    padding: var(--space-0);
 }
 
-.vnx .vnx-rangefilter__clear:hover { color: #be123c; background: rgba(244, 63, 94, 0.08); }
-.vnx .vnx-rangefilter__clear:focus-visible { outline: 2px solid #6366f1; outline-offset: 1px; }
-
-@media (max-width: 760px) {
+@media (max-width: 47.9375rem) {
     /* Stacked toolbar on mobile — let both controls use the full width
        rather than squeezing four things onto one line. */
     .vnx .vnx-catfilter { flex: 1 1 100%; min-width: 0; }
-    .vnx .vnx-rangefilter { flex: 1 1 100%; }
-    .vnx .vnx-rangefilter .app-field { flex: 1 1 auto; width: auto; }
+    .vnx .vnx-rangefilter {
+        flex: 1 1 100%;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) var(--control-height-md);
+    }
+    .vnx .vnx-rangefilter__label { grid-column: 1 / -1; }
+    .vnx .vnx-rangefilter > .app-field { width: auto; }
 }
 
-/* ---------- Grid tables (.sov-tr twin) ---------- */
+/* ---------- Grid tables (vendors list, top products) ---------- */
 
 .vnx-paged-region { min-height: calc(var(--control-h) * 6); }
 
@@ -647,10 +311,10 @@
 .vnx-tr {
     display: grid;
     align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
+    gap: var(--space-2);
+    padding: var(--space-2);
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     background: none;
     font-family: var(--font);
     text-align: left;
@@ -660,36 +324,32 @@
 .vnx-tr > [role="cell"],
 .vnx-tr > [role="columnheader"] { min-width: 0; }
 
-.vnx-tr:nth-child(even):not(.vnx-tr--head) { background: rgba(99, 102, 241, 0.035); }
+.vnx-tr:nth-child(even):not(.vnx-tr--head) { background: var(--color-row-alt); }
 
-.vnx-tr--click { cursor: pointer; transition: background 0.14s ease; }
-.vnx-tr--click:hover { background: rgba(99, 102, 241, 0.09); }
-.vnx-tr--click:focus-visible { outline: 2px solid #6366f1; outline-offset: -2px; }
+.vnx-tr--click { cursor: pointer; transition: background var(--duration-fast) var(--ease-standard); }
+.vnx-tr--click:hover { background: var(--color-surface-inset); }
+.vnx-tr--click:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
+}
 
 .vnx-tr--head {
-    padding-top: 4px;
-    padding-bottom: 7px;
+    padding-top: var(--space-1);
+    padding-bottom: var(--space-1-5);
     font-size: var(--fs-2xs);
     font-weight: 500;
     letter-spacing: 0.10em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 /* R3-023: ≤374 micro font token + tighter tracking so single-word headers
-   (e.g. CREATED) fit the narrow order-grid columns without abbreviating. */
+   fit the narrow grid columns without abbreviating. */
 @media (max-width: 374px) {
     .vnx-tr--head { font-size: var(--fs-3xs); letter-spacing: 0.03em; }
 }
 
 /* column templates */
-/* photo | order | showroom | placed by | items | when | status.
-   Showroom AND Placed by both carry hide-md, so the 5-track ≤1100 rule
-   below finally matches the number of visible cells — before this the
-   status pill wrapped to a second row on tablets. */
-.vnx-table--orders   .vnx-tr { grid-template-columns: 52px minmax(160px, 1.5fr) minmax(112px, 1fr) minmax(124px, 1.1fr) 64px minmax(104px, 0.9fr) 118px; }
-/* Vendor view drops "Placed by" (internal attribution they never receive). */
-.vnx-table--orders-v .vnx-tr { grid-template-columns: 52px minmax(170px, 1.6fr) minmax(120px, 1fr) 64px minmax(112px, 0.9fr) 118px; }
 .vnx-table--vendlist .vnx-tr { grid-template-columns: minmax(180px, 1.5fr) minmax(170px, 1.2fr) 110px minmax(160px, 1.2fr) 92px 92px; }
 .vnx-table--topprod  .vnx-tr { grid-template-columns: minmax(170px, 1.6fr) minmax(110px, 1fr) 64px 70px; }
 
@@ -697,21 +357,21 @@
     text-align: right;
     font-size: var(--fs-sm);
     font-weight: 400;
-    color: #3c4357;
+    color: var(--color-text-soft);
     font-variant-numeric: tabular-nums;
 }
 
-.vnx-tr .num.strong { font-weight: 600; color: #101426; }
+.vnx-tr .num.strong { font-weight: 600; color: var(--color-text-strong); }
 
-.vnx-entity { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
+.vnx-entity { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
 
-.vnx-entity__col { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.vnx-entity__col { display: flex; flex-direction: column; gap: calc(var(--space-1) / 4); min-width: 0; }
 
 .vnx-entity__name {
     font-size: var(--fs-sm);
     font-weight: 500;
     letter-spacing: 0.02em;
-    color: #1b2030;
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -720,18 +380,22 @@
 .vnx-entity__sub {
     font-size: var(--fs-xs);
     font-weight: 300;
-    color: #7a8398;
+    color: var(--color-text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
+/* Identifier chip (order number, quantity, product / showroom code) — the
+   design system's code chip: inset surface, hairline, ink. The soft variant
+   is the secondary identifier beside it. */
 .vnx-code {
     flex: 0 0 auto;
-    padding: 3px 8px;
-    border-radius: 7px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    padding: calc(var(--space-1) - var(--app-border-width)) var(--space-2);
+    border: var(--app-border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-inset);
+    color: var(--color-text-strong);
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -739,35 +403,41 @@
 }
 
 .vnx-code--soft {
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
+    border-color: var(--color-border);
+    background: var(--color-surface-muted);
+    color: var(--color-text-soft);
 }
 
-.vnx-muted { color: #9aa3b5; }
+/* In a stacked cell (order no. over vendor, showroom code over name) the
+   chip hugs its text instead of stretching to the column width. */
+.vnx-entity__col > .vnx-code { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* Muted, not faint: faint text fails WCAG AA contrast (axe, OA-U105). */
+.vnx-muted { color: var(--color-text-muted); }
 
 .vnx-when {
     font-size: var(--fs-xs);
     font-weight: 400;
-    color: #3c4357;
+    color: var(--color-text-soft);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-/* Row thumbnails — photos via /api/photos/:id, 44px rounded */
+/* Row thumbnails — signed staff or vendor photo links (OQ-17), 44px rounded */
 .vnx-thumb {
     width: 44px;
     height: 44px;
     flex: 0 0 auto;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     overflow: hidden;
-    background: #f1f3fa;
-    border: 1px solid rgba(18, 28, 60, 0.08);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #9aa3b5;
+    color: var(--color-text-faint);
 }
 
 .vnx-thumb img { width: 100%; height: 100%; object-fit: cover; }
@@ -778,13 +448,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
-    color: #9aa3b5;
+    font-size: var(--fs-3xs);
+    color: var(--color-text-faint);
     text-align: center;
 }
 
 /* Row action icon-buttons (edit / toggle) */
-.vnx-acts { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.vnx-acts { display: inline-flex; align-items: center; gap: var(--space-1-5); justify-content: flex-end; }
 
 .vnx-act {
     display: inline-flex;
@@ -792,49 +462,53 @@
     justify-content: center;
     width: 30px;
     height: 30px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 8px;
-    background: #ffffff;
-    color: #4a5266;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
     cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    transition:
+        background var(--duration-fast) var(--ease-standard),
+        color var(--duration-fast) var(--ease-standard),
+        border-color var(--duration-fast) var(--ease-standard);
 }
 
 .vnx-act:hover:not(:disabled) {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.40);
-    color: #4f46e5;
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
+    color: var(--color-text);
 }
 
 .vnx-act--danger:hover:not(:disabled) {
-    background: rgba(225, 29, 72, 0.08);
-    border-color: rgba(225, 29, 72, 0.35);
-    color: #be123c;
+    background: var(--color-danger-soft);
+    border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
+    color: var(--color-danger);
 }
 
 .vnx-act:disabled { opacity: 0.5; cursor: default; }
 
-/* Expansion panel under a row (vendors list) */
-.vnx-rg { border-radius: 10px; min-width: 0; }
-.vnx-rg:nth-child(even) > .vnx-tr--click { background: rgba(99, 102, 241, 0.035); }
-.vnx-rg > .vnx-tr--click:hover,
-.vnx-rg.is-open > .vnx-tr--click { background: rgba(99, 102, 241, 0.09); }
+/* Expansion panel under a row (vendors list). Zebra and hover match the
+   plain rows; the expanded row wears the ice selected-row tint. */
+.vnx-rg { border-radius: var(--r-control); min-width: 0; }
+.vnx-rg:nth-child(even) > .vnx-tr--click { background: var(--color-row-alt); }
+.vnx-rg.is-open > .vnx-tr--click { background: var(--color-row-selected); }
+.vnx-rg > .vnx-tr--click:hover { background: var(--color-surface-inset); }
 
 .vnx-xp { overflow: hidden; }
 
 .vnx-xp__inner {
-    margin: 2px 8px 10px;
-    padding: 12px 14px;
-    background: #fbfcfe;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 12px;
+    margin: calc(var(--space-1) / 2) var(--space-2) var(--space-2);
+    padding: var(--space-3);
+    background: var(--color-canvas-very-subtle);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
 }
 
 .vnx-xp__grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-    gap: 12px 18px;
-    margin: 0;
+    gap: var(--space-3) var(--space-4);
+    margin: var(--space-0);
 }
 
 .vnx-xp__grid dt {
@@ -842,99 +516,73 @@
     font-weight: 500;
     letter-spacing: 0.10em;
     text-transform: uppercase;
-    color: #8a93a8;
-    margin-bottom: 3px;
+    color: var(--color-text-muted);
+    margin-bottom: var(--space-1);
 }
 
 .vnx-xp__grid dd {
-    margin: 0;
+    margin: var(--space-0);
     font-size: var(--fs-sm);
     font-weight: 400;
-    color: #1b2030;
+    color: var(--color-text);
     overflow-wrap: anywhere;
 }
 
-/* ---------- Section header tools (rows select + pager) ---------- */
-
-.vnx-cardtools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-
-.vnx select.vnx-pp {
-    height: 30px;
-    padding: 0 8px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 8px;
-    background: #fbfcfe;
-    font-family: var(--font);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    color: #3c4357;
-    outline: none;
-    cursor: pointer;
-}
-
-.vnx select.vnx-pp:focus {
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
-}
+/* ---------- Empty / result meta ---------- */
 
 .vnx-empty {
-    padding: 22px 10px;
+    padding: var(--space-5) var(--space-2);
     text-align: center;
     font-size: var(--fs-sm);
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
 .vnx-empty strong {
     display: block;
     font-size: var(--fs-md);
     font-weight: 500;
-    color: #1b2030;
-    margin-bottom: 4px;
+    color: var(--color-text);
+    margin-bottom: var(--space-1);
 }
+
+/* The action under an empty / error message. */
+.vnx-empty__action { margin-top: var(--space-2); }
 
 /* result meta line ("128 in queue · showing 20") */
 .vnx-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 16px;
+    gap: var(--space-1-5) var(--space-4);
     font-size: var(--fs-xs);
-    color: #7a8398;
-    padding: 0 2px;
+    color: var(--color-text-muted);
+    padding: var(--space-0) calc(var(--space-1) / 2);
 }
 
-.vnx-meta strong { color: #101426; font-weight: 600; }
+.vnx-meta strong { color: var(--color-text-strong); font-weight: 600; }
 
 /* ---------- Share bars (analytics lists) ---------- */
 
-.vnx-sharebar {
-    display: block;
-    height: 5px;
-    margin-bottom: 4px;
-    border-radius: 3px;
-    background: rgba(18, 28, 60, 0.06);
-    overflow: hidden;
+/* Ink = data: the fill is a quiet neutral so the numbers beside it lead. */
+.vnx-bars {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    list-style: none;
+    margin: var(--space-0);
+    padding: var(--space-0);
 }
-
-.vnx-sharebar__fill {
-    display: block;
-    height: 100%;
-    border-radius: 3px;
-    background: linear-gradient(90deg, #6366f1, #8b5cf6);
-}
-
-.vnx-bars { display: flex; flex-direction: column; gap: 9px; list-style: none; margin: 0; padding: 0; }
 
 .vnx-bar__row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: baseline;
-    gap: 10px;
+    gap: var(--space-2);
 }
 
 .vnx-bar__label {
     font-size: var(--fs-sm);
     font-weight: 500;
-    color: #1b2030;
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -943,28 +591,28 @@
 .vnx-bar__value {
     font-size: var(--fs-sm);
     font-weight: 600;
-    color: #101426;
+    color: var(--color-text-strong);
     font-variant-numeric: tabular-nums;
 }
 
-.vnx-bar__value small { font-weight: 400; color: #7a8398; font-size: var(--fs-2xs); }
+.vnx-bar__value small { font-weight: 400; color: var(--color-text-muted); font-size: var(--fs-2xs); }
 
 .vnx-bar__track {
-    height: 8px;
-    margin-top: 4px;
-    border-radius: 5px;
-    background: rgba(18, 28, 60, 0.06);
+    height: var(--space-2);
+    margin-top: var(--space-1);
+    border-radius: var(--r-pill);
+    background: var(--color-surface-inset);
     overflow: hidden;
 }
 
 .vnx-bar__fill {
     display: block;
     height: 100%;
-    border-radius: 5px;
-    background: linear-gradient(90deg, #6366f1, #8b5cf6);
+    border-radius: var(--r-pill);
+    background: var(--color-text-soft);
 }
 
-.vnx-bar__sub { margin-top: 2px; font-size: var(--fs-2xs); color: #9aa3b5; }
+.vnx-bar__sub { margin-top: calc(var(--space-1) / 2); font-size: var(--fs-2xs); color: var(--color-text-faint); }
 
 /* ---------- Daily activity status counts (orders dashboard) ---------- */
 
@@ -1030,14 +678,14 @@
 
 .vnx kbd {
     display: inline-block;
-    padding: 1px 6px;
-    border-radius: 5px;
-    background: #fbfcfe;
-    border: 1px solid rgba(18, 28, 60, 0.12);
+    padding: calc(var(--space-1) / 4) var(--space-1-5);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border-strong);
     font-family: var(--font);
     font-size: var(--fs-2xs);
     font-weight: 600;
-    color: #7a8398;
+    color: var(--color-text-muted);
     line-height: 1.4;
 }
 
@@ -1107,39 +755,44 @@
     white-space: nowrap;
 }
 
-.vnx .vaq-list { contain: layout; display: flex; flex-direction: column; gap: 10px; }
+.vnx .vaq-list { contain: layout; display: flex; flex-direction: column; gap: var(--space-2); }
 .vnx .vaq-list.is-busy { opacity: 0.55; pointer-events: none; }
 
 .vnx .vaq-card {
     display: flex;
     flex-direction: column;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
     overflow: hidden;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
-    transition: border-color 0.18s var(--ease-ios, ease), box-shadow 0.18s var(--ease-ios, ease), background 0.18s ease;
+    box-shadow: var(--shadow-card);
+    transition:
+        border-color var(--duration-base) var(--ease-ios),
+        box-shadow var(--duration-base) var(--ease-ios),
+        background var(--duration-base) var(--ease-standard);
 }
 
 .vnx .vaq-card:focus,
 .vnx .vaq-card:focus-visible {
     outline: none;
-    border-color: rgba(99, 102, 241, 0.55);
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 calc(var(--app-border-width) * 3) var(--color-focus-ring);
 }
 
+/* D-tokens-7: selection is the canvas row selection (ice fill, ink 3px
+   inset bar), not a gold bar. */
 .vnx .vaq-card.is-selected {
-    background: rgba(99, 102, 241, 0.05);
-    border-color: rgba(99, 102, 241, 0.45);
-    box-shadow: inset 3px 0 0 #6366f1;
+    background: var(--color-row-selected);
+    border-color: var(--color-border-strong);
+    box-shadow: inset calc(var(--app-border-width) * 3) 0 0 var(--color-text);
 }
 
 .vnx .vaq-card__head {
     display: grid;
     grid-template-columns: auto 56px 1fr auto;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
     text-align: left;
 }
 
@@ -1177,11 +830,11 @@
 .vnx .vaq-card__thumb {
     width: 56px;
     height: 56px;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     overflow: hidden;
-    background: #f1f3fa;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    padding: 0;
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
+    padding: var(--space-0);
     cursor: zoom-in;
     display: flex;
     align-items: center;
@@ -1190,19 +843,67 @@
 
 .vnx .vaq-card__thumb img { width: 100%; height: 100%; object-fit: cover; }
 
-.vnx .vaq-card__thumb-empty { font-size: 10px; color: #9aa3b5; text-align: center; padding: 0 4px; }
+/* The thumb and the main toggle are AppButtons (W5-05). Reset what the
+   AppButton base adds, so the card keeps its geometry: no control height,
+   no size padding, no press nudge, wrapping text and the card's own type. */
+.vnx :is(.vaq-card__thumb, .vaq-card__main) {
+    min-height: var(--space-0);
+    gap: var(--space-0);
+    white-space: normal;
+    line-height: normal;
+    letter-spacing: normal;
+    font-weight: var(--font-weight-body);
+    box-shadow: none;
+}
+
+.vnx :is(.vaq-card__thumb, .vaq-card__main):not(:disabled):active { transform: none; }
+
+.vnx .vaq-card__thumb > .app-button__label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.vnx .vaq-card__thumb:not(:disabled):hover {
+    background: var(--color-surface-inset);
+}
+
+.vnx .vaq-card__thumb-empty {
+    font-size: var(--fs-3xs);
+    color: var(--color-text-faint);
+    text-align: center;
+    padding: var(--space-0) var(--space-1);
+}
 
 .vnx .vaq-card__main {
     background: transparent;
     border: none;
-    padding: 0;
+    padding: var(--space-0);
     text-align: left;
     display: flex;
-    flex-direction: column;
-    gap: 3px;
+    align-items: stretch;
+    justify-content: flex-start;
     cursor: pointer;
     min-width: 0;
     font-family: var(--font);
+    color: inherit;
+}
+
+/* AppButton wraps the content in its label span; the column lives there. */
+.vnx .vaq-card__main > .app-button__label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    width: 100%;
+}
+
+.vnx .vaq-card__main:not(:disabled):hover {
+    background: transparent;
+    border-color: transparent;
+    color: inherit;
 }
 
 .vnx .vaq-card__eyebrow {
@@ -1210,7 +911,7 @@
     font-weight: 500;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1220,7 +921,7 @@
     font-size: var(--fs-md);
     font-weight: 500;
     letter-spacing: 0.02em;
-    color: #101426;
+    color: var(--color-text-strong);
     line-height: 1.25;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1230,68 +931,51 @@
 .vnx .vaq-card__sub {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 8px;
+    gap: var(--space-1) var(--space-2);
     align-items: center;
     font-size: var(--fs-xs);
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
-.vnx .vaq-card__actions { display: flex; align-items: center; gap: 6px; }
-
-.vnx .vaq-card__chev {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-    background: transparent;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    color: #7a8398;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    transition: transform 0.18s var(--ease-ios, ease), color 0.14s ease, border-color 0.14s ease;
-}
-
-.vnx .vaq-card__chev:hover { border-color: rgba(99, 102, 241, 0.40); color: #4f46e5; }
-.vnx .vaq-card.is-open .vaq-card__chev { transform: rotate(180deg); }
+.vnx .vaq-card__actions { display: flex; align-items: center; gap: var(--space-1-5); }
 
 .vnx .vaq-card__last-reason {
-    margin: 0 14px 10px;
-    padding: 6px 10px;
-    background: rgba(244, 63, 94, 0.07);
-    border-left: 3px solid #f43f5e;
-    border-radius: 7px;
+    margin: var(--space-0) var(--space-3) var(--space-2);
+    padding: var(--space-1-5) var(--space-2);
+    background: var(--color-danger-soft);
+    border-left: calc(var(--app-border-width) * 3) solid var(--color-danger);
+    border-radius: var(--radius-sm);
     font-size: var(--fs-xs);
-    color: #1b2030;
+    color: var(--color-text);
     font-style: italic;
 }
 
 .vnx .vaq-card__body { overflow: hidden; }
 
 .vnx .vaq-card__body-inner {
-    padding: 14px;
-    border-top: 1px solid rgba(18, 28, 60, 0.06);
-    background: #fbfcfe;
+    padding: var(--space-3);
+    border-top: var(--app-border-width) solid var(--color-border);
+    background: var(--color-surface-muted);
 }
 
 .vnx .vaq-card__details {
     display: grid;
-    gap: 16px;
+    gap: var(--space-4);
     grid-template-columns: minmax(0, 1fr);
 }
 
-.vnx .vaq-card__photos { display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+.vnx .vaq-card__photos { display: flex; flex-wrap: wrap; gap: var(--space-1-5); align-content: flex-start; }
 
-.vnx .vaq-card__photos-empty { font-size: var(--fs-xs); color: #9aa3b5; padding: 8px; }
+.vnx .vaq-card__photos-empty { font-size: var(--fs-xs); color: var(--color-text-faint); padding: var(--space-2); }
 
 .vnx .vaq-card__photo-thumb {
     width: 72px;
     height: 72px;
-    border-radius: 10px;
+    border-radius: var(--r-control);
     overflow: hidden;
-    background: #f1f3fa;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    padding: 0;
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
+    padding: var(--space-0);
     cursor: zoom-in;
     flex-shrink: 0;
 }
@@ -1299,42 +983,42 @@
 .vnx .vaq-card__photo-thumb img { width: 100%; height: 100%; object-fit: cover; }
 
 .vnx .vaq-card__specs h4 {
-    margin: 0 0 7px;
+    margin: var(--space-0) var(--space-0) var(--space-1-5);
     font-size: var(--fs-2xs);
-    color: #8a93a8;
+    color: var(--color-text-muted);
     font-weight: 500;
     letter-spacing: 0.10em;
     text-transform: uppercase;
 }
 
-.vnx .vaq-card__specs dl { margin: 0; display: grid; gap: 5px; }
+.vnx .vaq-card__specs dl { margin: var(--space-0); display: grid; gap: var(--space-1); }
 
 .vnx .vaq-spec-row {
     display: grid;
     grid-template-columns: minmax(88px, max-content) 1fr;
-    gap: 10px;
+    gap: var(--space-2);
     font-size: var(--fs-xs);
 }
 
-.vnx .vaq-spec-row dt { color: #8a93a8; }
-.vnx .vaq-spec-row dd { margin: 0; color: #1b2030; overflow-wrap: anywhere; }
+.vnx .vaq-spec-row dt { color: var(--color-text-muted); }
+.vnx .vaq-spec-row dd { margin: var(--space-0); color: var(--color-text); overflow-wrap: anywhere; }
 
 .vnx .vaq-card__body-foot {
-    margin-top: 14px;
-    padding-top: 10px;
-    border-top: 1px solid rgba(18, 28, 60, 0.06);
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: var(--app-border-width) solid var(--color-border);
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--space-2);
 }
 
 .vnx .vaq-card__kbd-hint {
     font-size: var(--fs-2xs);
-    color: #9aa3b5;
+    color: var(--color-text-faint);
     display: inline-flex;
-    gap: 4px;
+    gap: var(--space-1);
     align-items: center;
     flex-wrap: wrap;
 }
@@ -1346,50 +1030,12 @@
     }
 }
 
-/* photo preview modal (queue) */
-.vnx-photo-modal {
-    position: relative;
-    max-width: min(90vw, 800px);
-    max-height: 90vh;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    border-radius: 16px;
-    padding: 10px;
-    overflow: hidden;
-    box-shadow: 0 32px 80px -28px rgba(18, 28, 60, 0.45);
-}
-
-.vnx-photo-modal img {
-    max-width: 100%;
-    max-height: 84vh;
-    display: block;
-    border-radius: 10px;
-}
-
-.vnx-photo-modal .modal-x {
-    position: absolute;
-    top: 14px;
-    right: 14px;
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    background: rgba(255, 255, 255, 0.92);
-    color: #3c4357;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.vnx-photo-modal .modal-x:hover { color: #be123c; border-color: rgba(225, 29, 72, 0.35); }
-
-/* ---------- Catalog / My Products photo cards (.vp reskin) ---------- */
+/* ---------- Catalog / My Products photo cards (.vp) ---------- */
 
 .vnx .vp-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
-    gap: clamp(10px, 1.4vw, 16px);
+    gap: var(--grid-gap);
 }
 
 .vnx .vp-grid.is-busy { opacity: 0.55; pointer-events: none; }
@@ -1397,38 +1043,41 @@
 .vnx .vp-card {
     display: flex;
     flex-direction: column;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
     overflow: hidden;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
-    transition: border-color 0.18s var(--ease-ios, ease), box-shadow 0.18s var(--ease-ios, ease), transform 0.18s var(--ease-ios, ease);
+    box-shadow: var(--shadow-card);
+    transition:
+        border-color var(--duration-base) var(--ease-ios),
+        box-shadow var(--duration-base) var(--ease-ios),
+        transform var(--duration-base) var(--ease-ios);
 }
 
 .vnx .vp-card.is-clickable { cursor: pointer; }
 
 .vnx .vp-card:hover {
-    border-color: rgba(99, 102, 241, 0.40);
-    box-shadow: 0 14px 30px -18px rgba(18, 28, 60, 0.28);
-    transform: translateY(-2px);
+    border-color: var(--color-border-strong);
+    box-shadow: var(--elevation-2);
+    transform: translateY(calc(var(--space-1) / -2));
 }
 
 .vnx .vp-card:focus-visible {
     outline: none;
-    border-color: rgba(99, 102, 241, 0.55);
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.16);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 calc(var(--app-border-width) * 3) var(--color-focus-ring);
 }
 
 .vnx .vp-card.is-selected {
-    background: rgba(99, 102, 241, 0.05);
-    border-color: rgba(99, 102, 241, 0.50);
-    box-shadow: inset 3px 0 0 #6366f1;
+    background: var(--color-row-selected);
+    border-color: var(--color-border-strong);
+    box-shadow: inset calc(var(--app-border-width) * 3) 0 0 var(--color-text);
 }
 
 .vnx .vp-card__photo {
     position: relative;
     aspect-ratio: 4 / 3;
-    background: #f1f3fa;
+    background: var(--color-surface-inset);
     overflow: hidden;
     display: flex;
     align-items: center;
@@ -1445,7 +1094,7 @@
     width: 100%;
     height: 100%;
     font-size: var(--fs-xs);
-    color: #9aa3b5;
+    color: var(--color-text-faint);
 }
 
 .vnx .vp-card__photo .safe-img--empty {
@@ -1455,46 +1104,46 @@
     align-items: center;
     justify-content: center;
     font-size: var(--fs-xs);
-    color: #9aa3b5;
+    color: var(--color-text-faint);
 }
 
 .vnx .vp-card__status {
     position: absolute;
-    top: 8px;
-    right: 8px;
+    top: var(--space-2);
+    right: var(--space-2);
     backdrop-filter: blur(6px);
-    box-shadow: 0 2px 8px -2px rgba(18, 28, 60, 0.25);
+    box-shadow: var(--elevation-1);
 }
 
 .vnx .vp-card__check {
     position: absolute;
-    top: 8px;
-    left: 8px;
+    top: var(--space-2);
+    left: var(--space-2);
     width: 26px;
     height: 26px;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.92);
-    border: 1px solid rgba(18, 28, 60, 0.10);
+    border-radius: var(--r-control);
+    background: var(--glass-fill-strong);
+    border: var(--app-border-width) solid var(--color-border);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
 }
 
-.vnx .vp-card__check input { width: 14px; height: 14px; cursor: pointer; accent-color: #4f46e5; }
+.vnx .vp-card__check input { width: 14px; height: 14px; cursor: pointer; accent-color: var(--color-accent-hover); }
 
 .vnx .vp-card__body {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 11px 13px 13px;
+    gap: var(--space-1-5);
+    padding: var(--space-3);
 }
 
 .vnx .vp-card__head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-2);
     min-width: 0;
 }
 
@@ -1502,19 +1151,20 @@
     font-size: var(--fs-md);
     font-weight: 500;
     letter-spacing: 0.02em;
-    color: #101426;
+    color: var(--color-text-strong);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
 }
 
+/* Vendor product code — the soft identifier chip. */
 .vnx .vp-card__tag {
     flex: 0 0 auto;
-    padding: 2px 7px;
-    border-radius: 7px;
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
+    padding: calc(var(--space-1) / 2) var(--space-1-5);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-inset);
+    color: var(--color-text-soft);
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.06em;
@@ -1525,37 +1175,57 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 6px;
+    gap: var(--space-1) var(--space-1-5);
     font-size: var(--fs-xs);
     font-weight: 300;
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
 .vnx .vp-card__reason {
-    padding: 6px 10px;
-    background: rgba(244, 63, 94, 0.07);
-    border-left: 3px solid #f43f5e;
-    border-radius: 7px;
+    padding: var(--space-1-5) var(--space-2);
+    background: var(--color-danger-soft);
+    border-left: calc(var(--app-border-width) * 3) solid var(--color-danger);
+    border-radius: var(--radius-sm);
     font-size: var(--fs-xs);
-    color: #1b2030;
+    color: var(--color-text);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
 
-.vnx .vp-card__reason strong { color: #be123c; }
+.vnx .vp-card__reason strong { color: var(--color-danger); }
 
 .vnx .vp-card__actions {
     margin-top: auto;
-    padding-top: 8px;
+    padding-top: var(--space-2);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-2);
 }
 
-.vnx .vp-card__actions-tray { display: inline-flex; gap: 6px; }
+.vnx .vp-card__actions-tray { display: inline-flex; gap: var(--space-1-5); }
+
+/* D-Norm-coverage-to-order-t-8 on the catalog card: on phones every stepper
+   control is a 44px target (shared.css), so the stepper group is 186px wide.
+   A two- or three-column card has less room than that beside Details. The
+   row wraps instead of clipping: the stepper group drops to its own line,
+   still at the right, and when the card is under 186px inside (the narrowest
+   is 138px) the remove button drops below the pill. DOM and visual order
+   stay the same. */
+@media (max-width: 47.9375rem) {
+    .vnx .vp-card__actions {
+        flex-wrap: wrap;
+        row-gap: var(--space-2);
+    }
+    .vnx .vp-card__actions .qty-stepper-wrap {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        row-gap: var(--space-2);
+        max-width: 100%;
+    }
+}
 
 .vnx .vp-card__icon-btn {
     display: inline-flex;
@@ -1563,107 +1233,107 @@
     justify-content: center;
     width: 30px;
     height: 30px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 8px;
-    background: #ffffff;
-    color: #4a5266;
+    /* An icon-only AppButton (W5-05): no size padding or control height. */
+    min-height: var(--space-0);
+    padding: var(--space-0);
+    gap: var(--space-0);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
     cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    transition:
+        background var(--duration-fast) var(--ease-standard),
+        color var(--duration-fast) var(--ease-standard),
+        border-color var(--duration-fast) var(--ease-standard);
 }
 
 .vnx .vp-card__icon-btn:hover {
-    background: rgba(99, 102, 241, 0.08);
-    border-color: rgba(99, 102, 241, 0.40);
-    color: #4f46e5;
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
+    color: var(--color-text);
 }
 
 .vnx .vp-card__actions-primary {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    color: #9aa3b5;
+    gap: var(--space-1-5);
+    color: var(--color-text-faint);
 }
-
-/* card skeletons */
-.vnx .vp-card--skeleton { pointer-events: none; }
-
-.vnx .vp-card__photo--skeleton,
-.vnx .sk-line, .vnx .sk-chip, .vnx .sk-icon, .vnx .sk-btn {
-    background: linear-gradient(90deg, #eef0f7 25%, #f7f8fc 37%, #eef0f7 63%);
-    background-size: 960px 100%;
-    animation: vnx-sk 1.4s linear infinite;
-}
-
-@keyframes vnx-sk { 0% { background-position: -480px 0; } 100% { background-position: 480px 0; } }
-
-.vnx .sk-line { display: block; border-radius: 6px; }
-.vnx .sk-chip { display: inline-block; width: 84px; height: 18px; border-radius: 999px; }
-.vnx .sk-icon { display: inline-block; width: 30px; height: 30px; border-radius: 8px; }
-.vnx .sk-btn  { display: inline-block; width: 120px; height: 30px; border-radius: 8px; }
-.vnx .sk-footer { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; }
 
 /* ---------- Cart FAB (catalog) ---------- */
 
+/* Gold = action: the same surface as the primary AppButton. */
 .vnx .cart-fab {
     position: fixed;
-    right: clamp(16px, 3vw, 32px);
-    bottom: clamp(16px, 3vw, 28px);
+    right: clamp(var(--space-4), 3vw, var(--space-8));
+    bottom: clamp(var(--space-4), 3vw, var(--space-7));
     z-index: 60;
     display: inline-flex;
     align-items: center;
-    gap: 9px;
+    gap: var(--space-2);
     height: 44px;
-    padding: 0 18px;
+    padding: var(--space-0) var(--space-4);
     border: 0;
-    border-radius: 999px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    border-radius: var(--r-pill);
+    background: var(--color-accent-hover);
+    color: var(--color-text-inverse);
     font-family: var(--font);
     font-size: var(--fs-sm);
     font-weight: 600;
     letter-spacing: 0.04em;
     cursor: pointer;
-    box-shadow: 0 12px 28px -10px rgba(99, 102, 241, 0.65);
-    transition: transform 0.18s var(--ease-ios, ease), filter 0.18s ease;
+    box-shadow: var(--elevation-3);
+    transition:
+        transform var(--duration-base) var(--ease-ios),
+        background var(--duration-fast) var(--ease-standard);
 }
 
-.vnx .cart-fab:hover { transform: translateY(-2px); filter: brightness(1.06); }
+.vnx .cart-fab:hover {
+    transform: translateY(calc(var(--space-1) / -2));
+    background: var(--color-accent-active);
+}
 
 .vnx .cart-fab__count {
     display: inline-grid;
     place-items: center;
     min-width: 22px;
     height: 22px;
-    padding: 0 6px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.22);
+    padding: var(--space-0) var(--space-1-5);
+    border-radius: var(--r-pill);
+    background: color-mix(in srgb, var(--color-text-inverse) 22%, transparent);
     font-size: var(--fs-2xs);
     font-weight: 700;
 }
 
 .vnx .cart-fab__sub { opacity: 0.85; font-size: var(--fs-2xs); font-weight: 400; }
 
-/* ---------- Queue banner (catalog → approval queue CTA) ---------- */
+/* ---------- Banners (catalog → approval queue CTA, warnings, errors) ---------- */
 
+/* The default banner is a call to action, so it is gold. The warning and
+   danger variants are state, so they use the semantic tokens. */
 .vnx-banner {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-3);
     width: 100%;
-    padding: 11px 14px;
-    border-radius: 14px;
-    border: 1px solid rgba(99, 102, 241, 0.28);
-    background: linear-gradient(180deg, rgba(99, 102, 241, 0.09), rgba(99, 102, 241, 0.03));
-    color: #101426;
+    padding: var(--space-3);
+    border-radius: var(--r-card);
+    border: var(--app-border-width) solid var(--color-accent-border);
+    background: var(--color-accent-soft);
+    color: var(--color-text-strong);
     cursor: pointer;
     text-align: left;
     font-family: var(--font);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition:
+        border-color var(--duration-fast) var(--ease-standard),
+        box-shadow var(--duration-fast) var(--ease-standard);
 }
 
 .vnx-banner:hover {
-    border-color: rgba(99, 102, 241, 0.50);
-    box-shadow: 0 10px 24px -16px rgba(99, 102, 241, 0.45);
+    /* D-tokens-18: a gold rule is --color-accent-hover. */
+    border-color: var(--color-accent-hover);
+    box-shadow: var(--elevation-2);
 }
 
 .vnx-banner__icon {
@@ -1672,60 +1342,64 @@
     justify-content: center;
     width: 34px;
     height: 34px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    border-radius: var(--r-control);
+    background: var(--color-accent-hover);
+    color: var(--color-text-inverse);
     flex-shrink: 0;
 }
 
-.vnx-banner__body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.vnx-banner__title { font-size: var(--fs-sm); font-weight: 600; color: #101426; }
-.vnx-banner__sub { font-size: var(--fs-xs); font-weight: 300; color: #7a8398; }
+.vnx-banner__body { display: flex; flex-direction: column; gap: calc(var(--space-1) / 2); flex: 1; min-width: 0; }
+.vnx-banner__title { font-size: var(--fs-sm); font-weight: 600; color: var(--color-text-strong); }
+.vnx-banner__sub { font-size: var(--fs-xs); font-weight: 300; color: var(--color-text-muted); }
 .vnx-banner__cta {
     font-size: var(--fs-xs);
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: #4f46e5;
+    color: var(--color-accent-active);
     white-space: nowrap;
 }
 
 /* warning variant (no categories assigned) */
-.vnx-banner--warn {
-    border-color: rgba(245, 158, 11, 0.40);
-    background: linear-gradient(180deg, rgba(245, 158, 11, 0.10), rgba(245, 158, 11, 0.03));
+.vnx-banner--warn,
+.vnx-banner--warn:hover {
+    border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
+    background: var(--color-warning-soft);
+    box-shadow: none;
     cursor: default;
 }
 
-.vnx-banner--warn:hover { box-shadow: none; border-color: rgba(245, 158, 11, 0.40); }
-.vnx-banner--warn .vnx-banner__icon { background: linear-gradient(135deg, #f59e0b, #fbbf24); }
+.vnx-banner--warn .vnx-banner__icon { background: var(--color-warning); }
 
 /* danger variant (load error) */
-.vnx-banner--danger {
-    border-color: rgba(244, 63, 94, 0.38);
-    background: linear-gradient(180deg, rgba(244, 63, 94, 0.08), rgba(244, 63, 94, 0.02));
+.vnx-banner--danger,
+.vnx-banner--danger:hover {
+    border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
+    background: var(--color-danger-soft);
+    box-shadow: none;
     cursor: default;
 }
 
-.vnx-banner--danger:hover { box-shadow: none; }
-.vnx-banner--danger .vnx-banner__icon { background: linear-gradient(135deg, #e11d48, #fb7185); }
+.vnx-banner--danger .vnx-banner__icon { background: var(--color-danger); }
 
 /* ---------- Insight cards (vendor dashboard) ---------- */
 
-.vnx-insights { display: grid; gap: clamp(10px, 1.2vw, 14px); }
+.vnx-insights { display: grid; gap: var(--space-3); }
 
 .vnx-insight {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 14px;
+    gap: var(--space-3);
     align-items: center;
-    padding: 13px 16px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
-    border-left: 3px solid var(--ins, #6366f1);
+    padding: var(--space-3) var(--space-4);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+    border-inline-start: calc(var(--app-border-width) * 3) solid var(--color-border);
 }
+
+.vnx-insight__copy { min-width: 0; }
 
 .vnx-insight__icon {
     display: inline-flex;
@@ -1733,24 +1407,35 @@
     justify-content: center;
     width: 40px;
     height: 40px;
-    border-radius: 11px;
-    color: #ffffff;
-    background: var(--ins, #6366f1);
+    border-radius: var(--r-control);
+    color: var(--color-text-inverse);
+    background: var(--color-text-faint);
     flex-shrink: 0;
 }
+
+/* Insight accent = what the card is about, on semantic tokens: a warning
+   (drafts waiting), a problem (rejections) or information (new orders). */
+.vnx-insight--warning { border-inline-start-color: var(--color-warning); }
+.vnx-insight--warning .vnx-insight__icon { background: var(--color-warning); }
+
+.vnx-insight--danger { border-inline-start-color: var(--color-danger); }
+.vnx-insight--danger .vnx-insight__icon { background: var(--color-danger); }
+
+.vnx-insight--info { border-inline-start-color: var(--color-info); }
+.vnx-insight--info .vnx-insight__icon { background: var(--color-info); }
 
 .vnx-insight__title {
     font-size: var(--fs-md);
     font-weight: 600;
-    color: #101426;
+    color: var(--color-text-strong);
     line-height: 1.25;
 }
 
 .vnx-insight__text {
-    margin-top: 3px;
+    margin-top: var(--space-1);
     font-size: var(--fs-xs);
     font-weight: 300;
-    color: #7a8398;
+    color: var(--color-text-muted);
     line-height: 1.45;
 }
 
@@ -1760,118 +1445,111 @@
     display: flex;
     width: 100%;
     height: 13px;
-    border-radius: 7px;
+    border-radius: var(--r-pill);
     overflow: hidden;
-    background: rgba(18, 28, 60, 0.05);
+    background: var(--color-surface-inset);
 }
 
-.vnx-mixbar__seg { display: block; height: 100%; }
+.vnx-mixbar__seg { display: block; height: 100%; background: var(--color-text-faint); }
 
-.vnx-mixlegend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; }
+/* Locked product-status tones, as class modifiers on semantic tokens so the
+   bar, the legend and the rest of the app can never drift apart. */
+.vnx-mixbar__seg--draft     { background: var(--color-text-faint); }
+.vnx-mixbar__seg--submitted { background: var(--color-info); }
+.vnx-mixbar__seg--approved  { background: var(--color-success); }
+.vnx-mixbar__seg--rejected  { background: var(--color-danger); }
+.vnx-mixbar__seg--ordered   { background: var(--color-text-soft); } /* data, not an action: no gold (D-tokens-8) */
+
+.vnx-mixlegend { display: flex; flex-wrap: wrap; gap: var(--space-1-5) var(--space-3); margin-top: var(--space-3); }
 
 .vnx-mixlegend__item {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1-5);
     font-size: var(--fs-2xs);
     font-weight: 400;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
-.vnx-mixlegend__dot { width: 8px; height: 8px; border-radius: 2.5px; }
-.vnx-mixlegend__item strong { color: #101426; font-weight: 600; letter-spacing: 0; }
+.vnx-mixlegend__dot { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-dot); background: var(--color-text-faint); }
+.vnx-mixlegend__dot--draft     { background: var(--color-text-faint); }
+.vnx-mixlegend__dot--submitted { background: var(--color-info); }
+.vnx-mixlegend__dot--approved  { background: var(--color-success); }
+.vnx-mixlegend__dot--rejected  { background: var(--color-danger); }
+.vnx-mixlegend__dot--ordered   { background: var(--color-text-soft); }
+.vnx-mixlegend__item strong { color: var(--color-text-strong); font-weight: 600; letter-spacing: 0; }
 
-.vnx-actlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.vnx-actlist { list-style: none; margin: var(--space-0); padding: var(--space-0); display: flex; flex-direction: column; }
 
 .vnx-actrow {
     display: grid;
     grid-template-columns: minmax(0, 1.6fr) minmax(120px, auto);
     align-items: center;
-    gap: 10px;
-    padding: 8px 10px;
-    border-radius: 10px;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border-radius: var(--r-control);
 }
 
-.vnx-actrow:nth-child(even) { background: rgba(99, 102, 241, 0.035); }
+.vnx-actrow:nth-child(even) { background: var(--color-row-alt); }
 
-.vnx-actrow__main { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.vnx-actrow__main { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
 
 .vnx-actrow__main strong {
     font-size: var(--fs-sm);
     font-weight: 500;
-    color: #1b2030;
+    color: var(--color-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.vnx-actrow__main span { font-size: var(--fs-xs); font-weight: 300; color: #7a8398; white-space: nowrap; }
+.vnx-actrow__main span { font-size: var(--fs-xs); font-weight: 300; color: var(--color-text-muted); white-space: nowrap; }
 
 .vnx-actrow__meta {
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--space-2);
     font-size: var(--fs-xs);
-    color: #9aa3b5;
+    color: var(--color-text-faint);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 
+/* Vendor product code in the activity feed — the soft identifier chip. */
 .vnx-actrow__tag {
-    padding: 2px 7px;
-    border-radius: 7px;
-    background: rgba(99, 102, 241, 0.10);
-    color: #4f46e5;
+    padding: calc(var(--space-1) / 2) var(--space-1-5);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-inset);
+    color: var(--color-text-soft);
     font-size: var(--fs-2xs);
     font-weight: 600;
     letter-spacing: 0.06em;
 }
 
-/* small text link in section headers */
-.vnx .vnx-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    border: 0;
-    background: none;
-    padding: 0;
-    cursor: pointer;
-    font-family: var(--font);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: #4f46e5;
-    text-decoration: none;
-    transition: color 0.15s ease;
-}
-
-.vnx .vnx-link:hover { color: #4338ca; text-decoration: underline; }
-
 /* ---------- Order detail (.vnx order-*) ---------- */
 
-.vnx .order-detail-wrap { display: flex; flex-direction: column; gap: clamp(12px, 1.6vw, 18px); }
+.vnx .order-detail-wrap { display: flex; flex-direction: column; gap: var(--section-gap); }
 
 .vnx .order-detail-header {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 14px;
-    padding: 10px 14px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
 }
 
 .vnx .order-detail-header__left {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 14px;
+    gap: var(--space-2) var(--space-3);
     min-width: 0;
 }
 
@@ -1880,53 +1558,71 @@
     font-weight: 500;
     letter-spacing: 0.10em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .vnx .order-detail-header__title {
     font-size: var(--fs-lg);
     font-weight: 600;
     letter-spacing: 0.02em;
-    color: #101426;
+    color: var(--color-text-strong);
 }
 
 .vnx .order-detail-header__actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--space-2);
     margin-left: auto;
 }
 
 .vnx .order-detail-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) clamp(240px, 26vw, 320px);
-    gap: clamp(12px, 1.6vw, 18px);
+    gap: var(--section-gap);
     align-items: start;
 }
 
 .vnx .order-detail-main,
-.vnx .order-detail-side { min-width: 0; display: flex; flex-direction: column; gap: clamp(10px, 1.2vw, 14px); }
+.vnx .order-detail-side { min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 
 .vnx .order-item-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: clamp(10px, 1.2vw, 14px);
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+}
+
+/* Card head row: eyebrow on the left, count pill on the right. */
+.vnx .order-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
 }
 
 .vnx .order-item-card {
     display: flex;
     flex-direction: column;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
     overflow: hidden;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    box-shadow: var(--shadow-card);
 }
 
+/* The photo opens the lightbox, so it is a real <button>: focusable, named,
+   and disabled when the item has no photo. Control chrome reset; the card
+   keeps its framing. */
 .vnx .order-item-card__photo {
     aspect-ratio: 4 / 3;
-    background: #f1f3fa;
+    width: 100%;
+    padding: var(--space-0);
+    border: 0;
+    font: inherit;
+    color: inherit;
+    background: var(--color-surface-inset);
     cursor: zoom-in;
     overflow: hidden;
     display: flex;
@@ -1934,22 +1630,34 @@
     justify-content: center;
 }
 
+.vnx .order-item-card__photo:disabled { cursor: default; }
+
+.vnx .order-item-card__photo:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
+    outline-offset: calc(var(--app-border-width) * -2);
+}
+
 .vnx .order-item-card__photo img { width: 100%; height: 100%; object-fit: cover; }
 
 .vnx .order-item-card__photo .safe-img--empty {
     width: 100%; height: 100%;
     display: flex; align-items: center; justify-content: center;
-    font-size: var(--fs-xs); color: #9aa3b5;
+    font-size: var(--fs-xs); color: var(--color-text-faint);
 }
 
-.vnx .order-item-card__body { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 12px; }
+.vnx .order-item-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3) var(--space-3);
+}
 
-.vnx .order-item-card__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.vnx .order-item-card__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
 
 .vnx .order-item-card__title {
     font-size: var(--fs-sm);
     font-weight: 500;
-    color: #101426;
+    color: var(--color-text-strong);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1959,76 +1667,53 @@
 .vnx .order-item-card__meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 6px;
+    gap: var(--space-1) var(--space-1-5);
     font-size: var(--fs-xs);
     font-weight: 300;
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
 .vnx .order-item-card__weights {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 10px;
+    gap: var(--space-1) var(--space-2);
     font-size: var(--fs-xs);
-    color: #4a5266;
+    color: var(--color-text-soft);
 }
 
-.vnx .order-item-card__weights strong { font-weight: 600; color: #101426; }
+.vnx .order-item-card__weights strong { font-weight: 600; color: var(--color-text-strong); }
 
-/* Per-item PDF download — sits in the card head next to the qty chip.
-   Quiet until hover so a grid of 15 cards doesn't read as 15 buttons. */
-.vnx .order-item-card__pdf {
+/* Per-item PDF download — the shared ghost AppButton, so it is a real
+   control at every width (44px on mobile via shared.css) instead of a 22px
+   glyph whose only affordance appeared on card hover. */
+.vnx .order-item-card__head .app-button {
     flex: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 7px;
-    background: #ffffff;
-    color: #7a8398;
-    font-size: var(--fs-xs);
-    line-height: 1;
-    cursor: pointer;
-    transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+    padding-inline: var(--space-2);
 }
-
-.vnx .order-item-card:hover .order-item-card__pdf { border-color: rgba(18, 28, 60, 0.18); }
-
-.vnx .order-item-card__pdf:hover:not(:disabled) {
-    color: #4f46e5;
-    border-color: rgba(79, 70, 229, 0.42);
-    background: rgba(79, 70, 229, 0.06);
-}
-
-.vnx .order-item-card__pdf:focus-visible { outline: 2px solid #6366f1; outline-offset: 1px; }
-.vnx .order-item-card__pdf:disabled { opacity: 0.45; cursor: default; }
 
 /* ─── Category summary (order detail) ───────────────────────────────── */
 
-.vnx .order-summary { margin-bottom: 12px; }
+.vnx .order-summary { margin-bottom: var(--space-3); }
 
 .vnx .order-summary__cats {
-    margin-top: 10px;
+    margin-top: var(--space-2);
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(268px, 1fr));
-    gap: 10px;
+    gap: var(--space-2);
 }
 
 .vnx .order-summary__cat {
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 11px;
-    padding: 10px 11px;
-    background: #fcfcfe;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface-muted);
     min-width: 0;
 }
 
 .vnx .order-summary__cathead {
     display: flex;
     align-items: baseline;
-    gap: 8px;
+    gap: var(--space-2);
     flex-wrap: wrap;
 }
 
@@ -2036,7 +1721,7 @@
     margin-left: auto;
     font-size: var(--fs-md);
     font-weight: 600;
-    color: #101426;
+    color: var(--color-text-strong);
     white-space: nowrap;
 }
 
@@ -2044,19 +1729,19 @@
     flex-basis: 100%;
     font-size: var(--fs-xs);
     font-weight: 300;
-    color: #7a8398;
+    color: var(--color-text-muted);
 }
 
-.vnx .order-summary__rows { margin-top: 8px; display: flex; flex-direction: column; }
+.vnx .order-summary__rows { margin-top: var(--space-2); display: flex; flex-direction: column; }
 
 .vnx .order-summary__row {
     display: grid;
     grid-template-columns: minmax(0, 1.6fr) 44px minmax(66px, 1fr) minmax(66px, 1fr);
-    gap: 6px;
+    gap: var(--space-1-5);
     align-items: baseline;
-    padding: 3px 0;
+    padding: var(--space-1) var(--space-0);
     font-size: var(--fs-xs);
-    color: #4a5266;
+    color: var(--color-text-soft);
 }
 
 .vnx .order-summary__row > span:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
@@ -2069,17 +1754,18 @@
 }
 
 .vnx .order-summary__row--head {
-    padding-bottom: 4px;
-    border-bottom: 1px solid rgba(18, 28, 60, 0.07);
+    padding-bottom: var(--space-1);
+    border-bottom: var(--app-border-width) solid var(--color-border);
     font-size: var(--fs-2xs);
     font-weight: 500;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
+/* Row separators are lighter than the header rule under them. */
 .vnx .order-summary__row + .order-summary__row:not(.order-summary__row--head) {
-    border-top: 1px solid rgba(18, 28, 60, 0.04);
+    border-top: var(--app-border-width) solid color-mix(in srgb, var(--color-border) 55%, transparent);
 }
 
 @media (max-width: 560px) {
@@ -2090,11 +1776,11 @@
 }
 
 .vnx .order-side-card {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.07);
-    border-radius: 14px;
-    padding: 13px 15px;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    padding: var(--space-3) var(--space-4);
+    box-shadow: var(--shadow-card);
 }
 
 .vnx .order-side-card__eyebrow {
@@ -2102,106 +1788,148 @@
     font-weight: 500;
     letter-spacing: 0.10em;
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .vnx .order-side-card__title {
-    margin-top: 4px;
+    margin-top: var(--space-1);
     font-size: var(--fs-md);
     font-weight: 600;
-    color: #101426;
+    color: var(--color-text-strong);
 }
 
-.vnx .order-side-card__meta { margin-top: 3px; font-size: var(--fs-xs); font-weight: 300; color: #7a8398; overflow-wrap: anywhere; }
+.vnx .order-side-card__meta {
+    margin-top: var(--space-1);
+    font-size: var(--fs-xs);
+    font-weight: 300;
+    color: var(--color-text-muted);
+    overflow-wrap: anywhere;
+}
+
+.vnx .order-side-note { margin-top: var(--space-2); }
+
+/* A section that failed to load says so, with its own retry. It must never
+   be mistaken for the empty state next to it. */
+.vnx .order-timeline-error {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+    font-size: var(--fs-xs);
+    color: var(--color-danger);
+}
+
+.vnx .order-timeline-error[role="status"] { color: var(--text-muted); }
 
 .vnx .order-side-dates {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: 6px 14px;
-    margin: 8px 0 0;
+    gap: var(--space-1-5) var(--space-3);
+    margin: var(--space-2) var(--space-0) var(--space-0);
 }
 
 .vnx .order-side-dates dt {
     font-size: var(--fs-xs);
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .vnx .order-side-dates dd {
-    margin: 0;
+    margin: var(--space-0);
     font-size: var(--fs-xs);
-    color: #1b2030;
+    color: var(--color-text);
     font-variant-numeric: tabular-nums;
     text-align: right;
 }
 
-.vnx .order-side-remark { margin-top: 8px; }
+.vnx .order-side-remark { margin-top: var(--space-2); }
 
 .vnx .order-side-remark p {
-    margin: 3px 0 0;
-    padding: 6px 10px;
-    background: #f6f8fc;
-    border-radius: 8px;
+    margin: var(--space-1) var(--space-0) var(--space-0);
+    padding: var(--space-1-5) var(--space-2);
+    background: var(--color-canvas-very-subtle);
+    border-radius: var(--r-control);
     font-size: var(--fs-xs);
-    color: #1b2030;
+    color: var(--color-text);
 }
 
-.vnx .order-timeline {
+/* Order timeline — the order detail page and the OrderPeekDrawer (which
+   renders on document.body) share one definition. */
+.vnx .order-timeline,
+.drawer .order-timeline {
     list-style: none;
-    margin: 10px 0 0;
-    padding: 0;
+    margin: var(--space-2) var(--space-0) var(--space-0);
+    padding: var(--space-0);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--space-3);
     position: relative;
 }
 
-.vnx .order-timeline li { display: grid; grid-template-columns: 14px 1fr; gap: 10px; position: relative; }
-
-.vnx .order-timeline li::before {
-    content: '';
-    position: absolute;
-    left: 5px;
-    top: 14px;
-    bottom: -12px;
-    width: 1px;
-    background: rgba(18, 28, 60, 0.10);
+.vnx .order-timeline li,
+.drawer .order-timeline li {
+    display: grid;
+    grid-template-columns: var(--space-4) 1fr;
+    gap: var(--space-2);
+    position: relative;
 }
 
-.vnx .order-timeline li:last-child::before { display: none; }
+/* The connector runs from under a dot to the next event (one list gap). */
+.vnx .order-timeline li::before,
+.drawer .order-timeline li::before {
+    content: '';
+    position: absolute;
+    left: calc((var(--space-3) - var(--app-border-width)) / 2);
+    top: var(--space-4);
+    bottom: calc(var(--space-3) * -1);
+    width: var(--app-border-width);
+    background: var(--color-border-strong);
+}
 
-.vnx .order-timeline__dot {
-    width: 11px;
-    height: 11px;
-    margin-top: 3px;
+.vnx .order-timeline li:last-child::before,
+.drawer .order-timeline li:last-child::before { display: none; }
+
+.vnx .order-timeline__dot,
+.drawer .order-timeline__dot {
+    width: var(--space-3);
+    height: var(--space-3);
+    margin-top: calc(var(--space-1) / 2);
     border-radius: 50%;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+    /* D-tokens-18: the gold marker is --color-accent-hover. */
+    background: var(--color-accent-hover);
+    box-shadow: 0 0 0 calc(var(--app-border-width) * 3) var(--color-accent-soft);
     position: relative;
     z-index: 1;
 }
 
-.vnx .order-timeline__title { font-size: var(--fs-sm); font-weight: 500; color: #101426; }
-.vnx .order-timeline__when { font-size: var(--fs-2xs); color: #9aa3b5; margin-top: 2px; }
+.vnx .order-timeline__title { font-size: var(--fs-sm); font-weight: 500; color: var(--color-text-strong); }
+.vnx .order-timeline__when { font-size: var(--fs-2xs); color: var(--color-text-muted); margin-top: calc(var(--space-1) / 2); }
 
 .vnx .order-timeline__remarks {
     font-size: var(--fs-xs);
-    margin-top: 4px;
-    padding: 6px 10px;
-    background: #f6f8fc;
-    border-radius: 8px;
-    color: #1b2030;
+    margin-top: var(--space-1);
+    padding: var(--space-1-5) var(--space-2);
+    background: var(--color-canvas-very-subtle);
+    border-radius: var(--r-control);
+    color: var(--color-text);
 }
 
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1100px) {
     .vnx .vnx-tr .hide-md { display: none; }
-    .vnx-table--orders   .vnx-tr { grid-template-columns: 52px minmax(150px, 1.6fr) 64px 96px 112px; }
     .vnx-table--vendlist .vnx-tr { grid-template-columns: minmax(170px, 1.5fr) minmax(150px, 1.2fr) 92px 92px; }
     .vnx .order-detail-body { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 767px) {
+    /* Activity / Details icon buttons keep a 44px target on phones. */
+    .vnx .vp-card__icon-btn {
+        width: var(--touch-target);
+        height: var(--touch-target);
+        min-height: var(--touch-target);
+    }
+
     .vnx-daily {
         gap: var(--space-2);
     }
@@ -2269,19 +1997,17 @@
 
 @media (max-width: 760px) {
     .vnx .vnx-tr .hide-sm { display: none; }
-    /* hide-sm also drops When → photo | order | items | status = 4. */
-    .vnx-table--orders   .vnx-tr { grid-template-columns: 44px minmax(110px, 1.6fr) 44px 92px; }
     .vnx-table--vendlist .vnx-tr { grid-template-columns: minmax(140px, 1.6fr) 86px 86px; }
     .vnx-table--topprod  .vnx-tr { grid-template-columns: minmax(120px, 1.6fr) 56px 60px; }
 
     .vnx .entity-toolbar__search { flex: 1 1 100%; order: -1; }
-    .vnx .entity-toolbar__actions { margin-left: 0; }
-    .vnx-toolbar__end { margin-left: 0; }
+    .vnx .entity-toolbar__actions { margin-left: var(--space-0); }
+    .vnx-toolbar__end { margin-left: var(--space-0); }
 
     .vnx .vaq-card__head {
         grid-template-columns: auto 48px 1fr;
         grid-template-rows: auto auto;
-        gap: 10px;
+        gap: var(--space-2);
     }
     .vnx .vaq-checkbox {
         width: var(--touch-target);
@@ -2298,10 +2024,6 @@
         width: 100%;
         min-height: var(--touch-target);
         justify-content: center;
-    }
-    .vnx .bulk-action-bar__btn,
-    .vnx .bulk-action-bar__clear {
-        min-height: var(--touch-target);
     }
     .vnx .vaq-card__thumb { width: 48px; height: 48px; }
     .vnx .vaq-card__actions {
@@ -2320,91 +2042,236 @@
     .vnx-actrow__meta { justify-content: flex-start; }
 }
 
-/* iPhone SE class (≤374px): ≤760 templates clipped 20–72px inside the
-   270px card interior — shrink tracks/gap/padding so the grids fit. */
+/* iPhone SE class (≤374px): the ≤760 templates clipped inside the 270px
+   card interior — shrink tracks and gap so the grids fit. */
 @media (max-width: 374px) {
-    .vnx .vnx-tr { gap: 6px; padding-left: 8px; padding-right: 8px; }
-    .vnx-table--orders   .vnx-tr { grid-template-columns: 36px minmax(96px, 1.6fr) 40px 80px; }
+    .vnx .vnx-tr { gap: var(--space-1-5); }
     .vnx-table--vendlist .vnx-tr { grid-template-columns: minmax(100px, 1.6fr) 70px 70px; }
     .vnx-table--topprod  .vnx-tr { grid-template-columns: minmax(96px, 1.6fr) 48px 52px; }
 }
 
 /* ============================================================
-   PORTAL POLISH — FormDrawer / dialogs render on document.body,
-   outside .vnx. Neutral-Anvatrix recolor of vendor-owned class
-   names only (opd-*, cart-*, vp-*, pill inside .drawer). Scoped
-   under .drawer / .modal-scrim so nothing else is touched.
+   PORTAL — FormDrawer / dialogs render on document.body, outside
+   .vnx. These rules colour the vendor drawers' own class names
+   (opd-*, cart-*, ent-card, qty-stepper) and the legacy .pill-*
+   set inside a drawer. Everything is a semantic token, so a pill
+   in any drawer reads the same whether or not this lazy chunk has
+   loaded yet.
    ============================================================ */
 
-.drawer .pill-deep   { background: linear-gradient(135deg, #4f46e5, #7c3aed); border: 0; color: #ffffff; }
-.drawer .pill-mid    { background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.26); color: #4338ca; }
-.drawer .pill-info   { background: rgba(37, 99, 235, 0.10); border: 1px solid rgba(37, 99, 235, 0.26); color: #1d4ed8; }
-.drawer .pill-success{ background: rgba(5, 150, 105, 0.12); border: 1px solid rgba(5, 150, 105, 0.26); color: #047857; }
-.drawer .pill-muted  { background: rgba(18, 28, 60, 0.06); border: 1px solid rgba(18, 28, 60, 0.10); color: #7a8398; }
-.drawer .pill-danger { background: rgba(225, 29, 72, 0.10); border: 1px solid rgba(225, 29, 72, 0.26); color: #be123c; }
+/* Legacy pill tones inside drawers (OrderPeekDrawer, VendorCartDrawer,
+   the bulk import and bulk photo drawers). */
+.drawer .pill-deep    { background: var(--color-text-soft); border: var(--app-border-width) solid var(--color-text-soft); color: var(--color-text-inverse); }
+.drawer .pill-mid,
+.drawer .pill-info    { background: var(--color-info-soft); border: var(--app-border-width) solid color-mix(in srgb, currentColor 30%, transparent); color: var(--color-info); }
+.drawer .pill-success { background: var(--color-success-soft); border: var(--app-border-width) solid color-mix(in srgb, currentColor 30%, transparent); color: var(--color-success); }
+.drawer .pill-muted   { background: var(--color-surface-inset); border: var(--app-border-width) solid var(--color-border); color: var(--color-text-muted); }
+.drawer .pill-danger  { background: var(--color-danger-soft); border: var(--app-border-width) solid color-mix(in srgb, currentColor 30%, transparent); color: var(--color-danger); }
+/* Dispatched — in transit, nothing received yet. Filled info, as on the
+   order detail page. */
+.drawer .pill-transit { background: var(--color-info); border: var(--app-border-width) solid var(--color-info); color: var(--color-text-inverse); }
 
 /* OrderPeekDrawer internals */
 .drawer .opd-banner,
-.drawer .opd-item { background: #f6f8fc; border-color: rgba(18, 28, 60, 0.08); }
-.drawer .opd-section { background: #ffffff; border-color: rgba(18, 28, 60, 0.08); }
-.drawer .opd-item__thumb { background: #ffffff; border-color: rgba(18, 28, 60, 0.08); }
-.drawer .opd-remark { background: #f6f8fc; border-left-color: rgba(99, 102, 241, 0.45); }
-.drawer .opd-section__count { background: rgba(99, 102, 241, 0.10); color: #4f46e5; }
+.drawer .opd-item { background: var(--color-canvas-very-subtle); border-color: var(--color-border); }
+.drawer .opd-section { background: var(--color-surface); border-color: var(--color-border); }
+.drawer .opd-item__thumb { background: var(--color-surface); border-color: var(--color-border); }
+.drawer .opd-remark { background: var(--color-canvas-very-subtle); border-left-color: var(--color-border-strong); }
+.drawer .opd-section__count { background: var(--color-surface-inset); color: var(--color-text-soft); }
 
 /* Cart drawer internals */
-.drawer .cart-group { border-color: rgba(18, 28, 60, 0.08); background: #ffffff; }
-.drawer .cart-group__head { background: #fbfcfe; border-color: rgba(18, 28, 60, 0.07); }
-.drawer .cart-line { border-color: rgba(18, 28, 60, 0.07); background: #ffffff; }
-.drawer .cart-line__photo { background: #f1f3fa; border-color: rgba(18, 28, 60, 0.08); }
-.drawer .cart-branch-panel { background: #fbfcfe; border: 1px solid rgba(18, 28, 60, 0.07); border-radius: 12px; }
+.drawer .cart-group { border-color: var(--color-border); background: var(--color-surface); }
+.drawer .cart-group__head { background: var(--color-surface-muted); border-color: var(--color-border); }
+.drawer .cart-line { border-color: var(--color-border); background: var(--color-surface); }
+.drawer .cart-line__photo { background: var(--color-surface-inset); border-color: var(--color-border); }
+.drawer .cart-branch-panel {
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+}
 
-/* Qty stepper — indigo accents (gold tints in the legacy shared rules
-   are overridden both in-page (.vnx) and inside drawers (.drawer)) */
+/* Qty stepper — gold (action) steps on a quiet inset track, in the catalog
+   (.vnx) and inside the cart drawer (.drawer). */
 .vnx .qty-stepper,
-.drawer .qty-stepper { border-color: rgba(18, 28, 60, 0.12); background: #fbfcfe; box-shadow: none; }
+.drawer .qty-stepper { border-color: var(--color-border-strong); background: var(--color-surface-muted); box-shadow: none; }
 .vnx .qty-stepper__btn,
-.drawer .qty-stepper__btn { color: #4f46e5; }
+.drawer .qty-stepper__btn { color: var(--color-accent-hover); }
 .vnx .qty-stepper__btn:hover:not(:disabled),
-.drawer .qty-stepper__btn:hover:not(:disabled) { background: rgba(99, 102, 241, 0.10); }
+.drawer .qty-stepper__btn:hover:not(:disabled) { background: var(--color-accent-soft); }
 .vnx .qty-stepper__btn:active:not(:disabled),
-.drawer .qty-stepper__btn:active:not(:disabled) { background: rgba(99, 102, 241, 0.18); }
+.drawer .qty-stepper__btn:active:not(:disabled) { background: color-mix(in srgb, var(--color-accent) 18%, var(--color-surface)); }
 .vnx .qty-stepper__input,
 .drawer .qty-stepper__input {
-    color: #101426;
+    color: var(--color-text-strong);
     font-family: var(--font);
-    border-left-color: rgba(18, 28, 60, 0.10);
-    border-right-color: rgba(18, 28, 60, 0.10);
+    border-left-color: var(--color-border);
+    border-right-color: var(--color-border);
 }
 .vnx .qty-stepper__input:focus,
-.drawer .qty-stepper__input:focus { background: rgba(99, 102, 241, 0.08); }
+.drawer .qty-stepper__input:focus { background: var(--color-accent-soft); }
 .vnx .qty-stepper__remove,
-.drawer .qty-stepper__remove { color: #9aa3b5; border-color: rgba(18, 28, 60, 0.12); background: #ffffff; }
+.drawer .qty-stepper__remove { color: var(--color-text-faint); border-color: var(--color-border-strong); background: var(--color-surface); }
 .vnx .qty-stepper__remove:hover,
-.drawer .qty-stepper__remove:hover { color: #be123c; background: rgba(225, 29, 72, 0.08); border-color: rgba(225, 29, 72, 0.30); }
+.drawer .qty-stepper__remove:hover {
+    color: var(--color-danger);
+    background: var(--color-danger-soft);
+    border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
+}
 
 /* Generic cards inside drawers (bulk dialogs reuse .ent-card) */
-.drawer .ent-card { background: #fbfcfe; border: 1px solid rgba(18, 28, 60, 0.08); border-radius: 12px; }
+.drawer .ent-card {
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+}
 
-/* Order timeline reused inside the peek drawer */
-.drawer .order-timeline { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
-.drawer .order-timeline li { display: grid; grid-template-columns: 14px 1fr; gap: 10px; position: relative; }
-.drawer .order-timeline li::before {
-    content: '';
+/* ─── Vendor product drawers: photo wells, warnings, detail grid ────────
+   (D-tokens-11) The vendor product drawers (VendorMyProducts,
+   VendorProductReview) and the order peek drawer used inline lavender-grey
+   wells, navy borders, Tailwind amber boxes and literal fallbacks. These
+   classes carry the same geometry on Pearl tokens. Skeleton bars reuse the
+   shared .sk-cell shimmer (globals.css). */
+.vpd-skeleton { display: grid; gap: var(--space-3); }
+.vpd-skeleton__photo { height: auto; aspect-ratio: 4 / 3; border-radius: 10px; }
+.vpd-skeleton__line { height: 16px; width: 60%; border-radius: 6px; }
+.vpd-skeleton__line--short { height: 12px; width: 40%; }
+
+.vpd-photo-main {
+    aspect-ratio: 4 / 3;
+    overflow: hidden;
+    border-radius: 10px;
+    background: var(--color-surface-inset);
+    cursor: zoom-in;
+}
+.vpd-photo-main--lg { border-radius: 12px; }
+.vpd-thumb {
+    display: block;
+    flex-shrink: 0;
+    width: 64px;
+    height: 64px;
+    padding: 0;
+    overflow: hidden;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-surface-inset);
+    cursor: zoom-in;
+}
+/* The cover photo is a STATE, not an action, so it never uses action gold
+   (D-tokens-11 / OQ-18). It reads as the app's standard selection — the
+   platinum strong line plus the ice ring — and says so in words, because a
+   ring alone cannot tell a colour-blind user which photo is the cover. */
+.vpd-thumb.is-primary {
+    border-width: 2px;
+    border-color: var(--color-border-strong);
+    box-shadow: 0 0 0 2px var(--color-row-selected);
+}
+.vpd-thumb-cover {
     position: absolute;
-    left: 5px;
-    top: 14px;
-    bottom: -12px;
-    width: 1px;
-    background: rgba(18, 28, 60, 0.10);
+    bottom: 3px;
+    left: 3px;
+    padding: 1px 5px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-neutral-950) 85%, transparent);
+    color: var(--color-text-inverse);
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1.5;
+    pointer-events: none;
 }
-.drawer .order-timeline li:last-child::before { display: none; }
-.drawer .order-timeline__dot {
-    width: 11px;
-    height: 11px;
-    margin-top: 3px;
-    border-radius: 50%;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+.vpd-photo-add {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 64px;
+    border: var(--app-border-width) dashed var(--color-border-strong);
+    border-radius: 8px;
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
+    cursor: pointer;
+}
+.vpd-photo-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    aspect-ratio: 4 / 3;
+    border: var(--app-border-width) dashed var(--color-border-strong);
+    border-radius: 10px;
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
+    font-size: 13px;
+}
+.vpd-photo-empty--plain { border: 0; border-radius: 12px; }
+.vpd-upload-preview {
     position: relative;
-    z-index: 1;
+    aspect-ratio: 1 / 1;
+    overflow: hidden;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-surface-inset);
 }
+/* Remove-photo badge over a photo: near-black glass with inverse text. */
+.vpd-photo-remove {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: 2px solid var(--color-surface);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-neutral-950) 85%, transparent);
+    color: var(--color-text-inverse);
+    cursor: pointer;
+}
+.vpd-photo-remove--inset { top: 4px; right: 4px; width: 22px; height: 22px; border: 0; }
+
+/* Warning boxes (vendor drawers + .opd-warn in the order peek drawer). */
+.vpd-warn,
+.opd-warn {
+    padding: 10px 12px;
+    border: var(--app-border-width) solid color-mix(in srgb, var(--color-warning) 30%, transparent);
+    border-radius: 10px;
+    background: var(--color-warning-soft);
+    color: var(--color-text);
+    line-height: 1.5;
+}
+.vpd-warn { font-size: 12px; }
+.vpd-warn--row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+}
+.vpd-warn__text { flex: 1 1 220px; min-width: 0; font-size: 12px; line-height: 1.45; }
+.opd-warn { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.opd-warn strong { color: var(--color-warning); font-size: 13px; font-weight: 600; }
+.opd-warn ul { display: flex; flex-direction: column; gap: 2px; margin: 0; padding-left: 16px; }
+.opd-warn > span { color: var(--color-text-soft); }
+
+.vpd-required { color: var(--color-danger); }
+.vpd-field-error { color: var(--color-danger); font-size: 12px; }
+.vpd-tip {
+    margin: 10px 0 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--color-surface-inset);
+    color: var(--color-text-muted);
+    font-size: 11px;
+    line-height: 1.5;
+}
+.vpd-error-list {
+    margin-top: 12px;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--color-surface-inset);
+}
+.vpd-muted { color: var(--color-text-muted); font-size: 12px; }
+.vpd-detail-grid__label { align-self: center; color: var(--color-text-muted); font-size: 11px; }
+.vpd-detail-grid__value { margin: 0; color: var(--color-text); font-size: 13px; }

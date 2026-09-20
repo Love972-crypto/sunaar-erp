@@ -1,0 +1,57 @@
+{
+  "createdNodeIds": [
+    "70:2",
+    "70:3",
+    "70:4",
+    "70:5",
+    "70:6",
+    "70:7",
+    "70:8",
+    "70:9",
+    "70:10",
+    "70:11",
+    "70:12",
+    "70:13",
+    "70:14",
+    "70:15",
+    "70:16",
+    "70:17",
+    "70:18",
+    "70:19",
+    "70:20",
+    "70:21"
+  ],
+  "mutatedNodeIds": [
+    "10:6",
+    "10:11",
+    "10:16",
+    "10:21",
+    "10:26"
+  ],
+  "variants": [
+    {
+      "id": "70:2",
+      "name": "State=Default, Context=Filter",
+      "height": 91.4000015258789,
+      "fieldHeight": 44
+    },
+    {
+      "id": "70:7",
+      "name": "State=Focus, Context=Filter",
+      "height": 91.4000015258789,
+      "fieldHeight": 44
+    },
+    {
+      "id": "70:12",
+      "name": "State=Error, Context=Filter",
+      "height": 91.4000015258789,
+      "fieldHeight": 44
+    },
+    {
+      "id": "70:17",
+      "name": "State=Disabled, Context=Filter",
+      "height": 91.4000015258789,
+      "fieldHeight": 44
+    }
+  ]
+}

@@ -9,50 +9,61 @@
    Shape:  { [productId]: { product, qty } }
    product carries the minimal data needed in the cart UI
    (vendor_id, vendor_name, name, vendor_tag_id, primary_photo_url,
-   stock_pcs, master_category, net_weight, diamond_carat).
+   stock_pcs, available_pcs — the pieces free to order, OQ-11 —,
+   master_category, net_weight, diamond_carat).
    ─────────────────────────────────────────────────────────────────── */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAuth } from './AuthContext.jsx';
+import { cartStorageKey, sanitizeCart, validateCartLine } from '../utils/cartQuantity.js';
 
 const CartContext = createContext(null);
-const STORAGE_KEY = 'sunaar.vendor.cart.v1';
 
-const readInitial = () => {
+const readInitial = (storageKey) => {
+    if (!storageKey) return {};
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(storageKey);
         const obj = raw ? JSON.parse(raw) : null;
-        if (!obj || typeof obj !== 'object') return {};
-        return obj;
+        return sanitizeCart(obj);
     } catch {
         return {};
     }
 };
 
+// The keyed inner provider cannot render or persist a previous actor's cart
+// during a session switch. The unowned v1 cart is deliberately not adopted.
 export const CartProvider = ({ children }) => {
-    const [cart, setCart] = useState(readInitial);
+    const { user } = useAuth();
+    const storageKey = cartStorageKey(user);
+    return <ScopedCartProvider key={storageKey || 'signed-out'} storageKey={storageKey}>{children}</ScopedCartProvider>;
+};
+
+const ScopedCartProvider = ({ children, storageKey }) => {
+    const [cart, setCart] = useState(() => readInitial(storageKey));
 
     /* Persist on every change. Small payload (handful of products), so
        no debouncing needed. */
     useEffect(() => {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cart)); }
+        if (!storageKey) return;
+        try { localStorage.setItem(storageKey, JSON.stringify(cart)); }
         catch (_) { /* quota exceeded — silently ignore, in-memory still works */ }
-    }, [cart]);
+    }, [cart, storageKey]);
 
     /* Cross-tab sync — if cart updated in another tab, mirror it here. */
     useEffect(() => {
         const onStorage = (e) => {
-            if (e.key !== STORAGE_KEY) return;
-            try { setCart(e.newValue ? JSON.parse(e.newValue) : {}); }
+            if (!storageKey || (e.key !== storageKey && e.key !== null)) return;
+            try { setCart(sanitizeCart(e.newValue ? JSON.parse(e.newValue) : {})); }
             catch (_) { /* ignore corrupt */ }
         };
         window.addEventListener('storage', onStorage);
         return () => window.removeEventListener('storage', onStorage);
-    }, []);
+    }, [storageKey]);
 
     const addItem = useCallback((product, qty = 1) => {
-        if (!product?.id) return;
-        const safeQty = Math.max(1, Math.round(Number(qty) || 1));
-        const stock = Math.max(1, Math.round(Number(product.stock_pcs || 1)));
+        if (!storageKey) return { ok: false, message: 'Sign in before adding items to the cart.' };
+        const validation = validateCartLine(product, qty);
+        if (!validation.ok) return validation;
         setCart((c) => ({
             ...c,
             [product.id]: {
@@ -67,23 +78,39 @@ export const CartProvider = ({ children }) => {
                     net_weight: product.net_weight,
                     diamond_carat: product.diamond_carat ?? null,
                     primary_photo_url: product.primary_photo_url || null,
-                    stock_pcs: stock,
+                    stock_pcs: validation.stock,
+                    /* OQ-11 (U177): the pieces free to order; the cart caps on them. */
+                    available_pcs: validation.available,
+                    order_branch_id: product.order_branch_id || null,
+                    norm_scope_id: product.norm_scope_id || null,
+                    /* D-Norm-coverage-to-order-t-7 (DESIGN-R1-G5-FU5): the slab
+                       travels on the line itself, so the cart's norm-cap check
+                       does not depend on normCartScopes.js browser storage,
+                       which a cleared or private profile simply does not have.
+                       sanitizeCart spreads ...entry.product, so it survives a
+                       reload and cross-tab sync unchanged. */
+                    norm_slab_id: product.norm_slab_id || null,
                 },
-                qty: Math.min(safeQty, stock),
+                qty: validation.qty,
             },
         }));
-    }, []);
+        return validation;
+    }, [storageKey]);
 
     const updateQty = useCallback((productId, nextQty) => {
+        const current = cart[productId];
+        if (!current) return { ok: false, message: 'This item is no longer in the cart.' };
+        const validation = validateCartLine(current.product, nextQty);
+        if (!validation.ok) return validation;
         setCart((c) => {
             const entry = c[productId];
             if (!entry) return c;
-            const stock = entry.product.stock_pcs || 1;
-            const q = Math.max(1, Math.min(stock, Math.round(Number(nextQty) || 1)));
+            const q = validation.qty;
             if (q === entry.qty) return c;
             return { ...c, [productId]: { ...entry, qty: q } };
         });
-    }, []);
+        return validation;
+    }, [cart]);
 
     const removeItem = useCallback((productId) => {
         setCart((c) => {

@@ -14,26 +14,40 @@
     --app-color-scheme: light;
 
     /*
-       Sunaar Enterprise Design System
+       Sunaar Enterprise Design System — "Pearl & Platinum"
+       (owner-approved app-wide on 14-Sep-2026; see
+       docs/implementation/OWNER_DECISIONS_2026-09-14.md, OQ-18 Palette).
        Product posture: dense, trustworthy ERP operations with a restrained
        jewellery brand accent. Components consume semantic tokens only.
+
+       Colour roles — each colour family has exactly one job:
+         gold     = action      (primary buttons, active navigation, focus)
+         ice      = provenance  (scope, source and as-of labels, row hover
+                                 and selection highlights)
+         semantic = state       (success / warning / danger / info)
+         ink      = data        (platinum neutrals carry text, figures,
+                                 borders and surfaces)
+       Category colours are a separate data-series role and always pair
+       with a text label. The stock-age ramp (--color-age-*) is a state
+       ramp with its own steps, also always labelled.
     */
 
-    /* Color primitives */
+    /* Color primitives — platinum neutrals (were green-tinted before 14-Sep-2026) */
     --color-neutral-0: #ffffff;
-    --color-neutral-25: #fbfcfb;
-    --color-neutral-50: #f6f8f7;
-    --color-neutral-100: #eef2f0;
-    --color-neutral-200: #dce4e1;
-    --color-neutral-300: #c3cfcb;
-    --color-neutral-400: #94a39f;
-    --color-neutral-500: #66736f;
-    --color-neutral-600: #48534f;
-    --color-neutral-700: #303936;
-    --color-neutral-800: #1f2724;
-    --color-neutral-900: #111816;
-    --color-neutral-950: #080d0c;
+    --color-neutral-25: #fafaf9;
+    --color-neutral-50: #f7f7f5;
+    --color-neutral-100: #efefec;
+    --color-neutral-200: #e3e5e8;
+    --color-neutral-300: #c9cdd2;
+    --color-neutral-400: #9aa0a8;
+    --color-neutral-500: #656c75;
+    --color-neutral-600: #4b525a;
+    --color-neutral-700: #3a4047;
+    --color-neutral-800: #2a2f35;
+    --color-neutral-900: #1c2024;
+    --color-neutral-950: #111418;
 
+    /* Emerald, blue, red, green and amber are data and semantic roles: unchanged. */
     --color-emerald-50: #e8f5f1;
     --color-emerald-100: #cce9e2;
     --color-emerald-300: #78c8b8;
@@ -41,6 +55,7 @@
     --color-emerald-600: #0f6659;
     --color-emerald-700: #0b4d44;
 
+    /* Gold is the action accent: unchanged. */
     --color-gold-50: #fbf4e7;
     --color-gold-100: #f4e2bd;
     --color-gold-300: #d9b56a;
@@ -61,6 +76,12 @@
     --color-amber-500: #a96f00;
     --color-amber-600: #875700;
 
+    /* Ice is the provenance family: scope, source and as-of labels. */
+    --color-ice-50: #f3f6fa;
+    --color-ice-100: #eef3f8;
+    --color-ice-200: #d3dfeb;
+    --color-ice-600: #48688f;
+
     /* Semantic color roles */
     --color-canvas: var(--color-neutral-50);
     --color-canvas-subtle: var(--color-neutral-100);
@@ -69,17 +90,56 @@
     --color-surface-muted: var(--color-neutral-25);
     --color-surface-raised: var(--color-neutral-0);
     --color-surface-inset: var(--color-neutral-100);
-    --color-row-alt: #fafbfc;                  /* alternate-row gray for tables (sales reporting) */
-    --color-canvas-very-subtle: #f1f5f9;       /* very subtle gray for inline panels / expand rows */
+    --color-row-alt: #fafaf9;                  /* alternate-row gray for tables (sales reporting) */
+    --color-canvas-very-subtle: var(--color-ice-50); /* inline panels / expand rows: the approved ice-50, not an off-sheet blue-grey (D-tokens-18) */
     --color-border: var(--color-neutral-200);
     --color-border-strong: var(--color-neutral-300);
-    --color-border-interactive: rgba(15, 102, 89, 0.28);
+    --color-border-interactive: rgba(28, 32, 36, 0.28);
     --color-text: var(--color-neutral-900);
     --color-text-strong: var(--color-neutral-950);
     --color-text-soft: var(--color-neutral-700);
     --color-text-muted: var(--color-neutral-500);
     --color-text-faint: var(--color-neutral-400);
     --color-text-inverse: #ffffff;
+
+    /* Provenance (ice): scope, source and as-of labels; row hover/selection. */
+    --color-provenance: var(--color-ice-600);
+    --color-provenance-soft: var(--color-ice-100);
+    --color-provenance-border: var(--color-ice-200);
+    --color-row-hover: var(--color-ice-50);
+    --color-row-selected: var(--color-ice-50);
+
+    /* Category data series — FINAL (owner OQ-18, 14-Sep-2026; W10-05).
+       Antique and PJWS are one category. Others moved from #5e4269, which
+       failed the palette validator's lightness band and chroma floor.
+       Series order Gold · Diamond · PJWS · Others passes the data-viz
+       validator on --color-surface: lightness band, chroma floor, adjacent
+       CVD separation (worst dE 18.9) and normal-vision floor (worst dE 21.7),
+       every colour >= 3:1. The dark theme redefines all four below.
+       Consumers: CSS classes only (for example .vtx-catdot--diamond-jewellery,
+       .ledger-cat-cell--pjws), never a hex in JSX; always pair with a label. */
+    --color-category-gold: #94681e;
+    --color-category-diamond: #234f9d;
+    --color-category-pjws: #a63229;
+    --color-category-others: #6d5bb0;
+
+    /* Stock age — FINAL (W10-05). The five action buckets shared by Stock
+       Overview, Stock Category and Vendor Turn:
+         Normal <90 d · Monitor 90-179 d · Push 180-269 d ·
+         Clearance 270-364 d · Dead 365 d+
+       A state ramp (semantic = state): healthy green, then older stock gets
+       darker and more severe, ending in inert charcoal for dead stock. The
+       steps are their own values so an age bar never reuses a category
+       colour. Validated as adjacent segments of a stacked bar on
+       --color-surface: normal-vision dE >= 16.0 and CVD dE >= 8.5 between
+       neighbours, every step >= 3:1 (Monitor sits at 2.9:1 on
+       --color-surface-muted, so each bar keeps its labelled legend with
+       values). Always pair with the bucket label. */
+    --color-age-normal: #176344;
+    --color-age-monitor: #b4902e;
+    --color-age-push: #ca4a27;
+    --color-age-clearance: #8d1d0a;
+    --color-age-dead: #2a2f35;
 
     --color-primary: var(--color-emerald-600);
     --color-primary-hover: var(--color-emerald-700);
@@ -101,14 +161,12 @@
     --color-warning-soft: var(--color-amber-50);
     --color-danger: var(--color-red-600);
     --color-danger-soft: var(--color-red-50);
-    --color-focus: #6366f1;
-    --color-focus-ring: rgba(99, 102, 241, 0.18);
+    --color-focus: var(--color-accent-hover);
+    --color-focus-ring: var(--color-accent-border);
 
-    /* App-wide accent — was UNDEFINED for months: SalesTrendLineChart and
-       other SVGs stroke with var(--accent) and silently fell back. One
-       indigo accent everywhere (Anvatrix language). */
-    --accent: #4f46e5;
-    --accent-soft: rgba(99, 102, 241, 0.12);
+    /* Compatibility aliases use the same restrained accent as controls. */
+    --accent: var(--color-accent-hover);
+    --accent-soft: var(--color-accent-soft);
 
     /* Typography — Oswald is THE app font (owner mandate; never substitute
        system fonts). Variable axis 200–700 is loaded via @font-face above. */
@@ -117,9 +175,13 @@
     --font-display: var(--font-sans);
     --font-heading: var(--font-sans);
     --font-condensed: var(--font-brand);
-    --font-mono: "SF Mono", Consolas, "Liberation Mono", ui-monospace, monospace;
+    /* Oswald only: there is no monospace family. --font-mono (and
+       --font-data, built on it in responsive-system.css) resolve to Oswald;
+       figures align with font-variant-numeric: tabular-nums instead. */
+    --font-mono: var(--font-sans);
     --font: var(--font-sans);
 
+    --font-weight-light: 300;
     --font-weight-regular: 400;
     --font-weight-body: 400;
     --font-weight-label: 500;
@@ -140,18 +202,39 @@
     --fs-2xl:  clamp(1.3125rem, 1.14rem + 0.78vw, 1.625rem);   /* 21 → 26 */
     --fs-3xl:  clamp(1.5625rem, 1.31rem + 1.11vw, 2rem);       /* 25 → 32 */
     --fs-4xl:  clamp(1.875rem, 1.54rem + 1.5vw, 2.5rem);       /* 30 → 40 */
+    /* Everyday body text (labels, paragraphs, form text), owner decision
+       U044 of 19-Sep-2026: 13px on desktop and tablet, 12px on phones
+       (max-width 720px). globals.css reads these through --fs-body-3 for
+       body, .field-input and the date / search inputs; tables keep their
+       own 13px table tokens. */
+    --fs-body-text: 13px;
+    --fs-body-text-phone: 12px;
     --line-height-tight: 1.08;
     --line-height-title: 1.16;
     --line-height-body: 1.5;
     --line-height-ui: 1.25;
     --letter-spacing-normal: 0;
     --letter-spacing-label: 0;
+    /* Caps tracking — the em steps uppercase labels, eyebrows and the
+       loader wordmark already use, named by hundredths of an em so a
+       stylesheet can swap a literal for its token with no geometry change. */
+    --letter-spacing-caps-03: 0.03em;
+    --letter-spacing-caps-04: 0.04em;
+    --letter-spacing-caps-05: 0.05em;
+    --letter-spacing-caps-06: 0.06em;
+    --letter-spacing-caps-08: 0.08em;
+    --letter-spacing-caps-09: 0.09em;
+    --letter-spacing-caps-10: 0.1em;
+    --letter-spacing-caps-14: 0.14em;
+    --letter-spacing-caps-18: 0.18em;
+    --letter-spacing-caps-22: 0.22em;
 
     /* Spacing scale: components may only use these tokens or aliases. */
     --space-0: 0;
     --space-1: 0.25rem;
     --space-1-5: 0.375rem;     /* 6px — between-tokens gap for tight indicators */
     --space-2: 0.5rem;
+    --space-2-5: 0.625rem;     /* 10px — half step for dense toolbars and compact rows */
     --space-3: 0.75rem;
     --space-4: 1rem;
     --space-5: 1.25rem;
@@ -190,24 +273,24 @@
     --radius-xl: 0.75rem;        /* 12px */
     --radius-pill: 999px;
 
-    /* Elevation and layer priority */
+    /* Elevation and layer priority (charcoal ink shadows) */
     --elevation-0: none;
     --elevation-1:
-        0 1px 1px rgba(8, 13, 12, 0.04),
-        0 8px 24px -20px rgba(8, 13, 12, 0.34);
+        0 1px 1px rgba(20, 24, 28, 0.04),
+        0 8px 24px -20px rgba(20, 24, 28, 0.34);
     --elevation-2:
-        0 1px 2px rgba(8, 13, 12, 0.06),
-        0 16px 38px -24px rgba(8, 13, 12, 0.34);
+        0 1px 2px rgba(20, 24, 28, 0.06),
+        0 16px 38px -24px rgba(20, 24, 28, 0.34);
     --elevation-3:
-        0 4px 12px -8px rgba(8, 13, 12, 0.24),
-        0 28px 64px -34px rgba(8, 13, 12, 0.42);
+        0 4px 12px -8px rgba(20, 24, 28, 0.24),
+        0 28px 64px -34px rgba(20, 24, 28, 0.42);
     --elevation-dropdown:
-        0 10px 32px -18px rgba(8, 13, 12, 0.38),
-        0 2px 8px -4px rgba(8, 13, 12, 0.16);
+        0 10px 32px -18px rgba(20, 24, 28, 0.38),
+        0 2px 8px -4px rgba(20, 24, 28, 0.16);
     --elevation-drawer:
-        0 28px 72px -34px rgba(8, 13, 12, 0.52);
+        0 28px 72px -34px rgba(20, 24, 28, 0.52);
     --elevation-modal:
-        0 32px 84px -34px rgba(8, 13, 12, 0.58),
+        0 32px 84px -34px rgba(20, 24, 28, 0.58),
         inset 0 1px 0 rgba(255, 255, 255, 0.74);
 
     --layer-base: 0;
@@ -236,14 +319,17 @@
     --bg-deep: var(--color-canvas-strong);
     --surface: var(--color-surface);
     --surface-2: var(--color-surface-muted);
-    --surface-3: var(--color-primary-soft);
+    --surface-3: var(--color-surface-inset);   /* a neutral inset, never emerald soft (D-tokens-18) */
     --glass-fill: rgba(255, 255, 255, 0.84);
     --glass-fill-strong: rgba(255, 255, 255, 0.96);
-    --glass-fill-soft: rgba(246, 248, 247, 0.72);
-    --glass-border: rgba(17, 24, 22, 0.12);
-    --glass-border-hi: var(--color-primary-border);
+    --glass-fill-soft: rgba(247, 247, 245, 0.72);
+    --glass-border: rgba(28, 32, 36, 0.12);
+    /* Hover / open border for neutral controls, cards and chips: the
+       platinum strong line (design canvas .btn:hover), no longer the
+       emerald primary border, which is off-palette for a hover cue. */
+    --glass-border-hi: var(--color-border-strong);
     --glass-rim-top: rgba(255, 255, 255, 0.92);
-    --glass-rim-bot: rgba(17, 24, 22, 0.05);
+    --glass-rim-bot: rgba(28, 32, 36, 0.05);
     --glass-blur: 18px;
     --glass-sat: 140%;
     --ink: var(--color-neutral-950);
@@ -277,29 +363,56 @@
     --shadow-pop: var(--elevation-modal);
 }
 
+/* Dark theme — neutral charcoal (was green-tinted before 14-Sep-2026).
+   Text and muted text keep >= 4.5:1 contrast on --color-surface. */
 [data-theme="dark"],
 :root[data-theme="system-dark"] {
     color-scheme: dark;
     --app-color-scheme: dark;
 
-    --color-canvas: #0b1110;
-    --color-canvas-subtle: #101817;
-    --color-canvas-strong: #18221f;
-    --color-surface: #111a18;
-    --color-surface-muted: #16211f;
-    --color-surface-raised: #1a2623;
-    --color-surface-inset: #0d1413;
-    --color-row-alt: #131c1a;                  /* dark alternate row */
-    --color-canvas-very-subtle: #0e1614;       /* very subtle dark inset */
-    --color-border: rgba(226, 235, 232, 0.12);
-    --color-border-strong: rgba(226, 235, 232, 0.2);
-    --color-border-interactive: rgba(94, 194, 180, 0.42);
-    --color-text: #eaf1ef;
+    --color-canvas: #0f1113;
+    --color-canvas-subtle: #14171a;
+    --color-canvas-strong: #22262b;
+    --color-surface: #16191c;
+    --color-surface-muted: #1a1d21;
+    --color-surface-raised: #1c2024;
+    --color-surface-inset: #121417;
+    --color-row-alt: #191c20;                  /* dark alternate row */
+    --color-canvas-very-subtle: #131619;       /* very subtle dark inset */
+    --color-border: rgba(230, 233, 236, 0.12);
+    --color-border-strong: rgba(230, 233, 236, 0.2);
+    --color-border-interactive: rgba(230, 233, 236, 0.36);
+    --color-text: #eceef0;
     --color-text-strong: #ffffff;
-    --color-text-soft: #bdccc8;
-    --color-text-muted: #8fa19c;
-    --color-text-faint: #667a74;
-    --color-text-inverse: #08100e;
+    --color-text-soft: #c6cbd1;
+    --color-text-muted: #9aa1a9;
+    --color-text-faint: #6d747c;
+    --color-text-inverse: #0f1113;
+
+    --color-provenance: #9db6d6;
+    --color-provenance-soft: rgba(157, 182, 214, 0.14);
+    --color-provenance-border: rgba(157, 182, 214, 0.32);
+    --color-row-hover: rgba(157, 182, 214, 0.08);
+    --color-row-selected: rgba(157, 182, 214, 0.08);
+
+    /* Category series on charcoal: the light values fall below 3:1 on
+       --color-surface here (Diamond 2.25:1, PJWS 2.61:1), so the same hues
+       step up in lightness. Validated on #16191c in series order: lightness
+       band, chroma floor, adjacent CVD dE >= 24.1, normal-vision dE >= 26.0,
+       every colour >= 3:1 on both the dark surface and the dark canvas. */
+    --color-category-gold: #bd8630;
+    --color-category-diamond: #3072d0;
+    --color-category-pjws: #c04730;
+    --color-category-others: #9c7ae8;
+
+    /* Stock age on charcoal: same five roles, lighter steps. Adjacent
+       normal-vision dE >= 15.9, CVD dE >= 8.5, every step >= 3:1 on the
+       dark surface. */
+    --color-age-normal: #72d39d;
+    --color-age-monitor: #eae142;
+    --color-age-push: #faa871;
+    --color-age-clearance: #e7624b;
+    --color-age-dead: #6d747c;
 
     --color-primary: #5ec2b4;
     --color-primary-hover: #87d6ca;
@@ -321,14 +434,14 @@
     --color-warning-soft: rgba(243, 196, 107, 0.14);
     --color-danger: #ff8d84;
     --color-danger-soft: rgba(255, 141, 132, 0.14);
-    --color-focus: #8ab4ff;
-    --color-focus-ring: rgba(138, 180, 255, 0.24);
+    --color-focus: var(--color-accent-hover);
+    --color-focus-ring: var(--color-accent-border);
 
-    --glass-fill: rgba(17, 26, 24, 0.82);
-    --glass-fill-strong: rgba(26, 38, 35, 0.94);
-    --glass-fill-soft: rgba(13, 20, 19, 0.72);
-    --glass-border: rgba(226, 235, 232, 0.12);
-    --glass-border-hi: var(--color-primary-border);
+    --glass-fill: rgba(22, 25, 28, 0.82);
+    --glass-fill-strong: rgba(28, 32, 36, 0.94);
+    --glass-fill-soft: rgba(18, 20, 23, 0.72);
+    --glass-border: rgba(230, 233, 236, 0.12);
+    --glass-border-hi: var(--color-border-strong);
     --glass-rim-top: rgba(255, 255, 255, 0.16);
     --glass-rim-bot: rgba(0, 0, 0, 0.22);
     --gold-glow: rgba(216, 173, 90, 0.2);

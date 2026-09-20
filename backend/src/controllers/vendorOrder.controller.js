@@ -1,5 +1,9 @@
 import { operationalPagination } from '../utils/pagination.js';
 import * as svc from '../services/vendorOrder.service.js';
+import * as capacity from '../services/orderCapacity.service.js';
+import * as receipts from '../services/stockReceipt.service.js';
+import * as exceptionQueue from '../services/orderExceptions.service.js';
+import { broadcastEvent } from '../realtime/eventBus.js';
 import {
     buildOrderPdf, buildOrderItemPdf, streamOrderItemsZip, zipFilenameFor, ZIP_CONTENT_TYPE,
 } from '../services/vendorOrderPdf.service.js';
@@ -12,7 +16,9 @@ const fail = (res, err) => {
     let message = err.message || 'Server error.';
     if (!isDev && ![422, 400, 404, 409, 403, 401].includes(status))
         message = 'An unexpected error occurred. Please contact support.';
-    res.status(status).json({ message });
+    res.status(status).json({ message,
+        ...(status < 500 && err.code ? { code: err.code, details: err.details || {} } : {}),
+    });
 };
 
 const requireVendor = (req) => {
@@ -31,35 +37,156 @@ export const create = async (req, res) => {
             branchId: branch_id,
             actor: req.user,
             remarks,
+            idempotencyKey: req.get?.('Idempotency-Key') || req.body?.idempotency_key,
         });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
 };
 
+/* Capacity and receipt routes answer a malformed :id with 422 INVALID_ID
+   before any service call; Number('abc') would otherwise reach SQL as NaN. */
+const MAX_ROUTE_ID = 2147483647;
+const routeId = (value, label) => {
+    const raw = typeof value === 'string' ? value.trim() : value;
+    if (!/^\d+$/.test(String(raw ?? '')) || Number(raw) < 1 || Number(raw) > MAX_ROUTE_ID) {
+        throw Object.assign(new Error(`${label} must be a positive whole number.`), { status: 422, code: 'INVALID_ID', details: {} });
+    }
+    return Number(raw);
+};
+
+export const orderCapacity = async (req,res) => {
+    try { ok(res,await capacity.getOrderCapacity(routeId(req.params.id,'Order ID'),req.user)); }
+    catch(err) { fail(res,err); }
+};
+export const normVendors = async (req,res) => {
+    try { ok(res,await capacity.getNormVendorOptions({ slabId:routeId(req.params.slabId,'Norm slab'),branchId:req.query.branch_id,page:req.query.page || 1,actor:req.user })); }
+    catch(err) { fail(res,err); }
+};
+export const reviewCapacityScope = async (req,res) => {
+    try { ok(res,{data:await capacity.reviewCapacityScope(req.body || {},req.user)}); }
+    catch(err) { fail(res,err); }
+};
+export const reviewVendorNormMapping = async (req,res) => {
+    try { ok(res,{data:await capacity.reviewVendorNormMapping(req.body || {},req.user)}); }
+    catch(err) { fail(res,err); }
+};
+export const reviewLegacyCommitments = async (req,res) => {
+    try { ok(res,await capacity.reviewLegacyOrderCommitments(routeId(req.params.id,'Order ID'),req.body || {},req.user)); }
+    catch(err) { fail(res,err); }
+};
+/* Capacity review (W4-03): read-only readiness and review queue, and the
+   fingerprinted scope commitment remap. The service repeats the approver check,
+   so a showroom role reaching this handler is still refused 403. */
+export const capacityReadiness = async (req,res) => {
+    try { ok(res,await capacity.getCapacityReadiness(req.user)); }
+    catch(err) { fail(res,err); }
+};
+/* Ordering readiness for the drawer and cart (W5-03): every ordering role,
+   scoped by the service to the caller's own showrooms unless a reviewer. */
+export const orderingReadiness = async (req,res) => {
+    try { ok(res,await capacity.getOrderingReadiness(req.user)); }
+    catch(err) { fail(res,err); }
+};
+export const capacityReviewQueue = async (req,res) => {
+    try { ok(res,await capacity.listCapacityReviewQueue({ type:req.query.type,branchId:req.query.branch_id,page:req.query.page || 1 },req.user)); }
+    catch(err) { fail(res,err); }
+};
+export const remapScopeCommitments = async (req,res) => {
+    try { ok(res,await capacity.remapScopeCommitments(routeId(req.params.scopeId,'Scope ID'),req.body || {},req.user)); }
+    catch(err) { fail(res,err); }
+};
+
+export const listReceipts = async (req,res) => {
+    try { ok(res,await receipts.listReceipts(routeId(req.params.id,'Order ID'),req.user)); } catch(err) { fail(res,err); }
+};
+export const recordReceipt = async (req,res) => {
+    try { ok(res,{data:await receipts.recordReceipt(routeId(req.params.id,'Order ID'),req.body || {},req.user)}); } catch(err) { fail(res,err); }
+};
+export const verifyReceipt = async (req,res) => {
+    try { ok(res,{data:await receipts.verifyReceipt(routeId(req.params.id,'Order ID'),routeId(req.params.receiptId,'Receipt ID'),req.body || {},req.user)}); } catch(err) { fail(res,err); }
+};
+export const reconcileReceipt = async (req,res) => {
+    try { ok(res,{data:await receipts.reconcileReceipt(routeId(req.params.id,'Order ID'),routeId(req.params.receiptId,'Receipt ID'),req.user)}); } catch(err) { fail(res,err); }
+};
+export const rejectReceipt = async (req,res) => {
+    try { ok(res,{data:await receipts.rejectReceipt(routeId(req.params.id,'Order ID'),routeId(req.params.receiptId,'Receipt ID'),req.body || {},req.user)}); } catch(err) { fail(res,err); }
+};
+/* A receipt disposition or reversal that cancels pieces from order lines
+   changes the vendor's order quantities, and may close the order (OQ-10),
+   exactly as a line cancellation does (vendorOrder.service.js
+   cancelOrderLines): the same finalised event (finalisedEventType:
+   order.completed, order.cancelled_by_manager or order.lines_cancelled), the
+   same payload (buildOrderEventPayload), the same channels and showroom
+   scope, and the order read back after the commit. `settlement` is the
+   service's order_settlement ({ final_status, moved }). Best effort: the
+   change is already committed, so a failed read or broadcast is logged and
+   never fails the call; the next refetch heals the views. */
+export const broadcastReceiptLinesCancelled = async (orderId, actor, {
+    settlement = null, getOrder = svc.getOrder, broadcast = broadcastEvent,
+} = {}) => {
+    try {
+        const order = await getOrder(orderId, { actor });
+        if (!order) return false;
+        const type = svc.finalisedEventType({
+            moved: settlement?.moved === true,
+            finalStatus: settlement?.final_status ?? order.status ?? null,
+        });
+        broadcast(order.sent_at ? [`vendor:${order.vendor_id}`, 'staff:orders'] : ['staff:orders'],
+            { type, payload: svc.buildOrderEventPayload(order) },
+            { branchId: order.branch_id ?? null });
+        return true;
+    } catch (err) {
+        console.warn('[vendorOrder] receipt cancellation broadcast failed:', err?.message || err);
+        return false;
+    }
+};
+/* POST /:id/receipts/:receiptId/reverse — { reason, obligation?: 'restore'|'cancel',
+   reference? } ('cancel' needs the vendor's reference). */
+export const reverseReceipt = async (req,res) => {
+    try {
+        const orderId = routeId(req.params.id,'Order ID');
+        const data = await receipts.reverseReceipt(orderId,routeId(req.params.receiptId,'Receipt ID'),req.body || {},req.user);
+        ok(res,{data});
+        if (!data?.replayed && data?.reversal_obligation === 'cancel' && Number(data.reversal_cancelled_pcs) > 0) {
+            await broadcastReceiptLinesCancelled(orderId, req.user, { settlement: data.order_settlement });
+        }
+    } catch(err) { fail(res,err); }
+};
+/* POST /:id/receipts/:receiptId/resolve (W10-01) — { lines: [{ line_id, disposition,
+   accepted_stock_tag_ids?, accepted_quantity?, replacement_expected?, reference? }],
+   reason, acknowledge_reused_tags? }. Approvers only; write-off is admin only
+   (the service repeats both checks). */
+export const resolveReceipt = async (req,res) => {
+    try {
+        const orderId = routeId(req.params.id,'Order ID');
+        const data = await receipts.resolveReceipt(orderId,routeId(req.params.receiptId,'Receipt ID'),req.body || {},req.user);
+        ok(res,{data});
+        if (!data?.replayed && Number(data?.obligation_cancelled_pcs) > 0) {
+            await broadcastReceiptLinesCancelled(orderId, req.user, { settlement: data.order_settlement });
+        }
+    } catch(err) { fail(res,err); }
+};
+
+/* List, stats and the list export share one validated filter object:
+   q, status, vendor_id, branch_id, date_from, date_to, receipt_state,
+   outstanding, age_basis, age_min, age_max, age_undated. */
 export const list = async (req, res) => {
     try {
         const { page, perPage, limit, offset } = operationalPagination(req.query);
-        const { q = '', status = '', vendor_id = '', branch_id = '', date_from = '', date_to = '' } = req.query;
-        const { rows, total } = await svc.listOrders({
-            vendorId: vendor_id ? Number(vendor_id) : null,
-            branchId: branch_id ? Number(branch_id) : null,
-            q, status, date_from, date_to, actor: req.user, limit, offset,
-        });
+        const filters = svc.normalizeOrderListFilters(req.query || {});
+        const { rows, total, receiptsAvailable } = await svc.listOrders({ filters, actor: req.user, limit, offset });
         ok(res, {
             data: rows,
             pagination: { page, perPage, total, pages: Math.max(1, Math.ceil(total / perPage)) },
+            receipt_tracking: receiptsAvailable ? 'available' : 'unavailable',
         });
     } catch (err) { fail(res, err); }
 };
 
 export const stats = async (req, res) => {
     try {
-        const { vendor_id = '', branch_id = '' } = req.query;
-        const result = await svc.statsOrders({
-            vendorId: vendor_id ? Number(vendor_id) : null,
-            branchId: branch_id ? Number(branch_id) : null,
-            actor: req.user,
-        });
+        const filters = svc.normalizeOrderListFilters(req.query || {});
+        const result = await svc.statsOrders({ filters, actor: req.user });
         ok(res, result);
     } catch (err) { fail(res, err); }
 };
@@ -129,11 +256,61 @@ export const rejectApproval = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+/* expected_status / expected_updated_at are optional preconditions (W3-03): the
+   cart sends the status it read, the bulk cancel sends the updated_at it
+   previewed, and a race is answered 409 STATUS_CHANGED instead of withdrawing
+   an order that has moved on. */
 export const cancel = async (req, res) => {
     try {
-        const row = await svc.cancelOrder(Number(req.params.id), { actor: req.user, remarks: req.body?.remarks });
+        const row = await svc.cancelOrder(routeId(req.params.id, 'Order ID'), {
+            actor: req.user,
+            remarks: req.body?.remarks,
+            expectedStatus: req.body?.expected_status ?? null,
+            expectedUpdatedAt: req.body?.expected_updated_at ?? null,
+        });
         ok(res, { data: row });
     } catch (err) { fail(res, err); }
+};
+
+/* ─── LINE, REMAINDER AND BULK CANCELLATION (W6-03, W8-02) ────────────── */
+
+/* POST /:id/lines/cancel — { lines:[{line_id, quantity?, expected_remaining?}] |
+   all_eligible + expected_remaining?{line_id: pcs}, reason, expected_updated_at?,
+   vendor_reference?, mode?: 'finalise'|'request' }. After vendor confirmation
+   inventory/admin finalise with vendor_reference; anyone else records a
+   request (owner decision OQ-10). */
+export const cancelLines = async (req, res) => {
+    try { ok(res, await svc.cancelOrderLines(routeId(req.params.id, 'Order ID'), req.body || {}, req.user)); }
+    catch (err) { fail(res, err); }
+};
+
+/* POST /:id/cancellation-request/decide — { accept: true, reason,
+   vendor_reference, expected_remaining?, expected_updated_at? } or
+   { accept: false, reason }. Inventory or admin only (the service repeats it). */
+export const decideCancellation = async (req, res) => {
+    try { ok(res, await svc.decideCancellationRequest(routeId(req.params.id, 'Order ID'), req.body || {}, req.user)); }
+    catch (err) { fail(res, err); }
+};
+
+/* POST /cancel-selection — preview: { order_ids?[], filters? } → eligible / ineligible. */
+export const cancelSelection = async (req, res) => {
+    try {
+        const body = req.body || {};
+        const filters = body.filters ? svc.normalizeOrderListFilters(body.filters) : null;
+        ok(res, await svc.resolveOrderCancelSelection({ orderIds: body.order_ids ?? body.orderIds ?? [], filters }, req.user));
+    } catch (err) { fail(res, err); }
+};
+
+/* POST /cancel-bulk — { orders:[{id, expected_updated_at?}], reason }. */
+export const cancelBulk = async (req, res) => {
+    try { ok(res, await svc.cancelOrdersBulk(req.body || {}, req.user)); }
+    catch (err) { fail(res, err); }
+};
+
+/* GET /requests/:key — did my create commit? (W3-03) */
+export const orderRequestLookup = async (req, res) => {
+    try { ok(res, await capacity.lookupOrderRequest(req.params.key, req.user)); }
+    catch (err) { fail(res, err); }
 };
 
 export const complete = async (req, res) => {
@@ -156,11 +333,10 @@ export const listMine = async (req, res) => {
     try {
         requireVendor(req);
         const { page, perPage, limit, offset } = operationalPagination(req.query);
-        const { q = '', status = '', date_from = '', date_to = '' } = req.query;
-        const { rows, total } = await svc.listOrders({
-            vendorId: req.user.sub,
-            q, status, date_from, date_to, limit, offset, vendorSafe: true,
-        });
+        const { q = '', status = '', date_from = '', date_to = '' } = req.query || {};
+        /* Vendors get only search, status and dates; never staff receipt filters. */
+        const filters = svc.normalizeOrderListFilters({ vendor_id: req.user.sub, q, status, date_from, date_to });
+        const { rows, total } = await svc.listOrders({ filters, limit, offset, vendorSafe: true });
         ok(res, {
             data: rows,
             pagination: { page, perPage, total, pages: Math.max(1, Math.ceil(total / perPage)) },
@@ -203,6 +379,16 @@ export const exportMineXlsx = async (req, res) => {
         res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
         res.setHeader('Content-Length', exported.buffer.length);
         res.end(exported.buffer);
+    } catch (err) { fail(res, err); }
+};
+
+/* GET /api/vendor/orders/export.xlsx — the vendor's own list, unpaged (U253).
+   The service forces vendor_id to the signed-in vendor and reads only the
+   list's own filters (q, status, date_from, date_to), like listMine. */
+export const exportMineList = async (req, res) => {
+    try {
+        requireVendor(req);
+        sendFile(res, await svc.exportVendorOrdersXlsx(req.query || {}, { vendorId: req.user.sub }));
     } catch (err) { fail(res, err); }
 };
 
@@ -320,4 +506,53 @@ export const timelineMine = async (req, res) => {
         if (rows === null) return res.status(404).json({ message: 'Order not found.' });
         ok(res, { data: rows });
     } catch (err) { fail(res, err); }
+};
+
+// ─── DISPATCH (owner decision, seventh batch) ─────────────────────────
+/* The owning vendor, or inventory/admin on its behalf. Body:
+   { dispatch_reference, dispatched_at?, remarks? }. */
+export const dispatch = async (req, res) => {
+    try {
+        ok(res, { data: await svc.dispatchOrder(routeId(req.params.id, 'Order ID'), { actor: req.user, input: req.body || {} }) });
+    } catch (err) { fail(res, err); }
+};
+
+export const dispatchMine = async (req, res) => {
+    try {
+        requireVendor(req);
+        ok(res, { data: await svc.dispatchOrder(routeId(req.params.id, 'Order ID'), { actor: req.user, input: req.body || {} }) });
+    } catch (err) { fail(res, err); }
+};
+
+// ─── EXCEPTION QUEUE, AGEING AND SERVER EXPORTS (W5-02) ──────────────
+/* Export rights equal view rights: each export uses exactly the scope and
+   filters of its screen (owner decision OQ-17). */
+export const exceptions = async (req, res) => {
+    try { ok(res, await exceptionQueue.listOrderExceptions(exceptionQueue.normalizeExceptionFilters(req.query || {}), req.user)); }
+    catch (err) { fail(res, err); }
+};
+
+export const exceptionsSummary = async (req, res) => {
+    try { ok(res, await exceptionQueue.summarizeOrderExceptions(exceptionQueue.normalizeExceptionFilters(req.query || {}), req.user)); }
+    catch (err) { fail(res, err); }
+};
+
+export const exceptionsExport = async (req, res) => {
+    try { sendFile(res, await exceptionQueue.exportOrderExceptionsXlsx(exceptionQueue.normalizeExceptionFilters(req.query || {}), req.user)); }
+    catch (err) { fail(res, err); }
+};
+
+export const ageing = async (req, res) => {
+    try { ok(res, await svc.ordersAgeing({ ...svc.normalizeAgeingFilters(req.query || {}), actor: req.user })); }
+    catch (err) { fail(res, err); }
+};
+
+export const exportList = async (req, res) => {
+    try { sendFile(res, await svc.exportOrdersXlsx(svc.normalizeOrderListFilters(req.query || {}), req.user)); }
+    catch (err) { fail(res, err); }
+};
+
+export const exportReceipts = async (req, res) => {
+    try { sendFile(res, await svc.exportReceiptRegisterXlsx(req.query || {}, req.user)); }
+    catch (err) { fail(res, err); }
 };

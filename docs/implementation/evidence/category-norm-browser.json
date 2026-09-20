@@ -1,0 +1,19 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    "source-state/recovery/cache-owner 360",
+    "source-state/recovery/cache-owner 1440",
+    "signed/unknown/exact values, configured identity, malformed visibility acknowledgement, pending real remount, source refresh and strict carat"
+  ],
+  "errors": []
+}

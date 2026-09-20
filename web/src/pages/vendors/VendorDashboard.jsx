@@ -4,8 +4,15 @@
    .vnx redesign: shared KpiCard strip (catalog / approved / drafts /
    pending / rejected / orders / activity) with SSE pulse, insight cards
    for the clear next steps, status-mix SectionCard (locked status tones)
-   and a recent-activity SectionCard. ONE BrandLoader gated on the first
-   data arrival. All data wiring, live events and pulse logic unchanged.
+   and a recent-activity SectionCard. Owner decision OQ-18: sections load
+   independently. The toolbar renders at once, each KpiCard shows its own
+   skeleton (KpiCard loading) until its query answers, and each SectionCard
+   carries its own loading, error and empty state; there is no page loader.
+
+   Every figure is its own query and stays NULL until that query succeeds.
+   A failed read renders "—" and an error with Retry — never 0, never "No
+   rejections recently", never a silently empty activity feed (AGENTS
+   rule 28: missing is not zero).
    ─────────────────────────────────────────────────────────────────── */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -16,9 +23,9 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { vendorProductApi } from '../../api/vendorProduct.api.js';
 import { vendorOrderApi } from '../../api/vendorOrder.api.js';
-import { useApiQueries } from '../../hooks/useApiQuery.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
 import {
-    AppButton, BrandLoader, KpiCard, SectionCard,
+    AppButton, KpiCard, SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconArrowR,
@@ -62,15 +69,16 @@ const EMPTY_ORDER_STATS = {
     total: 0,
 };
 
-/* Status segments for the stacked mix bar — locked product-status tones:
-   draft slate · submitted indigo · approved emerald · rejected rose ·
-   ordered violet (RULEBOOK status discipline). */
+/* Status segments for the stacked mix bar. The tones are class modifiers on
+   semantic tokens (draft faint · submitted info · approved success ·
+   rejected danger · ordered accent) so the bar, the legend and the rest of
+   the app move together. */
 const STATUS_SEGMENTS = [
-    { key: 'draft',     label: 'Draft',     color: '#94a3b8' },
-    { key: 'submitted', label: 'Submitted', color: '#6366f1' },
-    { key: 'approved',  label: 'Approved',  color: '#10b981' },
-    { key: 'rejected',  label: 'Rejected',  color: '#f43f5e' },
-    { key: 'ordered',   label: 'Ordered',   color: '#8b5cf6' },
+    { key: 'draft',     label: 'Draft' },
+    { key: 'submitted', label: 'Submitted' },
+    { key: 'approved',  label: 'Approved' },
+    { key: 'rejected',  label: 'Rejected' },
+    { key: 'ordered',   label: 'Ordered' },
 ];
 
 const normalizeOrderStats = (value) => ({
@@ -84,6 +92,11 @@ const normalizeOrderStats = (value) => ({
 
 const countTitle = (value) => fullN(value || 0);
 const countText = (value) => compactN(value || 0, 1);
+
+/* A figure that has not loaded is "—" with a spoken reason, never 0. */
+const NOT_AVAILABLE = 'Not available';
+const kpiValue = (value) => (value == null ? '—' : countText(value));
+const kpiTitle = (value) => (value == null ? NOT_AVAILABLE : countTitle(value));
 
 /* One call → all status counts. listMine returns `counts` with every key
    we care about. We don't bother with a separate `total` query — the
@@ -102,26 +115,21 @@ const getProductCounts = async () => {
     return next;
 };
 
-/* Fetch the 8 most recent rejected items so we can show their reasons
-   inline on the dashboard. Returns [] silently on error. */
+/* The last 8 rejections, for the reasons shown on the dashboard. Errors are
+   NOT swallowed: the caller renders "Reasons unavailable" instead of
+   claiming there is nothing to fix. */
+const REJECTED_SAMPLE = 8;
 const getRejectedSample = async () => {
-    try {
-        const res = await vendorProductApi.listMine({ status: 'rejected', perPage: 8 });
-        return Array.isArray(res?.data) ? res.data : [];
-    } catch {
-        return [];
-    }
+    const res = await vendorProductApi.listMine({ status: 'rejected', perPage: REJECTED_SAMPLE });
+    return Array.isArray(res?.data) ? res.data : [];
 };
 
-/* Fetch the most recent products (any status) so we can derive a tiny
-   activity feed from updated_at. */
+/* The most recent products (any status), for the tiny activity feed. The
+   sample is a ceiling, and the tile says so. */
+const ACTIVITY_SAMPLE = 12;
 const getRecentActivity = async () => {
-    try {
-        const res = await vendorProductApi.listMine({ perPage: 12 });
-        return Array.isArray(res?.data) ? res.data : [];
-    } catch {
-        return [];
-    }
+    const res = await vendorProductApi.listMine({ perPage: ACTIVITY_SAMPLE });
+    return Array.isArray(res?.data) ? res.data : [];
 };
 
 const ACTIVITY_LABEL = {
@@ -145,14 +153,15 @@ const fmtRelative = (iso) => {
     if (hr < 24)   return `${hr}h ago`;
     const day = Math.floor(hr / 24);
     if (day < 7)   return `${day}d ago`;
-    return new Date(then).toLocaleDateString();
+    return new Date(then).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
 };
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-/* Count rows updated within the trailing 7-day window. Used by the
-   Activity KPI tile so the vendor sees how lively their catalog has
-   been recently. */
+/* Count rows updated within the trailing 7-day window. The input is the
+   12-row sample, so the result is capped at 12 — the tile renders "12+"
+   when every sampled row is inside the window rather than claiming the
+   catalog saw exactly 12 updates. */
 const countRecentActivity = (rows) => {
     if (!Array.isArray(rows)) return 0;
     const cutoff = Date.now() - SEVEN_DAYS_MS;
@@ -180,11 +189,10 @@ const StatusMixBar = ({ counts }) => {
                     <motion.span
                         key={s.key}
                         layout
-                        className="vnx-mixbar__seg"
+                        className={`vnx-mixbar__seg vnx-mixbar__seg--${s.key}`}
                         initial={{ width: 0 }}
                         animate={{ width: `${pct}%` }}
                         transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
-                        style={{ background: s.color }}
                         title={`${s.label}: ${s.value}`}
                     />
                 );
@@ -199,7 +207,7 @@ const StatusMixLegend = ({ counts }) => (
             const v = Number(counts[s.key] || 0);
             return (
                 <span key={s.key} className="vnx-mixlegend__item">
-                    <span className="vnx-mixlegend__dot" style={{ background: s.color }} />
+                    <span className={`vnx-mixlegend__dot vnx-mixlegend__dot--${s.key}`} />
                     {s.label}
                     <strong title={countTitle(v)}>{countText(v)}</strong>
                 </span>
@@ -210,19 +218,18 @@ const StatusMixLegend = ({ counts }) => (
 
 /* ─── Action-oriented insight card. Shown when the vendor has a clear
        next step (drafts to submit, rejections to review, new orders). ─── */
-const InsightCard = ({ accent, Icon, title, text, ctaLabel, onCta }) => (
+const InsightCard = ({ tone = 'info', Icon, title, text, ctaLabel, onCta }) => (
     <motion.article
         layout
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-        className="vnx-insight"
-        style={{ '--ins': accent }}
+        className={`vnx-insight vnx-insight--${tone}`}
     >
         <span className="vnx-insight__icon" aria-hidden>
             <Icon size={18} />
         </span>
-        <div style={{ minWidth: 0 }}>
+        <div className="vnx-insight__copy">
             <div className="vnx-insight__title">{title}</div>
             <div className="vnx-insight__text">{text}</div>
         </div>
@@ -247,37 +254,32 @@ export const VendorDashboard = () => {
        trigger a brief CSS keyframe. */
     const [pulseMap, setPulseMap] = useState({});
 
-    /* Dashboard data (React Query, parallel). The two list-derived helpers
-       (rejected sample / recent activity) swallow their own errors and
-       return [] — only the counts + order-stats reads surface the failure
-       banner, mirroring the old Promise.allSettled behaviour. The SSE
-       handler below calls loadDashboard() to revalidate silently; React
-       Query keeps the cached values on screen meanwhile. */
-    const dashQ = useApiQueries([
-        { key: ['vendors', 'product-counts'],   fetcher: getProductCounts },
-        { key: ['vendors', 'order-stats', { mine: true }], fetcher: () => vendorOrderApi.statsMine() },
-        { key: ['vendors', 'rejected-sample'],  fetcher: getRejectedSample },
-        { key: ['vendors', 'recent-activity'],  fetcher: getRecentActivity },
-    ]);
-    const [countsRaw, orderStatsRaw, rejectedRaw, recentRaw] = dashQ.results;
-    const counts         = countsRaw ?? EMPTY_PRODUCT_COUNTS;
-    const orderStats     = normalizeOrderStats(orderStatsRaw);
-    const rejectedSample = rejectedRaw ?? [];
-    const recentActivity = recentRaw ?? [];
-    const busy = dashQ.isFetching;
-    /* ready = first load has settled (single BrandLoader gates on it;
-       counts start as zero-objects, so gating on data shape alone would
-       flash 0-KPIs — RULEBOOK §5). isPending is true only until the first
-       results land, so a revisit within the cache window is instant. */
-    const ready = !dashQ.loading;
-    const loadError = dashQ.error || '';
+    /* Four independent reads (owner decision OQ-18: sections load and fail
+       independently). Each keeps its own error so one dead endpoint cannot
+       turn the rest of the dashboard into zeros. */
+    const countsQ   = useApiQuery(['vendors', 'product-counts'], getProductCounts);
+    const statsQ    = useApiQuery(['vendors', 'order-stats', { mine: true }], () => vendorOrderApi.statsMine());
+    const rejectedQ = useApiQuery(['vendors', 'rejected-sample'], getRejectedSample);
+    const activityQ = useApiQuery(['vendors', 'recent-activity'], getRecentActivity);
+    const queries = [countsQ, statsQ, rejectedQ, activityQ];
+
+    const counts         = countsQ.data;
+    const orderStats     = statsQ.data ? normalizeOrderStats(statsQ.data) : null;
+    const rejectedSample = rejectedQ.data;
+    const recentActivity = activityQ.data;
+    const busy = queries.some((q) => q.isFetching);
+    /* ready = the two headline reads have settled either way. A failed read
+       settles too, so the page renders "—" tiles under the error banner
+       instead of holding the loader forever (RULEBOOK §5). */
+    const ready = !countsQ.loading && !statsQ.loading;
+    const loadError = queries.map((q) => q.error).find(Boolean) || '';
 
     /* loadDashboard() — kept as the name the SSE handler + Retry button use;
        refetches all four queries. */
-    const loadDashboard = () => dashQ.refetchAll();
+    const loadDashboard = () => Promise.all(queries.map((q) => q.refetch()));
 
     /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (dashQ.error) toast.error(dashQ.error); }, [dashQ.error]);
+    useEffect(() => { if (loadError) toast.error(loadError); }, [loadError]);
 
     /* Live events — for the vendor's own products, refetch silently and
        pulse the most relevant card. */
@@ -308,16 +310,23 @@ export const VendorDashboard = () => {
         setPulseMap((m) => ({ ...m, [pulseKey]: (m[pulseKey] || 0) + 1, activity: (m.activity || 0) + 1 }));
     });
 
-    const orderCounts = orderStats.counts || {};
-    const newOrders = Number(orderCounts.sent_to_vendor || 0);
-    const inProgressOrders = Number(orderCounts.confirmed_by_vendor || 0);
-    const completedOrders = Number(orderCounts.completed || 0);
-    const hasAnyData = Number(counts.total || 0) + Number(orderStats.total || 0) > 0;
+    const orderCounts = orderStats?.counts || null;
+    const newOrders = orderCounts ? Number(orderCounts.sent_to_vendor || 0) : null;
+    const inProgressOrders = orderCounts ? Number(orderCounts.confirmed_by_vendor || 0) : null;
+    const completedOrders = orderCounts ? Number(orderCounts.completed || 0) : null;
+    const hasAnyData = counts && orderStats
+        ? Number(counts.total || 0) + Number(orderStats.total || 0) > 0
+        : null;
 
-    /* Activity KPI — count of recent events on vendor's products in the
-       trailing 7-day window. Derived from recentActivity so we don't
-       need an additional endpoint. */
-    const activity7d = useMemo(() => countRecentActivity(recentActivity), [recentActivity]);
+    /* Activity KPI — updates inside the trailing 7-day window, counted from
+       the 12-row sample. Saturation renders "12+", never a flat 12. */
+    const activity7d = recentActivity ? countRecentActivity(recentActivity) : null;
+    const activitySaturated = Boolean(
+        recentActivity && recentActivity.length >= ACTIVITY_SAMPLE && activity7d === recentActivity.length,
+    );
+    const activityValue = activity7d == null
+        ? '—'
+        : activitySaturated ? `${ACTIVITY_SAMPLE}+` : countText(activity7d);
 
     /* Auto-clear pulse keys after a moment so the highlight fades. */
     useEffect(() => {
@@ -330,7 +339,7 @@ export const VendorDashboard = () => {
 
     /* Top 2 rejection reasons — collapse the sample into reason frequency. */
     const topRejectionReasons = useMemo(() => {
-        if (!rejectedSample.length) return [];
+        if (!rejectedSample?.length) return [];
         const freq = new Map();
         rejectedSample.forEach((r) => {
             const reason = (r.review_reason || r.status_reason || '').trim();
@@ -363,14 +372,27 @@ export const VendorDashboard = () => {
             }));
     }, [recentActivity]);
 
+    /* The rejected tile's sub-line. A failed sample says so; it never reads
+       as "nothing to fix". */
+    const rejectedSub = rejectedQ.error
+        ? 'Reasons unavailable'
+        : topRejectionReasons.length
+            ? `Top reason (last ${REJECTED_SAMPLE} rejections): ${topRejectionReasons[0].n}× ${topRejectionReasons[0].reason}`
+            : counts == null
+                ? NOT_AVAILABLE
+                : counts.rejected > 0
+                    ? 'Open My Products → Rejected to see reasons'
+                    : 'Nothing rejected right now';
+
     /* Insight cards — show only when relevant. Each one drives the vendor
        toward a clear next action. Multiple may be active at once. */
     const insights = useMemo(() => {
         const list = [];
+        if (!counts) return list;
         if (counts.draft > 0 && counts.submitted === 0) {
             list.push({
                 key: 'drafts',
-                accent: '#f59e0b',
+                tone: 'warning',
                 Icon: IconReports,
                 title: `${fullN(counts.draft)} draft${counts.draft === 1 ? '' : 's'} ready to submit`,
                 text: 'Send them to inventory staff so they can be reviewed and added to the catalog.',
@@ -381,12 +403,14 @@ export const VendorDashboard = () => {
         if (counts.rejected > 0) {
             list.push({
                 key: 'rejected',
-                accent: '#f43f5e',
+                tone: 'danger',
                 Icon: IconShield,
                 title: `${fullN(counts.rejected)} product${counts.rejected === 1 ? '' : 's'} need${counts.rejected === 1 ? 's' : ''} fixing`,
-                text: topRejectionReasons.length
-                    ? `Top reason: ${topRejectionReasons[0].reason}`
-                    : 'Open the rejected list to see the staff feedback and resubmit.',
+                text: rejectedQ.error
+                    ? 'Open the rejected list to see the staff feedback and resubmit.'
+                    : topRejectionReasons.length
+                        ? `Top reason: ${topRejectionReasons[0].reason}`
+                        : 'Open the rejected list to see the staff feedback and resubmit.',
                 ctaLabel: 'Fix rejections',
                 onCta: () => navigate('/vendor/products?tab=rejected'),
             });
@@ -394,7 +418,7 @@ export const VendorDashboard = () => {
         if (newOrders > 0) {
             list.push({
                 key: 'orders',
-                accent: '#6366f1',
+                tone: 'info',
                 Icon: IconLayers,
                 title: `${fullN(newOrders)} new order${newOrders === 1 ? '' : 's'} waiting`,
                 text: 'Confirm them so the showroom team can plan the shipment.',
@@ -403,9 +427,11 @@ export const VendorDashboard = () => {
             });
         }
         return list;
-    }, [counts.draft, counts.submitted, counts.rejected, newOrders, topRejectionReasons, navigate]);
+    }, [counts, newOrders, rejectedQ.error, topRejectionReasons, navigate]);
 
-    const pipelineTotal = counts.draft + counts.submitted + counts.approved + counts.rejected + counts.ordered;
+    const pipelineTotal = counts
+        ? counts.draft + counts.submitted + counts.approved + counts.rejected + counts.ordered
+        : null;
 
     return (
         <div className="page vnx">
@@ -430,10 +456,8 @@ export const VendorDashboard = () => {
                 </div>
             )}
 
-            {/* ONE Brand loader for the whole page on first load. */}
-            {!ready ? (
-                <BrandLoader label="Loading your workspace…" className="vnx-pageloader" />
-            ) : (
+            {/* No page loader (OQ-18): the layout renders at once and each
+                figure and section shows its own skeleton until it arrives. */}
             <>
             {/* Quick-add toolbar row */}
             <div className="vnx-toolbar">
@@ -458,70 +482,87 @@ export const VendorDashboard = () => {
                     accent="indigo"
                     icon={<IconBox size={16} />}
                     label="Catalog total"
-                    value={countText(counts.total)}
-                    title={countTitle(counts.total)}
-                    sub={`${fullN(counts.approved)} live · ${fullN(counts.draft + counts.submitted + counts.rejected)} in pipeline`}
+                    loading={countsQ.loading}
+                    value={kpiValue(counts?.total)}
+                    title={kpiTitle(counts?.total)}
+                    sub={counts
+                        ? `${fullN(counts.approved)} live · ${fullN(counts.draft + counts.submitted + counts.rejected)} in pipeline`
+                        : NOT_AVAILABLE}
                 />
                 <KpiCard
                     accent="emerald"
                     icon={<IconCheck size={16} />}
                     label="Approved (catalog-ready)"
-                    value={countText(counts.approved)}
-                    title={countTitle(counts.approved)}
-                    sub="Live in the company catalog for ordering"
+                    loading={countsQ.loading}
+                    value={kpiValue(counts?.approved)}
+                    title={kpiTitle(counts?.approved)}
+                    sub={counts ? 'Live in the company catalog for ordering' : NOT_AVAILABLE}
                     className={pulsing('approved') ? 'vnx-pulse' : ''}
                 />
                 <KpiCard
                     accent="amber"
                     icon={<IconReports size={16} />}
                     label="Drafts (private)"
-                    value={countText(counts.draft)}
-                    title={countTitle(counts.draft)}
-                    sub={counts.draft > 0 ? 'Submit when ready — staff will review' : 'No drafts waiting'}
+                    loading={countsQ.loading}
+                    value={kpiValue(counts?.draft)}
+                    title={kpiTitle(counts?.draft)}
+                    sub={counts
+                        ? (counts.draft > 0 ? 'Submit when ready — staff will review' : 'No drafts waiting')
+                        : NOT_AVAILABLE}
                 />
                 <KpiCard
                     accent="blue"
                     icon={<IconClock size={16} />}
                     label="Pending approval"
-                    value={countText(counts.submitted)}
-                    title={countTitle(counts.submitted)}
-                    sub={counts.submitted > 0 ? 'Inventory will review shortly' : 'Nothing queued'}
+                    loading={countsQ.loading}
+                    value={kpiValue(counts?.submitted)}
+                    title={kpiTitle(counts?.submitted)}
+                    sub={counts
+                        ? (counts.submitted > 0 ? 'Inventory will review shortly' : 'Nothing queued')
+                        : NOT_AVAILABLE}
                     className={(pulsing('submitted') || pulsing('pending')) ? 'vnx-pulse' : ''}
                 />
                 <KpiCard
                     accent="rose"
                     icon={<IconShield size={16} />}
-                    label="Recently rejected"
-                    value={countText(counts.rejected)}
-                    title={countTitle(counts.rejected)}
-                    sub={topRejectionReasons.length
-                        ? `${topRejectionReasons[0].n}× ${topRejectionReasons[0].reason}`
-                        : counts.rejected > 0
-                            ? 'Open My Products → Rejected to see reasons'
-                            : 'No rejections recently'}
+                    label="Rejected — needs fixing"
+                    loading={countsQ.loading}
+                    value={kpiValue(counts?.rejected)}
+                    title={kpiTitle(counts?.rejected)}
+                    sub={rejectedSub}
                     className={pulsing('rejected') ? 'vnx-pulse' : ''}
                 />
                 <KpiCard
                     accent="violet"
                     icon={<IconLayers size={16} />}
                     label="New orders"
-                    value={countText(newOrders)}
-                    title={countTitle(newOrders)}
-                    sub={`${fullN(inProgressOrders)} confirmed · ${fullN(completedOrders)} completed`}
+                    loading={statsQ.loading}
+                    value={kpiValue(newOrders)}
+                    title={kpiTitle(newOrders)}
+                    sub={orderCounts
+                        ? `${fullN(inProgressOrders)} confirmed · ${fullN(completedOrders)} completed`
+                        : NOT_AVAILABLE}
                 />
                 <KpiCard
                     accent="cyan"
                     icon={<IconClock size={16} />}
-                    label="Activity (7d)"
-                    value={countText(activity7d)}
-                    title={countTitle(activity7d)}
-                    sub="Updates on your products in the last 7 days"
+                    label={`Updated in last 7 days (latest ${ACTIVITY_SAMPLE} shown)`}
+                    loading={activityQ.loading}
+                    value={activityValue}
+                    title={activity7d == null
+                        ? NOT_AVAILABLE
+                        : activitySaturated
+                            ? `At least ${ACTIVITY_SAMPLE} — every product in the sample was updated this week`
+                            : countTitle(activity7d)}
+                    sub={activityQ.error
+                        ? 'Recent updates unavailable'
+                        : `Counted from your ${ACTIVITY_SAMPLE} most recently changed products`}
                     className={pulsing('activity') ? 'vnx-pulse' : ''}
                 />
             </div>
 
             {/* Insight cards — only render when there's a clear next step. */}
-            {insights.length > 0 && (
+            {ready && insights.length > 0 && (
                 <div className="vnx-insights">
                     <AnimatePresence initial={false}>
                         {insights.map((ins) => (
@@ -535,61 +576,82 @@ export const VendorDashboard = () => {
             <SectionCard
                 id="vnx-status-mix"
                 title="Product Status Mix"
-                sub={`${fullN(pipelineTotal)} products across the pipeline`}
+                sub={counts ? `${fullN(pipelineTotal)} products across the pipeline` : 'Pipeline count unavailable'}
+                loading={countsQ.loading}
+                error={countsQ.error}
+                errorTitle="Product counts could not load"
+                onRetry={() => countsQ.refetch()}
+                retrying={countsQ.isFetching}
+                backgroundError={countsQ.backgroundError}
+                updatedAt={countsQ.updatedAt}
             >
-                <StatusMixBar counts={counts} />
-                <StatusMixLegend counts={counts} />
+                {counts && (
+                    <>
+                        <StatusMixBar counts={counts} />
+                        <StatusMixLegend counts={counts} />
+                    </>
+                )}
             </SectionCard>
 
-            {/* Activity feed — derived from listMine sorted by updated_at. */}
-            {activityFeed.length > 0 && (
-                <SectionCard
-                    id="vnx-recent-activity"
-                    title="Recent Product Activity"
-                    sub="latest changes across your catalog"
-                    right={(
-                        <button
-                            type="button"
-                            className="vnx-link"
-                            onClick={() => navigate('/vendor/products')}
-                        >
-                            Open My Products →
-                        </button>
-                    )}
-                >
-                    <ul className="vnx-actlist">
-                        <AnimatePresence initial={false}>
-                            {activityFeed.map((row) => (
-                                <motion.li
-                                    key={row.id}
-                                    layout
-                                    initial={{ opacity: 0, y: 6 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    exit={{ opacity: 0, x: 12, transition: { duration: 0.18 } }}
-                                    transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                                    className="vnx-actrow"
-                                    data-status={row.status}
-                                >
-                                    <div className="vnx-actrow__main">
-                                        <strong>{row.name}</strong>
-                                        <span>{row.action}</span>
-                                    </div>
-                                    <div className="vnx-actrow__meta">
-                                        <span className="vnx-actrow__tag">{row.tag}</span>
-                                        <span title={row.ts}>{fmtRelative(row.ts)}</span>
-                                    </div>
-                                </motion.li>
-                            ))}
-                        </AnimatePresence>
-                    </ul>
-                </SectionCard>
-            )}
+            {/* Activity feed — derived from listMine sorted by updated_at. A
+                failed read shows the error and a Retry, not an absent card. */}
+            <SectionCard
+                id="vnx-recent-activity"
+                title="Recent Product Activity"
+                sub={`latest ${ACTIVITY_SAMPLE} changes across your catalog`}
+                loading={activityQ.loading}
+                error={activityQ.error}
+                errorTitle="Recent activity could not load"
+                onRetry={() => activityQ.refetch()}
+                retrying={activityQ.isFetching}
+                backgroundError={activityQ.backgroundError}
+                updatedAt={activityQ.updatedAt}
+                empty={Boolean(recentActivity && activityFeed.length === 0)}
+                emptyTitle="No product activity yet"
+                emptyMessage="Changes to your products will show here."
+                right={(
+                    <AppButton
+                        variant="text"
+                        size="sm"
+                        iconRight={<IconArrowR size={13} />}
+                        onClick={() => navigate('/vendor/products')}
+                    >
+                        Open My Products
+                    </AppButton>
+                )}
+            >
+                <ul className="vnx-actlist">
+                    <AnimatePresence initial={false}>
+                        {activityFeed.map((row) => (
+                            <motion.li
+                                key={row.id}
+                                layout
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, x: 12, transition: { duration: 0.18 } }}
+                                transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+                                className="vnx-actrow"
+                                data-status={row.status}
+                            >
+                                <div className="vnx-actrow__main">
+                                    <strong>{row.name}</strong>
+                                    <span>{row.action}</span>
+                                </div>
+                                <div className="vnx-actrow__meta">
+                                    <span className="vnx-actrow__tag">{row.tag}</span>
+                                    <span title={row.ts}>{fmtRelative(row.ts)}</span>
+                                </div>
+                            </motion.li>
+                        ))}
+                    </AnimatePresence>
+                </ul>
+            </SectionCard>
 
-            {!busy && !loadError && !hasAnyData && (
+            {!busy && !loadError && hasAnyData === false && (
                 <div className="vnx-empty">
                     <strong>No vendor activity yet</strong>
                     Add your first product to start building the showroom catalog.
-                    <div style={{ marginTop: 10 }}>
+                    <div className="vnx-empty__action">
                         <AppButton
                             variant="secondary"
                             size="sm"
@@ -602,7 +664,6 @@ export const VendorDashboard = () => {
                 </div>
             )}
             </>
-            )}
         </div>
     );
 };

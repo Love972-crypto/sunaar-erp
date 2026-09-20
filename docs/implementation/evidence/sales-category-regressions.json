@@ -1,0 +1,42 @@
+{
+  "phase": "Sales category3A/3B/3C",
+  "result": "pass",
+  "tests": 73,
+  "failures": 0,
+  "skips": 0,
+  "actualPostgresCases": 22,
+  "offlineAndPureCases": 51,
+  "ownedDatabase": "sunaar_sales_detail_test_20260913",
+  "postgresHost": "127.0.0.1",
+  "postgresPort": 55432,
+  "environmentIsolation": "DOTENV_CONFIG_PATH=NUL; explicit owned DB_*; no provider connections",
+  "browserEvidence": "sales-category-browser.json",
+  "browserWidths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "staticAudit": "sales-category-premium-audit.json",
+  "files": [
+    "backend/test/salesDetail.postgres.test.js",
+    "backend/test/salesAuditPagination.test.js",
+    "backend/test/salesProductPagination.test.js",
+    "backend/test/salesVendorPagination.test.js",
+    "backend/test/salesTransactionPagination.test.js",
+    "backend/test/salesRemainingPagination.test.js",
+    "backend/test/salesReportingContract.test.js",
+    "backend/test/salesShowroomScope.test.js",
+    "backend/test/salesShowroomRoster.test.js",
+    "backend/test/reportingDates.test.js",
+    "web/test/sales-category-model.test.mjs",
+    "web/test/sales-detail-navigation.test.mjs",
+    "web/test/sales-trend-geometry.test.mjs",
+    "web/test/salesReporting.test.mjs",
+    "web/test/rso-detail-model.test.mjs"
+  ]
+}

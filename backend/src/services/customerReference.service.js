@@ -10,10 +10,25 @@
 
    Branch scope: super_admin/admin see ALL; others restricted to
    user.branch_ids — same branchScope() contract as crmInsights.
+
+   Contact masking (W9-02, owner decisions OQ-05 and OQ-17): the referred
+   mobile follows contactPrivacy's policy table. An RSO ('user') sees it
+   masked ('******' + last 4 digits), on screen and in the page's CSV, which
+   is built from these rows; a masked viewer searches by the full 10-digit
+   mobile only. A reference is not an assigned call, so the RSO exception
+   does not apply.
+
+   Showrooms (W2-10, W5-07):
+     ROSTER      the overview's showroom_options and the new-reference
+                 showroom check read active showrooms only (is_active = TRUE).
+     HISTORICAL  every other core.branches join labels the showroom of a
+                 reference already logged, so no active filter.
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { rosterFor } from './branchRoster.service.js';
+import { contactMasked, exactMobileSearch, exactMobileSql, maskMobile } from './contactPrivacy.service.js';
 
 const todayIST = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -39,7 +54,7 @@ const dateRangeBounds = (from, to) => {
    key gets "AND 1=0" (sees nothing) rather than leaking everything. */
 const referralScope = (user, startIdx) => {
     const role = user?.role;
-    if (!user || ['super_admin', 'admin'].includes(role)) {
+    if (['super_admin', 'admin'].includes(role)) {
         return { sql: '', params: [], nextIdx: startIdx };
     }
     if (['branch_manager', 'manager', 'floor_manager'].includes(role)) {
@@ -47,9 +62,36 @@ const referralScope = (user, startIdx) => {
         if (!ids.length) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
         return { sql: `AND r.branch_id = ANY($${startIdx}::int[])`, params: [ids], nextIdx: startIdx + 1 };
     }
+    if (role !== 'user') return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
     const emp = parseInt(String(user.emp_code ?? '').replace(/\D/g, ''), 10);
     if (!Number.isFinite(emp)) return { sql: 'AND 1=0', params: [], nextIdx: startIdx };
     return { sql: `AND r.rso_emp_code = $${startIdx}`, params: [emp], nextIdx: startIdx + 1 };
+};
+
+const requireReferralUser = (user) => {
+    if (!['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'].includes(user?.role)) {
+        const error = new Error('Customer reference access is not permitted.');
+        error.status = 403;
+        throw error;
+    }
+};
+
+// Personal details always use the same row policy as the reference register.
+// HISTORICAL (W2-10): b labels the showroom the existing reference was logged at.
+const visibleReferralForMobile = async ({ user, mobile }) => {
+    const scope = referralScope(user, 2);
+    const { rows } = await pool.query(
+        `SELECT r.ref_date, r.rso_emp_code, r.rso_name, b.code AS showroom_code,
+                r.referred_name
+           FROM customer_reference.referrals r
+           JOIN core.branches b ON b.id = r.branch_id
+          WHERE r.referred_mobile = $1
+            ${scope.sql}
+          ORDER BY r.ref_date ASC, r.id ASC
+          LIMIT 1`,
+        [mobile, ...scope.params],
+    );
+    return rows[0];
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -69,6 +111,9 @@ export const overview = async ({ user, from, to } = {}) => {
          WHERE r.ref_date BETWEEN $1::date AND $2::date
            ${bs.sql}`;
 
+    /* HISTORICAL (W2-10): the breakdown labels showrooms that have references
+       in the window, including one closed since. The complete, active list
+       for the showroom filter is showroom_options below. */
     const byShowroomSql = `
         SELECT b.id AS branch_id, b.code AS showroom_code,
                COALESCE(b.name, b.location) AS showroom_name,
@@ -81,6 +126,7 @@ export const overview = async ({ user, from, to } = {}) => {
          GROUP BY b.id, b.code, b.name, b.location
          ORDER BY references_count DESC, showroom_code`;
 
+    /* HISTORICAL (W2-10): b labels each RSO row's showroom. */
     const byRsoSql = `
         SELECT r.rso_emp_code, MAX(r.rso_name) AS rso_name,
                b.code AS showroom_code,
@@ -93,10 +139,11 @@ export const overview = async ({ user, from, to } = {}) => {
          ORDER BY references_count DESC, r.rso_emp_code`;
 
     const params = [f, t, ...bs.params];
-    const [tot, byShow, byRso] = await Promise.all([
+    const [tot, byShow, byRso, roster] = await Promise.all([
         pool.query(totalsSql,    params),
         pool.query(byShowroomSql, params),
         pool.query(byRsoSql,      params),
+        showroomOptions(user),
     ]);
 
     return {
@@ -104,7 +151,34 @@ export const overview = async ({ user, from, to } = {}) => {
         totals: tot.rows[0],
         byShowroom: byShow.rows,
         byRso: byRso.rows,
+        /* The showroom filter's list (W5-07): every active showroom in the
+           viewer's scope, including one with no reference in this window.
+           null (with the status) when the roster could not be read, never an
+           empty list that would read as "no showrooms". */
+        showroom_options: roster.options,
+        showroom_options_status: roster.status,
     };
+};
+
+/* ROSTER (W2-10, AGENTS rule 26): rosterFor reads core.v_active_branches WHERE
+   is_active = TRUE within the viewer's own showrooms (all for admins). It
+   settles on its own, so the register still loads if the roster read fails. */
+const showroomOptions = async (user) => {
+    try {
+        const roster = await rosterFor(user);
+        return {
+            options: roster.map((branch) => ({
+                branch_id: branch.id,
+                showroom_code: branch.code,
+                showroom_name: branch.name || branch.code,
+                active_since: branch.activeSince ?? null,
+            })),
+            status: 'ok',
+        };
+    } catch (error) {
+        console.warn('Customer reference showroom options could not load.', { code: error?.code || 'internal' });
+        return { options: null, status: 'unavailable' };
+    }
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -127,15 +201,22 @@ export const list = async ({
     const rsoCode = parseInt(String(rso).replace(/\D/g, ''), 10);
     if (Number.isFinite(rsoCode)) { where.push(`r.rso_emp_code = $${i}`); params.push(rsoCode); i++; }
 
+    /* A masked viewer finds a referred mobile by the full 10-digit number only,
+       never by a fragment that would reveal digits (OQ-05). */
+    const masked = contactMasked(user);
     if (q) {
+        const exact = masked ? exactMobileSearch(q) : null;
+        const mobileMatch = !masked ? `r.referred_mobile ILIKE $${i}`
+            : exact ? exactMobileSql('r.referred_mobile', `$${i + 1}`) : 'FALSE';
         where.push(`(
             r.referred_name  ILIKE $${i} OR
             r.referrer_name  ILIKE $${i} OR
-            r.referred_mobile ILIKE $${i} OR
+            ${mobileMatch} OR
             r.rso_name       ILIKE $${i}
         )`);
         params.push(`%${q}%`);
         i++;
+        if (exact) { params.push(exact); i++; }
     }
 
     const whereSql = where.join(' AND ');
@@ -145,6 +226,7 @@ export const list = async ({
                        WHERE ${whereSql}`;
 
     const offset = (Math.max(1, page) - 1) * perPage;
+    /* HISTORICAL (W2-10): b labels the showroom each reference was logged at. */
     const rowsSql = `
         SELECT r.id, r.ref_date, b.code AS showroom_code,
                COALESCE(b.name, b.location) AS showroom_name,
@@ -168,7 +250,11 @@ export const list = async ({
         page, perPage,
         total,
         pages: Math.max(1, Math.ceil(total / perPage)),
-        rows: rows.rows,
+        /* Masked rows carry contact_masked so the page can say why; a viewer
+           with full values receives the rows exactly as read. */
+        rows: masked
+            ? rows.rows.map((row) => ({ ...row, referred_mobile: maskMobile(row.referred_mobile), contact_masked: true }))
+            : rows.rows,
     };
 };
 
@@ -181,8 +267,9 @@ export const list = async ({
                             (so an RSO logs only their own references)
    ═══════════════════════════════════════════════════════════════════════ */
 export const formOptions = async ({ user } = {}) => {
+    requireReferralUser(user);
     const role = user?.role;
-    const admin = !user || ['super_admin', 'admin'].includes(role);
+    const admin = ['super_admin', 'admin'].includes(role);
     const isManager = ['branch_manager', 'manager', 'floor_manager'].includes(role);
     const ids = Array.isArray(user?.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
     const scopedIds = ids.length ? ids : [0];
@@ -219,16 +306,21 @@ export const formOptions = async ({ user } = {}) => {
 export const createReferral = async ({
     user, showroom, date, empCode, empName, referrer, referredName, mobile,
 } = {}) => {
+    requireReferralUser(user);
     const code = String(showroom || '').trim();
     const role = user?.role;
 
     if (user && !['super_admin', 'admin'].includes(role)) {
         // Non-admins: showroom must be within their branch access.
+        /* ROSTER (W2-10): a new reference is new work, and deactivated
+           showrooms are excluded from new work (owner decision, batch 7).
+           Single-row check on the base table's own flag, like the
+           branchRoster relink roster. */
         const ids = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number).filter(Boolean) : [];
-        const { rows } = await pool.query('SELECT id FROM core.branches WHERE UPPER(code) = UPPER($1)', [code]);
+        const { rows } = await pool.query('SELECT id FROM core.branches WHERE UPPER(code) = UPPER($1) AND is_active = TRUE', [code]);
         const bid = rows[0]?.id;
         if (!bid || !ids.includes(bid)) {
-            const e = new Error('You can only add references for your own showroom.');
+            const e = new Error('You can only add references for your own active showroom.');
             e.status = 403;
             throw e;
         }
@@ -249,29 +341,44 @@ export const createReferral = async ({
         [code, String(date || ''), String(empCode || ''), String(empName || ''),
          String(referrer || ''), String(referredName || ''), String(mobile || '')],
     );
-    return rows[0].receipt;
+    const receipt = rows[0].receipt;
+    if (receipt?.error !== 'duplicate_mobile') return receipt;
+
+    // The ingest function enforces a global duplicate rule and its receipt
+    // includes global details. Rebuild that response through row authorization.
+    const existing = await visibleReferralForMobile({ user, mobile: receipt.value });
+    return {
+        ok: false,
+        error: 'duplicate_mobile',
+        value: receipt.value,
+        ...(existing ? { existing: {
+            ref_date: existing.ref_date,
+            rso_emp_code: existing.rso_emp_code,
+            rso_name: existing.rso_name,
+            showroom: existing.showroom_code,
+        } } : {}),
+    };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
    5) CHECK MOBILE — has this referred number already been logged? Powers
       the form's live "already exists" warning before submit. Global
-      (the duplicate rule is global), returns when/who/where if found.
+      (the duplicate rule is global). Details are limited to visible rows.
    ═══════════════════════════════════════════════════════════════════════ */
-export const checkMobile = async ({ mobile } = {}) => {
+export const checkMobile = async ({ user, mobile } = {}) => {
+    requireReferralUser(user);
     const digits = String(mobile || '').replace(/\D/g, '');
     if (digits.length < 7) return { exists: false };
     const { rows } = await pool.query(
-        `SELECT r.ref_date, r.rso_emp_code, r.rso_name, b.code AS showroom_code,
-                r.referred_name
-           FROM customer_reference.referrals r
-           JOIN core.branches b ON b.id = r.branch_id
-          WHERE r.referred_mobile = $1
-          ORDER BY r.ref_date ASC, r.id ASC
-          LIMIT 1`,
+        `SELECT EXISTS (
+            SELECT 1 FROM customer_reference.referrals
+             WHERE referred_mobile = $1
+        ) AS exists`,
         [digits],
     );
-    if (!rows.length) return { exists: false };
-    return { exists: true, existing: rows[0] };
+    if (!rows[0]?.exists) return { exists: false };
+    const existing = await visibleReferralForMobile({ user, mobile: digits });
+    return { exists: true, ...(existing ? { existing } : {}) };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -291,6 +398,7 @@ const bulkErrMsg = (rc) => {
     }
     return {
         unknown_showroom: 'Unknown showroom code',
+        inactive_showroom: 'Showroom is closed (deactivated)',
         bad_date:         'Bad / missing date',
         missing_emp_code: 'Missing Emp ID',
         invalid_mobile:   'Mobile must be 10 digits starting 6–9',

@@ -1,0 +1,11 @@
+{
+  "checks": [
+    "1440: one inline error, no toast",
+    "1440: Retry reloads",
+    "1440: icon buttons [{\"label\":\"View activity\",\"w\":30,\"h\":30,\"app\":true,\"dx\":0,\"dy\":0},{\"label\":\"Open details\",\"w\":30,\"h\":30,\"app\":true,\"dx\":0,\"dy\":0}]",
+    "360: one inline error, no toast",
+    "360: Retry reloads",
+    "360: icon buttons [{\"label\":\"View activity\",\"w\":44,\"h\":44,\"app\":true,\"dx\":0,\"dy\":0},{\"label\":\"Open details\",\"w\":44,\"h\":44,\"app\":true,\"dx\":0,\"dy\":0}]"
+  ],
+  "writes": []
+}

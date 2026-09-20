@@ -3,8 +3,10 @@
  *
  * One mounted component serves every view: the :view param switches in
  * place, so data is NULL-RESET on view change and the page gates on
- * data EXISTENCE (`!data`) — ONE BrandLoader, never a stale-view flash,
- * never a ₹0 first paint (RULEBOOK §5).
+ * data EXISTENCE (`!data`): the first load renders the page's own layout
+ * as skeletons (KpiCard loading in the KPI grid, SectionCard loading for
+ * each section; owner decision OQ-18), never a page loader, never a
+ * stale-view flash and never a ₹0 first paint (RULEBOOK §5).
  *
  * IA (RULEBOOK §4): decision KPIs first (net/gross/GRN/diff + method
  * count), then the payment-method mix, then showroom-wise collection &
@@ -16,32 +18,37 @@
  *   headline.value is the backend's canonical number (locked per
  *   PAYMENTS_CALCULATION_SPEC.md §2.1) — never recomputed here.
  *
- * Method colour discipline: METHOD_HUES maps every mode to ONE of the
- * six soft tints (indigo/cyan/amber/rose/emerald/violet) so the same
- * method wears the same colour in every numeric chip.
+ * Method colour discipline: every mode wears the same muted ink dot. The
+ * chip already names its method, and gold / success / warning / danger
+ * belong to actions and bill-health states, never to method identity
+ * (design D-tokens-8).
  *
  * Styles: styles/payments-pages.css (.pmx) on top of the global .sov-*
  * primitives (toolbar / chips / grid rows / pager / legend).
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
+import { useAuth } from '../../context/AuthContext.jsx';
 import { paymentsApi } from '../../api/payments.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { compactRs, compactRsLoss, formatPct, fullRs, fullN, prettyDate } from '../../utils/numberFormat.js';
-import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
+import { compactRs, formatPct, fullN, prettyDate } from '../../utils/numberFormat.js';
+import { toReportCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { paymentNumber, paymentMoney, paymentMoneyTitle, paymentDifferenceDetails, paymentCount, paymentCoverageLabel, paymentObservedSum, mergePaymentShowrooms, paymentShowroomStatus, paymentGepRows } from '../../utils/paymentPresentation.js';
+import { SalesReportingFilters } from '../../components/sales/SalesReportingFilters.jsx';
+import { useSalesReportingFilters } from '../../hooks/useSalesReportingFilters.js';
 import { rsoDisplay, withoutAdminRso } from '../../utils/rso.js';
 import {
-    AppButton, AppPagination, AppSearchBar, BrandLoader, KpiCard, SectionCard as Section,
+    AppButton, AppDropdown, AppDataTable, MobileDataCard, PageContainer, ResponsiveGrid, AppSearchBar, KpiCard, SectionCard as Section,
 } from '../../components/shared/index.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    IconCard, IconChevD, IconDownload, IconReceipt, IconRefresh, IconReports,
+    IconCard, IconDownload, IconReceipt, IconRefresh, IconReports,
     IconReturn, IconRupee, IconScale, IconUsers,
 } from '../../components/ui/Icons.jsx';
 import '../../styles/payments-pages.css';
@@ -53,111 +60,73 @@ const VIEW_META = {
         label: 'Payments Dashboard',
         tag: 'Payment analytics by showroom, method, RSO and customer.',
         amountLabel: 'Total Collection',
-        accent: 'indigo', hue: '#6366f1',
+        accent: 'indigo', hue: 'var(--color-accent)',
     },
     gep: {
         label: 'GEP Collections',
         tag: 'Gold Exchange Program collections across the network.',
         amountLabel: 'GEP Amount',
-        accent: 'amber', hue: '#f59e0b',
+        accent: 'amber', hue: 'var(--color-warning)',
     },
     sls: {
         label: 'SLS Collections',
         tag: 'Sales-linked savings collection performance.',
         amountLabel: 'SLS Amount',
-        accent: 'rose', hue: '#f43f5e',
+        accent: 'rose', hue: 'var(--color-danger)',
     },
     advance: {
         label: 'Advance Collections',
         tag: 'Advance bookings and partial payments.',
         amountLabel: 'Advance Amount',
-        accent: 'cyan', hue: '#06b6d4',
+        accent: 'cyan', hue: 'var(--color-info)',
     },
     booking: {
         label: 'Booking Collections',
         tag: 'Order-booking payment performance.',
         amountLabel: 'Booking Amount',
-        accent: 'violet', hue: '#8b5cf6',
+        accent: 'violet', hue: 'var(--color-text-muted)',
     },
     'customer-order': {
         label: 'Customer Order Payments',
         tag: 'Special-order customer payment performance.',
         amountLabel: 'COA Amount',
-        accent: 'blue', hue: '#2563eb',
+        accent: 'blue', hue: 'var(--color-info)',
     },
     others: {
         label: 'Other Payments',
         tag: 'Cash, cheque, UPI, NEFT, card and adjustment collections.',
         amountLabel: 'Other Amount',
-        accent: 'teal', hue: '#14b8a6',
+        accent: 'teal', hue: 'var(--color-success)',
     },
 };
 
-/* ─── Method palette — ONE colour per mode, everywhere ──────────────── */
-const HUES = {
-    indigo:  '#6366f1',
-    cyan:    '#06b6d4',
-    amber:   '#f59e0b',
-    rose:    '#f43f5e',
-    emerald: '#10b981',
-    violet:  '#8b5cf6',
-};
+/* ─── Method dots — one neutral mark for every mode ─────────────────── */
+/* Each chip names its method, so colour only repeated the label, and the
+   old palette made UPI/COA/SEP read as gold actions and SLS/APP/GRN as
+   danger. Success, warning and danger stay on real bill-health states. */
+const METHOD_DOT = 'var(--color-text-muted)';
 
 const METHOD_HUES = {
-    cash:   HUES.emerald,
-    upi:    HUES.indigo,
-    cheque: HUES.cyan,
-    cc:     HUES.violet,
-    gep:    HUES.amber,
-    sls:    HUES.rose,
-    adv:    HUES.cyan,
-    bok:    HUES.violet,
-    coa:    HUES.indigo,
-    neft:   HUES.emerald,
-    app:    HUES.rose,
-    credit: HUES.amber,
-    cn:     HUES.violet,
-    grn:    HUES.rose,
-    ibt:    HUES.cyan,
-    sep:    HUES.indigo,
+    cash:   METHOD_DOT,
+    upi:    METHOD_DOT,
+    cheque: METHOD_DOT,
+    cc:     METHOD_DOT,
+    gep:    METHOD_DOT,
+    sls:    METHOD_DOT,
+    adv:    METHOD_DOT,
+    bok:    METHOD_DOT,
+    coa:    METHOD_DOT,
+    neft:   METHOD_DOT,
+    app:    METHOD_DOT,
+    credit: METHOD_DOT,
+    cn:     METHOD_DOT,
+    grn:    METHOD_DOT,
+    ibt:    METHOD_DOT,
+    sep:    METHOD_DOT,
 };
 
-const HUE_LIST = Object.values(HUES);
-
-const methodColor = (mode) => {
-    const key = String(mode || '').toLowerCase();
-    if (METHOD_HUES[key]) return METHOD_HUES[key];
-    let h = 0;
-    for (let i = 0; i < key.length; i += 1) h = (h * 31 + key.charCodeAt(i)) % HUE_LIST.length;
-    return HUE_LIST[h];
-};
-
-/* ─── Date helpers + presets (sov toolbar pattern) ──────────────────── */
-const ymd = (d) => {
-    const x = new Date(d);
-    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-};
-const todayYMD     = () => ymd(new Date());
-const firstOfMonth = () => { const d = new Date(); d.setDate(1); return ymd(d); };
-const lastMonthRange = () => {
-    const d = new Date(); d.setDate(1); d.setDate(0);
-    const to = ymd(d); d.setDate(1);
-    return { from: ymd(d), to };
-};
-const fyStart = () => {
-    const d = new Date();
-    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-    return `${fy}-04-01`;
-};
-
-const PRESETS = [
-    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
-    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonth(), to: todayYMD() }) },
-    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
-    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
-];
-const presetFor = (from, to) =>
-    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
+/* Unknown modes get the same neutral dot as the known ones. */
+const methodColor = (mode) => METHOD_HUES[String(mode || '').toLowerCase()] || METHOD_DOT;
 
 /* ─── Data helpers (unchanged maths) ────────────────────────────────── */
 
@@ -167,8 +136,8 @@ const normaliseMix = (mix = []) => (Array.isArray(mix) ? mix : [])
     .map((m) => ({
         mode:  String(m.mode  || '').toLowerCase(),
         label: String(m.label || m.mode || ''),
-        value: Number(m.value) || 0,
-        pct:   Number(m.pct)   || 0,
+        value: paymentNumber(m.value),
+        pct:   paymentNumber(m.pct),
     }))
     .filter((m) => Math.abs(m.value) > 0)
     .sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
@@ -194,26 +163,14 @@ const aggregateByEntity = (rows, entityKey, methodMode) => {
             key:    String(r[entityKey] || '—'),
             label:  r.name || r[entityKey] || '—',
             sub:    r.code || r.branch_code || '',
-            value:  Math.abs(Number(hit.value) || 0),
-            bills:  Number(r.bills) || 0,
+            value:  paymentNumber(hit.value),
+            bills:  paymentNumber(r.bills),
         });
     }
     return out.sort((a, b) => b.value - a.value);
 };
 
 /* ─── Tiny shared pieces (page-local) ───────────────────────────────── */
-
-const ShareBar = ({ pct, color }) => (
-    <span className="sov-sharebar" aria-hidden>
-        <span
-            className="sov-sharebar__fill"
-            style={{
-                width: `${Math.max(0, Math.min(100, pct))}%`,
-                ...(color ? { background: color } : {}),
-            }}
-        />
-    </span>
-);
 
 /* Clean numeric chips: dot · label · value · local share of THIS mix.
  * Compact table cells keep every method visible as label + percentage;
@@ -239,8 +196,8 @@ const MethodChipRow = ({ mix = [], compact = false, ariaLabel = 'Payment method 
                         key={m.mode}
                         className={`pmx-chip ${compact ? 'pmx-chip--compact' : ''}`.trim()}
                         role="listitem"
-                        title={`${m.label}: ${fullRs(m.value)} · ${formatPct(share)} of row`}
-                        aria-label={`${m.label}: ${fullRs(m.value)}, ${formatPct(share)} of row`}
+                        title={`${m.label}: ${paymentMoneyTitle(m.value)} · ${formatPct(share)} of absolute method amounts`}
+                        aria-label={`${m.label}: ${paymentMoneyTitle(m.value)}, ${formatPct(share)} of absolute method amounts`}
                     >
                         <span className="pmx-chip__dot" style={{ background: methodColor(m.mode) }} aria-hidden />
                         <b className="pmx-chip__label">{m.label}</b>
@@ -280,406 +237,113 @@ const Stats = ({ items = [] }) => (
 /* RSO identity — emp-code chip + clean name (never "Name-259"). */
 const RsoCell = ({ raw, fallback = 'Unassigned' }) => {
     const { name, empCode } = rsoDisplay({ name: raw });
-    return (
-        <span className="sov-entity">
-            <span className="sov-code sov-code--emp">{empCode || '—'}</span>
-            <span className="sov-entity__name">{name || fallback}</span>
-        </span>
-    );
+    return <span className="pmx-identity"><strong>{name || fallback}</strong>{empCode && <span>Employee {empCode}</span>}</span>;
 };
 
 /* Compact CSV action used by the dense reconciliation sections. */
 const CsvButton = ({ onClick, busy = false, label = 'Download CSV' }) => (
-    <button
-        type="button"
-        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
+    <AppButton
+        variant="ghost"
+        size="sm"
         onClick={onClick}
-        disabled={busy}
+        loading={busy}
         title={label}
         aria-label={label}
+        icon={<IconDownload size={15} />}
     >
-        <IconDownload size={15} />
-    </button>
+        CSV
+    </AppButton>
 );
 
 /* ─── Reconciliation severity + plain-English explanations (kept) ───── */
 
-const diffSeverity = (rupees) => {
-    const abs = Math.abs(Number(rupees) || 0);
-    if (abs <  10)  return { label: 'PAISE',  pill: 'muted',  hex: '#8a93a8' };
-    if (abs < 100)  return { label: 'MINOR',  pill: 'indigo', hex: '#6366f1' };
-    if (abs < 1000) return { label: 'CHECK',  pill: 'amber',  hex: '#f59e0b' };
-    return                  { label: 'REVIEW', pill: 'rose',   hex: '#f43f5e' };
+const BillDetails = ({ bill }) => {
+    const reason = paymentDifferenceDetails(bill.net_value_diff);
+    return <div className="pmx-details"><p><strong>{reason.headline}</strong></p><p>{reason.body}</p><p>{reason.action}</p>
+        <Stats items={[
+            { label: 'Bill identity', value: bill.unique_bill_id || 'Not available' },
+            { label: 'Customer ID', value: bill.customer_id || 'Not available' },
+            { label: 'RSO', value: <RsoCell raw={bill.rso_name} /> },
+            { label: 'Showroom', value: bill.branch_code || 'Not available' },
+            bill.sale_has_return ? { label: 'Returned items', value: paymentMoney(bill.sale_return), title: paymentMoneyTitle(bill.sale_return) } : null,
+        ]} /></div>;
 };
 
-const explainDiff = (diff, sev) => {
-    const abs = Math.abs(diff);
-    const dir = diff > 0
-        ? `Customer paid ${compactRs(abs)} more than the invoice.`
-        : diff < 0
-        ? `Customer paid ${compactRs(abs)} less than the invoice.`
-        : 'No actual rupee gap.';
-
-    if (sev.label === 'PAISE') {
-        return {
-            headline: 'Rounding noise — safe to ignore.',
-            body: `Diff is under ₹10 — this is just floating-point or paise rounding from invoice maths. ${dir}`,
-            action: 'No action needed.',
-        };
-    }
-    if (sev.label === 'MINOR') {
-        return {
-            headline: 'Cash-handling round-off.',
-            body: `Diff is under ₹100 — usually the cashier or customer rounded to the nearest ₹50/₹100. ${dir}`,
-            action: 'Single-bill impact is negligible. Flag the RSO only if the same name keeps showing up.',
-        };
-    }
-    if (sev.label === 'CHECK') {
-        return {
-            headline: 'Possible adjustment or extra payment.',
-            body: `Diff is between ₹100 and ₹1,000. ${dir} Common causes: customer paid a round amount, branch added a service charge not in the invoice, or an advance was partially carried over.`,
-            action: 'Verify with the branch — refund the extra, hold as advance, or adjust into the next bill.',
-        };
-    }
-    return {
-        headline: 'Significant gap — needs investigation.',
-        body: `Diff is ₹1,000 or more. ${dir} Likely cause: a voucher entry was missed, a partial payment was logged without follow-up, or an invoice line is missing from this bill.`,
-        action: 'Resolve before month-close. Pull the bill copy and the day\'s voucher register at the branch and reconcile manually.',
-    };
-};
-
-/* One expandable bill row — `type="diff"` (Other Charges gap, severity
- * graded) or `type="missing"` (sale recorded, no voucher). Click opens
- * the "why this exists + what to do" panel. */
-const BillRow = ({ bill, type = 'diff' }) => {
-    const [open, setOpen] = useState(false);
-    const missing = type === 'missing';
-    const diff = Number(bill.net_value_diff) || 0;
-    const sale = Number(bill.sale_net_value) || 0;
-    const pay  = Number(bill.pay_net_value)  || 0;
-    const sev  = missing
-        ? { label: 'NO PAYMENT', pill: 'rose', hex: '#f43f5e' }
-        : diffSeverity(diff);
-    const reason = missing ? null : explainDiff(diff, sev);
-    const rso = rsoDisplay({ name: bill.rso_name });
-
-    return (
-        <article className="pmx-billrow" style={{ '--pmx-sev': sev.hex }}>
-            <button
-                type="button"
-                className="pmx-billrow__head"
-                onClick={() => setOpen((o) => !o)}
-                aria-expanded={open}
-            >
-                <span>
-                    <span className="pmx-billrow__bill">#{bill.invoice_no || '—'}</span>
-                    <span className="pmx-billrow__date">{prettyDate(bill.sale_date)}</span>
-                </span>
-                <span style={{ minWidth: 0 }}>
-                    <span className="pmx-billrow__cust">{bill.customer_name || 'Walk-in / Unknown'}</span>
-                    <span className="pmx-billrow__custid">{bill.customer_id ? `#${bill.customer_id}` : '—'}</span>
-                </span>
-                <span className="pmx-billrow__eq">
-                    {missing ? (
-                        <span>
-                            Sale recorded <strong title={fullRs(sale)}>{compactRs(sale)}</strong>
-                            {' — '}<strong style={{ color: sev.hex }}>no voucher received</strong>
-                        </span>
-                    ) : (
-                        <>
-                            <span>Sale <strong title={fullRs(sale)}>{compactRs(sale)}</strong></span>
-                            <span>Pay <strong title={fullRs(pay)}>{compactRs(pay)}</strong></span>
-                            <span>
-                                Diff{' '}
-                                <strong style={{ color: sev.hex }} title={fullRs(diff)}>
-                                    {diff < 0 ? '−' : diff > 0 ? '+' : ''}{compactRs(Math.abs(diff))}
-                                </strong>
-                            </span>
-                        </>
-                    )}
-                </span>
-                <span className={`pmx-pill pmx-pill--${sev.pill}`}>{sev.label}</span>
-                <span className="pmx-chev" style={open ? { transform: 'rotate(180deg)' } : undefined} aria-hidden>
-                    <IconChevD size={14} />
-                </span>
-            </button>
-
-            {open && (
-                <div className="pmx-billrow__body">
-                    <div>
-                        <h5 style={{ color: sev.hex }}>{missing ? "What's missing" : 'Why this diff exists'}</h5>
-                        {missing ? (
-                            <>
-                                <p className="pmx-headline">Sale was recorded but no matching payment voucher came in.</p>
-                                <p>
-                                    Either the payment is genuinely outstanding (customer hasn’t paid yet) OR the
-                                    voucher entry was missed at the branch when the customer paid.
-                                </p>
-                            </>
-                        ) : (
-                            <>
-                                <p className="pmx-headline">{reason.headline}</p>
-                                <p>{reason.body}</p>
-                            </>
-                        )}
-                    </div>
-                    <div>
-                        <h5>Recommended action</h5>
-                        <p>
-                            {missing
-                                ? 'Ask the branch to either log the voucher (if paid) or move this bill to outstanding receivables and follow up with the customer.'
-                                : reason.action}
-                        </p>
-                    </div>
-                    <div className="pmx-billrow__facts">
-                        <div>
-                            <span>RSO</span>
-                            <strong>
-                                {rso.empCode ? <span className="sov-code sov-code--emp">{rso.empCode}</span> : null}
-                                {rso.empCode ? ' ' : ''}{rso.name || 'Unassigned'}
-                            </strong>
-                        </div>
-                        <div>
-                            <span>Branch</span>
-                            <strong>{bill.branch_code || '—'}</strong>
-                        </div>
-                        {!missing && bill.top_mode_label && (
-                            <div>
-                                <span>Paid Via</span>
-                                <strong>
-                                    {bill.top_mode_label}
-                                    {bill.top_mode_value > 0 && ` (${compactRs(bill.top_mode_value)})`}
-                                </strong>
-                            </div>
-                        )}
-                        {!missing && bill.sale_has_return && (
-                            <div>
-                                <span>Return Component</span>
-                                <strong style={{ color: '#e11d48' }} title={fullRs(bill.sale_return || 0)}>
-                                    {compactRs(Number(bill.sale_return) || 0)}
-                                </strong>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
-        </article>
-    );
-};
-
-const HealthBillList = ({
-    title,
-    subtitle,
-    expectedTotal = 0,
-    type,
-    pill,
-    status,
-    branchCode,
-    from,
-    to,
-}) => {
+const HealthBillList = ({ title, subtitle, expectedTotal = 0, status, branchCode, from, to }) => {
     const [page, setPage] = useState(1);
-    const listQ = useApiQuery(
-        ['payments', 'showroom-health-bills', {
-            branchCode, status, from, to, page, perPage: PAGINATION_PAGE_SIZE,
-        }],
-        () => paymentsApi.billHealth({
-            branchCode, status, from, to, page, perPage: PAGINATION_PAGE_SIZE,
-        }),
-        { enabled: Boolean(branchCode), placeholderData: (previous) => previous },
-    );
+    const listQ = useApiQuery(['payments', 'showroom-health-bills', { branchCode, status, from, to, page, perPage: PAGINATION_PAGE_SIZE }],
+        () => paymentsApi.billHealth({ branchCode, status, from, to, page, perPage: PAGINATION_PAGE_SIZE }),
+        { enabled: Boolean(branchCode), placeholderData: previous => previous });
     const data = listQ.data;
     const rows = data?.rows || [];
-    const total = Number(data?.total) || 0;
-    const pageCount = total > 0
-        ? Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE))
-        : 0;
-    const regionId = `pmx-health-${String(branchCode || 'unknown').replace(/[^a-z0-9_-]/gi, '-')}-${String(status).toLowerCase()}`;
-
+    const total = paymentNumber(data?.total) ?? 0;
+    const pageCount = Math.ceil(total / PAGINATION_PAGE_SIZE);
     useEffect(() => { setPage(1); }, [branchCode, status, from, to]);
-    useEffect(() => {
-        if (!data || listQ.isFetching) return;
-        const responsePage = Math.max(1, Math.trunc(Number(data.page) || page));
-        const nextPage = Math.min(responsePage, pageCount || 1);
-        if (page !== nextPage) setPage(nextPage);
-    }, [data, listQ.isFetching, page, pageCount]);
-
-    return (
-        <div>
-            <div className="pmx-billhead">
-                <h4>{title}</h4>
-                <span className={`pmx-pill pmx-pill--${pill}`}>{fullN(data ? total : expectedTotal)}</span>
-                {subtitle && <span className="pmx-billhead__sub">{subtitle}</span>}
-            </div>
-            <div id={regionId} aria-busy={listQ.isFetching || undefined}>
-                {listQ.error ? (
-                    <section className="pmx-error" role="alert">
-                        <div>
-                            <strong>Could not load {title.toLowerCase()}</strong>
-                            <span>{listQ.error}</span>
-                        </div>
-                        <AppButton variant="secondary" size="sm" onClick={() => listQ.refetch()}>
-                            Try again
-                        </AppButton>
-                    </section>
-                ) : !data ? (
-                    <div className="pmx-skel" aria-hidden>
-                        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-                    </div>
-                ) : rows.length ? (
-                    <div className={`pmx-billlist ${listQ.isFetching ? 'pmx-dim' : ''}`}>
-                        {rows.map((bill) => (
-                            <BillRow
-                                key={bill.unique_bill_id || `${bill.invoice_no}-${bill.sale_date}`}
-                                bill={bill}
-                                type={type}
-                            />
-                        ))}
-                    </div>
-                ) : (
-                    <div className="pmx-health-note is-good">No matching bills in this window.</div>
-                )}
-            </div>
-            <AppPagination
-                page={page}
-                pageCount={data ? pageCount : 0}
-                totalRecords={data ? total : 0}
-                onChange={setPage}
-                loading={listQ.isFetching}
-                ariaControls={regionId}
-                ariaLabel={`${title} pagination`}
-            />
-        </div>
-    );
+    useEffect(() => { if (data && !listQ.isFetching && page > (pageCount || 1)) setPage(pageCount || 1); }, [data, listQ.isFetching, page, pageCount]);
+    const columns = [
+        { key: 'invoice_no', label: 'Invoice', render: row => <span className="pmx-identity"><strong>#{row.invoice_no || '—'}</strong><span>{row.unique_bill_id}</span></span> },
+        { key: 'sale_date', label: 'Activity date', render: row => prettyDate(row.sale_date || row.pay_date) },
+        { key: 'customer_name', label: 'Customer', render: row => row.customer_name || 'Unidentified customer' },
+        { key: 'sale_net_value', label: 'Sales net', align: 'right', render: row => <MoneyCell value={row.sale_net_value} /> },
+        { key: 'pay_net_value', label: 'Payment vouchers', align: 'right', render: row => <MoneyCell value={row.pay_net_value} /> },
+        { key: 'net_value_diff', label: 'Sales minus payments', align: 'right', render: row => <MoneyCell value={row.net_value_diff} /> },
+    ];
+    return <div className="pmx-health-list"><div className="pmx-billhead"><h4>{title}</h4><span>{paymentCount(data ? total : expectedTotal)}</span></div>
+        <p className="pmx-report-note">{subtitle}</p>
+        {data && listQ.refreshError && <p role="alert" className="pmx-report-note">These bills could not refresh. <AppButton variant="secondary" onClick={listQ.refetch}>Retry bill refresh</AppButton></p>}
+        <AppDataTable caption={title} rows={rows} columns={columns} getRowId={row => row.unique_bill_id}
+            loading={!data && !listQ.error} refreshing={listQ.isFetching && !!data} error={!data ? listQ.error : null} onRetry={listQ.refetch}
+            emptyTitle="No matching bills" emptyMessage="No observed bills match this comparison category and period."
+            expandLabel={row => `invoice ${row.unique_bill_id || row.invoice_no} source comparison`}
+            mobileCard={row => <MobileDataCard title={`Invoice #${row.invoice_no || '—'}`} meta={`${row.unique_bill_id || ''} · ${prettyDate(row.sale_date || row.pay_date)}`}
+                fields={[{ label: 'Customer', value: row.customer_name || 'Unidentified customer' }, { label: 'Sales net', value: <MoneyCell value={row.sale_net_value} /> },
+                    { label: 'Payment vouchers', value: <MoneyCell value={row.pay_net_value} /> }, { label: 'Sales minus payments', value: <MoneyCell value={row.net_value_diff} /> }]} />}
+            renderExpandedRow={row => <BillDetails bill={row} />}
+            pagination={{ page, pageCount, totalRecords: total, onChange: setPage, ariaLabel: `${title} pagination` }} />
+    </div>;
 };
 
+const HEALTH_GROUPS = [
+    { key: 'bills_missing', status: 'MISSING', title: 'Missing payment vouchers', subtitle: 'Positive sales with no matched voucher in this view. Source coverage and allocations still need review.' },
+    { key: 'bills_diff_other', status: 'DIFF_OTHER', title: 'Source amount differences', subtitle: 'Recorded amounts differ; the gap does not identify its cause.' },
+    { key: 'bills_return_differences', status: 'DIFF_GRN', title: 'Differences with returns', subtitle: 'A return is present on these bills. Review invoice, return and voucher timing before any adjustment.' },
+    { key: 'bills_only_pay', status: 'ONLY_PAY', title: 'Voucher-only records', subtitle: 'No matching sale was observed in this period.' },
+    { key: 'bills_only_sales', status: 'ONLY_SALES', title: 'Sales-only records', subtitle: 'Unpaired sales or return records do not establish an unpaid balance.' },
+    { key: 'bills_unavailable', status: 'UNAVAILABLE', title: 'Unavailable comparisons', subtitle: 'A required source amount is unknown.' },
+];
 const ShowroomHealthDrilldown = ({ row, from, to }) => {
-    const diffTotal = Number(row?.bills_diff_other) || 0;
-    const missTotal = Number(row?.bills_missing) || 0;
-    if (!diffTotal && !missTotal) {
-        return <div className="pmx-health-note is-good">No actionable differences — all bills reconcile for this showroom.</div>;
-    }
-    return (
-        <>
-            {missTotal > 0 && <HealthBillList
-                key="missing"
-                title="Missing payment vouchers"
-                subtitle="sale recorded but no payment came in"
-                expectedTotal={missTotal}
-                type="missing"
-                pill="rose"
-                status="MISSING"
-                branchCode={row.code}
-                from={from}
-                to={to}
-            />}
-            {diffTotal > 0 && <HealthBillList
-                key="other"
-                title="Other Charges differences"
-                subtitle="paise rounding, extra payment, or manual adjustment (GRN-driven diffs already explained by GRN Returns)"
-                expectedTotal={diffTotal}
-                type="diff"
-                pill="amber"
-                status="DIFF_OTHER"
-                branchCode={row.code}
-                from={from}
-                to={to}
-            />}
-        </>
-    );
+    const groups = HEALTH_GROUPS.filter(group => paymentNumber(row[group.key]) > 0);
+    if (!groups.length) return <p className="pmx-report-note">{paymentShowroomStatus(row).key === 'matched'
+        ? 'Available bill amounts match within the reporting tolerance. Source completeness remains unverified.'
+        : 'No comparison is available for this showroom and period.'}</p>;
+    return groups.map(group => <HealthBillList key={group.status} {...group} expectedTotal={row[group.key]} branchCode={row.code} from={from} to={to} />);
 };
 
 /* ─── Method deep-dive: showrooms that used a method ────────────────── */
 
 const MethodShowroomList = ({ rows = [], mode, busy = false }) => {
-    const [q, setQ] = useState('');
-    const [page, setPage] = useState(1);
-    const total = rows.reduce((s, r) => s + r.value, 0);
-
-    const filtered = useMemo(() => {
-        const term = q.trim().toLowerCase();
-        if (!term) return rows;
-        return rows.filter((r) =>
-            String(r.label).toLowerCase().includes(term)
-            || String(r.sub).toLowerCase().includes(term)
-        );
-    }, [rows, q]);
-
-    const pageCount = filtered.length > 0
-        ? Math.ceil(filtered.length / PAGINATION_PAGE_SIZE)
-        : 0;
-    const validPage = pageCount > 0 ? Math.min(Math.max(1, page), pageCount) : 1;
-    const start = (validPage - 1) * PAGINATION_PAGE_SIZE;
-    const visible = filtered.slice(start, start + PAGINATION_PAGE_SIZE);
-    const regionId = `pmx-method-${String(mode || 'unknown').replace(/[^a-z0-9_-]/gi, '-')}-showrooms`;
-
-    useEffect(() => {
-        if (busy || page === validPage) return;
-        setPage(validPage);
-    }, [busy, page, validPage]);
-
-    return (
-        <div>
-            <div id={regionId} aria-busy={busy || undefined}>
-                {rows.length === 0 ? (
-                    <div className="pmx-health-note">No showrooms used this method in the picked window.</div>
-                ) : (
-                    <>
-                        <div className="pmx-subhead">
-                            <span className="pmx-subhead__label">Showrooms using this method · {fullN(rows.length)}</span>
-                            <div className="sov-rso-tools">
-                                <AppSearchBar
-                                    value={q}
-                                    onChange={(v) => { setQ(v); setPage(1); }}
-                                    placeholder="Search showroom…"
-                                    ariaLabel="Search showrooms using this method"
-                                />
-                            </div>
-                        </div>
-                        <div className="pmx-sublist">
-                            {visible.length === 0 && <div className="sov-empty">No showroom matches “{q}”.</div>}
-                            {visible.map((r, idx) => {
-                                const pct = total > 0 ? (r.value / total) * 100 : 0;
-                                const rank = start + idx + 1;
-                                return (
-                                    <div key={r.key} className="pmx-subrow">
-                                        <span className="pmx-subrow__rank">{rank}</span>
-                                        <span style={{ minWidth: 0 }}>
-                                            <span className="pmx-subrow__name">{r.label}</span>
-                                            {r.sub && <span className="pmx-subrow__meta">{r.sub} · {fullN(r.bills)} bills</span>}
-                                        </span>
-                                        <span className="pmx-subrow__val" title={fullRs(r.value)}>
-                                            {compactRs(r.value)}
-                                            {pct >= 0.1 && <em>{pct >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%</em>}
-                                        </span>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </>
-                )}
-            </div>
-            <AppPagination
-                page={validPage}
-                pageCount={pageCount}
-                totalRecords={filtered.length}
-                onChange={setPage}
-                loading={busy}
-                ariaControls={regionId}
-                ariaLabel={`${mode || 'Payment method'} showrooms pagination`}
-            />
-        </div>
-    );
+    const { q, setQ, page, setPage, pages, pageRows, filteredTotal } = useClientPager(rows, { searchKeys: ['label', 'sub'] });
+    const columns = [
+        { key: 'label', label: 'Showroom', render: row => <span className="pmx-identity"><strong>{row.label}</strong><span>{row.sub}</span></span> },
+        { key: 'value', label: 'Recorded amount', align: 'right', render: row => <MoneyCell value={row.value} /> },
+        { key: 'bills', label: 'All payment bills', align: 'right', render: row => paymentCount(row.bills) },
+    ];
+    return <div className="pmx-details"><AppSearchBar value={q} onChange={value => { setQ(value); setPage(1); }}
+        placeholder="Search showroom…" ariaLabel="Search showrooms using this method" />
+        <p className="pmx-report-note">Method amounts are shown per showroom. Bill counts cover all recorded payment methods for that showroom.</p>
+        <AppDataTable caption={`${mode} showroom amounts`} rows={pageRows} columns={columns} getRowId={row => row.key} refreshing={busy}
+            emptyTitle="No matching showrooms" emptyMessage="No observed showroom amount matches this method and search."
+            mobileCard={row => <MobileDataCard title={row.label} meta={row.sub} fields={[
+                { label: 'Recorded amount', value: <MoneyCell value={row.value} /> }, { label: 'All payment bills', value: paymentCount(row.bills) },
+            ]} />}
+            pagination={{ page, pageCount: filteredTotal ? pages : 0, totalRecords: filteredTotal, onChange: setPage, ariaLabel: `${mode} showrooms pagination` }} />
+    </div>;
 };
 
 /* ─── Payment Method Mix section ────────────────────────────────────── */
 
 const MethodsSection = ({ modes, branches, totals, methodTotal, rangeLabel, busy, onExport }) => {
     const active = useMemo(() => normaliseMix(modes), [modes]);
-    const totalAbs = active.reduce((s, m) => s + Math.abs(m.value || 0), 0) || Math.abs(methodTotal) || 1;
-    const totalsValue = Number(totals?.value) || 0;
-    const [open, setOpen] = useState({});
-    const toggle = (mode) => setOpen((s) => ({ ...s, [mode]: !s[mode] }));
 
     /* Per-mode showroom spread (client-side, from branches' method_mix). */
     const spread = useMemo(() => {
@@ -688,452 +352,135 @@ const MethodsSection = ({ modes, branches, totals, methodTotal, rangeLabel, busy
         return m;
     }, [active, branches]);
 
+    const columns = [
+        { key: 'label', label: 'Method', render: m => <span className="sov-entity"><span className="pmx-mdot" style={{ background: methodColor(m.mode) }} aria-hidden /><span>{m.label}</span></span> },
+        { key: 'value', label: 'Recorded value', align: 'right', render: m => <strong title={paymentMoneyTitle(m.value)}>{paymentMoney(m.value)}</strong> },
+        { key: 'pct', label: 'Share', align: 'right', render: m => paymentNumber(m.pct) == null ? 'Not available' : formatPct(m.pct) },
+        { key: 'showrooms', label: 'Showrooms with records', align: 'right', render: m => fullN(spread.get(m.mode)?.length || 0) },
+    ];
     return (
         <Section
             id="pmx-methods"
             title="Payment Method Mix"
-            sub={`${active.length} methods · ${compactRs(totalAbs)} · ${rangeLabel}`}
+            sub={`${active.length} methods with nonzero amounts · ${paymentMoney(methodTotal)} · ${rangeLabel}`}
             right={active.length > 0 && onExport ? <CsvButton onClick={onExport} label="Download method mix CSV" /> : null}
         >
-            {active.length === 0 ? (
-                <div className="sov-empty">No payment collections in this range.</div>
-            ) : (
-                <div className={busy ? 'pmx-dim' : undefined}>
-                    <MethodChipRow mix={active} ariaLabel="Payment method totals" />
-                    <div className="sov-table pmx-table--methods" role="table" aria-label="Payment method mix">
-                        <div className="sov-tr sov-tr--head" role="row">
-                            <span role="columnheader">Method</span>
-                            <span role="columnheader" className="num">Value</span>
-                            <span role="columnheader" className="num">Share</span>
-                            <span role="columnheader" className="num hide-md">Showrooms</span>
-                            <span role="columnheader" aria-hidden />
-                        </div>
-                        {active.map((m) => {
-                            const color = methodColor(m.mode);
-                            const rows = spread.get(m.mode) || [];
-                            const isOpen = !!open[m.mode];
-                            const shareOfAll = totalsValue > 0 ? (Math.abs(m.value) / totalsValue) * 100 : m.pct;
-                            const avgPerBranch = rows.length ? m.value / rows.length : 0;
-                            return (
-                                <div key={m.mode} className={`pmx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-                                    <button
-                                        type="button"
-                                        className="sov-tr sov-tr--click"
-                                        role="row"
-                                        onClick={() => toggle(m.mode)}
-                                        aria-expanded={isOpen}
-                                        title={`${m.label} — ${fullRs(m.value)}`}
-                                    >
-                                        <span className="sov-entity" role="cell">
-                                            <span className="pmx-mdot" style={{ background: color }} aria-hidden />
-                                            <span className="sov-entity__name">{m.label}</span>
-                                            <span className="sov-code sov-code--soft">{m.mode.toUpperCase()}</span>
-                                        </span>
-                                        <span className="num strong" role="cell" title={fullRs(m.value)}>{compactRs(m.value)}</span>
-                                        <span className="num" role="cell">
-                                            <ShareBar pct={m.pct} color={color} />
-                                            {formatPct(m.pct)}
-                                        </span>
-                                        <span className="num hide-md" role="cell">{fullN(rows.length)}</span>
-                                        <span className="pmx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-                                    </button>
-                                    {isOpen && (
-                                        <div className="pmx-expand" style={{ borderLeftColor: color }}>
-                                            <Stats
-                                                items={[
-                                                    { label: 'Method Value',     value: compactRs(m.value), title: fullRs(m.value) },
-                                                    { label: 'Share of All',     value: formatPct(shareOfAll) },
-                                                    { label: 'Active Showrooms', value: fullN(rows.length) },
-                                                    { label: 'Avg / Showroom',   value: compactRs(avgPerBranch), title: fullRs(avgPerBranch) },
-                                                ]}
-                                            />
-                                            <MethodShowroomList rows={rows} mode={m.mode} busy={busy} />
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-            )}
+            <p className="pmx-report-note">Recorded payment methods are separate from invoice net sales, returned items and later redemption. Shares use the service's reported method basis.</p>
+            <AppDataTable caption="Payment method mix" rows={active} columns={columns} getRowId={m => m.mode}
+                refreshing={busy} density="compact" minRows={3} emptyTitle="No observed method amounts" emptyMessage="No nonzero method amounts were reported for this selection."
+                expandLabel={m => `${m.label} showroom breakdown`}
+                mobileCard={m => <MobileDataCard title={m.label} meta={m.mode.toUpperCase()} fields={[
+                    { label: 'Recorded value', value: <strong title={paymentMoneyTitle(m.value)}>{paymentMoney(m.value)}</strong> },
+                    { label: 'Share', value: paymentNumber(m.pct) == null ? 'Not available' : formatPct(m.pct) },
+                    { label: 'Showrooms with records', value: fullN(spread.get(m.mode)?.length || 0) },
+                ]} />}
+                renderExpandedRow={m => <MethodShowroomList rows={spread.get(m.mode) || []} mode={m.mode} busy={busy} />} />
         </Section>
     );
 };
 
 /* ─── Showroom Wise — Collection & Health ───────────────────────────── */
 
-const computeShowroomStatus = (row) => {
-    const billsOther = Number(row?.bills_diff_other) || 0;
-    const billsGrn   = Number(row?.bills_diff_grn)   || 0;
-    const billsMiss  = Number(row?.bills_missing)    || 0;
-    if (billsMiss > 0)  return { key: 'missing', label: 'MISSING', pill: 'rose' };
-    if (billsOther > 0) return { key: 'other',   label: `${billsOther} OTHER`, pill: 'amber' };
-    if (billsGrn > 0)   return { key: 'grn',     label: 'GRN ONLY', pill: 'cyan' };
-    return { key: 'clean', label: 'CLEAN', pill: 'emerald' };
-};
-
 const STATUS_FILTER_OPTIONS = [
-    { value: 'all',     label: 'All' },
-    { value: 'issues',  label: 'Has Issues' },
-    { value: 'missing', label: 'Missing' },
-    { value: 'other',   label: 'Other Diff' },
-    { value: 'clean',   label: 'Clean' },
+    { value: 'all', label: 'All statuses' }, { value: 'issues', label: 'Needs review' },
+    { value: 'missing', label: 'Voucher missing' }, { value: 'other', label: 'Difference' },
+    { value: 'grn', label: 'Return difference' }, { value: 'unpaired', label: 'Unpaired records' },
+    { value: 'matched', label: 'Observed match' }, { value: 'unavailable', label: 'No comparison' },
 ];
-
-const ShowroomSection = ({
-    branches = [],
-    healthRows = [],
-    busy,
-    from,
-    to,
-    rangeLabel,
-    statusFilter, setStatusFilter,
-    resetKey,
-    openCodes = {},
-    onToggle,
-    onExport,
-}) => {
-    /* Join collection-side branches with health-side rollup on `code`.
-     * Branches list is sorted by ₹ collected (the canonical ranking).
-     * Showrooms only present in health (no collection in this window)
-     * are appended after, so reconciliation completeness isn't lost. */
-    const merged = useMemo(() => {
-        const healthByCode = new Map();
-        for (const h of healthRows) {
-            if (h?.code) healthByCode.set(String(h.code).toUpperCase(), h);
-        }
-        const seen = new Set();
-        const rows = [];
-        for (const b of branches) {
-            const upper = String(b.code || '').toUpperCase();
-            seen.add(upper);
-            const h = healthByCode.get(upper) || {};
-            rows.push({ ...h, ...b, _hasCollection: true });
-        }
-        for (const h of healthRows) {
-            const upper = String(h.code || '').toUpperCase();
-            if (seen.has(upper)) continue;
-            rows.push({
-                ...h,
-                code: h.code,
-                name: h.name,
-                value: 0,
-                bills: h.bills_total || 0,
-                method_mix: [],
-                _hasCollection: false,
-            });
-        }
-        return rows;
-    }, [branches, healthRows]);
-
-    const counts = useMemo(() => {
-        const c = { all: merged.length, missing: 0, other: 0, grn: 0, clean: 0, issues: 0 };
-        for (const r of merged) {
-            const s = computeShowroomStatus(r);
-            c[s.key] += 1;
-            if (s.key === 'missing' || s.key === 'other') c.issues += 1;
-        }
-        return c;
-    }, [merged]);
-
-    const statusRows = useMemo(() => {
-        if (statusFilter === 'all') return merged;
-        return merged.filter((r) => {
-            const s = computeShowroomStatus(r);
-            if (statusFilter === 'issues') return s.key === 'missing' || s.key === 'other';
-            return s.key === statusFilter;
-        });
-    }, [merged, statusFilter]);
-
-    const {
-        q: search,
-        setQ: setSearch,
-        page,
-        setPage,
-        pages,
-        pageRows: visible,
-        filteredTotal,
-    } = useClientPager(statusRows, {
-        searchKeys: ['code', 'name'],
-    });
-
-    const totalCollection = useMemo(
-        () => merged.reduce((s, r) => s + Math.abs(Number(r.value) || 0), 0),
-        [merged],
-    );
-    const maxVal = useMemo(
-        () => Math.max(1, ...visible.map((r) => Math.abs(Number(r.value) || 0))),
-        [visible],
-    );
-
-    useEffect(() => { setPage(1); }, [resetKey, setPage]);
-
-    return (
-        <Section
-            id="pmx-showrooms"
-            title="Showroom Collection & Health"
-            sub={`${fullN(merged.length)} showrooms · ${compactRs(totalCollection)} · ${rangeLabel}`}
-            right={
-                <div className="sov-rso-tools">
-                    <AppSearchBar
-                        value={search}
-                        onChange={(v) => { setSearch(v); setPage(1); }}
-                        placeholder="Search code / name…"
-                        ariaLabel="Search showrooms"
-                    />
-                    {merged.length > 0 && onExport && <CsvButton onClick={onExport} label="Download showroom CSV" />}
-                </div>
-            }
-            footer={(
-                <AppPagination
-                    page={page}
-                    pageCount={filteredTotal > 0 ? pages : 0}
-                    totalRecords={filteredTotal}
-                    onChange={setPage}
-                    loading={busy}
-                    ariaControls="pmx-showroom-rows"
-                    ariaLabel="Showroom collection and health pagination"
-                />
-            )}
-        >
-            <div className="pmx-fchips" role="group" aria-label="Reconciliation status filter">
-                {STATUS_FILTER_OPTIONS.map((opt) => {
-                    const isOn = statusFilter === opt.value;
-                    const cnt = opt.value === 'all' ? counts.all
-                              : opt.value === 'issues' ? counts.issues
-                              : counts[opt.value] || 0;
-                    return (
-                        <button
-                            key={opt.value}
-                            type="button"
-                            className={`sov-chip ${isOn ? 'is-on' : ''}`}
-                            onClick={() => { setStatusFilter(opt.value); setPage(1); }}
-                        >
-                            {opt.label}
-                            <span className="pmx-fchip-count">{fullN(cnt)}</span>
-                        </button>
-                    );
-                })}
-            </div>
-
-            <div id="pmx-showroom-rows" className={`sov-table pmx-table--showrooms ${busy ? 'pmx-dim' : ''}`} role="table" aria-label="Showroom collection and reconciliation health">
-                <div className="sov-tr sov-tr--head" role="row">
-                    <span role="columnheader">Showroom</span>
-                    <span role="columnheader" className="num">Collection</span>
-                    <span role="columnheader" className="num hide-sm">Share</span>
-                    <span role="columnheader" className="num hide-md">Bills</span>
-                    <span role="columnheader" className="num hide-md">Customers</span>
-                    <span role="columnheader" className="hide-sm">Method mix</span>
-                    <span role="columnheader">Status</span>
-                    <span role="columnheader" aria-hidden />
-                </div>
-                {visible.length === 0 && <div className="sov-empty">No showrooms match this filter.</div>}
-                {visible.map((row) => {
-                    const billsOther = Number(row.bills_diff_other) || 0;
-                    const billsGrn   = Number(row.bills_diff_grn)   || 0;
-                    const billsMiss  = Number(row.bills_missing)    || 0;
-                    const matchCount = Number(row.bills_match)      || 0;
-                    const status     = computeShowroomStatus(row);
-                    const isOpen     = !!openCodes[row.code];
-                    const mix        = row.method_mix || row.methodMix || [];
-                    const val        = Math.abs(Number(row.value) || 0);
-                    const billsCount = row.bills_total || row.bills || 0;
-                    const share      = totalCollection > 0 ? (val / totalCollection) * 100 : 0;
-                    return (
-                        <div key={row.code} className={`pmx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-                            <button
-                                type="button"
-                                className="sov-tr sov-tr--click"
-                                role="row"
-                                onClick={() => onToggle(row.code)}
-                                aria-expanded={isOpen}
-                                title={`${row.name || row.code} — match ${fullN(matchCount)} · GRN ${fullN(billsGrn)} · other ${fullN(billsOther)} · missing ${fullN(billsMiss)}`}
-                            >
-                                <span className="sov-entity" role="cell">
-                                    <span className="sov-code">{row.code || '—'}</span>
-                                    <span className="sov-entity__name">{row.name || row.code}</span>
-                                </span>
-                                <span className="num strong" role="cell" title={fullRs(val)}>{compactRs(val)}</span>
-                                <span className="num hide-sm" role="cell">
-                                    <ShareBar pct={(val / maxVal) * 100} />
-                                    {formatPct(share)}
-                                </span>
-                                <span className="num hide-md" role="cell">{fullN(billsCount)}</span>
-                                <span className="num hide-md" role="cell">{row.customers !== undefined ? fullN(row.customers || 0) : '—'}</span>
-                                <span className="hide-sm pmx-method-cell" role="cell">
-                                    <MethodChipRow
-                                        mix={mix}
-                                        compact
-                                        ariaLabel={`${row.name || row.code} payment method mix`}
-                                    />
-                                </span>
-                                <span role="cell">
-                                    <span className={`pmx-pill pmx-pill--${status.pill}`}>{status.label}</span>
-                                </span>
-                                <span className="pmx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-                            </button>
-                            {isOpen && (
-                                <div className="pmx-expand">
-                                    <Stats
-                                        items={[
-                                            { label: 'Collection',   value: compactRs(row.value || 0), title: fullRs(row.value || 0) },
-                                            { label: 'Sales Net',    value: compactRs(row.sale_net_value || 0), title: fullRs(row.sale_net_value || 0) },
-                                            { label: 'Payments Net', value: compactRs(row.pay_net_value || 0),  title: fullRs(row.pay_net_value || 0) },
-                                            { label: 'GRN Diff',     value: compactRs(row.value_diff_grn || 0), title: fullRs(row.value_diff_grn || 0) },
-                                            { label: 'Other Diff',   value: compactRs(row.value_diff_other || 0), title: fullRs(row.value_diff_other || 0) },
-                                            { label: 'Bills',        value: fullN(billsCount) },
-                                            { label: 'Matched',      value: fullN(matchCount) },
-                                            { label: 'Issues',       value: fullN(billsOther + billsMiss) },
-                                        ]}
-                                    />
-                                    {mix.length > 0 && (
-                                        <MethodChipRow
-                                            mix={mix}
-                                            ariaLabel={`${row.name || row.code} payment method values`}
-                                        />
-                                    )}
-                                    <ShowroomHealthDrilldown row={row} from={from} to={to} />
-                                </div>
-                            )}
-                        </div>
-                    );
-                })}
-            </div>
-        </Section>
-    );
+const isReviewStatus = key => ['missing', 'other', 'grn', 'unpaired'].includes(key);
+const MoneyCell = ({ value }) => <strong title={paymentMoneyTitle(value)}>{paymentMoney(value)}</strong>;
+const ShowroomIdentity = ({ row }) => <span className="pmx-identity"><strong>{row.name || row.code}</strong>
+    <span>{row.code} · {paymentCoverageLabel(row)}</span></span>;
+const PaymentStatus = ({ row }) => {
+    const status = paymentShowroomStatus(row);
+    return <span className={`pmx-pill pmx-pill--${status.pill}`}>{status.label}</span>;
 };
 
-/* ─── RSO Wise ──────────────────────────────────────────────────────── */
+const ShowroomSection = ({ branches = [], healthRows = [], busy, from, to, rangeLabel,
+    statusFilter, setStatusFilter, resetKey, openCodes = {}, onToggle, onExport }) => {
+    const merged = useMemo(() => mergePaymentShowrooms(branches, healthRows), [branches, healthRows]);
+    const counts = useMemo(() => {
+        const counts = Object.fromEntries(STATUS_FILTER_OPTIONS.map(option => [option.value, 0]));
+        counts.all = merged.length;
+        for (const row of merged) {
+            const key = paymentShowroomStatus(row).key;
+            counts[key] += 1;
+            if (isReviewStatus(key)) counts.issues += 1;
+        }
+        return counts;
+    }, [merged]);
+    const statusRows = useMemo(() => merged.filter(row => statusFilter === 'all'
+        || (statusFilter === 'issues' ? isReviewStatus(paymentShowroomStatus(row).key)
+            : paymentShowroomStatus(row).key === statusFilter)), [merged, statusFilter]);
+    const { q: search, setQ: setSearch, page, setPage, pages, pageRows: visible, filteredTotal } = useClientPager(statusRows, { searchKeys: ['code', 'name'] });
+    useEffect(() => { setPage(1); }, [resetKey, setPage]);
+    const columns = [
+        { key: 'name', label: 'Showroom', render: row => <ShowroomIdentity row={row} /> },
+        { key: 'value', label: 'Collection', align: 'right', render: row => <MoneyCell value={row.value} /> },
+        { key: 'bills', label: 'Payment bills', align: 'right', render: row => paymentCount(row.bills) },
+        { key: 'customers', label: 'Customers', align: 'right', render: row => paymentCount(row.customers) },
+        { key: 'status', label: 'Comparison', render: row => <PaymentStatus row={row} /> },
+    ];
+    return <Section id="pmx-showrooms" title="Showroom Collection & Health"
+        sub={`${fullN(merged.length)} selected showrooms · observed collection subtotal ${paymentMoney(paymentObservedSum(merged, 'value'))} · ${rangeLabel}`}
+        right={<div className="pmx-section-tools"><AppSearchBar value={search} onChange={value => { setSearch(value); setPage(1); }}
+            placeholder="Search code / name…" ariaLabel="Search showrooms" />
+            {!!merged.length && onExport && <CsvButton onClick={onExport} label="Download showroom CSV" />}</div>}>
+        <div className="pmx-local-filter"><AppDropdown label="Reconciliation status" value={statusFilter} searchable={false} allowClear={false}
+            options={STATUS_FILTER_OPTIONS.map(option => ({ ...option, label: `${option.label} (${counts[option.value]})` }))}
+            onChange={value => { setStatusFilter(value); setPage(1); }} /></div>
+        <p className="pmx-report-note">An observed match compares available records only. Missing source records do not establish an unpaid balance.</p>
+        <AppDataTable caption="Showroom collection and reconciliation health" rows={visible} columns={columns} getRowId={row => row.code}
+            refreshing={busy} emptyTitle="No showrooms match this filter" emptyMessage="Change the status or search to show the selected roster."
+            expanded={Object.keys(openCodes).filter(code => openCodes[code])} onExpandedChange={(_, detail) => onToggle(detail.id)}
+            expandLabel={row => `${row.code} collection and reconciliation`}
+            mobileCard={row => <MobileDataCard title={row.name || row.code} meta={`${row.code} · ${paymentCoverageLabel(row)}`}
+                fields={[{ label: 'Collection', value: <MoneyCell value={row.value} /> }, { label: 'Payment bills', value: paymentCount(row.bills) },
+                    { label: 'Customers', value: paymentCount(row.customers) }, { label: 'Comparison', value: <PaymentStatus row={row} /> }]} />}
+            renderExpandedRow={row => <div className="pmx-details"><Stats items={[
+                { label: 'Collection', value: paymentMoney(row.value), title: paymentMoneyTitle(row.value) },
+                { label: 'Sales net', value: paymentMoney(row.sale_net_value), title: paymentMoneyTitle(row.sale_net_value) },
+                { label: 'Payment vouchers', value: paymentMoney(row.pay_net_value), title: paymentMoneyTitle(row.pay_net_value) },
+                { label: 'Sales minus payments', value: paymentMoney(row.value_diff), title: paymentMoneyTitle(row.value_diff) },
+                { label: 'Compared bills', value: paymentCount(row.bills_total) }, { label: 'Observed matches', value: paymentCount(row.bills_match) },
+            ]} /><MethodChipRow mix={row.method_mix || []} ariaLabel={`${row.code} payment method values`} />
+                <ShowroomHealthDrilldown row={row} from={from} to={to} /></div>}
+            pagination={{ page, pageCount: filteredTotal > 0 ? pages : 0, totalRecords: filteredTotal, onChange: setPage, ariaLabel: 'Showroom collection and health pagination' }} />
+    </Section>;
+};
 
-const RsoSection = ({
-    rows = [],
-    busy,
-    rangeLabel,
-    search, setSearch,
-    page, setPage,
-    openMap = {},
-    onToggle,
-    onExport,
-}) => {
+const RsoSection = ({ rows = [], busy, rangeLabel, search, setSearch, page, setPage, openMap = {}, onToggle, onExport }) => {
     const filtered = useMemo(() => filterRows(rows, search, ['name']), [rows, search]);
-    const pageCount = filtered.length > 0
-        ? Math.ceil(filtered.length / PAGINATION_PAGE_SIZE)
-        : 0;
-    const validPage = pageCount > 0 ? Math.min(Math.max(1, page), pageCount) : 1;
-    const pageStart = (validPage - 1) * PAGINATION_PAGE_SIZE;
-    const visible = filtered.slice(pageStart, pageStart + PAGINATION_PAGE_SIZE);
-    const total = useMemo(
-        () => rows.reduce((s, r) => s + Math.abs(Number(r.value) || 0), 0),
-        [rows],
-    );
-    const maxVal = useMemo(
-        () => Math.max(1, ...visible.map((r) => Math.abs(Number(r.value) || 0))),
-        [visible],
-    );
-
-    useEffect(() => {
-        if (busy || page === validPage) return;
-        setPage(validPage);
-    }, [busy, page, setPage, validPage]);
-
-    return (
-        <Section
-            id="pmx-rsos"
-            title="RSO Wise Payments"
-            sub={`${fullN(rows.length)} RSOs · ${compactRs(total)} · ${rangeLabel}`}
-            right={
-                <div className="sov-rso-tools">
-                    <AppSearchBar
-                        value={search}
-                        onChange={(v) => { setSearch(v); setPage(1); }}
-                        placeholder="Search name / emp code…"
-                        ariaLabel="Search RSOs"
-                    />
-                    {rows.length > 0 && onExport && <CsvButton onClick={onExport} label="Download RSO CSV" />}
-                </div>
-            }
-            footer={(
-                <AppPagination
-                    page={validPage}
-                    pageCount={pageCount}
-                    totalRecords={filtered.length}
-                    onChange={setPage}
-                    loading={busy}
-                    ariaControls="pmx-rso-rows"
-                    ariaLabel="RSO payments pagination"
-                />
-            )}
-        >
-            <div id="pmx-rso-rows" className={`sov-table pmx-table--rsos ${busy ? 'pmx-dim' : ''}`} role="table" aria-label="RSO payments">
-                <div className="sov-tr sov-tr--head" role="row">
-                    <span role="columnheader">RSO</span>
-                    <span role="columnheader" className="num">Collection</span>
-                    <span role="columnheader" className="num hide-sm">Share</span>
-                    <span role="columnheader" className="num hide-md">Bills</span>
-                    <span role="columnheader" className="num hide-md">Customers</span>
-                    <span role="columnheader" className="hide-sm">Method mix</span>
-                    <span role="columnheader" aria-hidden />
-                </div>
-                {visible.length === 0 && (
-                    <div className="sov-empty">
-                        {search ? `No RSOs match “${search}”.` : 'No RSO payment data for this range.'}
-                    </div>
-                )}
-                {visible.map((row, index) => {
-                    const key = row.name || `rso-${pageStart + index + 1}`;
-                    const isOpen = !!openMap[key];
-                    const mix = row.method_mix || row.methodMix || [];
-                    const val = Math.abs(Number(row.value) || 0);
-                    const share = total > 0 ? (val / total) * 100 : 0;
-                    return (
-                        <div key={key} className={`pmx-rowwrap ${isOpen ? 'is-open' : ''}`}>
-                            <button
-                                type="button"
-                                className="sov-tr sov-tr--click"
-                                role="row"
-                                onClick={() => onToggle(key)}
-                                aria-expanded={isOpen}
-                                title={`${row.name || 'Unassigned RSO'} — ${fullRs(row.value || 0)}`}
-                            >
-                                <span role="cell"><RsoCell raw={row.name} fallback="Unassigned RSO" /></span>
-                                <span className="num strong" role="cell" title={fullRs(row.value || 0)}>{compactRs(row.value || 0)}</span>
-                                <span className="num hide-sm" role="cell">
-                                    <ShareBar pct={(val / maxVal) * 100} />
-                                    {formatPct(share)}
-                                </span>
-                                <span className="num hide-md" role="cell">{fullN(row.bills || 0)}</span>
-                                <span className="num hide-md" role="cell">{row.customers !== undefined ? fullN(row.customers || 0) : '—'}</span>
-                                <span className="hide-sm pmx-method-cell" role="cell">
-                                    <MethodChipRow
-                                        mix={mix}
-                                        compact
-                                        ariaLabel={`${row.name || 'Unassigned RSO'} payment method mix`}
-                                    />
-                                </span>
-                                <span className="pmx-chev" role="cell" aria-hidden><IconChevD size={14} /></span>
-                            </button>
-                            {isOpen && (
-                                <div className="pmx-expand">
-                                    <Stats
-                                        items={[
-                                            { label: 'Collection', value: compactRs(row.value || 0), title: fullRs(row.value || 0) },
-                                            { label: 'Bills',      value: fullN(row.bills || 0) },
-                                            row.customers !== undefined ? { label: 'Customers', value: fullN(row.customers || 0) } : null,
-                                            row.last_date ? { label: 'Last Payment', value: prettyDate(row.last_date) } : null,
-                                        ]}
-                                    />
-                                    <MethodChipRow
-                                        mix={mix}
-                                        ariaLabel={`${row.name || 'Unassigned RSO'} payment method values`}
-                                    />
-                                </div>
-                            )}
-                        </div>
-                    );
-                })}
-            </div>
-        </Section>
-    );
+    const pageCount = Math.ceil(filtered.length / PAGINATION_PAGE_SIZE);
+    const validPage = Math.min(Math.max(1, page), pageCount || 1);
+    const visible = filtered.slice((validPage - 1) * PAGINATION_PAGE_SIZE, validPage * PAGINATION_PAGE_SIZE);
+    useEffect(() => { if (!busy && page !== validPage) setPage(validPage); }, [busy, page, validPage, setPage]);
+    const rowId = row => row.id || (row.name ? `source/${row.name}` : 'unassigned');
+    const columns = [
+        { key: 'name', label: 'RSO', render: row => <RsoCell raw={row.name} /> },
+        { key: 'value', label: 'Collection', align: 'right', render: row => <MoneyCell value={row.value} /> },
+        { key: 'bills', label: 'Bills', align: 'right', render: row => paymentCount(row.bills) },
+        { key: 'customers', label: 'Customers', align: 'right', render: row => paymentCount(row.customers) },
+        { key: 'method_mix', label: 'Method mix', render: row => <MethodChipRow mix={row.method_mix || []} compact /> },
+    ];
+    return <Section id="pmx-rsos" title="RSO Wise Payments"
+        sub={`${fullN(rows.length)} RSO groups · displayed subtotal ${paymentMoney(paymentObservedSum(rows, 'value'))} · ${rangeLabel}`}
+        right={<div className="pmx-section-tools"><AppSearchBar value={search} onChange={value => { setSearch(value); setPage(1); }}
+            placeholder="Search name / emp code…" ariaLabel="Search RSOs" />
+            {!!rows.length && onExport && <CsvButton onClick={onExport} label="Download RSO CSV" />}</div>}>
+        <p className="pmx-report-note">The ADMIN counter login is excluded from this displayed subtotal. Unassigned records remain visible.</p>
+        <AppDataTable caption="RSO payments" rows={visible} columns={columns} getRowId={rowId} refreshing={busy}
+            emptyTitle="No RSO payment records" emptyMessage={search ? `No RSO matches “${search}”.` : 'No records were observed for this selection.'}
+            expanded={Object.keys(openMap).filter(key => openMap[key])} onExpandedChange={(_, detail) => onToggle(detail.id)}
+            expandLabel={row => `${row.name || 'Unassigned'} payment methods`}
+            mobileCard={row => <MobileDataCard title={<RsoCell raw={row.name} />} fields={[
+                { label: 'Collection', value: <MoneyCell value={row.value} /> }, { label: 'Bills', value: paymentCount(row.bills) },
+                { label: 'Customers', value: paymentCount(row.customers) }, { label: 'Method mix', value: <MethodChipRow mix={row.method_mix || []} compact /> },
+            ]} />}
+            renderExpandedRow={row => <div className="pmx-details"><MethodChipRow mix={row.method_mix || []} ariaLabel={`${row.name || 'Unassigned'} payment method values`} />
+                {row.last_date && <p className="pmx-report-note">Last observed payment {prettyDate(row.last_date)}</p>}</div>}
+            pagination={{ page: validPage, pageCount, totalRecords: filtered.length, onChange: setPage, ariaLabel: 'RSO payments pagination' }} />
+    </Section>;
 };
 
 /* ─── Per-mode bill dump (gep / sls / advance / booking / coa / others)
@@ -1142,40 +489,43 @@ const RsoSection = ({
  *  CSV export walks up to 20k rows so legacy-report reconciliation
  *  can happen in Excel. */
 
-const VIEW_TO_MODE_FIELD = {
-    gep:              'gep',
-    sls:              'sls',
-    advance:          'adv',
-    booking:          'bok',
-    'customer-order': 'coa',
-    /* "others" view sums many fields; bill-list still works but the
-     *  per-row amount we show is the sum of all "others" modes. */
-    others: null,
-};
+const modeAmountOf = row => paymentNumber(row.view_amount);
 
-const OTHERS_FIELDS = ['cash', 'cheque', 'upi', 'neft', 'cc', 'app', 'credit', 'cn', 'grn', 'ibt', 'sep'];
+/* Report metadata for every payments CSV (SEC-19): the applied period and
+   showroom selection, date basis, India timezone, generation time and the
+   source-completeness caveat the screen also states. */
+const PAYMENT_DATE_BASIS = 'Invoice and voucher dates in the selected inclusive period';
+const paymentsExportMeta = ({ report, from, to, branchCodes = [], extraFilters = [], dateBasis = PAYMENT_DATE_BASIS, coverage, notes }) => ({
+    report,
+    scope: 'Showrooms within your access',
+    filters: [
+        ['Period', `${from} to ${to}`],
+        ['Showrooms', branchCodes.length ? branchCodes.join(' ') : 'All showrooms in your access'],
+        ...extraFilters,
+    ],
+    dateBasis,
+    coverage: coverage || 'Observed source records · source completeness unverified',
+    notes,
+});
 
-const modeAmountOf = (row, view) => {
-    const k = VIEW_TO_MODE_FIELD[view];
-    if (k) return Number(row[k]) || 0;
-    if (view === 'others') {
-        return OTHERS_FIELDS.reduce((s, f) => s + (Number(row[f]) || 0), 0);
-    }
-    return Number(row.view_amount) || 0;
-};
-
-const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) => {
+const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, branchCodes = [], rangeLabel }) => {
     const [page, setPage]       = useState(1);
     const [q, setQ]             = useState('');
     const [exporting, setExporting] = useState(false);
+    const { user } = useAuth();
+    const exportLock = useRef(false);
+    const exportScope = useRef(null);
+    const scope = JSON.stringify([user?.id, user?.account_type, user?.role, user?.branch_codes, view, from, to, branchCode, branchCodes, q]);
+    exportScope.current = scope;
+    useEffect(() => { exportScope.current = scope; return () => { exportScope.current = null; }; }, [scope]);
+
 
     const label = viewMeta?.amountLabel || view.toUpperCase();
-    const hue   = viewMeta?.hue || '#6366f1';
 
     /* Per-mode bill dump — keyed by view/range/page/search; cached 60s, keeps
        the current page visible while the next loads. */
     const billsQ = useApiQuery(
-        ['payments', 'mode-bills', { view, from, to, page, perPage: PAGINATION_PAGE_SIZE, q, branchCode: branchCode || null }],
+        ['payments', 'mode-bills', { view, from, to, page, perPage: PAGINATION_PAGE_SIZE, q, branchCode: branchCode || null, branchCodes }],
         () => paymentsApi.transactions({
             view,
             from,
@@ -1184,6 +534,7 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
             perPage: PAGINATION_PAGE_SIZE,
             q,
             branchCode: branchCode || null,
+            branchCodes: branchCode ? undefined : branchCodes,
         }),
         { placeholderData: (prev) => prev },
     );
@@ -1196,7 +547,7 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
 
     /* New view/range/search → snap back to page 1 (page is in the key, so the
        refetch is automatic). */
-    useEffect(() => { setPage(1); }, [view, from, to, q, branchCode]);
+    useEffect(() => { setPage(1); }, [view, from, to, q, branchCode, branchCodes]);
 
     const pages = Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE));
 
@@ -1210,11 +561,17 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
     }, [billsQ.data?.page, busy, page, pages, ready]);
 
     const exportCsv = async () => {
-        if (exporting) return;
+        if (exportLock.current) return;
+        exportLock.current = true;
+        const originalScope = scope;
+        const checkScope = () => {
+            if (exportScope.current !== originalScope) throw new Error('Report selection changed. Start the export again.');
+        };
         setExporting(true);
         try {
             const all = await fetchAllPages(
                 async (args) => {
+                    checkScope();
                     const response = await paymentsApi.transactions({
                         ...args,
                         view,
@@ -1222,7 +579,9 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
                         to,
                         q,
                         branchCode: branchCode || null,
+                        branchCodes: branchCode ? undefined : branchCodes,
                     });
+                    checkScope();
                     return {
                         ...response,
                         pages: response.pages
@@ -1234,277 +593,104 @@ const ModeBillsSection = ({ view, viewMeta, from, to, branchCode, rangeLabel }) 
             );
             const cols = [
                 { key: 'date',         label: 'Date' },
-                { key: 'branch_code',  label: 'Branch' },
-                { key: 'invoice_no',   label: 'Bill #' },
-                { key: 'customer_id',  label: 'Customer ID' },
+                { key: 'branch_code',  label: 'Branch', text: true },
+                { key: 'source_row_id', label: 'Source row identity', text: true },
+                { key: 'unique_bill_id', label: 'Bill identity', text: true },
+                { key: 'doc_id', label: 'Voucher identity', text: true },
+                { key: 'invoice_no',   label: 'Bill #', text: true },
+                { key: 'customer_id',  label: 'Customer ID', text: true },
                 { key: 'cut_name',     label: 'Customer Name' },
                 { key: 'rso_name',     label: 'RSO' },
-                { key: 'mode_amount',  label: `${label} (₹)`, format: (_, r) => String(Math.round(modeAmountOf(r, view))) },
-                { key: 'invoice_amt',  label: 'Total Invoice (₹)', format: (v) => String(Math.round(Number(v) || 0)) },
+                { key: 'mode_amount',  label: `${label} (₹)`, format: (_, r) => paymentNumber(modeAmountOf(r, view)) },
+                { key: 'invoice_amt',  label: 'Total Invoice (₹)', format: paymentNumber },
             ];
-            downloadCsv(`payments-${view}-bills-${from}-to-${to}.csv`, toCsv(all.rows, cols));
+            checkScope();
+            const meta = paymentsExportMeta({
+                report: `${viewMeta?.label || 'Payments'} — ${label} voucher records`,
+                from, to, branchCodes: branchCode ? [branchCode] : branchCodes,
+                extraFilters: [['Search', q || 'None']],
+                dateBasis: 'Voucher date in the selected inclusive period; one row per recorded voucher with a positive amount for this mode, so several rows can belong to one invoice',
+                coverage: 'Observed voucher records · source completeness unverified',
+            });
+            downloadCsv(`payments-${view}-bills-${from}-to-${to}.csv`, toReportCsv(meta, all.rows, cols));
         } catch (err) {
-            toast.error(getApiErrorMessage(err, 'CSV export failed.'));
+            if (exportScope.current === originalScope) toast.error(getApiErrorMessage(err, 'CSV export failed.'));
         } finally {
-            setExporting(false);
+            exportLock.current = false;
+            if (exportScope.current != null) setExporting(false);
         }
     };
 
-    return (
-        <Section
-            id="pmx-mode-bills"
-            title={`Every ${label} Bill`}
-            sub={`${fullN(total)} bills · ${rangeLabel}`}
-            defaultOpen={false}
-            right={
-                <div className="sov-rso-tools">
-                    <AppSearchBar
-                        value={q}
-                        onChange={(v) => { setQ(v); setPage(1); }}
-                        placeholder="Bill #, customer, RSO, branch…"
-                        ariaLabel={`Search ${label} bills`}
-                    />
-                    {total > 0 && <CsvButton onClick={exportCsv} busy={exporting} label="Download bill CSV" />}
-                </div>
-            }
-            footer={(
-                <AppPagination
-                    page={ready ? (billsQ.data?.page || page) : page}
-                    pageCount={ready && total ? pages : 0}
-                    totalRecords={ready ? total : 0}
-                    onChange={setPage}
-                    loading={busy}
-                    ariaControls="pmx-mode-bills-region"
-                    ariaLabel={`${label} bills pagination`}
-                />
-            )}
-        >
-            <div id="pmx-mode-bills-region" aria-busy={busy || undefined}>
-            {/* What this list measures vs the legacy Revenue Report. */}
-            <div className="pmx-note">
-                <span className="pmx-note__icon" aria-hidden>i</span>
-                <p style={{ margin: 0 }}>
-                    <strong>What {label} shows —</strong> this page counts sale invoices where
-                    {' '}{label} was <strong>applied</strong> (vouchers applied to invoices). The
-                    legacy ERP Revenue Report measures a different event — it records when the
-                    showroom took old gold from the customer and <strong>issued</strong> the
-                    voucher. Issued ≠ applied (the timing differs), so the two numbers will not
-                    match. Download the CSV to cross-verify bill by bill.
-                </p>
-            </div>
-
-            {!ready ? (
-                billsQ.error ? (
-                    <div className="sov-empty" role="alert">
-                        <p>{getApiErrorMessage(billsQ.error, `Could not load ${label.toLowerCase()} bills.`)}</p>
-                        <AppButton variant="secondary" size="sm" onClick={() => billsQ.refetch()}>
-                            Try again
-                        </AppButton>
-                    </div>
-                ) : (
-                    <div className="pmx-skel" aria-hidden>
-                        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-                        <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-                    </div>
-                )
-            ) : rows.length === 0 ? (
-                <div className="sov-empty">No {label.toLowerCase()} bills in this range{q ? ` matching “${q}”` : ''}.</div>
-            ) : (
-                <div className={`pmx-rawwrap ${busy ? 'pmx-dim' : ''}`}>
-                    <table className="pmx-rawtable">
-                        <thead>
-                            <tr>
-                                <th>Date</th>
-                                <th>Branch</th>
-                                <th>Bill #</th>
-                                <th>Customer</th>
-                                <th>RSO</th>
-                                <th className="num">Invoice</th>
-                                <th className="num" style={{ color: hue }}>{label}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((r, idx) => {
-                                const mAmt = modeAmountOf(r, view);
-                                const rso = rsoDisplay({ name: r.rso_name });
-                                return (
-                                    <tr key={r.unique_bill_id || `${r.branch_code}-${r.invoice_no}-${idx}`}>
-                                        <td>{prettyDate(r.date)}</td>
-                                        <td><span className="sov-code sov-code--soft">{r.branch_code || '—'}</span></td>
-                                        <td>#{r.invoice_no || '—'}</td>
-                                        <td>
-                                            {r.cut_name || 'Walk-in / Unknown'}
-                                            {r.customer_id ? <span style={{ color: '#9aa3b5' }}> · #{r.customer_id}</span> : null}
-                                        </td>
-                                        <td>
-                                            {rso.empCode ? <span className="sov-code sov-code--emp">{rso.empCode}</span> : null}
-                                            {rso.empCode ? ' ' : ''}{rso.name || '—'}
-                                        </td>
-                                        <td className="num" title={fullRs(r.invoice_amt)}>{compactRs(Number(r.invoice_amt) || 0)}</td>
-                                        <td className="num strong" style={{ color: hue }} title={fullRs(mAmt)}>{compactRs(mAmt)}</td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-            )}
-            </div>
-        </Section>
-    );
+    const columns = [
+        { key: 'date', label: 'Date', render: row => prettyDate(row.date) },
+        { key: 'branch_code', label: 'Showroom' },
+        { key: 'invoice_no', label: 'Invoice', render: row => <span className="pmx-identity"><strong>#{row.invoice_no || '—'}</strong><span>{row.unique_bill_id}</span></span> },
+        { key: 'cut_name', label: 'Customer', render: row => <span className="pmx-identity"><strong>{row.cut_name || 'Unidentified customer'}</strong><span>{row.customer_id || 'ID unavailable'}</span></span> },
+        { key: 'rso_name', label: 'RSO', render: row => <RsoCell raw={row.rso_name} /> },
+        { key: 'invoice_amt', label: 'Recorded invoice', align: 'right', render: row => <MoneyCell value={row.invoice_amt} /> },
+        { key: 'view_amount', label, align: 'right', render: row => <MoneyCell value={modeAmountOf(row)} /> },
+    ];
+    return <Section id="pmx-mode-bills" title={`${label} Voucher Records`} sub={`${paymentCount(ready ? total : null)} voucher records · ${rangeLabel}`}
+        defaultOpen={false} right={<div className="pmx-section-tools"><AppSearchBar value={q} onChange={value => { setQ(value); setPage(1); }}
+            placeholder="Bill #, customer, RSO, branch…" ariaLabel={`Search ${label} bills`} />
+            {total > 0 && <CsvButton onClick={exportCsv} busy={exporting} label="Download bill CSV" />}</div>}>
+        <p className="pmx-report-note">Each row is a recorded payment voucher with a positive amount for this mode. Multiple vouchers can belong to one invoice; voucher rows are not the distinct bill count.
+            {view === 'gep' && ' Applied vouchers and purchase-ledger issued vouchers have different event dates and cannot establish a closing balance.'}</p>
+        {ready && billsQ.refreshError && <p className="pmx-report-note" role="alert">Voucher records could not refresh. <AppButton variant="secondary" onClick={billsQ.refetch}>Retry voucher refresh</AppButton></p>}
+        <AppDataTable caption={`${label} voucher records`} rows={rows} columns={columns}
+            getRowId={row => row.source_row_id} loading={!ready && !billsQ.error} refreshing={ready && busy}
+            error={!ready ? billsQ.error : null} onRetry={billsQ.refetch}
+            emptyTitle="No matching vouchers" emptyMessage={q ? `No voucher matches “${q}”.` : 'No voucher records were observed for this mode and selection.'}
+            mobileCard={row => <MobileDataCard title={`Invoice #${row.invoice_no || '—'}`} meta={`${row.branch_code} · ${prettyDate(row.date)} · ${row.unique_bill_id}`}
+                fields={[{ label: 'Customer', value: `${row.cut_name || 'Unidentified customer'} · ${row.customer_id || 'ID unavailable'}` },
+                    { label: 'RSO', value: <RsoCell raw={row.rso_name} /> }, { label: 'Recorded invoice', value: <MoneyCell value={row.invoice_amt} /> },
+                    { label, value: <MoneyCell value={modeAmountOf(row)} /> }, { label: 'Voucher identity', value: row.doc_id || 'Unavailable' }]} />}
+            pagination={{ page, pageCount: ready && total ? pages : 0, totalRecords: ready ? total : 0, onChange: setPage, ariaLabel: `${label} bills pagination` }} />
+    </Section>;
 };
 
 /* ─── GEP Issued vs Applied — Revenue Report parity (gep view only) ─── */
 
-const GepIssuedPanel = ({ from, to, byBranchApplied = [], rangeLabel }) => {
+const GepIssuedPanel = ({ from, to, branchCodes = [], byBranchApplied = [], rangeLabel }) => {
     const [page, setPage] = useState(1);
-
-    /* GEP issued (Revenue Report parity) — keyed by range; cached 60s. */
-    const gepQ = useApiQuery(
-        ['payments', 'gep-issued', { from, to }],
-        () => paymentsApi.gepIssued({ from, to }),
-    );
-    const data  = gepQ.data;
-    const busy  = gepQ.isFetching;
-    const ready = gepQ.data !== null;
-    const error = gepQ.error;
-
-    /* Map applied GEP per branch from the main insights response */
-    const appliedByCode = useMemo(() => {
-        const m = new Map();
-        for (const b of byBranchApplied) {
-            const code = String(b.code || '').toUpperCase();
-            const gepHit = (b.method_mix || []).find((x) => String(x.mode || '').toLowerCase() === 'gep');
-            m.set(code, Math.abs(Number(gepHit?.value) || 0));
-        }
-        return m;
-    }, [byBranchApplied]);
-
-    const rows = useMemo(() => {
-        const issued = data?.byBranch || [];
-        return issued.map((b) => {
-            const applied = appliedByCode.get(String(b.branch_code).toUpperCase()) || 0;
-            const delta = b.total_value - applied;
-            return { ...b, applied, delta };
-        });
-    }, [data, appliedByCode]);
-
-    const totals = useMemo(() => rows.reduce((acc, r) => ({
-        issued:  acc.issued  + r.total_value,
-        applied: acc.applied + r.applied,
-        delta:   acc.delta   + r.delta,
-    }), { issued: 0, applied: 0, delta: 0 }), [rows]);
-    const pageCount = rows.length > 0
-        ? Math.ceil(rows.length / PAGINATION_PAGE_SIZE)
-        : 0;
-    const validPage = pageCount > 0 ? Math.min(Math.max(1, page), pageCount) : 1;
-    const pageStart = (validPage - 1) * PAGINATION_PAGE_SIZE;
-    const visibleRows = rows.slice(pageStart, pageStart + PAGINATION_PAGE_SIZE);
-
-    useEffect(() => {
-        setPage(1);
-    }, [from, to]);
-
-    useEffect(() => {
-        if (!ready || busy || page === validPage) return;
-        setPage(validPage);
-    }, [busy, page, ready, validPage]);
-
-    const deltaColor = (delta) =>
-        Math.abs(delta) < 1000 ? '#7a8398' : delta > 0 ? '#e11d48' : '#047857';
-
-    return (
-        <Section
-            id="pmx-gep-issued"
-            title="GEP Issued vs Applied"
-            sub={ready ? `Revenue Report parity · ${fullN(rows.length)} branches · ${rangeLabel}` : 'Revenue Report parity · loading…'}
-            footer={(
-                <AppPagination
-                    page={validPage}
-                    pageCount={ready && !error ? pageCount : 0}
-                    totalRecords={ready && !error ? rows.length : 0}
-                    onChange={setPage}
-                    loading={busy}
-                    ariaControls="pmx-gep-issued-rows"
-                    ariaLabel="GEP issued versus applied pagination"
-                />
-            )}
-        >
-            <div id="pmx-gep-issued-rows" aria-busy={busy || undefined}>
-            <div className="pmx-note">
-                <span className="pmx-note__icon" aria-hidden>i</span>
-                <p style={{ margin: 0 }}>
-                    <strong>Issued</strong> = vouchers given to customers when their old gold was
-                    bought (live from the legacy ERP's purchase ledger — same source as the Revenue
-                    Report). <strong>Applied</strong> = vouchers later used to pay sales invoices.{' '}
-                    <strong>Delta</strong> = pending voucher liability (issued but not yet redeemed
-                    in this period).
-                </p>
-            </div>
-
-            {error && <div className="pmx-health-note" style={{ color: '#be123c' }}>{error}</div>}
-
-            {!error && !ready && (
-                <div className="pmx-skel" aria-hidden>
-                    <span className="sk-cell" /><span className="sk-cell" /><span className="sk-cell" />
-                    <span className="sk-cell" /><span className="sk-cell" />
-                </div>
-            )}
-
-            {!error && ready && (
-                <div className={busy ? 'pmx-dim' : undefined}>
-                    <Stats
-                        items={[
-                            { label: 'Issued (Total)',      value: compactRs(totals.issued),  title: fullRs(totals.issued) },
-                            { label: 'Applied (Total)',     value: compactRs(totals.applied), title: fullRs(totals.applied) },
-                            { label: 'Δ Pending Liability', value: compactRs(totals.delta),   title: fullRs(totals.delta) },
-                            { label: 'Receipts',            value: fullN(data?.totals?.receipts || 0) },
-                            { label: 'Old Gold (g)',        value: (Number(data?.totals?.weight) || 0).toFixed(1) },
-                        ]}
-                    />
-                    {rows.length === 0 ? (
-                        <div className="sov-empty">No GEP voucher receipts found for this period.</div>
-                    ) : (
-                        <div className="sov-table pmx-table--gep" role="table" aria-label="GEP issued vs applied per branch">
-                            <div className="sov-tr sov-tr--head" role="row">
-                                <span role="columnheader">Branch</span>
-                                <span role="columnheader" className="num hide-md">Receipts</span>
-                                <span role="columnheader" className="num">Issued</span>
-                                <span role="columnheader" className="num">Applied</span>
-                                <span role="columnheader" className="num">Δ Pending</span>
-                                <span role="columnheader" className="num hide-sm">Wt (g)</span>
-                            </div>
-                            {visibleRows.map((r) => (
-                                <div key={r.boid} className="sov-tr" role="row">
-                                    <span className="sov-entity" role="cell">
-                                        <span className="sov-code">{r.branch_code}</span>
-                                    </span>
-                                    <span className="num hide-md" role="cell">{fullN(r.receipt_count)}</span>
-                                    <span className="num strong" role="cell" title={fullRs(r.total_value)}>{compactRs(r.total_value)}</span>
-                                    <span className="num" role="cell" style={{ color: '#047857' }} title={fullRs(r.applied)}>{compactRs(r.applied)}</span>
-                                    <span className="num strong" role="cell" style={{ color: deltaColor(r.delta) }} title={fullRs(r.delta)}>
-                                        {r.delta < 0 ? '−' : ''}{compactRs(Math.abs(r.delta))}
-                                    </span>
-                                    <span className="num hide-sm" role="cell">{(Number(r.total_weight) || 0).toFixed(1)}</span>
-                                </div>
-                            ))}
-                            <div className="sov-tr pmx-tr--total" role="row">
-                                <span role="cell">TOTAL</span>
-                                <span className="num hide-md" role="cell">{fullN(data?.totals?.receipts || 0)}</span>
-                                <span className="num" role="cell" title={fullRs(totals.issued)}>{compactRs(totals.issued)}</span>
-                                <span className="num" role="cell" title={fullRs(totals.applied)}>{compactRs(totals.applied)}</span>
-                                <span className="num" role="cell" style={{ color: deltaColor(totals.delta) }} title={fullRs(totals.delta)}>
-                                    {totals.delta < 0 ? '−' : ''}{compactRs(Math.abs(totals.delta))}
-                                </span>
-                                <span className="num hide-sm" role="cell">{(Number(data?.totals?.weight) || 0).toFixed(1)}</span>
-                            </div>
-                        </div>
-                    )}
-                </div>
-            )}
-            </div>
-        </Section>
-    );
+    const gepQ = useApiQuery(['payments', 'gep-issued', { from, to, branchCodes }], () => paymentsApi.gepIssued({ from, to, branchCodes }));
+    const data = gepQ.data;
+    const rows = useMemo(() => paymentGepRows(data?.byBranch || [], byBranchApplied), [data, byBranchApplied]);
+    const pageCount = Math.ceil(rows.length / PAGINATION_PAGE_SIZE);
+    const validPage = Math.min(Math.max(1, page), pageCount || 1);
+    const visible = rows.slice((validPage - 1) * PAGINATION_PAGE_SIZE, validPage * PAGINATION_PAGE_SIZE);
+    useEffect(() => { setPage(1); }, [from, to, branchCodes]);
+    useEffect(() => { if (data && !gepQ.isFetching && page !== validPage) setPage(validPage); }, [data, gepQ.isFetching, page, validPage]);
+    const paired = rows.filter(row => row.delta != null);
+    const columns = [
+        { key: 'branch_code', label: 'Showroom', render: row => <span className="pmx-identity"><strong>{row.name || row.branch_code}</strong><span>{row.branch_code}</span></span> },
+        { key: 'status', label: 'Issued source', render: row => paymentCoverageLabel(row) },
+        { key: 'total_value', label: 'Issued', align: 'right', render: row => <MoneyCell value={row.total_value} /> },
+        { key: 'applied', label: 'Applied', align: 'right', render: row => <MoneyCell value={row.applied} /> },
+        { key: 'delta', label: 'Period movement', align: 'right', render: row => <MoneyCell value={row.delta} /> },
+        { key: 'receipt_count', label: 'Issued receipts', align: 'right', render: row => paymentCount(row.receipt_count) },
+    ];
+    return <Section id="pmx-gep-issued" title="GEP Issued vs Applied" sub={`${fullN(rows.length)} selected showrooms · ${rangeLabel}`}
+        right={<AppButton variant="secondary" loading={gepQ.isFetching} onClick={gepQ.refetch}>Refresh issued source</AppButton>}>
+        <p className="pmx-report-note">Issued vouchers come from purchase-ledger events; applied vouchers come from invoice payment records. Issued minus applied measures movement within the selected dates. A closing liability needs opening balances and voucher allocations, which this report does not provide.</p>
+        {data && gepQ.refreshError && <p className="pmx-report-note" role="alert">The issued source could not refresh; previous results remain displayed.</p>}
+        <Stats items={[
+            { label: 'Issued · eligible roster', value: paymentMoney(data?.totals?.value), title: paymentMoneyTitle(data?.totals?.value) },
+            { label: 'Applied · observed subtotal', value: paymentMoney(paymentObservedSum(rows, 'applied')), title: paymentMoneyTitle(paymentObservedSum(rows, 'applied')) },
+            { label: `Movement · ${paired.length} paired showrooms`, value: paymentMoney(paymentObservedSum(paired, 'delta')), title: paymentMoneyTitle(paymentObservedSum(paired, 'delta')) },
+            { label: 'Issued receipts · eligible roster', value: paymentCount(data?.totals?.receipts) },
+        ]} />
+        <AppDataTable caption="GEP issued and applied by showroom" rows={visible} columns={columns} getRowId={row => row.branch_code}
+            loading={!data && !gepQ.error} refreshing={!!data && gepQ.isFetching} error={!data ? gepQ.error : null} onRetry={gepQ.refetch}
+            emptyTitle="No selected showrooms" emptyMessage="Choose a showroom with a registered source to inspect issued voucher records."
+            mobileCard={row => <MobileDataCard title={row.name || row.branch_code} meta={`${row.branch_code} · ${paymentCoverageLabel(row)}`}
+                fields={[{ label: 'Issued', value: <MoneyCell value={row.total_value} /> }, { label: 'Applied', value: <MoneyCell value={row.applied} /> },
+                    { label: 'Period movement', value: <MoneyCell value={row.delta} /> }, { label: 'Issued receipts', value: paymentCount(row.receipt_count) }]} />}
+            expandLabel={row => `${row.branch_code} issued source periods`} isRowExpandable={row => !!row.windows?.length}
+            renderExpandedRow={row => <div className="pmx-details"><p className="pmx-report-note">Purchase ledger queries use the April–March financial year and start on or after the showroom trading date.</p>
+                {row.windows?.map(window => <p key={`${window.from}-${window.to}`} className="pmx-report-note">{prettyDate(window.from)} to {prettyDate(window.to)} · FY starting {window.year} · {paymentCoverageLabel({ status: window.status })}</p>)}</div>}
+            pagination={{ page: validPage, pageCount, totalRecords: rows.length, onChange: setPage, ariaLabel: 'GEP issued versus applied pagination' }} />
+    </Section>;
 };
 
 /* ─── Page ──────────────────────────────────────────────────────────── */
@@ -1520,9 +706,9 @@ export const PaymentMethodPage = () => {
         tag: meta.tag,
     });
 
-    const [from, setFrom] = useState(firstOfMonth());
-    const [to, setTo]     = useState(todayYMD());
-    const preset = presetFor(from, to);
+    const { filters, apply, reset, error: filterError } = useSalesReportingFilters();
+    const { from, to, branchCodes } = filters;
+    const showroomQ = useApiQuery(['payments', 'showrooms'], () => paymentsApi.showrooms());
 
     const [lastSyncAt, setLastSyncAt] = useState(null);
 
@@ -1536,14 +722,14 @@ export const PaymentMethodPage = () => {
 
     /* Insights — keyed by view + range. :view switches inside the SAME
      * mounted component; because the key carries `view`, React Query
-     * returns null data on switch (single BrandLoader gates the incoming
+     * returns null data on switch (the layout skeleton gates the incoming
      * view per RULEBOOK §5) then refetches. Date changes refresh in place
      * (sov pattern: cached data stays, the toolbar refresh button spins).
      * Cached 60s, instant on revisit. */
     const insightsQ = useApiQuery(
-        ['payments', 'insights', { view, from, to }],
-        () => paymentsApi.insights({ view, from, to }),
-        { refetchInterval: 60_000 },   // auto-refresh while viewing
+        ['payments', 'insights', { view, from, to, branchCodes }],
+        () => paymentsApi.insights({ view, from, to, branchCodes }),
+        { refetchInterval: 60_000, enabled: !filterError && Boolean(VIEW_META[routeView]) },
     );
     const data  = insightsQ.data;
     const busy  = insightsQ.isFetching;
@@ -1558,7 +744,7 @@ export const PaymentMethodPage = () => {
         setRsoPage(1);
         setOpenShowroomCodes({});
         setOpenRsos({});
-    }, [view, from, to]);
+    }, [view, from, to, branchCodes]);
 
     if (!VIEW_META[routeView]) return <Navigate to="/payments/dashboard" replace />;
 
@@ -1572,16 +758,14 @@ export const PaymentMethodPage = () => {
 
     const activeModes = normaliseMix(byMode);
     const methodSummary = data?.methodSummary || {};
-    const headline = data?.headline || { value: totals.value || 0, basis: 'gross', label: meta.amountLabel };
+    const headline = data?.headline || { value: null, basis: null, label: meta.amountLabel };
     /* Frontend MUST consume backend's canonical headline.value (locked
      * per PAYMENTS_CALCULATION_SPEC.md §2.1). No view-switch here. */
     const headlineValue = headline.value;
     const headlineBasis = headline.basis;            // 'net' | 'gross' | 'mode-gross'
     const headlineLabel = headline.label || meta.amountLabel;
-    const headlineBills = (returns?.bills_total ?? totals.bills) || 0;
-    const avgBill       = (returns?.avg_bill_net != null && view === 'dashboard')
-        ? Number(returns.avg_bill_net) || 0
-        : (Number(totals.avg_bill) || 0);
+    const headlineBills = returns?.bills_total ?? totals.bills ?? null;
+    const avgBill = paymentNumber(view === 'dashboard' ? returns?.avg_bill_net : totals.avg_bill);
     const activeMethodCount = Number.isFinite(methodSummary.activeMethodCount)
         ? methodSummary.activeMethodCount
         : activeModes.length;
@@ -1602,8 +786,8 @@ export const PaymentMethodPage = () => {
             rank: idx + 1,
             code: m.mode.toUpperCase(),
             method: m.label,
-            value: Math.round(m.value || 0),
-            share_pct: Number((m.pct || 0).toFixed(2)),
+            value: paymentNumber(m.value),
+            share_pct: paymentNumber(m.pct),
         }));
         const cols = [
             { key: 'rank',      label: 'Rank' },
@@ -1612,7 +796,9 @@ export const PaymentMethodPage = () => {
             { key: 'value',     label: 'Value (₹)' },
             { key: 'share_pct', label: 'Share %' },
         ];
-        downloadCsv(`payments-method-mix-${from}-to-${to}.csv`, toCsv(rows, cols));
+        const reportMeta = paymentsExportMeta({ report: `${meta.label} — payment method mix`, from, to, branchCodes,
+            notes: [['Amount basis', headlineBasis ? `${headlineLabel} · ${headlineBasis}` : headlineLabel]] });
+        downloadCsv(`payments-method-mix-${from}-to-${to}.csv`, toReportCsv(reportMeta, rows, cols));
     };
 
     const flattenMethodMix = (mix = []) => {
@@ -1620,7 +806,7 @@ export const PaymentMethodPage = () => {
         for (const m of mix) {
             const code = String(m.mode || '').toUpperCase();
             if (!code) continue;
-            out[`mode_${code}`] = Math.round(Number(m.value) || 0);
+            out[`mode_${code}`] = paymentNumber(m.value);
         }
         return out;
     };
@@ -1633,50 +819,22 @@ export const PaymentMethodPage = () => {
 
     const exportShowroomsCsv = () => {
         const allMethodCodes = collectMethodCodes();
-        const healthByCode = new Map();
-        for (const h of showroomHealth) {
-            if (h?.code) healthByCode.set(String(h.code).toUpperCase(), h);
-        }
-        const seen = new Set();
-        const rows = [];
-        for (const b of branches) {
-            const upper = String(b.code || '').toUpperCase();
-            seen.add(upper);
-            const h = healthByCode.get(upper) || {};
-            rows.push({
-                code: b.code,
-                name: b.name,
-                collection:   Math.round(Number(b.value) || 0),
-                bills:        Number(b.bills) || 0,
-                customers:    Number(b.customers) || 0,
-                sale_net:     Math.round(Number(h.sale_net_value) || 0),
-                pay_net:      Math.round(Number(h.pay_net_value)  || 0),
-                value_diff:   Math.round(Number(h.value_diff) || 0),
-                bills_match:    Number(h.bills_match) || 0,
-                bills_diff_grn: Number(h.bills_diff_grn) || 0,
-                bills_diff_oth: Number(h.bills_diff_other) || 0,
-                bills_missing:  Number(h.bills_missing) || 0,
-                ...flattenMethodMix(b.method_mix),
-            });
-        }
-        for (const h of showroomHealth) {
-            const upper = String(h.code || '').toUpperCase();
-            if (seen.has(upper)) continue;
-            rows.push({
-                code: h.code, name: h.name,
-                collection: 0, bills: h.bills_total || 0, customers: 0,
-                sale_net:   Math.round(Number(h.sale_net_value) || 0),
-                pay_net:    Math.round(Number(h.pay_net_value)  || 0),
-                value_diff: Math.round(Number(h.value_diff) || 0),
-                bills_match:    Number(h.bills_match) || 0,
-                bills_diff_grn: Number(h.bills_diff_grn) || 0,
-                bills_diff_oth: Number(h.bills_diff_other) || 0,
-                bills_missing:  Number(h.bills_missing) || 0,
-            });
-        }
+        const merged = mergePaymentShowrooms(branches, showroomHealth);
+        const observed = merged.filter(row => row._hasCollection).length;
+        const rows = merged.map(row => ({
+            code: row.code, name: row.name, coverage: paymentCoverageLabel(row), comparison: paymentShowroomStatus(row).label,
+            collection: paymentNumber(row.value), bills: paymentNumber(row.bills), customers: paymentNumber(row.customers),
+            sale_net: paymentNumber(row.sale_net_value), pay_net: paymentNumber(row.pay_net_value), value_diff: paymentNumber(row.value_diff),
+            bills_match: paymentNumber(row.bills_match), bills_diff_grn: paymentNumber(row.bills_diff_grn),
+            bills_return_differences: paymentNumber(row.bills_return_differences), bills_diff_oth: paymentNumber(row.bills_diff_other),
+            bills_missing: paymentNumber(row.bills_missing), bills_only_pay: paymentNumber(row.bills_only_pay), bills_only_sales: paymentNumber(row.bills_only_sales),
+            ...flattenMethodMix(row.method_mix),
+        }));
         const cols = [
-            { key: 'code',          label: 'Code' },
+            { key: 'code',          label: 'Code', text: true },
             { key: 'name',          label: 'Showroom' },
+            { key: 'coverage', label: 'Collection coverage' },
+            { key: 'comparison', label: 'Comparison status' },
             { key: 'collection',    label: 'Collection (₹)' },
             { key: 'bills',         label: 'Bills' },
             { key: 'customers',     label: 'Customers' },
@@ -1684,12 +842,17 @@ export const PaymentMethodPage = () => {
             { key: 'pay_net',       label: 'Payments Net (₹)' },
             { key: 'value_diff',    label: 'Diff (₹)' },
             { key: 'bills_match',   label: 'Bills Match' },
-            { key: 'bills_diff_grn',label: 'Bills GRN' },
+            { key: 'bills_diff_grn',label: 'Bills with returns' },
+            { key: 'bills_return_differences', label: 'Return differences' },
             { key: 'bills_diff_oth',label: 'Bills Other Diff' },
             { key: 'bills_missing', label: 'Bills Missing' },
+            { key: 'bills_only_pay', label: 'Voucher-only bills' },
+            { key: 'bills_only_sales', label: 'Sales-only bills' },
             ...allMethodCodes.map((c) => ({ key: `mode_${c}`, label: `${c} (₹)` })),
         ];
-        downloadCsv(`payments-showrooms-${from}-to-${to}.csv`, toCsv(rows, cols));
+        const reportMeta = paymentsExportMeta({ report: `${meta.label} — showroom collection and reconciliation`, from, to, branchCodes,
+            coverage: `${fullN(observed)} of ${fullN(merged.length)} selected showrooms have observed collection records · source completeness unverified` });
+        downloadCsv(`payments-showrooms-${from}-to-${to}.csv`, toReportCsv(reportMeta, rows, cols));
     };
 
     const exportRsosCsv = () => {
@@ -1698,9 +861,9 @@ export const PaymentMethodPage = () => {
         const rows = rsoRows.map((r, idx) => ({
             rank: idx + 1,
             name: r.name,
-            value: Math.round(Number(r.value) || 0),
-            bills: Number(r.bills) || 0,
-            customers: Number(r.customers) || 0,
+            value: paymentNumber(r.value),
+            bills: paymentNumber(r.bills),
+            customers: paymentNumber(r.customers),
             ...flattenMethodMix(r.method_mix),
         }));
         const cols = [
@@ -1711,67 +874,27 @@ export const PaymentMethodPage = () => {
             { key: 'customers', label: 'Customers' },
             ...allMethodCodes.map((c) => ({ key: `mode_${c}`, label: `${c} (₹)` })),
         ];
-        downloadCsv(`payments-rsos-${from}-to-${to}.csv`, toCsv(rows, cols));
+        const reportMeta = paymentsExportMeta({ report: `${meta.label} — RSO collection`, from, to, branchCodes,
+            notes: [['Excluded', 'ADMIN is the shared counter login, not an RSO, and is left out as on screen']] });
+        downloadCsv(`payments-rsos-${from}-to-${to}.csv`, toReportCsv(reportMeta, rows, cols));
     };
 
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
-    const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)}`;
+    const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)} · IST`;
 
     return (
-        <div className="page pmx">
+        <PageContainer className="pmx">
 
             {/* ── Toolbar — presets · custom dates · refresh (sov pattern) ── */}
-            <div className="sov-toolbar" role="group" aria-label="Date range">
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
+            <SalesReportingFilters value={filters} onApply={apply} onReset={reset}
+                showrooms={showroomQ.data?.showrooms || []} loading={showroomQ.loading} error={showroomQ.error} onRetry={showroomQ.refetch}
+                actions={<AppButton variant="secondary" loading={busy} onClick={() => insightsQ.refetch()} icon={<IconRefresh size={15} />}>Refresh</AppButton>} />
+            <p className="pmx-report-note">Invoice and voucher dates use the selected inclusive period. {lastSyncAt && `Report refreshed ${lastSyncAt.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST. `}Source completeness remains unverified unless explicitly stated.</p>
 
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from} max={todayYMD()}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    {lastSyncAt && (
-                        <span className="sov-toolbar__sync" title="Last refreshed">
-                            {lastSyncAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => insightsQ.refetch()}
-                        disabled={busy}
-                        aria-label="Refresh"
-                        title="Refresh"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                </div>
-            </div>
-
-            {/* ONE BrandLoader for the page, gated on data EXISTENCE — the
-               :view param switches in place and data is nulled above, so
-               the previous view never flashes under the new heading. */}
-            {!data ? (
+            {/* First load, gated on data EXISTENCE: the page's own layout as
+               skeletons (no page loader). The :view param switches in place
+               and data is nulled above, so the previous view never flashes
+               under the new heading. */}
+            {filterError || data?.selection?.valid === false ? <p className="pmx-error" role="alert">{filterError?.message || 'This showroom selection is unavailable.'} <AppButton variant="secondary" onClick={reset}>Reset report filters</AppButton></p> : !data ? (
                 error ? (
                     <section className="pmx-error" role="alert">
                         <div>
@@ -1783,30 +906,43 @@ export const PaymentMethodPage = () => {
                         </AppButton>
                     </section>
                 ) : (
-                    <BrandLoader label={`Loading ${meta.label.toLowerCase()}…`} className="sov-pageloader" />
+                    /* The loaded layout's own children (no wrapper), so the page
+                       spacing is the same; every card sets its own aria-busy. */
+                    <>
+                        <ResponsiveGrid mobile={2} tablet={3} desktop={4} className="pmx-kpis">
+                            {Array.from({ length: view === 'dashboard' ? 7 : 4 }, (_, index) => (
+                                <KpiCard key={index} accent={index === 0 ? meta.accent : undefined} loading />
+                            ))}
+                        </ResponsiveGrid>
+                        <Section title="Payment Method Mix" loading skeletonRows={4} />
+                        <Section title="Showroom Collection & Health" loading skeletonRows={6} />
+                        <Section title="RSO Wise Payments" loading skeletonRows={6} />
+                        {view !== 'dashboard' && <Section title={`${meta.amountLabel || view.toUpperCase()} Voucher Records`} loading skeletonRows={3} />}
+                    </>
                 )
             ) : (
             <>
+            {insightsQ.refreshError && <p className="pmx-error" role="alert">The report could not refresh; previous values remain displayed. <AppButton variant="secondary" onClick={() => insightsQ.refetch()}>Retry payments</AppButton></p>}
             {/* ── KPI row — decision numbers first ── */}
-            <div className="sov-kpis">
+            <ResponsiveGrid mobile={2} tablet={3} desktop={4} className="pmx-kpis">
                 <KpiCard
                     accent={meta.accent}
                     icon={<IconRupee size={16} />}
                     label={headlineLabel}
-                    value={compactRs(headlineValue)}
-                    title={fullRs(headlineValue)}
+                    value={paymentMoney(headlineValue)}
+                    title={paymentMoneyTitle(headlineValue)}
                     sub={view === 'dashboard'
-                        ? `Gross ${compactRs(returns?.gross_value || 0)} ${compactRsLoss(Math.abs(returns?.return_value || 0))} GRN = Net`
+                        ? `Invoice gross ${paymentMoney(returns?.gross_value)} − returns ${paymentMoney(returns?.return_value)}`
                         : (headlineBasis === 'mode-gross' ? 'Gross collection (this mode)' : 'Mode total')}
                 />
                 {view === 'dashboard' && (
                     <KpiCard
                         accent="blue"
                         icon={<IconReports size={16} />}
-                        label="Gross Collection"
-                        value={compactRs(Number(returns?.gross_value) || 0)}
-                        title={fullRs(Number(returns?.gross_value) || 0)}
-                        sub={`Before GRN impact · ${fullN(headlineBills)} bills`}
+                        label="Invoice Gross"
+                        value={paymentMoney(returns?.gross_value)}
+                        title={paymentMoneyTitle(returns?.gross_value)}
+                        sub={`Before GRN impact · ${paymentCount(headlineBills)} bills`}
                     />
                 )}
                 {view === 'dashboard' && (
@@ -1814,9 +950,9 @@ export const PaymentMethodPage = () => {
                         accent="rose"
                         icon={<IconReturn size={16} />}
                         label="GRN Returns"
-                        value={compactRs(Math.abs(Number(returns?.return_value) || 0))}
-                        title={fullRs(Math.abs(Number(returns?.return_value) || 0))}
-                        sub={`${fullN(returns?.bills_with_return || 0)} bills · ${fullN(returns?.bills_fully_returned || 0)} full · ${fullN(returns?.bills_partial_return || 0)} partial`}
+                        value={paymentMoney(returns?.return_value)}
+                        title={paymentMoneyTitle(returns?.return_value)}
+                        sub={`${paymentCount(returns?.bills_with_return)} bills · ${paymentCount(returns?.bills_fully_returned)} full · ${paymentCount(returns?.bills_partial_return)} partial`}
                     />
                 )}
                 {view === 'dashboard' && recon && (
@@ -1824,9 +960,9 @@ export const PaymentMethodPage = () => {
                         accent="amber"
                         icon={<IconScale size={16} />}
                         label="Sales ↔ Pay Diff"
-                        value={compactRs(Math.abs(Number(recon.diff_net) || 0))}
-                        title={fullRs(Math.abs(Number(recon.diff_net) || 0))}
-                        sub={`Sales ${compactRs(recon.sales_net || 0)} − Pay ${compactRs(recon.pay_net || 0)} = GRN by math`}
+                        value={paymentMoney(recon.diff_net)}
+                        title={paymentMoneyTitle(recon.diff_net)}
+                        sub={`Sales net ${paymentMoney(recon.sales_net)} − payment vouchers ${paymentMoney(recon.pay_net)}`}
                     />
                 )}
                 <KpiCard
@@ -1840,27 +976,27 @@ export const PaymentMethodPage = () => {
                     accent="violet"
                     icon={<IconReceipt size={16} />}
                     label={view === 'dashboard' ? 'Average Bill (net)' : `Average ${meta.amountLabel.split(' ')[0]}/Bill`}
-                    value={compactRs(avgBill || (totals.bills > 0 ? totals.value / totals.bills : 0))}
-                    title={fullRs(avgBill || (totals.bills > 0 ? totals.value / totals.bills : 0))}
+                    value={paymentMoney(avgBill)}
+                    title={paymentMoneyTitle(avgBill)}
                     sub={view === 'dashboard'
-                        ? `Net ÷ ${fullN(headlineBills)} bills · ${fullN(totals.branches || 0)} showrooms`
-                        : `${meta.amountLabel} ÷ ${fullN(totals.bills || 0)} bills (this mode only)`}
+                        ? `Net ÷ ${paymentCount(headlineBills)} bills · ${paymentCount(totals.branches)} showrooms`
+                        : `${meta.amountLabel} ÷ ${paymentCount(totals.bills)} bills (this mode only)`}
                 />
                 <KpiCard
                     accent="cyan"
                     icon={<IconUsers size={16} />}
                     label="Customers Touched"
-                    value={fullN(totals.customers || 0)}
-                    sub={`${fullN(totals.rsos || 0)} RSOs active`}
+                    value={paymentCount(totals.customers)}
+                    sub={`${paymentCount(totals.rsos)} RSOs active`}
                 />
-            </div>
+            </ResponsiveGrid>
 
             {/* ── Payment-mix — how the money came in ── */}
             <MethodsSection
                 modes={byMode}
                 branches={branches}
                 totals={totals}
-                methodTotal={methodSummary?.total || 0}
+                methodTotal={methodSummary?.total}
                 rangeLabel={rangeLabel}
                 busy={busy}
                 onExport={exportMethodMixCsv}
@@ -1876,7 +1012,7 @@ export const PaymentMethodPage = () => {
                 rangeLabel={rangeLabel}
                 statusFilter={showroomStatus}
                 setStatusFilter={setShowroomStatus}
-                resetKey={`${view}:${from}:${to}`}
+                resetKey={`${view}:${from}:${to}:${branchCodes.join(',')}`}
                 openCodes={openShowroomCodes}
                 onToggle={toggleOpen(setOpenShowroomCodes)}
                 onExport={exportShowroomsCsv}
@@ -1904,17 +1040,18 @@ export const PaymentMethodPage = () => {
                     viewMeta={meta}
                     from={from}
                     to={to}
+                    branchCodes={branchCodes}
                     rangeLabel={rangeLabel}
                 />
             )}
 
             {/* ── GEP-specific: issued vs applied parity vs Revenue Report ── */}
             {view === 'gep' && (
-                <GepIssuedPanel from={from} to={to} byBranchApplied={branches} rangeLabel={rangeLabel} />
+                <GepIssuedPanel from={from} to={to} branchCodes={branchCodes} byBranchApplied={branches} rangeLabel={rangeLabel} />
             )}
             </>
             )}
-        </div>
+        </PageContainer>
     );
 };
 

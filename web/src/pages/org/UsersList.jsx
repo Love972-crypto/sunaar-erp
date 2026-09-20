@@ -1,843 +1,289 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-
-import { useAuth } from '../../context/AuthContext.jsx';
+import { Link, useSearchParams } from 'react-router-dom';
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
-import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
-import {
-    AppButton,
-    AppDropdown,
-    AppInput,
-    BrandLoader,
-    EntityActiveFilters,
-    EntityEmptyState,
-    EntityFilterPopover,
-    EntityToolbar,
-    AppPagination,
-    SectionCard,
-    AppSearchBar,
-} from '../../components/shared/index.js';
-import {
-    IconPlus, IconUpload, IconDownload, IconCheck, IconX,
-    IconEdit, IconTrash, IconSearch, IconRefresh, IconUserX,
-} from '../../components/ui/Icons.jsx';
+import { AppButton, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
+import { IconPlus, IconUpload, IconDownload, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
-import { getApiErrorMessage } from '../../utils/errorText.js';
-import { fullN } from '../../utils/numberFormat.js';
-
+import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
+import { businessToday } from '../../utils/salesReporting.js';
+import { orgCount, orgFullCount } from './orgReportModel.js';
+import { USER_STATUS_OPTIONS, isEmployeeRole, allowsMultiBranch, userRole, userStatus, userKey, userRoleOptions, userBranchIds, userAssignments, userForm, userDraftForm, userDraftContext, userRecordFingerprint, userPayload, validateUserForm, userFilters, userFilterParams, emptyUserDirectoryDraft, sanitizeUserDirectoryDraft, safeAccountFailure, safeUserUploadResult } from './userModel.js';
+import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import '../../styles/org-pages.css';
 
-const ROLE_OPTIONS = [
-    { value: 'super_admin',    label: 'Super Admin'    },
-    { value: 'admin',          label: 'Admin'          },
-    { value: 'inventory',      label: 'Inventory'      },
-    { value: 'branch_manager', label: 'Branch Manager' },
-    { value: 'manager',        label: 'Manager'        },
-    { value: 'floor_manager',  label: 'Floor Manager'  },
-    { value: 'user',           label: 'User'           },
-];
-
-const STATUS_OPTIONS = [
-    { value: 'true',  label: 'Active'   },
-    { value: 'false', label: 'Inactive' },
-];
-
-/* Role chip tones — soft tints, never loud (owner mandate). */
-const ROLE_TONE = {
-    super_admin: 'indigo',
-    admin: 'indigo',
-    branch_manager: 'violet',
-    manager: 'violet',
-    floor_manager: 'violet',
-    user: 'slate',
-    vendor: 'amber',
-    inventory: 'teal',
-};
-
-const initialsOf = (name) => {
-    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-    const chars = parts.slice(0, 2).map((part) => part[0]).join('');
-    return chars.toUpperCase() || 'U';
-};
-
-const isEmployeeRole = (role) => ['branch_manager', 'manager', 'floor_manager', 'inventory', 'user'].includes(role);
-const allowsMultiBranch = (role) => ['branch_manager', 'inventory'].includes(role);
-
-const EMPTY = {
-    emp_code: '',
-    full_name: '',
-    email: '',
-    password: '',
-    password2: '',
-    role: 'user',
-    branch_ids: [],
-    is_active: true,
-};
-
-const validate = (user, { isEdit = false } = {}) => {
-    const errors = {};
-    if (!user.full_name?.trim()) errors.full_name = 'Name is required.';
-    if (!user.email?.trim()) errors.email = 'Email is required.';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email)) errors.email = 'Enter a valid email.';
-    if (!user.role) errors.role = 'Role is required.';
-
-    if (!isEdit || user.password) {
-        if (!user.password) errors.password = 'Password is required.';
-        else if (user.password.length < 8) errors.password = 'Min 8 characters.';
-        else if (!/[A-Z]/.test(user.password)) errors.password = 'Need an uppercase letter.';
-        else if (!/[a-z]/.test(user.password)) errors.password = 'Need a lowercase letter.';
-        else if (!/[0-9]/.test(user.password)) errors.password = 'Need a number.';
-        if (user.password !== user.password2) errors.password2 = 'Passwords do not match.';
-    }
-
-    if (isEmployeeRole(user.role)) {
-        if (!user.emp_code?.trim()) errors.emp_code = 'Employee code is required.';
-        if (!user.branch_ids?.length) errors.branch_ids = 'At least one branch is required.';
-    }
-    return errors;
-};
-
-const roleLabel = (value) => ROLE_OPTIONS.find((role) => role.value === value)?.label || value || '-';
-const statusLabel = (value) => value === true || value === 'true' ? 'Active' : 'Inactive';
-
-const branchListOf = (row) => {
-    if (Array.isArray(row.branches) && row.branches.length) return row.branches;
-    return row.branch_code
-        ? [{ id: row.branch_id ?? row.branch_code, code: row.branch_code, name: row.branch_name }]
-        : [];
-};
-
-const branchFullList = (row) => {
-    if (Array.isArray(row.branches) && row.branches.length) {
-        return row.branches.map((branch) => `${branch.code} - ${branch.name || branch.city || ''}`.trim()).join(', ');
-    }
-    return row.branch_code ? `${row.branch_code} - ${row.branch_name || ''}`.trim() : '-';
-};
-
-/* Branch access cell — first two codes as soft chips, "+N" for the rest
- * (full list in the tooltip and in the expanded panel). */
-const BranchChips = ({ row }) => {
-    const list = branchListOf(row);
-    if (!list.length) return <span className="orgx-muted">—</span>;
-    return (
-        <span className="orgx-codes" title={branchFullList(row)}>
-            {list.slice(0, 2).map((branch) => (
-                <span key={branch.id ?? branch.code} className="sov-code sov-code--soft">{branch.code}</span>
-            ))}
-            {list.length > 2 && <span className="sov-code sov-code--soft">+{list.length - 2}</span>}
-        </span>
-    );
-};
-
-/* ─── Single user row (grid table) with expandable detail ───────────── */
-
-const UserRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, toggleBusy, isSelf, roleText }) => {
-    const rowKey = `${row.account_type}-${row.id}`;
-    const detailId = `user-${rowKey}-detail`;
-    const tone = ROLE_TONE[row.role] || 'slate';
-    return (
-        <div className={`orgx-rg${isOpen ? ' is-open' : ''}`}>
-            <div
-                className="orgx-gr orgx-gr--row"
-                role="row"
-                tabIndex={0}
-                aria-expanded={isOpen}
-                aria-controls={detailId}
-                onClick={onToggle}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); }
-                }}
-            >
-                <span role="cell" className="orgx-who">
-                    <span className="orgx-ava" aria-hidden>{initialsOf(row.full_name)}</span>
-                    <span className="orgx-cellmain">
-                        <strong title={row.full_name}>{row.full_name || '—'}</strong>
-                        {row.emp_code && <span title="Employee code">{row.emp_code}</span>}
-                    </span>
-                </span>
-                <span role="cell" className="orgx-celltext hide-sm" title={row.email}>{row.email || '—'}</span>
-                <span role="cell" className="hide-sm">
-                    <span className={`orgx-chip orgx-chip--${tone}`}>{roleText}</span>
-                </span>
-                <span role="cell" className="hide-md">
-                    <BranchChips row={row} />
-                </span>
-                <span role="cell">
-                    <span className={`orgx-state ${row.is_active ? 'orgx-state--on' : 'orgx-state--off'}`}>
-                        <span className="orgx-state__dot" aria-hidden />
-                        {row.is_active ? 'Active' : 'Inactive'}
-                    </span>
-                </span>
-                <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
-                    {!isSelf && (
-                        <button
-                            type="button"
-                            className="orgx-act"
-                            disabled={toggleBusy}
-                            title={row.is_active ? 'Mark inactive (blocks sign-in)' : 'Mark active'}
-                            aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name}`}
-                            onClick={() => onToggleActive(row)}
-                        >
-                            {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
-                        </button>
-                    )}
-                    <button
-                        type="button"
-                        className="orgx-act"
-                        title="Edit user"
-                        aria-label={`Edit ${row.full_name}`}
-                        onClick={() => onEdit(row)}
-                    >
-                        <IconEdit size={13} />
-                    </button>
-                    <button
-                        type="button"
-                        className="orgx-act orgx-act--danger"
-                        title="Delete user"
-                        aria-label={`Delete ${row.full_name}`}
-                        onClick={() => onDelete(row)}
-                    >
-                        <IconTrash size={13} />
-                    </button>
-                </span>
-            </div>
-            <AnimatePresence initial={false}>
-                {isOpen && (
-                    <motion.div
-                        key="xp"
-                        id={detailId}
-                        className="orgx-xp"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                    >
-                        <div className="orgx-xp__inner">
-                            <dl className="orgx-xp__grid">
-                                <div>
-                                    <dt>Email</dt>
-                                    <dd>{row.email || '—'}</dd>
-                                </div>
-                                <div>
-                                    <dt>Role</dt>
-                                    <dd><span className={`orgx-chip orgx-chip--${tone}`}>{roleText}</span></dd>
-                                </div>
-                                <div>
-                                    <dt>Branch access</dt>
-                                    <dd>{branchFullList(row)}</dd>
-                                </div>
-                                <div>
-                                    <dt>Employee code</dt>
-                                    <dd>{row.emp_code || '—'}</dd>
-                                </div>
-                            </dl>
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </div>
-    );
-};
-
+const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
+const signature = (value) => JSON.stringify(value);
+const EMPTY_FILTERS = { q: '', is_active: [], branch_id: [] };
+const assignmentText = (row) => userAssignments(row).map((branch) => branch.code || `Showroom ${branch.id} · details unavailable`).join(', ') || 'Not assigned';
 export const UsersList = () => {
-    const { user: me } = useAuth();
-    const canCreateSuperAdmin = me?.role === 'super_admin';
-
-    usePageHeaderSet({
-        label: 'Organisation',
-        title: 'Users',
-        tag: 'Manage staff access, roles and branch assignments.',
-    });
-
-    const formRoleOptions = canCreateSuperAdmin
-        ? ROLE_OPTIONS
-        : ROLE_OPTIONS.filter((role) => role.value !== 'super_admin');
-
-    const [q, setQ]               = useState('');
-    const [statusFilter, setStatusF] = useState([]);
-    const [branchFilter, setBrF]   = useState([]);
-    const [page, setPage]         = useState(1);
-    const [branches, setBranches] = useState([]);
-    const [drawer, setDrawer]     = useState({ open: false, editing: null });
-    const [form, setForm]         = useState(EMPTY);
-    const [touched, setTouched]   = useState({});
-    const [submitAttempted, setSubmitAttempted] = useState(false);
-    const [saving, setSaving]     = useState(false);
-    const [confirm, setConfirm]   = useState({ open: false, row: null });
-    const [delBusy, setDelBusy]   = useState(false);
-    const [toggleKey, setToggleKey] = useState(null);   // row currently being (de)activated
-    const [bulkOpen, setBulkOpen] = useState(false);
-    const [openIds, setOpenIds]   = useState(() => new Set());
-
-    const errors = useMemo(() => validate(form, { isEdit: !!drawer.editing }), [form, drawer.editing]);
-    const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
-    const isValid = Object.keys(errors).length === 0;
-
-    useEffect(() => {
-        orgApi.branchesLookup().then(setBranches).catch(() => {});
-    }, []);
-
-    useEffect(() => {
-        if (!drawer.open) {
-            setTouched({});
-            setSubmitAttempted(false);
-        }
-    }, [drawer.open]);
-
-    const branchOptions = useMemo(
-        () => branches.map((branch) => ({
-            value: branch.id,
-            label: `${branch.code} - ${branch.name || branch.city || ''}`.trim(),
-            hint: branch.city || undefined,
-        })),
-        [branches],
-    );
-
-    const branchLabel = (value) => {
-        const stringValue = String(value);
-        return branchOptions.find((branch) => String(branch.value) === stringValue)?.label || value;
-    };
-
-    const listQ = useApiQuery(
-        ['org', 'users', {
-            q,
-            statusFilter,
-            branchFilter,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }],
-        () => orgApi.usersList({
-            q,
-            is_active: statusFilter,
-            branch_id: branchFilter,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }),
-        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
-    );
-    const data = listQ.data ?? {
-        data: [],
-        pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE },
-    };
-    const busy = listQ.isFetching;
-    const loadError = listQ.error || '';
-    const load = listQ.refetch;
-
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
-
-    /* Mutations and filters can shrink the last page. Reconcile only after
-       the controlled request settles so placeholder data cannot move the
-       page backwards while the next result is still loading. */
-    useEffect(() => {
-        if (!listQ.data || listQ.isFetching) return;
-        const responsePage = Math.max(1, Number.parseInt(data.pagination.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(data.pagination.pages, 10) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) {
-            setPage(validPage);
-            setOpenIds(new Set());
-        }
-    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
-
-    const setStatusFilter = (next) => {
-        setPage(1);
-        setStatusF(next);
-    };
-
-    const setBranchFilter = (next) => {
-        setPage(1);
-        setBrF(next);
-    };
-
-    const toggleOpen = (id) => setOpenIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-    });
-
-    const updateField = (key) => (value) => {
-        const nextValue = key === 'emp_code' ? String(value || '').toUpperCase() : value;
-        setForm((current) => ({ ...current, [key]: nextValue }));
-    };
-
-    const touchField = (key) => () => setTouched((current) => (
-        current[key] ? current : { ...current, [key]: true }
-    ));
-
-    const openAdd = () => {
-        setDrawer({ open: true, editing: null });
-        setForm(EMPTY);
-        setTouched({});
-        setSubmitAttempted(false);
-    };
-
-    const openEdit = (row) => {
-        const branchIds = Array.isArray(row.branches) && row.branches.length
-            ? row.branches.map((branch) => branch.id)
-            : (row.branch_id ? [row.branch_id] : []);
-        setDrawer({ open: true, editing: row });
-        setForm({
-            ...EMPTY,
-            emp_code: row.emp_code || '',
-            full_name: row.full_name || '',
-            email: row.email || '',
-            role: row.role,
-            branch_ids: branchIds,
-            is_active: row.is_active !== false,
-        });
-        setTouched({});
-        setSubmitAttempted(false);
-    };
-
-    const close = () => {
-        if (!saving) setDrawer({ open: false, editing: null });
-    };
-
-    const handleRoleChange = (value) => {
-        setForm((current) => ({
-            ...current,
-            role: value,
-            branch_ids: allowsMultiBranch(value) ? current.branch_ids : current.branch_ids.slice(0, 1),
-        }));
-        setTouched((current) => ({ ...current, role: true, branch_ids: true }));
-    };
-
-    const handleBranchChange = (value) => {
-        const next = allowsMultiBranch(form.role)
-            ? value
-            : (value ? [value] : []);
-        setForm((current) => ({ ...current, branch_ids: next }));
-        setTouched((current) => ({ ...current, branch_ids: true }));
-    };
-
-    const onSubmit = async (event) => {
-        event?.preventDefault?.();
-        setSubmitAttempted(true);
-        const errs = validate(form, { isEdit: !!drawer.editing });
-        if (Object.keys(errs).length) return;
-
-        const body = {
-            full_name: form.full_name.trim(),
-            email: form.email.trim(),
-            role: form.role,
-            emp_code: isEmployeeRole(form.role) ? form.emp_code.trim() : null,
-            branch_ids: isEmployeeRole(form.role) ? form.branch_ids.map(Number) : [],
-            /* Edit keeps the chosen status (Status control below) — new users
-               always start Active. Never silently re-activate on edit. */
-            is_active: drawer.editing ? !!form.is_active : true,
-        };
-        if (form.password) body.password = form.password;
-
-        setSaving(true);
-        try {
-            if (drawer.editing) {
-                await orgApi.userUpdate(drawer.editing.account_type, drawer.editing.id, body);
-                toast.success('User updated.');
-            } else {
-                await orgApi.userCreate(body);
-                toast.success('User added.');
-            }
-            setDrawer({ open: false, editing: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Save failed.'));
-        } finally {
-            setSaving(false);
-        }
-    };
-
-    /* One-click Activate/Deactivate from the row (reversible — no confirm).
-       Full-row PUT (the update endpoint has no PATCH); password untouched. */
-    const onToggleActive = async (row) => {
-        if (toggleKey) return;
-        const key = `${row.account_type}-${row.id}`;
-        setToggleKey(key);
-        try {
-            const branchIds = Array.isArray(row.branches) && row.branches.length
-                ? row.branches.map((branch) => Number(branch.id))
-                : (row.branch_id ? [Number(row.branch_id)] : []);
-            await orgApi.userUpdate(row.account_type, row.id, {
-                full_name: row.full_name,
-                email: row.email,
-                role: row.role,
-                emp_code: row.emp_code || null,
-                branch_ids: branchIds,
-                is_active: !row.is_active,
-            });
-            toast.success(row.is_active
-                ? `${row.full_name} marked inactive — sign-in blocked.`
-                : `${row.full_name} marked active.`);
-            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Status change failed.'));
-        } finally {
-            setToggleKey(null);
-        }
-    };
-
-    const onDelete = async () => {
-        if (!confirm.row) return;
-        setDelBusy(true);
-        try {
-            await orgApi.userDelete(confirm.row.account_type, confirm.row.id);
-            toast.success('User deleted.');
-            setConfirm({ open: false, row: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Delete failed.'));
-        } finally {
-            setDelBusy(false);
-        }
-    };
-
-    const onBulkUpload = async (file) => {
-        try {
-            const result = await orgApi.usersBulk(file);
-            const errs = result.errors || [];
-            if (result.inserted > 0) toast.success(`Inserted ${result.inserted} user(s).`);
-            if (errs.length) {
-                console.warn('Bulk errors:', errs);
-                const preview = errs.slice(0, 5).map((e) => `Row ${e.row}: ${e.message}`).join('\n');
-                toast.error(
-                    <span style={{ whiteSpace: 'pre-line' }}>
-                        {`${errs.length} row(s) not added:\n${preview}${errs.length > 5 ? '\n…' : ''}`}
-                    </span>,
-                    { duration: 10000 },
-                );
-            }
-            if (result.inserted > 0) setBulkOpen(false);
-            queryClient.invalidateQueries({ queryKey: ['org', 'users'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Upload failed.'));
-        }
-    };
-
-    const rows = data.data || [];
-    const hasQuery = !!q.trim();
-    const hasFilters = statusFilter.length > 0 || branchFilter.length > 0;
-    const showSkeleton = busy && rows.length === 0 && !loadError;
-    const showError = !!loadError && rows.length === 0;
-    const showEmpty = !busy && !showError && rows.length === 0;
-
-    const filterGroups = [
-        {
-            key: 'status',
-            label: 'Status',
-            shortLabel: 'Status',
-            options: STATUS_OPTIONS,
-            selected: statusFilter,
-            onChange: setStatusFilter,
-            formatValue: statusLabel,
-        },
-        {
-            key: 'branch',
-            label: 'Branch',
-            shortLabel: 'Branch',
-            options: branchOptions,
-            selected: branchFilter,
-            onChange: setBranchFilter,
-            formatValue: branchLabel,
-        },
-    ];
-
-    return (
-        <div className="page orgx">
-            <EntityToolbar
-                search={(
-                    <AppSearchBar
-                        placeholder="Search name, email or employee code…"
-                        value={q}
-                        onChange={(value) => { setPage(1); setQ(value); }}
-                        width="100%"
-                    />
-                )}
-                actions={(
-                    <>
-                        <EntityFilterPopover
-                            title="Filter users"
-                            triggerLabel="Filters"
-                            sections={filterGroups}
-                        />
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            icon={<IconUpload size={13} />}
-                            onClick={() => setBulkOpen(true)}
-                        >
-                            Bulk
-                        </AppButton>
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            icon={<IconDownload size={13} />}
-                            onClick={() => orgApi.usersExport()
-                                .catch((err) => toast.error(getApiErrorMessage(err, 'Export failed.')))}
-                        >
-                            Export
-                        </AppButton>
-                        <AppButton
-                            variant="primary"
-                            size="sm"
-                            icon={<IconPlus size={13} />}
-                            onClick={openAdd}
-                        >
-                            Add User
-                        </AppButton>
-                    </>
-                )}
-            />
-
-            <EntityActiveFilters groups={filterGroups} />
-
-            <SectionCard
-                id="orgx-users-list"
-                title="Users"
-                sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} accounts`}
-                footer={(
-                    <AppPagination
-                        page={listQ.data ? data.pagination.page : page}
-                        pageCount={listQ.data ? data.pagination.pages : 0}
-                        totalRecords={listQ.data ? data.pagination.total : 0}
-                        onChange={(nextPage) => {
-                            setOpenIds(new Set());
-                            setPage(nextPage);
-                        }}
-                        loading={busy}
-                        ariaControls="orgx-users-list"
-                        ariaLabel="User list pagination"
-                    />
-                )}
-            >
-                {showSkeleton && <BrandLoader label="Loading users…" className="orgx-loader" />}
-                {showError && (
-                    <EntityEmptyState
-                        title="Could not load users"
-                        hint={loadError}
-                        action={(
-                            <AppButton
-                                variant="secondary"
-                                size="sm"
-                                icon={<IconRefresh size={13} />}
-                                onClick={load}
-                            >
-                                Retry
-                            </AppButton>
-                        )}
-                    />
-                )}
-                {showEmpty && (
-                    <EntityEmptyState
-                        title={hasQuery || hasFilters ? 'No users match your filters' : 'No users added yet'}
-                        hint={hasQuery || hasFilters
-                            ? 'Try a shorter search term or clear one of the filters above.'
-                            : 'Add the first staff account, then assign role and branch access.'}
-                        action={!hasQuery && !hasFilters ? (
-                            <AppButton
-                                variant="primary"
-                                size="sm"
-                                icon={<IconPlus size={13} />}
-                                onClick={openAdd}
-                            >
-                                Add User
-                            </AppButton>
-                        ) : null}
-                    />
-                )}
-                {rows.length > 0 && (
-                    <div
-                        className={`orgx-list orgx-list--users${busy ? ' is-busy' : ''}`}
-                        role="table"
-                        aria-label="Users"
-                        aria-busy={busy || undefined}
-                    >
-                        <div className="orgx-gr orgx-gr--head" role="row">
-                            <span role="columnheader">User</span>
-                            <span role="columnheader" className="hide-sm">Email</span>
-                            <span role="columnheader" className="hide-sm">Role</span>
-                            <span role="columnheader" className="hide-md">Branches</span>
-                            <span role="columnheader">Status</span>
-                            <span role="columnheader" className="col-end">Actions</span>
-                        </div>
-                        {rows.map((row) => (
-                            <UserRow
-                                key={`${row.account_type}-${row.id}`}
-                                row={row}
-                                isOpen={openIds.has(`${row.account_type}-${row.id}`)}
-                                onToggle={() => toggleOpen(`${row.account_type}-${row.id}`)}
-                                onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
-                                onToggleActive={onToggleActive}
-                                toggleBusy={toggleKey === `${row.account_type}-${row.id}`}
-                                isSelf={!!me?.email && String(row.email).toLowerCase() === String(me.email).toLowerCase()}
-                                roleText={row.role_display || roleLabel(row.role)}
-                            />
-                        ))}
-                    </div>
-                )}
-            </SectionCard>
-
-            <FormDrawer
-                open={drawer.open}
-                title={drawer.editing ? 'Edit user' : 'Add user'}
-                sub={drawer.editing ? `Editing ${drawer.editing.email}` : 'Create a staff account and assign access.'}
-                onClose={close}
-                width={500}
-                footer={(
-                    <div className="entity-form-foot">
-                        {submitAttempted && !isValid && (
-                            <span className="entity-form-foot__hint" role="status">
-                                Fix the highlighted fields to save.
-                            </span>
-                        )}
-                        <div className="entity-form-foot__actions">
-                            <AppButton
-                                variant="ghost"
-                                size="md"
-                                onClick={close}
-                                disabled={saving}
-                                icon={<IconX size={13} />}
-                            >
-                                Cancel
-                            </AppButton>
-                            <AppButton
-                                variant="primary"
-                                size="md"
-                                onClick={onSubmit}
-                                loading={saving}
-                                icon={<IconCheck size={13} />}
-                                type="submit"
-                            >
-                                {saving ? 'Saving...' : drawer.editing ? 'Save changes' : 'Add user'}
-                            </AppButton>
-                        </div>
-                    </div>
-                )}
-            >
-                <form onSubmit={onSubmit} className="drawer-form" noValidate>
-                    <AppDropdown
-                        label="Role"
-                        required
-                        value={form.role}
-                        onChange={handleRoleChange}
-                        options={formRoleOptions}
-                        allowClear={false}
-                        error={showErr('role')}
-                    />
-
-                    {drawer.editing && (
-                        <AppDropdown
-                            label="Status"
-                            value={form.is_active ? 'true' : 'false'}
-                            onChange={(value) => setForm((current) => ({ ...current, is_active: value === 'true' }))}
-                            options={STATUS_OPTIONS}
-                            allowClear={false}
-                        />
-                    )}
-
-                    {isEmployeeRole(form.role) && (
-                        <>
-                            <AppInput
-                                label="Employee code"
-                                required
-                                value={form.emp_code}
-                                onChange={updateField('emp_code')}
-                                onBlur={touchField('emp_code')}
-                                error={showErr('emp_code')}
-                                placeholder="e.g. EMP004"
-                                autoComplete="off"
-                            />
-                            <AppDropdown
-                                label={allowsMultiBranch(form.role) ? 'Branch access (multi-select)' : 'Branch access'}
-                                required
-                                multiple={allowsMultiBranch(form.role)}
-                                value={allowsMultiBranch(form.role) ? form.branch_ids : (form.branch_ids[0] || '')}
-                                onChange={handleBranchChange}
-                                options={branchOptions}
-                                placeholder={allowsMultiBranch(form.role) ? 'Select one or more branches...' : 'Select branch...'}
-                                error={showErr('branch_ids')}
-                            />
-                        </>
-                    )}
-
-                    <AppInput
-                        label="Name"
-                        required
-                        value={form.full_name}
-                        onChange={updateField('full_name')}
-                        onBlur={touchField('full_name')}
-                        error={showErr('full_name')}
-                        placeholder="Full name"
-                        autoComplete="name"
-                    />
-
-                    <AppInput
-                        label="Email ID"
-                        required
-                        type="email"
-                        value={form.email}
-                        onChange={updateField('email')}
-                        onBlur={touchField('email')}
-                        error={showErr('email')}
-                        placeholder="user@sunaar.com"
-                        autoComplete="off"
-                    />
-
-                    <AppInput
-                        label={drawer.editing ? 'New password (optional)' : 'Password'}
-                        required={!drawer.editing}
-                        type="password"
-                        value={form.password}
-                        onChange={updateField('password')}
-                        onBlur={touchField('password')}
-                        error={showErr('password')}
-                        hint={!showErr('password') ? 'At least 8 characters with uppercase, lowercase and a number.' : undefined}
-                        placeholder="At least 8 characters"
-                        autoComplete="new-password"
-                    />
-
-                    <AppInput
-                        label="Confirm password"
-                        required={!drawer.editing || !!form.password}
-                        type="password"
-                        value={form.password2}
-                        onChange={updateField('password2')}
-                        onBlur={touchField('password2')}
-                        error={showErr('password2')}
-                        placeholder="Re-enter password"
-                        autoComplete="new-password"
-                    />
-                </form>
-            </FormDrawer>
-
-            <BulkUploadDialog
-                open={bulkOpen}
-                title="Bulk Upload - Users"
-                templateNote="5 columns. Branch Code must match an existing showroom (e.g. CHK, MMK). Imported users are created as role 'user', Active, in that branch."
-                acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Email', 'Password']}
-                onClose={() => setBulkOpen(false)}
-                onDownloadTemplate={() => orgApi.usersTemplate()}
-                onUpload={onBulkUpload}
-            />
-
-            <ConfirmDialog
-                open={confirm.open}
-                busy={delBusy}
-                title="Delete user?"
-                message={confirm.row ? `"${confirm.row.full_name} <${confirm.row.email}>" will be permanently deleted.` : ''}
-                confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
-                onConfirm={onDelete}
-            />
-        </div>
-    );
+    const { user } = useAuth();
+    const actorKey = `${userKey(user)}:${user?.role}:${userBranchIds(user).sort().join(',')}`;
+    return <UserDirectory key={actorKey} actor={user} actorKey={actorKey} />;
 };
-
+function UserDirectory({ actor, actorKey }) {
+    usePageHeaderSet({ label: 'Organisation', title: 'Users', tag: 'Employee login accounts and showroom access. Admin accounts appear in Admins.' });
+    const [params, setParams] = useSearchParams();
+    const filters = useMemo(() => userFilters(params), [params]);
+    const [filterDraft, setFilterDraft] = useState(filters);
+    const clearDraftRef = useRef(null);
+    const page = positivePage(params.get('page'));
+    const directory = useOrgDirectoryDraft(actorKey, 'users', emptyUserDirectoryDraft, sanitizeUserDirectoryDraft);
+    const { drawer, attempted, formFailure, listFailure, adminCreated, rowAction, actionFailure, bulkOpen, operation, dirty } = directory.state;
+    const [credentials, setCredentials] = useState({ password: '', password2: '' });
+    const form = { ...directory.state.form, ...credentials };
+    const passwordReentry = directory.state.passwordReentry && !credentials.password && !credentials.password2;
+    const busy = Boolean(operation);
+    const setAttempted = directory.setter('attempted');
+    const setRowAction = directory.setter('rowAction');
+    const setBulkOpen = directory.setter('bulkOpen');
+    const [loadLatestConfirm, setLoadLatestConfirm] = useState(null);
+    const [expanded, setExpanded] = useState(new Set());
+    const nameRef = useRef(null);
+    const addRef = useRef(null);
+    const failureRef = useRef(null);
+    const exportFailureRef = useRef(null);
+    const rosterQ = useApiQuery(['org', 'branches', 'user-lookup', actorKey], orgApi.branchesLookup, { refetchOnMount: 'always' });
+    const branches = rosterQ.data || [];
+    const rosterReady = Boolean(rosterQ.data) && !rosterQ.refreshError;
+    const listQ = useApiQuery(['org', 'users', actorKey, { ...filters, page, perPage: PAGINATION_PAGE_SIZE }],
+        async () => ({ ...(await orgApi.usersList({ ...filters, page, perPage: PAGINATION_PAGE_SIZE })), applied: filters }), { placeholderData: (previous) => previous, refetchOnMount: 'always' });
+    const data = listQ.data;
+    const rows = data?.data || [];
+    const pagination = data?.pagination;
+    const showingPrevious = data?.applied && signature(data.applied) !== signature(filters);
+    const observed = drawer.editing && rows.find((row) => userKey(row) === userKey(drawer.editing));
+    const serverUnavailable = Boolean(drawer.editing && data && !listQ.isFetching && !showingPrevious && !observed);
+    const serverChanged = Boolean(observed && userRecordFingerprint(observed) !== userRecordFingerprint(drawer.editing));
+    const actionObserved = rowAction && rows.find((row) => userKey(row) === userKey(rowAction.row));
+    const actionUnavailable = Boolean(rowAction && data && !listQ.isFetching && !showingPrevious && !actionObserved);
+    const actionChanged = Boolean(actionObserved && userRecordFingerprint(actionObserved) !== userRecordFingerprint(rowAction.row));
+    const validationContext = { actor, current: drawer.editing, branches, rosterReady, passwordReentry };
+    const errors = validateUserForm(form, validationContext);
+    const branchOptions = branches.map((branch) => ({ value: String(branch.id), label: [branch.code, branch.name || branch.city].filter(Boolean).join(' · ') }));
+    const historicalAssignments = userAssignments(drawer.editing).filter((assigned) => !branches.some((branch) => String(branch.id) === assigned.id));
+    const assignmentOptions = [...historicalAssignments.map((assigned) => ({ value: assigned.id, label: `${assigned.label} · current assignment`, disabled: true })), ...branchOptions];
+    const statusOptions = form.is_active === '' ? [{ value: '', label: 'Not recorded · unchanged', disabled: true }, ...USER_STATUS_OPTIONS] : USER_STATUS_OPTIONS;
+    const setPage = useCallback((next) => { if (!directory.read().operation) setParams(userFilterParams(params, filters, positivePage(next)), { replace: true }); }, [params, filters, setParams, directory.read]);
+    useEffect(() => { setFilterDraft(clearDraftRef.current || filters); clearDraftRef.current = null; }, [filters]);
+    useEffect(() => { if (formFailure && !busy) failureRef.current?.focus(); }, [formFailure, busy]);
+    useEffect(() => { if (listFailure && !busy) exportFailureRef.current?.focus(); }, [listFailure, busy]);
+    useEffect(() => { if (data && !listQ.isFetching && !showingPrevious && page > positivePage(pagination?.pages)) setPage(positivePage(pagination?.pages)); }, [data, listQ.isFetching, showingPrevious, page, pagination?.pages, setPage]);
+    const invalidate = () => { for (const key of ['users', 'admins', 'dashboard']) queryClient.invalidateQueries({ queryKey: ['org', key] }); };
+    const applyFilters = (next) => { if (!directory.read().operation) setParams(userFilterParams(params, next), { replace: true }); };
+    const apply = () => { if (directory.read().operation) return false; applyFilters(filterDraft); return true; };
+    const discard = () => { if (directory.reset()) setCredentials({ password: '', password2: '' }); };
+    /* The close path (Cancel, Escape, scrim, close button) is FormDrawer's own isDirty guard.
+       Only "Load latest" keeps a page-level prompt: it discards and then reopens the form on
+       the latest record, a follow-up action FormDrawer's guard cannot express. */
+    const requestLoadLatest = (row) => { if (directory.read().operation) return; if (dirty) setLoadLatestConfirm({ action: () => openForm(row) }); else openForm(row); };
+    const openForm = (row = null) => {
+        if (directory.read().operation) return;
+        const value = userDraftForm(userForm(row));
+        directory.update({ drawer: { open: true, editing: userDraftContext(row) }, form: value, baseline: value, passwordReentry: false, attempted: false, formFailure: '' });
+        setCredentials({ password: '', password2: '' });
+    };
+    const updateField = (key, value) => {
+        if (directory.read().operation) return;
+        if (key === 'password' || key === 'password2') {
+            setCredentials(current => ({ ...current, [key]: value }));
+            directory.update({ passwordReentry: true });
+        } else directory.update(current => ({ form: { ...current.form, [key]: key === 'emp_code' ? String(value || '').toUpperCase() : value } }));
+    };
+    const changeRole = role => directory.update(current => ({ form: { ...current.form, role, branch_ids: allowsMultiBranch(role) ? current.form.branch_ids : current.form.branch_ids.slice(0, 1) } }));
+    const fieldError = (key) => attempted ? errors[key] : undefined;
+    const onSubmit = async (event) => {
+        event?.preventDefault();
+        if (directory.read().operation || serverChanged || serverUnavailable || (drawer.editing && (listQ.isFetching || listQ.refreshError))) return;
+        setAttempted(true);
+        const invalid = Object.keys(validateUserForm(form, validationContext));
+        if (invalid.length) { requestAnimationFrame(() => document.getElementById(`org-users-${invalid[0]}`)?.focus()); return; }
+        directory.update({ formFailure: '' });
+        const ticket = directory.begin('save', { kind: drawer.editing ? 'update' : 'create', target: drawer.editing });
+        if (!ticket) return;
+        try {
+            if (drawer.editing) await orgApi.userUpdate(drawer.editing.account_type, drawer.editing.id, userPayload(form, drawer.editing));
+            else await orgApi.userCreate(userPayload(form));
+            if (!directory.current(ticket)) return;
+            invalidate();
+            if (directory.visible()) { toast.success(drawer.editing ? 'User updated.' : 'Account added.'); setCredentials({ password: '', password2: '' }); }
+            directory.reset(ticket);
+            if (!drawer.editing && !isEmployeeRole(form.role)) directory.update({ adminCreated: true });
+        } catch (error) { directory.update({ formFailure: safeAccountFailure(error, 'Save failed. Your changes are retained.') }, ticket); }
+        finally { directory.finish(ticket); }
+    };
+    const openAction = (type, row) => directory.update({ rowAction: { type, row }, actionFailure: '' });
+    const onRowAction = async () => {
+        if (!rowAction || directory.read().operation) return;
+        if (actionUnavailable) { setRowAction(null); return; }
+        if (actionChanged) { setRowAction(null); openForm(actionObserved); return; }
+        if (listQ.refreshError) { await listQ.refetch(); return; }
+        if (listQ.isFetching || showingPrevious) return;
+        directory.update({ actionFailure: '' });
+        const ticket = directory.begin(rowAction.type, { kind: 'update', target: rowAction.row });
+        if (!ticket) return;
+        try {
+            if (rowAction.type === 'delete') await orgApi.userDelete(rowAction.row.account_type, rowAction.row.id);
+            else await orgApi.userUpdate(rowAction.row.account_type, rowAction.row.id, { ...userPayload(userForm(rowAction.row), rowAction.row), is_active: !rowAction.row.is_active });
+            if (!directory.current(ticket)) return;
+            if (directory.visible()) toast.success(rowAction.type === 'delete' ? 'User deleted.' : rowAction.row.is_active ? 'User marked inactive.' : 'User marked active.');
+            directory.update({ rowAction: null }, ticket); invalidate();
+        } catch (error) { directory.update({ actionFailure: safeAccountFailure(error, 'The change could not be saved. Try again.') }, ticket); }
+        finally { directory.finish(ticket); }
+    };
+    const onBulkUpload = async (file) => {
+        directory.update({ uploadResult: null, uploadFailure: '' });
+        const ticket = directory.begin('upload');
+        if (!ticket) throw new Error('Another action is still running. Try again when it finishes.');
+        try {
+            const result = safeUserUploadResult(await orgApi.usersBulk(file));
+            if (!directory.current(ticket)) throw new Error('This session ended. Sign in again to review the directory.');
+            directory.update({ uploadResult: result }, ticket); invalidate(); return result;
+        } catch (error) {
+            directory.update({ uploadFailure: 'Upload failed.' }, ticket);
+            throw new Error('Upload failed. Your selected file can be retried; after navigation, choose the file again.');
+        } finally { directory.finish(ticket); }
+    };
+    const onExport = async () => {
+        directory.update({ listFailure: '' });
+        const ticket = directory.begin('export');
+        if (!ticket) return;
+        try {
+            const result = await fetchAllPages(async (args) => { const response = await orgApi.usersList(args); return { rows: response.data, pagination: response.pagination }; }, filters, { perPage: PAGINATION_PAGE_SIZE });
+            if (!directory.current(ticket)) return;
+            /* SEC-19: the file states what it is and which filters made it;
+               employee and showroom codes stay text (leading zeros kept). */
+            const meta = {
+                report: 'User accounts',
+                scope: 'All user accounts',
+                filters: [
+                    ['Search', filters.q?.trim() || 'None'],
+                    ['Status', filters.is_active.length ? filters.is_active.map((value) => userStatus(value === 'true')).join(', ') : 'All statuses'],
+                    ['Showroom', filters.branch_id.length
+                        ? filters.branch_id.map((value) => branchOptions.find((option) => option.value === value)?.label || `Showroom ${value} · outside current roster`).join(', ')
+                        : 'All showrooms'],
+                ],
+                dateBasis: 'Not date-filtered; sign-in and created times as recorded',
+                coverage: 'Every record matching the filters, all pages, when the file was made',
+            };
+            downloadCsv(`users-${businessToday()}.csv`, toReportCsv(meta, result.rows, [
+                { key: 'emp_code', label: 'Employee Code', text: true }, { key: 'full_name', label: 'Name' }, { key: 'email', label: 'Email' }, { key: 'role', label: 'Role' },
+                { key: 'branch_code', label: 'Branch', text: true }, { key: 'branch_ids', label: 'Branch Access', format: (_value, row) => assignmentText(row) },
+                { key: 'is_active', label: 'Active', format: (value) => value === true ? true : value === false ? false : '' }, { key: 'last_login_at', label: 'Last Login', format: (value) => value || '' }, { key: 'created_at', label: 'Created', format: (value) => value || '' },
+            ]));
+            if (directory.visible()) toast.success(`Exported ${orgFullCount(result.total)} user records.`);
+        } catch (error) { directory.update({ listFailure: 'Export failed. No partial file was downloaded.' }, ticket); }
+        finally { directory.finish(ticket); }
+    };
+    const activeFilters = [
+        ...(filters.q ? [{ key: 'q', label: 'User search applied', onRemove: () => applyFilters({ ...filters, q: '' }) }] : []),
+        ...filters.is_active.map((value) => ({ key: `status:${value}`, label: userStatus(value === 'true'), onRemove: () => applyFilters({ ...filters, is_active: filters.is_active.filter((item) => item !== value) }) })),
+        ...filters.branch_id.map((value) => ({ key: `branch:${value}`, label: branchOptions.find((option) => option.value === value)?.label || `Showroom ${value} · outside current roster`, onRemove: () => applyFilters({ ...filters, branch_id: filters.branch_id.filter((item) => item !== value) }) })),
+    ];
+    const actions = (row) => {
+        const statusKnown = row.is_active === true || row.is_active === false;
+        const isSelf = userKey(actor) === userKey(row);
+        const hasRequiredContext = !Object.keys(validateUserForm(userForm(row), { actor, current: row, branches, rosterReady })).length;
+        return <><AppButton variant="secondary" size="sm" icon={<IconEdit size={13} />} disabled={busy || showingPrevious} onClick={() => openForm(row)} aria-label={`Edit ${row.full_name || 'user'}`}>Edit</AppButton>
+            <AppButton variant="secondary" size="sm" disabled={busy || showingPrevious || isSelf || !statusKnown || !hasRequiredContext} onClick={() => openAction('status', row)} aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name || 'user'}`} title={isSelf ? 'You cannot deactivate your own account.' : !statusKnown || !hasRequiredContext ? 'Edit this record to review missing status or required fields first.' : undefined}>{row.is_active ? 'Deactivate' : 'Activate'}</AppButton>
+            <AppButton variant="danger" size="sm" icon={<IconTrash size={13} />} disabled={busy || showingPrevious || isSelf} onClick={() => openAction('delete', row)} aria-label={`Delete ${row.full_name || 'user'}`} title={isSelf ? 'You cannot delete your own account.' : undefined}>Delete</AppButton></>;
+    };
+    const removedAssignments = drawer.editing ? userBranchIds(drawer.editing).filter((id) => !form.branch_ids.includes(id)) : [];
+    /* U151 (CLEANUP-R1-G8-FU2): the delete message already recommends
+       deactivating an account that carries history, so the dialog offers that
+       as a third control. It retargets this same dialog at the status action
+       the row's own Deactivate button runs — it does not write anything by
+       itself, so the change is still confirmed explicitly. Offered only when
+       that status action is actually available for this row: the account is
+       active, it is not the signed-in user, its record is current and it has
+       the fields the status update needs (the same guard as actions()). */
+    const deactivateInstead = rowAction?.type === 'delete' && rowAction.row.is_active === true
+        && !actionUnavailable && !actionChanged && !listQ.refreshError && !showingPrevious
+        && userKey(actor) !== userKey(rowAction.row)
+        && !Object.keys(validateUserForm(userForm(rowAction.row), { actor, current: rowAction.row, branches, rosterReady })).length
+        ? { label: 'Deactivate instead', onClick: () => { directory.update({ actionFailure: '' }); setRowAction({ ...rowAction, type: 'status' }); } }
+        : null;
+    return <PageContainer className="org-report-page org-users-page">
+        <AppFilterBar className="org-users-filters" onApply={apply} onReset={() => applyFilters(EMPTY_FILTERS)} applyLabel="Apply user filters" activeFilters={activeFilters}
+            actions={<><AppButton className="org-users-apply" variant="secondary" onClick={apply} disabled={busy}>Apply user filters</AppButton>
+                <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching || rosterQ.isFetching} disabled={busy} onClick={() => { listQ.refetch(); rosterQ.refetch(); }}>Refresh</AppButton>
+                <AppButton variant="secondary" icon={<IconUpload size={13} />} disabled={busy} onClick={() => setBulkOpen(true)}>Bulk upload</AppButton>
+                <AppButton variant="secondary" icon={<IconDownload size={13} />} loading={operation === 'export'} disabled={busy} onClick={onExport}>Export filtered</AppButton>
+                <AppButton ref={addRef} variant="primary" icon={<IconPlus size={13} />} disabled={busy} onClick={() => openForm()}>Add user</AppButton></>}>
+            <AppSearchBar label="Search users" value={filterDraft.q} disabled={busy} onChange={(q) => { if (directory.read().operation) return; setFilterDraft((current) => ({ ...current, q })); if (!q && (filters.q || page !== 1)) { clearDraftRef.current = { ...filterDraft, q: '' }; applyFilters({ ...filters, q: '' }); } }} placeholder="Name, email or employee code" onSubmit={apply} />
+            <AppDropdown label="Status filter" multiple value={filterDraft.is_active} options={USER_STATUS_OPTIONS} disabled={busy} onChange={(is_active) => setFilterDraft((current) => ({ ...current, is_active }))} placeholder="All statuses" />
+            <AppDropdown label="Showroom filter" multiple value={filterDraft.branch_id} options={[...filterDraft.branch_id.filter((id) => !branchOptions.some((option) => option.value === id)).map((id) => ({ value: id, label: `Showroom ${id} · outside current roster`, disabled: true })), ...branchOptions]} disabled={busy || !rosterReady} onChange={(branch_id) => setFilterDraft((current) => ({ ...current, branch_id }))} placeholder="All showrooms" />
+        </AppFilterBar>
+        {signature(filterDraft) !== signature(filters) && <p className="org-report-note" role="status">Filters changed. Apply user filters to update the list.</p>}
+        {showingPrevious && <p className="org-report-notice" role="status">Loading the requested filters. Previously loaded users remain visible.</p>}
+        {listQ.backgroundError && <p className="org-report-notice" role="status">Refresh failed. Previously loaded users remain visible; use Refresh to retry.</p>}
+        {rosterQ.refreshError && <div className="org-report-notice" role="status">Showroom roster could not be refreshed. Existing assignments remain visible.<AppButton variant="secondary" loading={rosterQ.isFetching} disabled={busy} onClick={rosterQ.refetch}>Refresh showrooms</AppButton></div>}
+        {listFailure && <p className="org-report-error" ref={exportFailureRef} tabIndex={-1} role="alert">{listFailure}</p>}
+        {adminCreated && actor?.role === 'super_admin' && <p className="org-report-notice" role="status">Admin account added. It appears in the separate <Link className="org-report-link" to="/org/admins">Admins directory</Link>.</p>}
+        <SectionCard id="org-users-list" title="Users" sub={data ? `${orgCount(pagination?.total)} matching employee login accounts` : 'Employee login account directory'}>
+            <AppDataTable caption="User directory" rows={rows} loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(data)} error={listQ.error} onRetry={listQ.refetch}
+                columns={[{ key: 'full_name', label: 'User', render: (row) => <span className="org-users-identity"><strong title={row.full_name}>{row.full_name || 'Not recorded'}</strong><span>{row.emp_code || 'Code not recorded'}</span></span> },
+                    { key: 'email', label: 'Email', render: (row) => row.email || 'Not recorded' }, { key: 'role', label: 'Role', render: (row) => userRole(row.role) },
+                    { key: 'branch_ids', label: 'Showroom access', render: (row) => <span title={userAssignments(row).map((branch) => branch.label).join(', ')}>{assignmentText(row)}</span> }, { key: 'is_active', label: 'Status', render: (row) => userStatus(row.is_active) }]}
+                actions={actions} getRowId={userKey} mobileCard={(row) => <MobileDataCard title={row.full_name || 'Not recorded'} meta={row.emp_code || 'Code not recorded'} fields={[
+                    { label: 'Email', value: row.email || 'Not recorded' }, { label: 'Role', value: userRole(row.role) }, { label: 'Showrooms', value: assignmentText(row) }, { label: 'Status', value: userStatus(row.is_active) },
+                ]} />}
+                expanded={expanded} onExpandedChange={setExpanded} expandLabel={(row) => `${row.full_name || 'user'} access`} renderExpandedRow={(row) => <dl className="org-users-details"><div><dt>Showroom assignments, in recorded order</dt><dd>{userAssignments(row).length ? userAssignments(row).map((branch) => <p key={branch.id}>{branch.label}</p>) : 'Not assigned'}</dd></div><div><dt>Recorded primary showroom</dt><dd>{row.branch_id ? userAssignments(row).find((branch) => branch.id === String(row.branch_id))?.label || `Showroom ${row.branch_id} · details unavailable` : 'Not assigned'}</dd></div></dl>}
+                emptyTitle={activeFilters.length ? 'No Users Match These Filters' : 'No Users Yet'} emptyMessage="Change the filters or add an employee login account. Admin accounts appear in Admins."
+                pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
+        </SectionCard>
+        <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit user' : 'Add user'} sub="Choose the account role and showroom access. Passwords are never kept in navigation drafts."
+            onClose={discard} isDirty={dirty} busy={busy} initialFocusRef={nameRef} fallbackFocusRef={addRef}
+            discardTitle="Discard user changes?" discardMessage="Your unsaved account changes will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
+            footer={({ requestClose }) => <div className="org-users-form-actions"><AppButton variant="secondary" disabled={busy} onClick={requestClose}>Cancel</AppButton><AppButton loading={operation === 'save'} disabled={busy || serverChanged || serverUnavailable || Boolean(drawer.editing && (listQ.isFetching || listQ.refreshError))} onClick={onSubmit}>{drawer.editing ? 'Save changes' : 'Add user'}</AppButton></div>}>
+            <form onSubmit={onSubmit} className="org-users-form" noValidate>
+                {dirty && <p className="org-report-note">Unsaved account details retained in this session. Password fields must be re-entered after navigation.</p>}
+                {serverUnavailable && <p className="org-report-notice" role="status">This user is no longer in the current results. Close this form and locate the latest record before saving.</p>}
+                {serverChanged && <div className="org-report-notice" role="status"><p>This user changed after editing began. Review the latest record before saving.</p><AppButton variant="secondary" disabled={busy} onClick={() => requestLoadLatest(observed)}>Load latest user</AppButton></div>}
+                {drawer.editing && listQ.refreshError && <div className="org-report-notice" role="status">Refresh the directory before saving these changes.<AppButton variant="secondary" disabled={busy} loading={listQ.isFetching} onClick={listQ.refetch}>Refresh directory</AppButton></div>}
+                <AppInput ref={nameRef} id="org-users-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} error={fieldError('full_name')} autoComplete="name" />
+                <AppInput id="org-users-email" label="Email" required type="email" value={form.email} disabled={busy} onChange={(value) => updateField('email', value)} error={fieldError('email')} autoComplete="off" />
+                <AppDropdown id="org-users-role" label="Role" required value={form.role} disabled={busy || Boolean(drawer.editing && userKey(actor) === userKey(drawer.editing))} options={userRoleOptions(actor, drawer.editing)} allowClear={false} onChange={changeRole} error={fieldError('role')} />
+                {isEmployeeRole(form.role) && <>
+                    <AppInput id="org-users-emp_code" label="Employee code" required value={form.emp_code} disabled={busy} onChange={(value) => updateField('emp_code', value)} error={fieldError('emp_code')} autoComplete="off" />
+                    {(!rosterReady || !branches.length) && <div className="org-report-notice" role="status">{rosterQ.loading ? 'Loading the active showroom roster.' : 'Active showroom choices are unavailable. Existing assignments can remain unchanged.'}<AppButton variant="secondary" disabled={busy} loading={rosterQ.isFetching} onClick={rosterQ.refetch}>Refresh assignment choices</AppButton></div>}
+                    <AppDropdown id="org-users-branch_ids" label={allowsMultiBranch(form.role) ? 'Showroom access (multiple)' : 'Showroom access'} required multiple={allowsMultiBranch(form.role)} value={allowsMultiBranch(form.role) ? form.branch_ids : form.branch_ids[0] || ''} disabled={busy || !rosterReady} options={assignmentOptions} onChange={(value) => updateField('branch_ids', allowsMultiBranch(form.role) ? value.map(String) : value ? [String(value)] : [])} error={fieldError('branch_ids')} />
+                    {!allowsMultiBranch(form.role) && form.branch_ids.length > 1 && <p className="org-report-note">This account has {form.branch_ids.length} recorded assignments. They remain unchanged unless you choose a different showroom or role.</p>}
+                    {historicalAssignments.filter((assigned) => form.branch_ids.includes(assigned.id)).map((assigned) => <div className="org-users-historical" key={assigned.id}><p className="org-report-note">{assigned.label} · {rosterReady ? 'outside active roster, retained.' : 'current assignment; roster status unavailable.'}</p><AppButton variant="secondary" disabled={busy} onClick={() => updateField('branch_ids', form.branch_ids.filter((id) => id !== assigned.id))} aria-label={`Remove existing assignment ${assigned.id}`}>Remove assignment</AppButton></div>)}
+                    {removedAssignments.length > 0 && <p className="org-report-notice" role="status">Saving will remove these recorded assignments: {removedAssignments.map((id) => userAssignments(drawer.editing).find((branch) => branch.id === id)?.label || id).join(', ')}.</p>}
+                </>}
+                {!isEmployeeRole(form.role) && <p className="org-report-note">Admin accounts have no showroom assignment or employee code and appear in the Admins directory.</p>}
+                {passwordReentry && <div className="org-report-notice" role="status">Password fields were not restored. Re-enter them before saving.{drawer.editing && <AppButton variant="secondary" disabled={busy} onClick={() => { if (directory.update({ passwordReentry: false })) setCredentials({ password: '', password2: '' }); }}>Skip password change</AppButton>}</div>}
+                <AppInput id="org-users-password" label={drawer.editing ? 'New password (optional)' : 'Password'} required={!drawer.editing || passwordReentry} type="password" value={form.password} disabled={busy} onChange={(value) => updateField('password', value)} error={fieldError('password')} hint="At least 8 characters with uppercase, lowercase and a number." autoComplete="new-password" />
+                <AppInput id="org-users-password2" label="Confirm password" required={!drawer.editing || Boolean(form.password) || passwordReentry} type="password" value={form.password2} disabled={busy} onChange={(value) => updateField('password2', value)} error={fieldError('password2')} autoComplete="new-password" />
+                {drawer.editing && <AppDropdown id="org-users-is_active" label="Status" value={form.is_active} disabled={busy || userKey(actor) === userKey(drawer.editing)} options={statusOptions} allowClear={false} placeholder="Not recorded · unchanged" onChange={(value) => updateField('is_active', value)} />}
+                {drawer.editing && <p className="org-report-note">Inactive accounts cannot sign in. Unrecorded status stays unchanged unless you select a status.</p>}
+                {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
+            </form>
+        </FormDrawer>
+        <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard user changes?" message="Your unsaved account changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
+            onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
+        <ConfirmDialog open={Boolean(rowAction)} busy={busy || Boolean(rowAction && listQ.isFetching)} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'}
+            title={rowAction?.type === 'delete' ? 'Delete user?' : rowAction?.row.is_active ? 'Deactivate user?' : 'Activate user?'}
+            confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : listQ.refreshError ? 'Refresh directory' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'} fallbackFocusRef={addRef}
+            message={<>{rowAction && `“${rowAction.row.full_name}” (${rowAction.row.emp_code || rowAction.row.email}) ${rowAction.type === 'delete' ? 'will be permanently deleted. An account with sign-in or business history cannot be deleted; deactivate it instead to keep that history.' : rowAction.row.is_active ? 'will become inactive and can no longer sign in.' : 'will become active and can sign in with its assigned role and showroom access.'}`}
+                {actionUnavailable && <span className="org-users-action-error" role="status">This user is no longer in the current results. Locate its latest record before continuing.</span>}
+                {actionChanged && <span className="org-users-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
+                {listQ.refreshError && <span className="org-users-action-error" role="status">The directory refresh failed. Refresh it before confirming this change.</span>}
+                {actionFailure && <span className="org-users-action-error" role="alert">{actionFailure}</span>}</>}
+            onCancel={() => setRowAction(null)} onConfirm={onRowAction} secondaryAction={deactivateInstead} />
+        <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Users" templateNote="Branch Code must match the active showroom roster. Imports create active User-role accounts. Passwords in this importer require at least 8 characters. Staff-owned employee codes and existing email addresses are skipped; review all reported row errors."
+            acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Email', 'Password']} maxFileBytes={8 * 1024 * 1024}
+            uploadState={{ pending: operation === 'upload', result: directory.state.uploadResult, failure: directory.state.uploadFailure }}
+            onUploadReset={() => directory.update({ uploadResult: null, uploadFailure: '' })}
+            onClose={() => directory.update({ bulkOpen: false, uploadResult: null, uploadFailure: '' })} onDownloadTemplate={orgApi.usersTemplate} onUpload={onBulkUpload} />
+    </PageContainer>;
+}
 export default UsersList;

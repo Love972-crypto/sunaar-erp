@@ -343,6 +343,50 @@ CREATE INDEX IF NOT EXISTS idx_ful_hist_ful ON orders.fulfilment_history (fulfil
 COMMENT ON TABLE orders.advance_fulfilment IS
     'Fulfilment lifecycle per advance order (FY-safe key). sent_to_vendor→confirmed→dispatched→received_at_ho→sent_to_showroom→received_at_showroom→delivered. Never mutates orders.advance_orders.';
 
+-- >>> W9-06 advance-order closure (owner decision OQ-11, sixth batch)
+/* ─── LATE CANCELLATION AND DIRECT COMPLETION ─────────────────────────
+   A cancellation once the piece has left the vendor (dispatched, received
+   at HO, sent to the showroom) records what happened to the physical piece:
+   returned to the vendor, kept at HO, or moved to showroom stock, with the
+   reference that proves it. An admin may mark an order done outside the
+   workflow only with a receipt reference. The disposition and reference of
+   the LATEST cancellation or direct completion are kept on the row (cleared
+   when the order is sent again); every earlier one stays in
+   orders.fulfilment_history.metadata_json with the tag list. Additive,
+   nullable and idempotent; existing rows keep NULL. */
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS cancel_disposition           TEXT;
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS cancel_disposition_reference TEXT;
+ALTER TABLE orders.advance_fulfilment ADD COLUMN IF NOT EXISTS done_receipt_reference       TEXT;
+
+DO $w9_06$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = 'orders' AND c.conname = 'advance_fulfilment_cancel_disposition_check'
+    ) THEN
+        ALTER TABLE orders.advance_fulfilment
+        ADD CONSTRAINT advance_fulfilment_cancel_disposition_check CHECK (
+            (cancel_disposition IS NULL AND cancel_disposition_reference IS NULL)
+            OR (cancel_disposition IN ('returned_to_vendor', 'retained_at_ho', 'moved_to_showroom_stock')
+                AND cancel_disposition_reference IS NOT NULL
+                AND char_length(BTRIM(cancel_disposition_reference)) BETWEEN 3 AND 200)
+        ) NOT VALID;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_namespace n ON n.oid = c.connamespace
+        WHERE n.nspname = 'orders' AND c.conname = 'advance_fulfilment_done_receipt_reference_check'
+    ) THEN
+        ALTER TABLE orders.advance_fulfilment
+        ADD CONSTRAINT advance_fulfilment_done_receipt_reference_check CHECK (
+            done_receipt_reference IS NULL
+            OR char_length(BTRIM(done_receipt_reference)) BETWEEN 3 AND 200
+        ) NOT VALID;
+    END IF;
+END $w9_06$;
+-- <<< W9-06 advance-order closure
+
 /* ═══════════════════════════════════════════════════════════════════════
    ENRICHMENT — product / vendor / PHOTO detail from the richer open-order SP
    SP_PROORDERSTATUSREPORTS_AllBranchInHO.

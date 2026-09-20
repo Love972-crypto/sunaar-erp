@@ -8,6 +8,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
+import { requireExport } from '../middleware/exportPolicy.js';
 import { isAcceptedImageUpload } from '../utils/imagePipeline.js';
 import * as ctrl from '../controllers/advanceOrders.controller.js';
 import * as ful from '../controllers/fulfilment.controller.js';
@@ -40,15 +41,27 @@ router.get ('/summary',  allowRead,  ctrl.summary);
 router.get ('/spec-options', allowRead, ctrl.specOptions);
 router.post('/spec-options', allowInv,  ctrl.addSpecOption);
 router.get ('/by-month', allowRead,  ctrl.byMonth);
-router.get ('/export',   allowRead,  ctrl.exportXlsx);
+/* Exports run requireExport(dataset) from middleware/exportPolicy.js (SEC-16).
+   OQ-17: export rights equal view rights, and the export reuses the list
+   query with req.user, so it covers exactly the viewer's scope. */
+router.get ('/export',   requireExport('advanceOrders'), ctrl.exportXlsx);
 router.get ('/order-photo/:id', allowReadV, ctrl.orderPhoto);   // reference photo from richer SP
 router.get ('/status',   allowAdmin, ctrl.status);
 router.post('/sync',     allowAdmin, ctrl.syncNow);
 
 /* ── fulfilment reads ── */
 router.get ('/fulfilment/vendors',      allowInv,    ful.vendors);
+/* RCPT-06 ageing of advance orders already with a vendor, in the vendor-order
+   buckets and owner SLAs (OQ-17: confirm within 2 days of sending, supply
+   within 15 days of confirmation). Inventory and admin see every showroom; a
+   showroom manager only their own (advanceOrderAgeing enforces both). Kept
+   above any /fulfilment/:param route. */
+router.get ('/fulfilment/ageing',       allowBM,     ful.ageing);
 router.get ('/fulfilment/vendor/list',  allowVendor, ful.vendorList);
-router.get ('/fulfilment/vendor/export.xlsx', allowVendor, ful.vendorExport);
+/* The export policy guard runs first, then the vendor-only guard; both admit
+   exactly 'vendor', and the service enforces the vendor's own orders.
+   exportPolicy.test.js and vendorFulfilmentPagination.test.js pin this line. */
+router.get ('/fulfilment/vendor/export.xlsx', requireExport('vendorFulfilment'), allowVendor, ful.vendorExport);
 router.get ('/fulfilment/vendor/counts', allowVendor, ful.vendorCounts);
 router.get ('/fulfilment/photo/:id',    allowReadV,  ful.photo);
 router.get ('/fulfilment',              allowReadV,  ful.detail);

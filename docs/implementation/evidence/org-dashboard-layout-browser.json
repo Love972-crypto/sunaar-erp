@@ -1,0 +1,118 @@
+{
+  "fixtureOnly": true,
+  "finalStateOnly": false,
+  "checks": [
+    {
+      "width": 360,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 390,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 430,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 768,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 1024,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 1280,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 1440,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 1920,
+      "allBreakdownColumnsVisible": "pass",
+      "noPageOverflow": "pass"
+    },
+    {
+      "width": 360,
+      "compactStates": {
+        "loading": [
+          {
+            "y": 534,
+            "height": 132
+          },
+          {
+            "y": 745,
+            "height": 132
+          }
+        ],
+        "error": [
+          {
+            "y": 534,
+            "height": 132
+          },
+          {
+            "y": 745,
+            "height": 132
+          }
+        ],
+        "empty": [
+          {
+            "y": 534,
+            "height": 132
+          },
+          {
+            "y": 745,
+            "height": 132
+          }
+        ]
+      }
+    },
+    {
+      "width": 1440,
+      "compactStates": {
+        "loading": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ],
+        "error": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ],
+        "empty": [
+          {
+            "y": 372.015625,
+            "height": 144
+          },
+          {
+            "y": 372.015625,
+            "height": 144
+          }
+        ]
+      }
+    }
+  ],
+  "errors": [],
+  "writes": []
+}

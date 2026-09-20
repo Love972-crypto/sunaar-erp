@@ -12,6 +12,7 @@ import {
     SectionCard,
 } from '../../../components/shared/index.js';
 import { getApiErrorMessage } from '../../../utils/errorText.js';
+import { readBlobError } from '../../../utils/workbookDownload.js';
 import { fullN } from '../../../utils/numberFormat.js';
 import { PAGINATION_PAGE_SIZE as PAGE_SIZE } from '../../../constants/pagination.js';
 
@@ -23,22 +24,26 @@ const compactNumberFormatter = new Intl.NumberFormat('en-IN', {
 
 const MODE_CONFIG = {
     below: {
-        queryKey: 'norm-shortages',
+        queryKey: Object.freeze(['norm-shortages']),
         load: stockApi.normShortages,
         exportXlsx: stockApi.normShortagesExportXlsx,
         sectionId: 'stx-below-product-norm',
         title: 'Below Product Norm',
         metricKey: 'shortagePcs',
-        metricHeader: 'Shortage PCS',
-        metricWord: 'short',
-        metricTitle: 'PCS short',
+        /* A physical gap ignores incoming orders, so it is never an orderable
+           quantity (RCPT-05). Norm Coverage shows the orderable allowance. */
+        metricHeader: 'Physical gap PCS (norm − stock)',
+        metricHelper: 'Not an orderable quantity — see Orderable allowance',
+        helper: 'Physical gap = norm − stock. Not an orderable quantity — see Orderable allowance in Norm Coverage.',
+        metricWord: 'gap',
+        metricTitle: 'PCS physical gap',
         tone: 'is-bad',
         mobileTitle: 'Below-norm filters',
         searchAriaLabel: 'Search below-norm showrooms or products',
-        caption: 'Showroom product weight slabs below Product PCS norm',
+        caption: 'Showroom product weight slabs with stock below Product PCS norm',
         staleMessage: 'The latest refresh failed. Showing the last loaded below-norm report.',
-        noNormMessage: 'Add showroom-wise Product PCS norms for this category to see shortages here.',
-        noCoverageMessage: 'No eligible showroom has stock coverage for this date, so shortages were not calculated.',
+        noNormMessage: 'Add showroom-wise Product PCS norms for this category to see physical gaps here.',
+        noCoverageMessage: 'No eligible showroom has stock coverage for this date, so physical gaps were not calculated.',
         searchEmptyTitle: 'No below-norm rows match this search',
         healthyEmptyTitle: 'All covered slabs meet their norms',
         healthyEmptyMessage: 'No showroom, product, and weight-slab combination is below its Product PCS norm.',
@@ -47,7 +52,10 @@ const MODE_CONFIG = {
         exportError: 'Could not download the below-norm report.',
     },
     above: {
-        queryKey: 'norm-overages',
+        /* Incoming and Exposure move when an order is sent, cancelled or
+           received, so the key sits under the ['stock', 'norm-coverage']
+           order-capacity prefix that those actions invalidate. */
+        queryKey: Object.freeze(['norm-coverage', 'norm-overages']),
         load: stockApi.normOverages,
         exportXlsx: stockApi.normOveragesExportXlsx,
         sectionId: 'stx-above-product-norm',
@@ -57,15 +65,18 @@ const MODE_CONFIG = {
         metricWord: 'over',
         metricTitle: 'PCS over',
         tone: 'is-warn',
+        /* Over-norm exposure (STOCK-13): stock plus incoming pieces above norm. */
+        exposure: true,
+        helper: 'Exposure = stock + incoming − norm. Incoming pieces are current open orders, added only to today’s stock. A slab without a reviewed stock scope counts stock only; its incoming reads Unknown.',
         mobileTitle: 'Above-norm filters',
         searchAriaLabel: 'Search above-norm showrooms or products',
-        caption: 'Showroom product weight slabs above Product PCS norm',
+        caption: 'Showroom product weight slabs whose stock, or stock plus incoming pieces, is above Product PCS norm',
         staleMessage: 'The latest refresh failed. Showing the last loaded above-norm report.',
         noNormMessage: 'Add showroom-wise Product PCS norms for this category to see excess stock here.',
         noCoverageMessage: 'No eligible showroom has stock coverage for this date, so overages were not calculated.',
         searchEmptyTitle: 'No above-norm rows match this search',
         healthyEmptyTitle: 'No covered slabs exceed their norms',
-        healthyEmptyMessage: 'No showroom, product, and weight-slab combination is above its Product PCS norm.',
+        healthyEmptyMessage: 'No showroom slab has stock, or stock plus incoming pieces, above its Product PCS norm.',
         exportFilename: (cat, date) => `above-norm-${cat}-${date}.xlsx`,
         exportSuccess: 'Above-norm Excel report downloaded.',
         exportError: 'Could not download the above-norm report.',
@@ -91,6 +102,39 @@ const slabText = (row, unit) => {
         ? fullN(min, 3)
         : `${fullN(min, 3)}–${fullN(max, 3)}`;
     return `${range} ${unit}`;
+};
+
+/* Why incoming pieces are unknown. Order controls missing or an earlier stock
+   date apply to the whole report; otherwise the slab has no reviewed scope.
+   Incoming is never shown as 0, and the reason is visible text, not only a
+   tooltip, so touch users see it too. */
+const INCOMING_UNKNOWN = Object.freeze({
+    unavailable: { text: 'order controls not installed', title: 'Stock order controls are not installed, so incoming pieces are not known.' },
+    earlier: { text: 'earlier stock date', title: 'Incoming pieces are current open orders, so they are added only to today’s stock.' },
+    scope: { text: 'stock scope not reviewed', title: 'This slab has no reviewed stock scope, so incoming pieces are not known.' },
+});
+const incomingUnknownKey = (report) => {
+    if (report?.commitmentsAvailable === false) return 'unavailable';
+    if (report?.commitmentsIncluded === false) return 'earlier';
+    return 'scope';
+};
+const IncomingValue = ({ row, reasonKey }) => {
+    if (!row.commitmentsUnknown && row.commitmentsPcs != null) return <NumberValue value={row.commitmentsPcs} />;
+    const reason = INCOMING_UNKNOWN[reasonKey] || INCOMING_UNKNOWN.scope;
+    return <span title={reason.title}>Unknown — {reason.text}</span>;
+};
+
+const ExposureValue = ({ row }) => {
+    if (row.exposurePcs == null) return <span title="Exposure could not be measured.">Unknown</span>;
+    const exposure = Math.max(0, Number(row.exposurePcs));
+    return (
+        <span
+            className={`stx-risk ${exposure > 0 ? 'is-warn' : 'is-empty'}`}
+            title={`${fullN(exposure)} PCS exposure = stock + incoming − norm${row.commitmentsUnknown ? ' (incoming unknown, stock only)' : ''}`}
+        >
+            {displayNumber(exposure)} over
+        </span>
+    );
 };
 
 const coverageLabel = (showroom) => showroom?.branchName
@@ -156,7 +200,7 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
     }, [cat, date, config.queryKey]);
 
     const reportQuery = useApiQuery(
-        ['stock', config.queryKey, { cat, date, page, perPage: PAGE_SIZE, q: debouncedQuery }],
+        ['stock', ...config.queryKey, { cat, date, page, perPage: PAGE_SIZE, q: debouncedQuery }],
         () => config.load(cat, {
             date,
             page,
@@ -170,6 +214,8 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
     const unit = report?.unit || (cat === 'diamond' ? 'ct' : 'g');
     const coverage = report?.coverage;
     const summary = report?.summary;
+    const incomingReasonKey = incomingUnknownKey(report);
+    const earlierStockDate = Boolean(config.exposure && report?.commitmentsAvailable !== false && report?.commitmentsIncluded === false);
     const missingShowrooms = Array.isArray(coverage?.missingShowrooms)
         ? coverage.missingShowrooms
         : [];
@@ -209,12 +255,26 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
             render: (row) => (
                 <span
                     className={`stx-risk ${config.tone}`}
-                    title={`${fullN(row[config.metricKey])} ${config.metricTitle}`}
+                    title={`${fullN(row[config.metricKey])} ${config.metricTitle}${config.metricHelper ? `. ${config.metricHelper}.` : ''}`}
                 >
                     {displayNumber(row[config.metricKey])} {config.metricWord}
                 </span>
             ),
         },
+        ...(config.exposure ? [
+            {
+                key: 'commitmentsPcs',
+                header: 'Incoming PCS',
+                align: 'right',
+                render: (row) => <IncomingValue row={row} reasonKey={incomingReasonKey} />,
+            },
+            {
+                key: 'exposurePcs',
+                header: 'Exposure PCS',
+                align: 'right',
+                render: (row) => <ExposureValue row={row} />,
+            },
+        ] : []),
         {
             key: 'actualWeight',
             header: `Actual Weight (${unit})`,
@@ -227,7 +287,7 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
             align: 'right',
             render: (row) => <NumberValue value={row.normWeight} digits={3} />,
         },
-    ], [config, unit]);
+    ], [config, unit, incomingReasonKey]);
 
     const exportReport = async () => {
         setExporting(true);
@@ -239,7 +299,10 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
             downloadBlob(blob, config.exportFilename(cat, date));
             toast.success(config.exportSuccess);
         } catch (error) {
-            toast.error(getApiErrorMessage(error, config.exportError));
+            /* GAP-11: the refusal travels inside the blob body (for example
+               the 422 row limit). Decode it first, or the reader is told to
+               check the fields instead of to narrow the selection. */
+            toast.error(getApiErrorMessage(await readBlobError(error), config.exportError));
         } finally {
             setExporting(false);
         }
@@ -289,6 +352,7 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
                 >
                     {displayNumber(summary?.affectedCells)} slabs ·{' '}
                     {displayNumber(summary?.[config.metricKey])} {config.metricTitle}
+                    {config.exposure && summary?.exposurePcs != null ? <> · {displayNumber(summary.exposurePcs)} PCS exposure</> : null}
                 </span>
             ) : 'Showroom × product × weight slab'}
         >
@@ -306,6 +370,22 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
                     ariaLabel={config.searchAriaLabel}
                 />
             </AppFilterBar>
+
+            {config.helper && (
+                <p className="stx-alert" role="note">{config.helper}</p>
+            )}
+
+            {config.exposure && report?.commitmentsAvailable === false && (
+                <div className="stx-alert is-warn" role="status">
+                    Stock order controls are not installed, so incoming pieces are unknown and exposure counts stock only.
+                </div>
+            )}
+
+            {earlierStockDate && (
+                <div className="stx-alert is-warn" role="status">
+                    Incoming pieces are current open orders, so they are added only to today’s stock. For this earlier date, incoming reads Unknown and exposure counts stock only.
+                </div>
+            )}
 
             {reportQuery.backgroundError && (
                 <div className="stx-alert is-warn">
@@ -359,6 +439,10 @@ export default function BelowProductNormSection({ cat, date, allowExport, mode =
                                 </span>
                             ),
                         },
+                        ...(config.exposure ? [
+                            { key: 'incoming', label: 'Incoming PCS', value: <IncomingValue row={row} reasonKey={incomingReasonKey} /> },
+                            { key: 'exposure', label: 'Exposure PCS', value: <ExposureValue row={row} /> },
+                        ] : []),
                         {
                             key: 'weight',
                             label: `Actual / norm weight (${unit})`,

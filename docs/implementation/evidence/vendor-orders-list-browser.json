@@ -1,0 +1,53 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    {
+      "width": 360,
+      "scrollWidth": 360
+    },
+    {
+      "width": 390,
+      "scrollWidth": 390
+    },
+    {
+      "width": 430,
+      "scrollWidth": 430
+    },
+    {
+      "width": 768,
+      "scrollWidth": 768
+    },
+    {
+      "width": 1024,
+      "scrollWidth": 1024
+    },
+    {
+      "width": 1280,
+      "scrollWidth": 1280
+    },
+    {
+      "width": 1440,
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1920,
+      "scrollWidth": 1920
+    }
+  ],
+  "checks": [
+    "?status=completed filters the list on load and highlights the Completed tile",
+    "completed tile reads \"receipt may be pending\"; Awaiting receipt tile shows the stats figure",
+    "rows are <tr>/<td> in the shared AppDataTable; no button[role=row] and no nested interactive controls",
+    "no header renders its raw column key; the photo column carries a screen-reader-only \"Photo\" name",
+    "created 2026-09-14T20:00Z renders as \"15 Sept · 01:30\" (IST) with TZ=America/New_York",
+    "typing ORD123 fires exactly one list request after the 300ms debounce",
+    "stats 500 → every tile \"—\" plus a notice; Retry reloads the counts",
+    "no horizontal overflow at 360–1920; the mobile card keeps Received and Sent",
+    "U106: every cancellable row checkbox is named \"Select order <order no>\", none \"Select record\"",
+    "bulk cancel previews ineligible reasons, pins expected_updated_at, and reports STATUS_CHANGED skips; the list refreshes",
+    "peek drawer cancel refreshes the drawer and the list underneath",
+    "/vendor/orders as the vendor role: URL status seeds the filter, vendor tiles only, no internal columns, no selection"
+  ],
+  "failures": [],
+  "istRendering": "15 Sept · 01:30"
+}

@@ -1,0 +1,15 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    1440
+  ],
+  "checks": [
+    "dirty date/product cancellation retains fields; explicit discard proceeds",
+    "previous product/date pending save restores on real route remount",
+    "late read cannot replace another product",
+    "malformed read disables editing and retry recovers",
+    "cache clear prevents late save draft resurrection/toast"
+  ],
+  "errors": []
+}

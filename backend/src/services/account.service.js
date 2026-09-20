@@ -18,11 +18,17 @@ const ROLE_DISPLAY = {
     vendor:         'Vendor',
 };
 
+/* Every SELECT carries session_version. Login signs it into new tokens as the
+   `sv` claim and resolveSession compares the two on every request, so logout
+   and password changes (which bump it) end all earlier sessions.
+   serializeAccount strips it, with password_hash, before anything reaches a
+   client. */
 const ADMIN_SELECT = `
     SELECT id,
            full_name,
            email,
            password_hash,
+           session_version,
            role,
            is_active,
            NULL::int       AS branch_id,
@@ -38,6 +44,7 @@ const EMPLOYEE_SELECT = `
            em.full_name,
            em.email,
            em.password_hash,
+           em.session_version,
            em.role,
            em.is_active,
            em.branch_id,
@@ -47,7 +54,9 @@ const EMPLOYEE_SELECT = `
            em.emp_code,
            'employee' AS account_type
       FROM employees em
- LEFT JOIN branches  b ON b.id = em.branch_id`;
+      /* HISTORICAL (W2-10): labels the signed-in employee's assigned
+         showroom. Sign-in and /me must still name it after it closes. */
+ LEFT JOIN core.branches b ON b.id = em.branch_id`;
 
 /* Vendor table has its own shape. Map to the same shared shape so the
    rest of the auth pipeline (markLastLogin, audit, JWT signing, /me)
@@ -57,6 +66,7 @@ const VENDOR_SELECT = `
            v.vendor_name      AS full_name,
            v.email,
            v.password_hash,
+           v.session_version,
            'vendor'::text     AS role,
            v.is_active,
            NULL::int          AS branch_id,
@@ -74,10 +84,25 @@ const VENDOR_SELECT = `
            'vendor'::text     AS account_type
       FROM vendors.accounts v`;
 
-/** Strip password_hash + decorate with role_display before sending to clients. */
+/* The table that owns an account type's credentials and session_version.
+   An unknown type is a programming error; it must never fall through to
+   another table's row with the same id. */
+const ACCOUNT_TABLES = Object.freeze({
+    admin:    'identity.admins',
+    employee: 'hr.employees',
+    vendor:   'vendors.accounts',
+});
+
+const accountTable = (accountType) => {
+    const table = ACCOUNT_TABLES[accountType];
+    if (!table) throw new Error(`Unknown account type "${accountType}".`);
+    return table;
+};
+
+/** Strip password_hash + session_version, decorate with role_display, before sending to clients. */
 export const serializeAccount = (acc) => {
     if (!acc) return null;
-    const { password_hash: _pwd, ...rest } = acc;
+    const { password_hash: _pwd, session_version: _sessionVersion, ...rest } = acc;
     return { ...rest, role_display: ROLE_DISPLAY[acc.role] || acc.role };
 };
 
@@ -139,20 +164,47 @@ export const findAccountById = async (accountType, id) => {
     return null;
 };
 
-/** Update password_hash for the right table. */
-export const updatePassword = async (accountType, id, passwordHash) => {
-    if (accountType === 'vendor') {
-        await pool.query(
-            `UPDATE vendors.accounts SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
-            [passwordHash, id],
-        );
-        return;
-    }
-    const table = accountType === 'admin' ? 'admins' : 'employees';
-    await pool.query(
-        `UPDATE ${table} SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+/**
+ * Replace an account's password and end every session it holds.
+ *
+ * The new hash and the session_version bump are one statement, so there is
+ * no moment where the new password is live and a token signed before the
+ * change still works. Pass a transaction client when the change must commit
+ * together with other writes (a password reset consumes its OTP and writes its
+ * audit row in the same transaction).
+ *
+ * Resolves to { id, email, session_version }, or null when no account has
+ * that id.
+ */
+export const updatePassword = async (accountType, id, passwordHash, client = pool) => {
+    const { rows } = await client.query(
+        `UPDATE ${accountTable(accountType)}
+            SET password_hash   = $1,
+                session_version = session_version + 1,
+                updated_at      = NOW()
+          WHERE id = $2
+      RETURNING id, email, session_version`,
         [passwordHash, id],
     );
+    return rows[0] || null;
+};
+
+/**
+ * End every session an account holds, on every device. Tokens signed with the
+ * previous session_version fail resolveSession on their next request; an open
+ * event stream closes at its next periodic check.
+ *
+ * Resolves to the new session_version, or null when no account has that id.
+ */
+export const bumpSessionVersion = async (client, accountType, id) => {
+    const { rows } = await (client || pool).query(
+        `UPDATE ${accountTable(accountType)}
+            SET session_version = session_version + 1
+          WHERE id = $1
+      RETURNING session_version`,
+        [id],
+    );
+    return rows.length ? rows[0].session_version : null;
 };
 
 /** Record a successful login timestamp. */

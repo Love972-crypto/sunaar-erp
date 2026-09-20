@@ -100,8 +100,9 @@
 }
 
 .scheme-call-notice.is-info {
-    border-color: var(--color-primary-border);
-    background: var(--color-primary-soft);
+    /* Pearl provenance note (approved canvas '.note': ice line, ice soft). */
+    border-color: var(--color-provenance-border);
+    background: var(--color-provenance-soft);
 }
 
 .scheme-call-notice.is-warning {
@@ -447,9 +448,10 @@
     gap: var(--space-3);
     margin-top: var(--space-1);
     padding: var(--card-pad-sm);
-    border: var(--app-border-width) solid var(--color-primary-border);
+    /* Canvas '.step' panel: a line border on the surface, no tint. */
+    border: var(--app-border-width) solid var(--color-border);
     border-radius: var(--r-card);
-    background: var(--color-primary-soft);
+    background: var(--color-surface);
 }
 
 .scheme-call-form h4 {

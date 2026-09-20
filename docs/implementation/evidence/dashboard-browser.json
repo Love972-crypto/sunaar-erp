@@ -1,0 +1,35 @@
+{
+  "fixtureOnly": true,
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "roles": [
+    "branch_manager",
+    "user"
+  ],
+  "checks": [
+    "head strip Σ/Σ at 8 widths without overflow",
+    "India date, target month, no /sales/insights, roster for picker",
+    "keyboard expansion with category grid and 4 head blocks; registered row not expandable",
+    "server-scoped selection on every request; applied codes listed; export matches applied filters",
+    "FY preset hides vs LM and notes the multi-month target month",
+    "showroom dropdown usable during 60s refetch; Refresh not busy",
+    "KPIs render before slow targets",
+    "targets 503 keeps KPIs with a danger alert and retry",
+    "sales failure stays No data with independent retry",
+    "failed background refresh shows a stale note",
+    "zero vs missing achievement, no-target note, sync time unavailable",
+    "founder flows: \"Not available for your role\", \"Source not configured\" and \"Could not load · retry shortly\" each shown for the right payload; the trend and the other figure still render",
+    "branch_manager and user role fixtures"
+  ],
+  "requests": 134,
+  "writes": [],
+  "errors": []
+}

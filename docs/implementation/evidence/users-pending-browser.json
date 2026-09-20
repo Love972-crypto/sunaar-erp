@@ -1,0 +1,1393 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "width": 390,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "width": 430,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "width": 768,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "width": 1024,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "width": 1280,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "width": 1440,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "width": 1920,
+      "pendingEditRemount": "pass",
+      "repeatSubmitBlocked": "pass",
+      "passwordNeverCachedOrRestored": "pass",
+      "failureRetryAndSuccessReset": "pass",
+      "unloadWarningAcrossNavigation": "pass"
+    },
+    {
+      "pendingCreateSuccessClearsRestoredForm": "pass",
+      "pendingConfirmationFailureRetry": "pass"
+    },
+    {
+      "pendingDeleteRemountSuccess": "pass",
+      "pendingExportRemount": "pass",
+      "cacheClearSuppressesLateDownload": "pass",
+      "newDraftSurvivesOldExportFinally": "pass"
+    },
+    {
+      "pendingUploadResultRestored": "pass",
+      "uploadFileNeverCachedOrRestored": "pass",
+      "untrustedResponseEchoNotCached": "pass",
+      "failedUploadRequiresFileReselect": "pass",
+      "partialResultRetry": "pass"
+    },
+    {
+      "logoutClearsOwner": "pass",
+      "sameActorLoginGetsNewOwner": "pass",
+      "lateSuccessCannotClearNewDraftOrToast": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "mutations": [
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 360",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 360",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 390",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 390",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 430",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 430",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 768",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 768",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1024",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1024",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1280",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1280",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1440",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1440",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1920",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ],
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Pending review 1920",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/users",
+      "payload": {
+        "full_name": "Pending new user",
+        "email": "pending@example.invalid",
+        "role": "user",
+        "emp_code": "PENDING1",
+        "branch_ids": [
+          9
+        ],
+        "is_active": true,
+        "password": "[synthetic credential redacted]"
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/103",
+      "payload": {
+        "full_name": "Fixture user 3",
+        "email": "fixture3@example.invalid",
+        "role": "branch_manager",
+        "emp_code": "FX03",
+        "branch_ids": [
+          9,
+          7
+        ],
+        "is_active": false
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/103",
+      "payload": {
+        "full_name": "Fixture user 3",
+        "email": "fixture3@example.invalid",
+        "role": "branch_manager",
+        "emp_code": "FX03",
+        "branch_ids": [
+          9,
+          7
+        ],
+        "is_active": false
+      }
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/org/users/employee/115",
+      "payload": "synthetic file"
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/users/bulk",
+      "payload": "synthetic file"
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/users/bulk",
+      "payload": "synthetic file"
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/users/bulk",
+      "payload": "synthetic file"
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/users/employee/101",
+      "payload": {
+        "full_name": "Old session edit",
+        "email": "fixture1@example.invalid",
+        "role": "inventory",
+        "emp_code": "FX01",
+        "branch_ids": [
+          10,
+          999,
+          7
+        ]
+      }
+    }
+  ],
+  "blockedExternal": [],
+  "apiRequests": [
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/103",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/103",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/115",
+      "method": "DELETE"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/bulk",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/bulk",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/bulk",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/auth/me",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users/employee/101",
+      "method": "PUT"
+    },
+    {
+      "endpoint": "/api/auth/logout",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/auth/login",
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/reporting-roster",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/pulse",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/day",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/targets/dashboard",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/sales/branches-trend",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/advance-orders/summary",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/products",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/vendors/orders/stats",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/branches/lookup",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/org/users",
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/events/stream",
+      "method": "GET"
+    }
+  ]
+}

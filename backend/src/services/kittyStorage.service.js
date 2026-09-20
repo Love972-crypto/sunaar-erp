@@ -11,9 +11,11 @@
 
 import fs from 'fs/promises';
 import path from 'path';
+import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { pool } from '../config/db.js';
 import { parseRso } from '../utils/rso.js';
+import { writeEntityChangeTx } from './entityChange.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'kitty-schema.sql');
@@ -49,7 +51,8 @@ let helpersLoadedAt = 0;
 const HELPER_TTL_MS = 5 * 60 * 1000;
 export const loadHelpers = async (force = false) => {
     if (!force && helpersLoadedAt && (Date.now() - helpersLoadedAt) < HELPER_TTL_MS) return;
-    const br = await pool.query(`SELECT id, code FROM branches`);
+    // HISTORICAL: resolves store codes on stored Kitty rows, including a since-closed showroom's past months.
+    const br = await pool.query(`SELECT id, code FROM core.branches`);
     const bm = new Map();
     for (const r of br.rows) if (r.code) bm.set(String(r.code).toUpperCase(), r.id);
     branchByCode = bm;
@@ -87,7 +90,23 @@ export const ensurePartition = async (yyyyMM) => {
 };
 
 /* ─── per-scheme cutoff config ─── */
-/** Read the cutoff config for a month → { default, perScheme:{name:no}, rows:[…] } */
+const CUTOFF_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MAX_CUTOFF = 32767;                                   // kitty.scheme_cutoffs.prematured_inst_no is SMALLINT
+const cutoffError = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
+
+/** Fingerprint of one month's saved cut-off rows — exactly what GET /kitty/config
+ *  showed. A save must send it back: a page whose load failed has none, and a
+ *  page that loaded before someone else saved has a stale one, so neither can
+ *  replace (DELETE) the month's cut-offs. Sorted in JS, so the database
+ *  collation never changes the value. */
+export const cutoffFingerprint = (yyyyMM, rows = []) => {
+    const canonical = rows
+        .map((r) => [String(r.scheme_name), Number(r.prematured_inst_no)])
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return createHash('sha256').update(JSON.stringify(['kitty.scheme_cutoffs', yyyyMM, canonical])).digest('hex');
+};
+
+/** Read the cutoff config for a month → { default, perScheme:{name:no}, rows:[…], fingerprint } */
 export const getSchemeCutoffs = async (yyyyMM) => {
     await ensureSchema();
     const monthStart = `${yyyyMM}-01`;
@@ -100,41 +119,173 @@ export const getSchemeCutoffs = async (yyyyMM) => {
         if (r.scheme_name === SAME_ALL) def = Number(r.prematured_inst_no);
         else perScheme[r.scheme_name] = Number(r.prematured_inst_no);
     }
-    return { month: yyyyMM, default: def, perScheme, rows };
+    return { month: yyyyMM, default: def, perScheme, rows, fingerprint: cutoffFingerprint(yyyyMM, rows) };
+};
+
+const NUMERIC_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
+/** One cut-off as the save has always stored it, `Math.max(1, Math.trunc(
+ *  Number(v) || DEFAULT_CUTOFF))`: blank or 0 → the default, below 1 → 1,
+ *  7.5 → 7 (owner decision OQ-16: values keep today's math; the page warns
+ *  first). Refused: input that is not a number at all (it used to become the
+ *  default silently) and a value the SMALLINT column cannot hold (it used to
+ *  fail the whole save). → { value, adjusted } or { problem }. */
+const readCutoff = (raw) => {
+    let n;
+    if (raw === null || raw === undefined) n = null;
+    else if (typeof raw === 'number') n = Number.isFinite(raw) ? raw : NaN;
+    else if (typeof raw === 'string') {
+        const text = raw.trim();
+        n = text === '' ? null : NUMERIC_TEXT.test(text) ? Number(text) : NaN;
+        if (n !== null && !Number.isFinite(n)) n = NaN;
+    } else n = NaN;
+    if (Number.isNaN(n)) return { problem: 'must be a number' };
+    const value = Math.max(1, Math.trunc(n || DEFAULT_CUTOFF));
+    if (value > MAX_CUTOFF) return { problem: 'is too large' };
+    return { value, adjusted: value !== n };
+};
+
+/** Validate a cut-off save before any database work. The request must carry
+ *  the loaded rows' fingerprint and perScheme as a list of
+ *  { scheme_name, prematured_inst_no }. Numeric values keep today's clamp and
+ *  every value saved differently from what was sent is listed in `adjusted`
+ *  ({ field, sent, saved } plus row and scheme_name for a scheme row), so the
+ *  page can say so; input that is not a number is a 400 naming the scheme. */
+export const normaliseCutoffInput = ({ same, perScheme, expectedFingerprint } = {}) => {
+    if (!Array.isArray(perScheme) || typeof expectedFingerprint !== 'string' || !expectedFingerprint.trim())
+        throw cutoffError(422, 'Load the saved cut-offs before saving.', { code: 'CUTOFFS_NOT_LOADED' });
+    const adjusted = [];
+    const sameNo = readCutoff(same);
+    if (sameNo.problem) {
+        throw cutoffError(400, `"Same for all" ${sameNo.problem}.`,
+            { code: 'INVALID_CUTOFF', details: { field: 'same' } });
+    }
+    if (sameNo.adjusted) adjusted.push({ field: 'same', sent: same ?? null, saved: sameNo.value });
+    const seen = new Set();
+    const overrides = perScheme.map((entry, index) => {
+        const row = index + 1;
+        const name = entry !== null && typeof entry === 'object' && typeof entry.scheme_name === 'string'
+            ? entry.scheme_name.trim() : '';
+        if (!name || name === SAME_ALL) {
+            throw cutoffError(400, `Cut-off row ${row} needs a scheme name.`,
+                { code: 'INVALID_CUTOFF', details: { row, field: 'scheme_name' } });
+        }
+        if (seen.has(name)) {
+            throw cutoffError(400, `${name} is listed more than once.`,
+                { code: 'INVALID_CUTOFF', details: { row, scheme_name: name, field: 'scheme_name' } });
+        }
+        seen.add(name);
+        const no = readCutoff(entry.prematured_inst_no);
+        if (no.problem) {
+            throw cutoffError(400, `${name}: pre-matured instalment no. ${no.problem}.`,
+                { code: 'INVALID_CUTOFF', details: { row, scheme_name: name, field: 'prematured_inst_no' } });
+        }
+        if (no.adjusted) adjusted.push({ row, scheme_name: name, field: 'prematured_inst_no', sent: entry.prematured_inst_no ?? null, saved: no.value });
+        return { scheme_name: name, prematured_inst_no: no.value };
+    });
+    return { same: sameNo.value, overrides, adjusted, expectedFingerprint: expectedFingerprint.trim() };
+};
+
+/** ROLLBACK that never throws: resolves to its own error, for
+ *  client.release(err) to discard a connection that could not roll back. */
+const rollback = (client) => client.query('ROLLBACK')
+    .then(() => undefined, (rollbackError) => rollbackError || new Error('ROLLBACK failed'));
+
+/* ─── cut-off change history (W9-01, SEC-08; owner decision OQ-04) ───
+   A cut-off decides which Kitty instalments count as pre-matured, so it
+   moves payout amounts. Every save writes one audit.entity_change_events row
+   (entity 'kitty_cutoff', id YYYYMM) in the same transaction as the replace,
+   with the month's cut-offs before (locked FOR UPDATE) and after, the
+   signed-in account and the optional reason. Without the approved audit
+   migration the save fails (409 ENTITY_AUDIT_NOT_CONFIGURED) and nothing
+   changes. */
+export const CUTOFF_REASON_MAX = 500;
+
+/** Optional change reason: null when absent or blank, else trimmed text up to 500 characters (422 otherwise). */
+export const normaliseCutoffReason = (value) => {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== 'string') throw cutoffError(422, 'The reason must be text.', { code: 'REASON_INVALID' });
+    const text = value.trim();
+    if (text.length > CUTOFF_REASON_MAX) {
+        throw cutoffError(422, `Keep the reason within ${CUTOFF_REASON_MAX} characters.`, { code: 'REASON_TOO_LONG' });
+    }
+    return text || null;
+};
+
+/** One month's cut-offs as audited: the same-for-all value and the per-scheme overrides, sorted by name. */
+export const cutoffState = (yyyyMM, rows = []) => {
+    const all = rows
+        .map((r) => ({ scheme_name: String(r.scheme_name), prematured_inst_no: Number(r.prematured_inst_no) }))
+        .sort((a, b) => (a.scheme_name < b.scheme_name ? -1 : a.scheme_name > b.scheme_name ? 1 : 0));
+    const same = all.find((r) => r.scheme_name === SAME_ALL);
+    return {
+        period_month: yyyyMM,
+        same_for_all: same ? same.prematured_inst_no : null,
+        per_scheme: all.filter((r) => r.scheme_name !== SAME_ALL),
+    };
 };
 
 /** Replace the cutoff config for a month. `same` = same-for-all value;
- *  `perScheme` = { schemeName: instNo } overrides (only ones that differ). */
-export const saveSchemeCutoffs = async (yyyyMM, { same = DEFAULT_CUTOFF, perScheme = {} } = {}, updatedBy = null) => {
+ *  `perScheme` = [{ scheme_name, prematured_inst_no }] overrides (only ones
+ *  that differ); `expectedFingerprint` = the fingerprint GET returned. A
+ *  stale fingerprint throws 409 (carrying the latest config) with the rows
+ *  left exactly as they were. `audit` = { actor (the signed-in account),
+ *  reason, sourceRef } for the change-history event. */
+export const saveSchemeCutoffs = async (yyyyMM, input = {}, updatedBy = null, audit = {}) => {
+    if (!CUTOFF_MONTH.test(String(yyyyMM || '')) || String(yyyyMM).startsWith('0000'))
+        throw cutoffError(400, 'Invalid month — use YYYY-MM.', { code: 'INVALID_MONTH' });
+    const { same, overrides, adjusted, expectedFingerprint } = normaliseCutoffInput(input);
+    const reason = normaliseCutoffReason(audit?.reason);
     await ensureSchema();
     const monthStart = `${yyyyMM}-01`;
-    const clampNo = (v) => Math.max(1, Math.trunc(Number(v) || DEFAULT_CUTOFF));
+    const [year, month] = yyyyMM.split('-').map(Number);
+    let stale = false, broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        await client.query(`DELETE FROM kitty.scheme_cutoffs WHERE period_month = $1`, [monthStart]);
-        await client.query(
-            `INSERT INTO kitty.scheme_cutoffs (period_month, scheme_name, prematured_inst_no, updated_by)
-             VALUES ($1, $2, $3, $4)`, [monthStart, SAME_ALL, clampNo(same), updatedBy]);
-        for (const [name, no] of Object.entries(perScheme || {})) {
-            const nm = String(name || '').trim();
-            if (!nm || nm === SAME_ALL) continue;
+        /* One writer per month, so the fingerprint check and the replace see
+           the same rows — including a month that has no rows yet. The rows are
+           also locked: they are the audited before-state. */
+        await client.query(`SELECT pg_advisory_xact_lock(hashtext('kitty.scheme_cutoffs'), $1)`, [year * 100 + month]);
+        const current = await client.query(
+            `SELECT scheme_name, prematured_inst_no FROM kitty.scheme_cutoffs WHERE period_month = $1 FOR UPDATE`, [monthStart]);
+        if (cutoffFingerprint(yyyyMM, current.rows) !== expectedFingerprint) {
+            stale = true;
+            broken = await rollback(client);   // only reads ran; a failed ROLLBACK just discards the connection
+        } else {
+            await client.query(`DELETE FROM kitty.scheme_cutoffs WHERE period_month = $1`, [monthStart]);
             await client.query(
                 `INSERT INTO kitty.scheme_cutoffs (period_month, scheme_name, prematured_inst_no, updated_by)
-                 VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (period_month, scheme_name)
-                 DO UPDATE SET prematured_inst_no = EXCLUDED.prematured_inst_no,
-                               updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-                [monthStart, nm, clampNo(no), updatedBy]);
+                 VALUES ($1, $2, $3, $4)`, [monthStart, SAME_ALL, same, updatedBy]);
+            for (const { scheme_name: name, prematured_inst_no: no } of overrides) {
+                await client.query(
+                    `INSERT INTO kitty.scheme_cutoffs (period_month, scheme_name, prematured_inst_no, updated_by)
+                     VALUES ($1, $2, $3, $4)`,
+                    [monthStart, name, no, updatedBy]);
+            }
+            const saved = await client.query(
+                `SELECT scheme_name, prematured_inst_no FROM kitty.scheme_cutoffs WHERE period_month = $1`, [monthStart]);
+            await writeEntityChangeTx(client, {
+                entityType: 'kitty_cutoff', entityId: year * 100 + month, action: 'update', actor: audit?.actor,
+                before: cutoffState(yyyyMM, current.rows), after: cutoffState(yyyyMM, saved.rows),
+                reason, sourceRef: audit?.sourceRef ?? null,
+            });
+            await client.query('COMMIT');
         }
-        await client.query('COMMIT');
     } catch (err) {
-        await client.query('ROLLBACK').catch(() => {});
+        broken = await rollback(client);
         throw err;
     } finally {
-        client.release();
+        client.release(broken);
     }
-    return getSchemeCutoffs(yyyyMM);
+    const latest = await getSchemeCutoffs(yyyyMM);
+    if (stale) {
+        throw cutoffError(409, 'The cut-offs were changed after you loaded them. Reload to see the latest values, then save again.', {
+            code: 'CUTOFFS_CHANGED',
+            details: { latest: { month: latest.month, default: latest.default, perScheme: latest.perScheme, fingerprint: latest.fingerprint } },
+        });
+    }
+    return { ...latest, adjusted };
 };
 
 /* ─── discovered scheme registry ─── */
@@ -250,6 +401,7 @@ export const replaceMonth = async (yyyyMM, serviceRows = [], { source = 'manual'
         [yyyyMM, source, spCalls, spRows]);
     const logId = startRes.rows[0].id;
 
+    let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -290,11 +442,12 @@ export const replaceMonth = async (yyyyMM, serviceRows = [], { source = 'manual'
         await pool.query(`DELETE FROM kitty.sync_log WHERE id NOT IN (SELECT id FROM kitty.sync_log ORDER BY started_at DESC LIMIT 20)`).catch(() => {});
         return { yyyyMM, partition: partitionName, spCalls, spRows, normalised: normalised.length, deleted: delRes.rowCount, inserted, success: true };
     } catch (err) {
-        await client.query('ROLLBACK').catch(() => {});
+        /* W1-08: a connection whose ROLLBACK failed is discarded, not returned to the pool. */
+        broken = await rollback(client);
         await pool.query(`UPDATE kitty.sync_log SET finished_at=NOW(), status='failed', error=$2 WHERE id=$1`, [logId, err.message]);
         throw err;
     } finally {
-        client.release();
+        client.release(broken);
     }
 };
 
@@ -329,6 +482,7 @@ export const replacePeriod = async (yyyyMM, { no, start, end }, serviceRows = []
         [`${yyyyMM}#P${no}`, source, spCalls, spRows]);
     const logId = startRes.rows[0].id;
 
+    let broken;
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -364,11 +518,12 @@ export const replacePeriod = async (yyyyMM, { no, start, end }, serviceRows = []
             [logId, inserted, delRes.rowCount]);
         return { yyyyMM, periodNo: no, deleted: delRes.rowCount, inserted, success: true };
     } catch (err) {
-        await client.query('ROLLBACK').catch(() => {});
+        /* W1-08: a connection whose ROLLBACK failed is discarded, not returned to the pool. */
+        broken = await rollback(client);
         await pool.query(`UPDATE kitty.sync_log SET finished_at=NOW(), status='failed', error=$2 WHERE id=$1`, [logId, err.message]);
         throw err;
     } finally {
-        client.release();
+        client.release(broken);
     }
 };
 

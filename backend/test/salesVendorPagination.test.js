@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { pool } from '../src/config/db.js';
+import { stubReportingConnection, paginationRoster } from './helpers/reportingConnection.js';
 import { getVendors } from '../src/controllers/sales.controller.js';
 
 const responseHarness = () => {
@@ -21,6 +22,7 @@ const responseHarness = () => {
 
 test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
+    const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
     const range = { from: '2026-07-01', to: '2026-07-22' };
 
@@ -91,6 +93,7 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 wit
                 key: 'TEST VENDOR',
                 name: 'TEST VENDOR',
                 pieces: 10,
+                sourceLines: 10,
                 bills: 2,
                 value: 1000,
                 pct: 50,
@@ -106,11 +109,12 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 wit
             assert.ok(countCall);
             assert.ok(grandCall);
             assert.ok(dataCall);
-            assert.deepEqual(countCall.params, [range.from, range.to]);
-            assert.deepEqual(grandCall.params, [range.from, range.to]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 15, expected.offset]);
+            assert.deepEqual(countCall.params, [range.from, range.to, [7,8]]);
+            assert.deepEqual(grandCall.params, [range.from, range.to, [7,8]]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, [7,8], 15, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;
+        restoreConnection();
     }
 });

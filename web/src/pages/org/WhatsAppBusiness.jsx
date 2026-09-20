@@ -1,4 +1,28 @@
-import { useEffect, useMemo, useState } from 'react';
+/* WhatsApp Business — Meta Cloud API credentials, webhook connection, the
+ * official Cloud group cache and the admin number lookup.
+ *
+ * States (AGENTS rules 8, 12; STATE_PATTERNS):
+ *   • First load renders a layout-matched skeleton (summary facts plus the
+ *     credentials grid), not a full-page spinner.
+ *   • The groups query stays disabled until the account is configured, and a
+ *     disabled TanStack query never leaves isPending — so every loading flag
+ *     it feeds (table loading, refreshing, pager) is guarded by `configured`.
+ *     Without that guard an unconfigured account shows skeleton rows forever
+ *     and the real "WhatsApp is not connected" copy is never reached.
+ *   • Save, validate, subscribe and group-refresh failures stay on screen as a
+ *     focused role="alert" next to the action that failed, so the reason
+ *     survives longer than a toast and the typed values are kept.
+ *   • A failed background status refresh keeps the last loaded facts visible
+ *     and says when they were last checked, in IST.
+ *   • Unsaved IDs and the callback URL are guarded on reload and on in-app
+ *     navigation. Secrets are never persisted — not to storage, not across a
+ *     discarded navigation.
+ * Times render in Asia/Kolkata and carry an explicit IST label.
+ * Styles: WhatsAppBusiness.css.
+ */
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { whatsappApi } from '../../api/whatsapp.js';
@@ -9,10 +33,10 @@ import {
     AppDataTable,
     AppInput,
     AppSearchBar,
-    BrandLoader,
     PageContainer,
     SectionCard,
 } from '../../components/shared/index.js';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import {
     IconCheckCircle,
     IconRefresh,
@@ -45,6 +69,22 @@ const EMPTY_FORM = {
     webhookCallbackUrl: '',
 };
 
+const SECRET_FIELDS = ['appSecret', 'accessToken', 'verifyToken'];
+
+/* Focus order for an invalid save: the required Meta identity first, then the
+ * secrets, then the callback URL. The optional Business Portfolio ID is last
+ * so a stray non-numeric value there is still reachable, never skipped. */
+const FOCUS_ORDER = [
+    'wabaId',
+    'phoneNumberId',
+    'metaAppId',
+    'appSecret',
+    'accessToken',
+    'verifyToken',
+    'webhookCallbackUrl',
+    'businessPortfolioId',
+];
+
 const STATUS_LABELS = {
     draft: 'Saved - validation required',
     validated: 'Validated',
@@ -52,9 +92,30 @@ const STATUS_LABELS = {
     error: 'Needs attention',
 };
 
-const dateTime = (value) => value
-    ? new Date(value).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-    : 'Not yet';
+/* Showroom operations read these times in IST regardless of the device clock,
+ * so the zone is pinned and the label is explicit. */
+const IST_DATE_TIME = new Intl.DateTimeFormat('en-IN', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
+});
+const IST_CLOCK = new Intl.DateTimeFormat('en-IN', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata',
+});
+
+const parsed = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isFinite(date.getTime()) ? date : null;
+};
+
+const dateTime = (value) => {
+    const date = parsed(value);
+    return date ? `${IST_DATE_TIME.format(date)} IST` : 'Not yet';
+};
+
+const clockTime = (value) => {
+    const date = parsed(value);
+    return date ? `${IST_CLOCK.format(date)} IST` : '';
+};
 
 const validationErrors = (form, connection) => {
     const errors = {};
@@ -96,6 +157,8 @@ const validationErrors = (form, connection) => {
     return errors;
 };
 
+const firstInvalidField = (errors) => FOCUS_ORDER.find((key) => errors[key]) || null;
+
 const StatusPill = ({ status }) => (
     <span className={`wab-status wab-status--${status || 'empty'}`}>
         <span className="wab-status__dot" aria-hidden />
@@ -119,6 +182,24 @@ const ScopeNotice = () => (
     </aside>
 );
 
+/* Layout-matched first-load placeholder: the scope notice, the four summary
+ * facts and the eight credential fields, in the positions they will occupy. */
+const SettingsSkeleton = () => (
+    <div className="wab-skeleton" aria-hidden="true">
+        <span className="wab-skeleton__scope" />
+        <div className="wab-skeleton__summary">
+            {Array.from({ length: 4 }, (_, index) => (
+                <span className="wab-skeleton__fact" key={index} />
+            ))}
+        </div>
+        <div className="wab-skeleton__grid">
+            {Array.from({ length: 8 }, (_, index) => (
+                <span className="wab-skeleton__field" key={index} />
+            ))}
+        </div>
+    </div>
+);
+
 export const WhatsAppBusiness = () => {
     usePageHeaderSet({
         label: 'Organisation',
@@ -126,6 +207,7 @@ export const WhatsAppBusiness = () => {
         tag: 'Securely connect Meta Cloud API, verify the webhook and inspect eligible business groups.',
     });
 
+    const navigate = useNavigate();
     const overviewQ = useApiQuery(
         ['whatsapp-business', 'overview'],
         () => whatsappApi.overview(),
@@ -133,6 +215,7 @@ export const WhatsAppBusiness = () => {
     );
     const overview = overviewQ.data;
     const connection = overview?.connection || null;
+    const configured = Boolean(overview?.configured);
     const [form, setForm] = useState(EMPTY_FORM);
     const [dirty, setDirty] = useState(false);
     const [callbackDirty, setCallbackDirty] = useState(false);
@@ -140,14 +223,47 @@ export const WhatsAppBusiness = () => {
     const [saving, setSaving] = useState(false);
     const [validating, setValidating] = useState(false);
     const [subscribing, setSubscribing] = useState(false);
+    const [formFailure, setFormFailure] = useState('');
+    const [actionFailure, setActionFailure] = useState(null);
+    const [pendingNavigation, setPendingNavigation] = useState('');
     const [groupPage, setGroupPage] = useState(1);
     const [groupSearch, setGroupSearch] = useState('');
     const [debouncedGroupSearch, setDebouncedGroupSearch] = useState('');
     const [syncing, setSyncing] = useState(false);
     const [lookupNumber, setLookupNumber] = useState('');
+    const lookupInputRef = useRef(null);
     const [lookupBusy, setLookupBusy] = useState(false);
     const [lookupResult, setLookupResult] = useState(null);
     const [lookupError, setLookupError] = useState('');
+
+    const fieldNodes = useRef({});
+    /* The credentials card's open state, controlled here so focusField can
+       open it (U116). It starts as the card's old defaultOpen, taken once from
+       the first loaded overview: open until the account is configured and
+       subscribed. null = not loaded yet. */
+    const [credentialsOpen, setCredentialsOpen] = useState(null);
+    const credentialsDefaultOpen = !configured || connection?.status !== 'subscribed';
+    useEffect(() => {
+        if (overview && credentialsOpen === null) setCredentialsOpen(credentialsDefaultOpen);
+    }, [overview, credentialsOpen, credentialsDefaultOpen]);
+    const formFailureRef = useRef(null);
+    const actionFailureRef = useRef(null);
+    const focusFormFailure = useRef(false);
+
+    /* One stable ref callback per field, so a re-render does not detach and
+     * re-attach every input. */
+    const fieldRef = useMemo(() => {
+        const callbacks = {};
+        return (key) => {
+            if (!callbacks[key]) {
+                callbacks[key] = (node) => {
+                    if (node) fieldNodes.current[key] = node;
+                    else delete fieldNodes.current[key];
+                };
+            }
+            return callbacks[key];
+        };
+    }, []);
 
     useEffect(() => {
         if (dirty) return;
@@ -172,14 +288,65 @@ export const WhatsAppBusiness = () => {
         return () => clearTimeout(timer);
     }, [groupSearch]);
 
+    /* Reload guard. Secrets are never written to storage, so an accepted
+     * reload simply loses the typed values — which is what the prompt warns
+     * about. */
+    useEffect(() => {
+        if (!dirty) return undefined;
+        const unload = (event) => { event.preventDefault(); event.returnValue = ''; };
+        window.addEventListener('beforeunload', unload);
+        return () => window.removeEventListener('beforeunload', unload);
+    }, [dirty]);
+
+    /* In-app navigation guard. A capture-phase listener catches sidebar and
+     * topbar links before the router sees the click; ConfirmDialog asks before
+     * the edits are dropped; native browser confirms are forbidden here. */
+    useEffect(() => {
+        if (!dirty) return undefined;
+        const onClick = (event) => {
+            if (event.defaultPrevented || event.button !== 0) return;
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            const anchor = event.target?.closest?.('a[href]');
+            if (!anchor || anchor.hasAttribute('download')) return;
+            if (anchor.target && anchor.target !== '_self') return;
+            let destination;
+            try { destination = new URL(anchor.href, window.location.href); } catch { return; }
+            if (destination.origin !== window.location.origin) return;
+            const to = `${destination.pathname}${destination.search}`;
+            /* Same-page anchors (Skip to content) are not navigation. */
+            if (to === `${window.location.pathname}${window.location.search}`) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setPendingNavigation(to);
+        };
+        document.addEventListener('click', onClick, true);
+        return () => document.removeEventListener('click', onClick, true);
+    }, [dirty]);
+
+    useEffect(() => {
+        if (formFailure && focusFormFailure.current) {
+            focusFormFailure.current = false;
+            formFailureRef.current?.focus();
+        }
+    }, [formFailure]);
+
+    useEffect(() => {
+        if (actionFailure) actionFailureRef.current?.focus();
+    }, [actionFailure]);
+
     const groupsQ = useApiQuery(
         ['whatsapp-business', 'groups', { page: groupPage, search: debouncedGroupSearch }],
         () => whatsappApi.groups({ page: groupPage, search: debouncedGroupSearch }),
-        { enabled: Boolean(overview?.configured), refetchInterval: 60_000 },
+        { enabled: configured, refetchInterval: 60_000 },
     );
     const groups = groupsQ.data || { rows: [], page: 1, pageCount: 1, total: 0 };
     const errors = useMemo(() => validationErrors(form, connection), [form, connection]);
     const shownErrors = attempted ? errors : {};
+
+    /* A disabled query stays pending forever, so no flag it feeds may reach
+     * the table unguarded. */
+    const groupsLoading = configured && groupsQ.loading;
+    const groupsBusy = configured && (groupsQ.isFetching || syncing);
 
     const update = (key) => (value) => {
         setForm((current) => ({ ...current, [key]: value }));
@@ -192,19 +359,35 @@ export const WhatsAppBusiness = () => {
         setDirty(true);
     };
 
+    const focusField = (key) => {
+        /* Open the credentials card first; the field mounts on the next render. */
+        setCredentialsOpen(true);
+        const attempt = (remaining) => requestAnimationFrame(() => {
+            const node = fieldNodes.current[key];
+            if (node) node.focus();
+            else if (remaining > 0) attempt(remaining - 1);
+        });
+        attempt(3);
+    };
+
     const refetchAll = async () => {
         await queryClient.invalidateQueries({ queryKey: ['whatsapp-business'] });
         await overviewQ.refetch();
-        if (overview?.configured) await groupsQ.refetch();
+        if (configured) await groupsQ.refetch();
     };
 
     const save = async (event) => {
         event.preventDefault();
         setAttempted(true);
-        if (Object.keys(errors).length) {
-            toast.error('Check the highlighted WhatsApp settings.');
+        setActionFailure(null);
+        const invalid = firstInvalidField(errors);
+        if (invalid) {
+            focusFormFailure.current = false;
+            setFormFailure('Check the highlighted WhatsApp settings. Nothing was sent to Meta.');
+            focusField(invalid);
             return;
         }
+        setFormFailure('');
         setSaving(true);
         try {
             const callbackPayload = overview?.callbackUrlSource === 'environment' && !callbackDirty
@@ -229,7 +412,10 @@ export const WhatsAppBusiness = () => {
             toast.success(result.message);
             await refetchAll();
         } catch (error) {
-            toast.error(getApiErrorMessage(error, 'WhatsApp settings could not be saved.'));
+            /* The form stays exactly as typed; the reason stays on screen and
+             * takes focus so it is not missed. */
+            focusFormFailure.current = true;
+            setFormFailure(getApiErrorMessage(error, 'WhatsApp settings could not be saved.'));
         } finally { setSaving(false); }
     };
 
@@ -237,13 +423,17 @@ export const WhatsAppBusiness = () => {
         const isValidate = kind === 'validate';
         const setBusy = isValidate ? setValidating : setSubscribing;
         setBusy(true);
+        setActionFailure(null);
         try {
             const result = isValidate ? await whatsappApi.validate() : await whatsappApi.subscribe();
             toast.success(result.message);
             setDirty(false);
             await refetchAll();
         } catch (error) {
-            toast.error(getApiErrorMessage(error, `WhatsApp ${kind} failed.`));
+            setActionFailure({
+                kind,
+                message: getApiErrorMessage(error, `WhatsApp ${kind} failed.`),
+            });
             await overviewQ.refetch();
         } finally { setBusy(false); }
     };
@@ -260,21 +450,28 @@ export const WhatsAppBusiness = () => {
 
     const syncGroups = async () => {
         setSyncing(true);
+        setActionFailure(null);
         try {
             const result = await whatsappApi.syncGroups();
-            toast[result.complete ? 'success' : 'error'](result.message);
+            if (result.complete) toast.success(result.message);
+            else setActionFailure({ kind: 'sync', message: result.message });
             setLookupResult(null);
             await refetchAll();
         } catch (error) {
-            toast.error(getApiErrorMessage(error, 'WhatsApp groups could not be refreshed.'));
+            setActionFailure({
+                kind: 'sync',
+                message: getApiErrorMessage(error, 'WhatsApp groups could not be refreshed.'),
+            });
             await refetchAll();
         } finally { setSyncing(false); }
     };
 
     const lookup = async (event) => {
         event.preventDefault();
+        if (lookupBusy) return;
         if (!lookupNumber.trim()) {
             setLookupError('Enter a WhatsApp number first.');
+            lookupInputRef.current?.focus();
             return;
         }
         setLookupBusy(true);
@@ -285,6 +482,21 @@ export const WhatsAppBusiness = () => {
         } catch (error) {
             setLookupError(getApiErrorMessage(error, 'Number lookup failed.'));
         } finally { setLookupBusy(false); }
+    };
+
+    const discardAndLeave = () => {
+        const to = pendingNavigation;
+        setPendingNavigation('');
+        /* Secrets never survive a discarded edit. */
+        setForm((current) => ({
+            ...current,
+            ...Object.fromEntries(SECRET_FIELDS.map((key) => [key, ''])),
+        }));
+        setDirty(false);
+        setCallbackDirty(false);
+        setAttempted(false);
+        setFormFailure('');
+        if (to) navigate(to);
     };
 
     const groupColumns = useMemo(() => [
@@ -322,8 +534,9 @@ export const WhatsAppBusiness = () => {
 
     if (overviewQ.loading) {
         return (
-            <PageContainer className="wab-page">
-                <div className="wab-page-state"><BrandLoader label="Loading WhatsApp Business settings..." /></div>
+            <PageContainer className="wab-page" aria-busy="true">
+                <span className="sr-only" role="status">Loading WhatsApp Business settings</span>
+                <SettingsSkeleton />
             </PageContainer>
         );
     }
@@ -341,9 +554,10 @@ export const WhatsAppBusiness = () => {
     }
 
     const status = connection?.status;
-    const canValidate = Boolean(overview?.configured) && !dirty;
+    const canValidate = configured && !dirty;
     const canSubscribe = status === 'validated' && Boolean(overview?.callbackConfigured) && !dirty;
     const canSyncGroups = status === 'subscribed';
+    const lastChecked = clockTime(overviewQ.updatedAt);
 
     return (
         <PageContainer className="wab-page">
@@ -360,18 +574,39 @@ export const WhatsAppBusiness = () => {
                     <div><dt>Graph API</dt><dd>{overview?.graphApiVersion || 'Not set'}</dd></div>
                     <div><dt>Last group sync</dt><dd>{dateTime(connection?.groupsLastSyncedAt)}</dd></div>
                 </dl>
-                {overviewQ.isFetching && <span className="wab-refreshing" role="status">Refreshing status...</span>}
+                {overviewQ.backgroundError ? (
+                    <div className="wab-stale" role="status">
+                        <span>
+                            {lastChecked
+                                ? `Status refresh failed · last checked ${lastChecked}`
+                                : 'Status refresh failed · showing the last loaded status'}
+                        </span>
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconRefresh size={13} />}
+                            loading={overviewQ.isFetching}
+                            onClick={() => overviewQ.refetch()}
+                        >
+                            Retry
+                        </AppButton>
+                    </div>
+                ) : overviewQ.isFetching && (
+                    <span className="wab-refreshing" role="status">Refreshing status...</span>
+                )}
             </section>
 
             <SectionCard
                 id="whatsapp-credentials"
                 title="Meta Cloud API Credentials"
                 sub="Secrets are write-only and encrypted"
-                defaultOpen={!overview?.configured || status !== 'subscribed'}
+                open={credentialsOpen ?? credentialsDefaultOpen}
+                onOpenChange={setCredentialsOpen}
             >
                 <form className="wab-form" onSubmit={save} noValidate>
                     <div className="wab-form__grid">
                         <AppInput
+                            ref={fieldRef('businessPortfolioId')}
                             label="Business Portfolio ID"
                             value={form.businessPortfolioId}
                             onChange={update('businessPortfolioId')}
@@ -381,6 +616,7 @@ export const WhatsAppBusiness = () => {
                             hint="Optional portfolio-level Meta identifier."
                         />
                         <AppInput
+                            ref={fieldRef('wabaId')}
                             label="WhatsApp Business Account (WABA) ID"
                             value={form.wabaId}
                             onChange={update('wabaId')}
@@ -390,6 +626,7 @@ export const WhatsAppBusiness = () => {
                             required
                         />
                         <AppInput
+                            ref={fieldRef('phoneNumberId')}
                             label="Phone Number ID"
                             value={form.phoneNumberId}
                             onChange={update('phoneNumberId')}
@@ -399,6 +636,7 @@ export const WhatsAppBusiness = () => {
                             required
                         />
                         <AppInput
+                            ref={fieldRef('metaAppId')}
                             label="Meta App ID"
                             value={form.metaAppId}
                             onChange={update('metaAppId')}
@@ -408,6 +646,7 @@ export const WhatsAppBusiness = () => {
                             required
                         />
                         <AppInput
+                            ref={fieldRef('appSecret')}
                             label="App Secret"
                             type="password"
                             value={form.appSecret}
@@ -419,6 +658,7 @@ export const WhatsAppBusiness = () => {
                             required={!connection?.hasAppSecret}
                         />
                         <AppInput
+                            ref={fieldRef('accessToken')}
                             label="System User Access Token"
                             type="password"
                             value={form.accessToken}
@@ -430,6 +670,7 @@ export const WhatsAppBusiness = () => {
                             required={!connection?.hasAccessToken}
                         />
                         <AppInput
+                            ref={fieldRef('verifyToken')}
                             label="Webhook Verify Token"
                             type="password"
                             value={form.verifyToken}
@@ -441,6 +682,7 @@ export const WhatsAppBusiness = () => {
                             required={!connection?.hasVerifyToken}
                         />
                         <AppInput
+                            ref={fieldRef('webhookCallbackUrl')}
                             label="Public Webhook Callback URL"
                             type="url"
                             value={form.webhookCallbackUrl}
@@ -457,6 +699,16 @@ export const WhatsAppBusiness = () => {
                         <IconShield size={16} />
                         <span>Saved secrets are never returned to this browser. A blank secret field keeps the existing encrypted value.</span>
                     </div>
+                    {formFailure && (
+                        <p className="wab-failure" role="alert" tabIndex={-1} ref={formFailureRef}>
+                            {formFailure}
+                        </p>
+                    )}
+                    {actionFailure?.kind === 'validate' && (
+                        <p className="wab-failure" role="alert" tabIndex={-1} ref={actionFailureRef}>
+                            {actionFailure.message}
+                        </p>
+                    )}
                     <div className="wab-actions">
                         <AppButton type="submit" loading={saving}>Save settings</AppButton>
                         <AppButton
@@ -499,6 +751,11 @@ export const WhatsAppBusiness = () => {
                             Enter and save the Public Webhook Callback URL in the credentials section above.
                         </div>
                     )}
+                    {actionFailure?.kind === 'subscribe' && (
+                        <p className="wab-failure" role="alert" tabIndex={-1} ref={actionFailureRef}>
+                            {actionFailure.message}
+                        </p>
+                    )}
                     <div className="wab-actions">
                         <AppButton
                             onClick={() => runAction('subscribe')}
@@ -523,12 +780,14 @@ export const WhatsAppBusiness = () => {
                 sub="Admin-only cached participant check"
             >
                 <div className="wab-lookup">
-                    <form className="wab-lookup__form" onSubmit={lookup}>
+                    <form className="wab-lookup__form" onSubmit={lookup} noValidate>
                         <AppInput
+                            ref={lookupInputRef}
                             label="Customer WhatsApp number"
                             value={lookupNumber}
                             onChange={(value) => { setLookupNumber(value); setLookupError(''); }}
                             error={lookupError}
+                            disabled={lookupBusy}
                             inputMode="tel"
                             autoComplete="tel"
                             placeholder="919876543210"
@@ -579,7 +838,7 @@ export const WhatsAppBusiness = () => {
             <SectionCard
                 id="whatsapp-groups-cache"
                 title="Cloud Groups Cache"
-                sub="Fixed 15 records per page"
+                sub="Official Cloud groups visible to this number"
             >
                 <div className="wab-groups-toolbar">
                     <AppSearchBar
@@ -605,16 +864,26 @@ export const WhatsAppBusiness = () => {
                     </div>
                 )}
 
+                {actionFailure?.kind === 'sync' && (
+                    <p className="wab-failure" role="alert" tabIndex={-1} ref={actionFailureRef}>
+                        {actionFailure.message}
+                    </p>
+                )}
+
                 <AppDataTable
                     caption="Official WhatsApp Cloud groups"
                     columns={groupColumns}
                     rows={groups.rows || []}
-                    loading={groupsQ.loading}
-                    refreshing={groupsQ.isFetching || syncing}
-                    error={groupsQ.error}
+                    loading={groupsLoading}
+                    refreshing={groupsBusy}
+                    error={configured ? groupsQ.error : null}
                     onRetry={() => groupsQ.refetch()}
-                    emptyTitle={overview?.lastGroupSync ? 'No eligible groups found' : 'Groups have not been synced'}
-                    emptyMessage="Only official Cloud Groups visible to this Phone Number ID appear here."
+                    emptyTitle={!configured
+                        ? 'WhatsApp is not connected'
+                        : overview?.lastGroupSync ? 'No eligible groups found' : 'Groups have not been synced'}
+                    emptyMessage={!configured
+                        ? 'Save and validate Meta Cloud API credentials above to load official groups.'
+                        : 'Only official Cloud Groups visible to this Phone Number ID appear here.'}
                     getRowId={(row) => row.groupId}
                     minRows={5}
                     mobileCard={(row) => ({
@@ -631,10 +900,21 @@ export const WhatsAppBusiness = () => {
                         pageCount: groups.pageCount || 1,
                         totalRecords: groups.total || 0,
                         onChange: setGroupPage,
-                        loading: groupsQ.isFetching || syncing,
+                        loading: groupsBusy,
                     }}
                 />
             </SectionCard>
+
+            <ConfirmDialog
+                open={Boolean(pendingNavigation)}
+                title="Discard unsaved WhatsApp settings?"
+                message="Your unsaved IDs and callback URL will be discarded. Secrets are never stored in this browser and must be entered again."
+                confirmLabel="Discard and leave"
+                cancelLabel="Keep editing"
+                tone="warning"
+                onConfirm={discardAndLeave}
+                onCancel={() => setPendingNavigation('')}
+            />
         </PageContainer>
     );
 };

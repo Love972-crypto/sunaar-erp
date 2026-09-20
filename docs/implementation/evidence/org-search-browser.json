@@ -1,0 +1,87 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "labelAndValidation": "pass",
+      "enterNoNativeDuplicate": "pass",
+      "imeCommitAnd229Guard": "pass",
+      "disableDuringComposition": "pass",
+      "clearEscapeAnd44pxFocusReturn": "pass",
+      "legacyUnlabelledDOMAndNativeSubmit": "pass",
+      "overflow": "none"
+    }
+  ],
+  "errors": [],
+  "apiRequests": []
+}

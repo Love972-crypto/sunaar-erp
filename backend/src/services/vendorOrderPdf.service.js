@@ -32,7 +32,7 @@ import sharp from 'sharp';
 
 import { pool } from '../config/db.js';
 import { uploadAbsPath, uploadFileExistsSync } from '../utils/imagePipeline.js';
-import { buildOrderSummary, CATEGORY_DISPLAY } from './vendorOrderSummary.service.js';
+import { buildOrderSummary, CATEGORY_DISPLAY, linePieces } from './vendorOrderSummary.service.js';
 import { formatIstDateTime } from './vendorOrder.service.js';
 
 const PDF_CONTENT_TYPE = 'application/pdf';
@@ -84,9 +84,12 @@ const FONT = {
    metrics — strip them the same way the Excel export does. */
 const text = (value) => String(value ?? '').replace(/\u0000/g, '').trim();
 
-const quantityOf = (value) => {
-    const quantity = Number(value);
-    return Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
+/* What the vendor still owes on a line after per-line cancellation (cleanup
+   U192), worded as the vendor screen and the Excel export word it. Totals on
+   every document count the pieces to supply. */
+export const piecesLabel = (item) => {
+    const { ordered, cancelled, toSupply } = linePieces(item);
+    return `${ordered} pcs ordered · ${cancelled} cancelled · ${toSupply} to supply`;
 };
 
 const num = (value, digits = 2) => {
@@ -260,14 +263,40 @@ const drawFacts = (doc, pairs, startY) => {
 
 /* ─── Category summary table ────────────────────────────────────────── */
 
+/* Pieces and weights are what is still to supply; cancelled pieces beside them (U192). */
 const SUMMARY_COLUMNS = [
-    { key: 'label',  header: 'Category / Product', width: 168, align: 'left'  },
-    { key: 'lines',  header: 'Lines',              width: 46,  align: 'right' },
-    { key: 'pieces', header: 'Pcs',                width: 46,  align: 'right' },
-    { key: 'net',    header: 'Net Wt (g)',         width: 88,  align: 'right' },
-    { key: 'gross',  header: 'Gross Wt (g)',       width: 88,  align: 'right' },
-    { key: 'carat',  header: 'Diamond (ct)',       width: 87,  align: 'right' },
+    { key: 'label',     header: 'Category / Product', width: 150, align: 'left'  },
+    { key: 'lines',     header: 'Lines',              width: 40,  align: 'right' },
+    { key: 'cancelled', header: 'Cancelled',          width: 52,  align: 'right' },
+    { key: 'pieces',    header: 'To supply',          width: 52,  align: 'right' },
+    { key: 'net',       header: 'Net Wt (g)',         width: 76,  align: 'right' },
+    { key: 'gross',     header: 'Gross Wt (g)',       width: 76,  align: 'right' },
+    { key: 'carat',     header: 'Diamond (ct)',       width: 77,  align: 'right' },
 ];
+
+/** The category summary table as cell rows: header, then each category with
+ *  its products, then the order total. Pure, so the figures are testable. */
+export const categorySummaryRows = (summary) => {
+    const cells = (label, bucket) => [
+        label,
+        bucket.lines,
+        bucket.cancelledPieces ?? 0,
+        bucket.pieces,
+        num(bucket.netWeight),
+        num(bucket.grossWeight),
+        bucket.diamondCarat ? num(bucket.diamondCarat, 3) : '—',
+    ];
+    const rows = [{ cells: SUMMARY_COLUMNS.map((column) => column.header), kind: 'header' }];
+    for (const category of summary.categories) {
+        /* Diamond lines are bought by carat, gold and PJWS by weight — the
+           leading figure differs, so both columns are always printed and the
+           category header says which one carries the meaning. */
+        rows.push({ cells: cells(`${category.label}  ·  by ${category.measure === 'carat' ? 'carat' : 'weight'}`, category), kind: 'category' });
+        for (const product of category.products) rows.push({ cells: cells(product.name, product), kind: 'product' });
+    }
+    rows.push({ cells: cells('Order total', summary.totals), kind: 'total' });
+    return rows;
+};
 
 const drawSummaryRow = (doc, cells, { bold = false, band = false, indent = 0 } = {}) => {
     const rowHeight = 15;
@@ -297,42 +326,15 @@ const drawSummaryRow = (doc, cells, { bold = false, band = false, indent = 0 } =
 const drawCategorySummary = (doc, summary) => {
     doc.y = heading(doc, 'Category summary', doc.y);
 
-    drawSummaryRow(doc, SUMMARY_COLUMNS.map((c) => c.header), { bold: true, band: true });
-
-    for (const category of summary.categories) {
-        /* Diamond lines are bought by carat, gold and PJWS by weight — the
-           leading figure differs, so both columns are always printed and the
-           category header says which one carries the meaning. */
-        drawSummaryRow(doc, [
-            `${category.label}  ·  by ${category.measure === 'carat' ? 'carat' : 'weight'}`,
-            category.lines,
-            category.pieces,
-            num(category.netWeight),
-            num(category.grossWeight),
-            category.diamondCarat ? num(category.diamondCarat, 3) : '—',
-        ], { bold: true });
-
-        for (const product of category.products) {
-            drawSummaryRow(doc, [
-                product.name,
-                product.lines,
-                product.pieces,
-                num(product.netWeight),
-                num(product.grossWeight),
-                product.diamondCarat ? num(product.diamondCarat, 3) : '—',
-            ], { indent: 12 });
+    for (const row of categorySummaryRows(summary)) {
+        if (row.kind === 'header') drawSummaryRow(doc, row.cells, { bold: true, band: true });
+        else if (row.kind === 'category') drawSummaryRow(doc, row.cells, { bold: true });
+        else if (row.kind === 'product') drawSummaryRow(doc, row.cells, { indent: 12 });
+        else {
+            hairline(doc, doc.y + 1);
+            drawSummaryRow(doc, row.cells, { bold: true, band: true });
         }
     }
-
-    hairline(doc, doc.y + 1);
-    drawSummaryRow(doc, [
-        'Order total',
-        summary.totals.lines,
-        summary.totals.pieces,
-        num(summary.totals.netWeight),
-        num(summary.totals.grossWeight),
-        summary.totals.diamondCarat ? num(summary.totals.diamondCarat, 3) : '—',
-    ], { bold: true, band: true });
 
     doc.y += 12;
 };
@@ -343,7 +345,18 @@ const GRID_COLUMNS = 3;
 const GRID_GAP = 10;
 const CARD_WIDTH = (CONTENT_WIDTH - GRID_GAP * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
 const CARD_PHOTO_HEIGHT = 104;
-const CARD_HEIGHT = CARD_PHOTO_HEIGHT + 76;
+/* Room for the name, code, category, the pieces line (up to two lines) and the per-piece measure. */
+const CARD_HEIGHT = CARD_PHOTO_HEIGHT + 88;
+
+/** The two figure lines under a grid card's photo: what is owed, then the
+ *  per-piece measure (carat for a diamond piece, net weight otherwise). */
+export const itemCardLines = (item) => {
+    const carat = Number(item?.snapshot_diamond_carat);
+    const perPiece = Number.isFinite(carat) && carat > 0
+        ? measure(carat, 'ct')
+        : measure(item?.snapshot_net_weight, 'g');
+    return { pieces: piecesLabel(item), perPiece: `${perPiece}/pc` };
+};
 
 const drawItemCard = (doc, { item, image, index }, x, y) => {
     doc.save().lineWidth(0.5).strokeColor(INK.hair)
@@ -383,15 +396,13 @@ const drawItemCard = (doc, { item, image, index }, x, y) => {
             { width: innerWidth, lineBreak: false, ellipsis: true });
     cursor = doc.y + 3;
 
-    const quantity = quantityOf(item.quantity);
-    const carat = Number(item.snapshot_diamond_carat);
-    const perPiece = Number.isFinite(carat) && carat > 0
-        ? measure(carat, 'ct')
-        : measure(item.snapshot_net_weight, 'g');
-
-    doc.font(FONT.bodyBold).fontSize(8).fillColor(INK.text)
-        .text(`${quantity} pcs  ·  ${perPiece}/pc`, innerX, cursor,
-            { width: innerWidth, lineBreak: false, ellipsis: true });
+    const lines = itemCardLines(item);
+    /* "N pcs ordered · C cancelled · S to supply" may wrap to a second line. */
+    doc.font(FONT.bodyBold).fontSize(7.5).fillColor(INK.text)
+        .text(lines.pieces, innerX, cursor, { width: innerWidth, height: 20, ellipsis: true });
+    cursor = doc.y + 1;
+    doc.font(FONT.body).fontSize(7.5).fillColor(INK.muted)
+        .text(lines.perPiece, innerX, cursor, { width: innerWidth, lineBreak: false, ellipsis: true });
 };
 
 /* How many photos sharp converts at once. Drawing is synchronous and single
@@ -464,21 +475,47 @@ const stampPageNumbers = (doc, orderNo) => {
     }
 };
 
-const orderFacts = (order) => {
+/* The header facts of the combined order PDF. The order detail deletes
+   vendor_email and vendor_mobile for roles that may not see vendor contacts
+   (vendorOrder.service.js, W2-06), so a missing key means "hidden", not
+   "blank": the row is left out rather than printed as '—', which would read
+   as if the vendor had none. A key that is present but blank still prints '—'. */
+const hasField = (order, key) => order !== null && typeof order === 'object' && Object.hasOwn(order, key);
+
+export const orderFacts = (order) => {
     const instructions = order?.order_type === 'replacement'
         ? (order?.vendor_instructions || order?.manager_remarks)
         : order?.manager_remarks;
     return [
         ['Vendor',   order?.vendor_name],
         ['Contact',  order?.contact_person],
-        ['Email',    order?.vendor_email],
-        ['Mobile',   order?.vendor_mobile],
+        ...(hasField(order, 'vendor_email') ? [['Email', order.vendor_email]] : []),
+        ...(hasField(order, 'vendor_mobile') ? [['Mobile', order.vendor_mobile]] : []),
         ['Branch',   [text(order?.branch_code), text(order?.branch_name)].filter(Boolean).join(' — ')],
         ['Created',  formatIstDateTime(order?.created_at)],
         ['Sent',     formatIstDateTime(order?.sent_at)],
         ['Confirmed', formatIstDateTime(order?.confirmed_at)],
         ...(instructions ? [['Instructions', instructions]] : []),
         ...(order?.vendor_remarks ? [['Vendor reply', order.vendor_remarks]] : []),
+    ];
+};
+
+/** The per-item page's specification block. Totals count the pieces still
+ *  to supply (U192); a fully cancelled line totals nothing, printed "—". */
+export const itemSpecificationFacts = (item) => {
+    const { toSupply } = linePieces(item);
+    const net = Number(item?.snapshot_net_weight);
+    const gross = Number(item?.snapshot_gross_weight);
+    const carat = Number(item?.snapshot_diamond_carat);
+    return [
+        ['Category',            categoryLabel(item?.snapshot_master_category)],
+        ['Pieces',              piecesLabel(item)],
+        ['Net weight / pc',     measure(net, 'g')],
+        ['Total net weight (to supply)',   Number.isFinite(net) && net > 0 ? measure(net * toSupply, 'g') : '—'],
+        ['Gross weight / pc',   measure(gross, 'g')],
+        ['Total gross weight (to supply)', Number.isFinite(gross) && gross > 0 ? measure(gross * toSupply, 'g') : '—'],
+        ['Diamond / pc',        measure(carat, 'ct')],
+        ['Total diamond (to supply)',      Number.isFinite(carat) && carat > 0 ? measure(carat * toSupply, 'ct') : '—'],
     ];
 };
 
@@ -549,22 +586,8 @@ export const buildOrderItemPdf = async (order, item, photoByteMap = null, lineNu
         doc.y += 102;
     }
 
-    const quantity = quantityOf(item.quantity);
-    const net = Number(item.snapshot_net_weight);
-    const gross = Number(item.snapshot_gross_weight);
-    const carat = Number(item.snapshot_diamond_carat);
-
     doc.y = heading(doc, 'Specification', doc.y);
-    doc.y = drawFacts(doc, [
-        ['Category',            categoryLabel(item.snapshot_master_category)],
-        ['Quantity',            `${quantity} pcs`],
-        ['Net weight / pc',     measure(net, 'g')],
-        ['Total net weight',    Number.isFinite(net) && net > 0 ? measure(net * quantity, 'g') : '—'],
-        ['Gross weight / pc',   measure(gross, 'g')],
-        ['Total gross weight',  Number.isFinite(gross) && gross > 0 ? measure(gross * quantity, 'g') : '—'],
-        ['Diamond / pc',        measure(carat, 'ct')],
-        ['Total diamond',       Number.isFinite(carat) && carat > 0 ? measure(carat * quantity, 'ct') : '—'],
-    ], doc.y);
+    doc.y = drawFacts(doc, itemSpecificationFacts(item), doc.y);
 
     doc.y += 6;
     doc.y = heading(doc, 'Order', doc.y);

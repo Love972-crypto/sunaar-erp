@@ -7,6 +7,7 @@ import multer from 'multer';
 import * as svc from '../services/customerReference.service.js';
 import { parseSheet, rowsToCsv } from '../services/bulkImport.service.js';
 import { operationalPagination } from '../utils/pagination.js';
+import { sendError } from '../utils/httpError.js';
 
 /* In-memory upload (8 MB cap) for the bulk Excel/CSV — same as org. */
 export const uploader = multer({
@@ -15,11 +16,9 @@ export const uploader = multer({
 });
 
 const ok   = (res, body) => res.json(body);
-const fail = (res, err, status = 500) => {
-    console.error('customer-reference controller error:', err.message);
-    res.status(err.status || status)
-       .json({ message: 'Customer reference request failed.', detail: err.message });
-};
+/* 4xx keeps the service's message; anything internal gets fixed copy. */
+const fail = (res, err) =>
+    sendError(res, err, 'Customer reference request failed.', 'customer-reference controller error:');
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const safeYmd = (v) => {
@@ -78,6 +77,7 @@ const friendlyError = (receipt) => {
     }
     return {
         unknown_showroom:        'Showroom not recognised.',
+        inactive_showroom:       'This showroom is closed. References can only be added for active showrooms.',
         bad_date:                'Enter a valid date.',
         missing_emp_code:        'Select the RSO.',
         missing_or_short_mobile: 'Enter a valid mobile number.',
@@ -108,14 +108,14 @@ export const createReferral = async (req, res) => {
             return res.status(400).json({ ...receipt, message: friendlyError(receipt) });
         }
         ok(res, receipt);
-    } catch (err) { fail(res, err, err.status || 500); }
+    } catch (err) { fail(res, err); }
 };
 
 // ─── GET /api/customer-references/check-mobile?mobile= ───────────────
 //     Live "already a reference?" check for the form. { exists, existing }.
 export const checkMobile = async (req, res) => {
     try {
-        ok(res, await svc.checkMobile({ mobile: req.query.mobile }));
+        ok(res, await svc.checkMobile({ user: req.user, mobile: req.query.mobile }));
     } catch (err) { fail(res, err); }
 };
 

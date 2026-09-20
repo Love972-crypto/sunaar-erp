@@ -1,0 +1,8 @@
+{
+  "profile": "product-admin",
+  "sourceRoots": ["web/src/pages/crm"],
+  "locale": "en-IN",
+  "canonicalMap": "docs/implementation/customer-360-audit.md",
+  "requiredCapabilities": ["Select/Listbox", "Form"],
+  "ownership": { "Select/Listbox": "authored" }
+}

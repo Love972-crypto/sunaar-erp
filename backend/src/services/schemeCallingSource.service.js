@@ -360,13 +360,17 @@ export const refreshCurrentTasks = async (client, cycleMonth, presentBranchIds, 
                )`, [cycleMonth, presentBranchIds, today]);
     }
     /* Rule 29 is absolute: stray source rows must never create or preserve a
-       task before a showroom starts trading (NULL is registered/not trading). */
+       task before a showroom starts trading (NULL is registered/not trading).
+       ROSTER (W2-10): the same holds once a showroom leaves the active roster,
+       so its current-cycle tasks stop being callable. Earlier cycles are
+       history and are never touched here. */
     await client.query(`
         UPDATE crm.scheme_call_tasks t
            SET source_active=FALSE, updated_at=NOW()
           FROM core.v_active_branches roster
          WHERE t.cycle_month=$1 AND roster.id=t.branch_id
-           AND (roster.active_since IS NULL OR roster.active_since > $2::date)
+           AND (roster.is_active IS NOT TRUE
+                OR roster.active_since IS NULL OR roster.active_since > $2::date)
            AND t.source_active=TRUE`, [cycleMonth, today]);
     return rowCount;
 };
@@ -478,16 +482,25 @@ export const syncSchemeCallingSource = async ({
                 throw error;
             }
 
+            /* ROSTER (W2-10): the expected set for coverage, heal queueing and
+               task creation. The view does not filter, so it is explicit. */
             const { rows: roster } = await pool.query(`
                 SELECT id, code, name, city, active_since
                   FROM core.v_active_branches
                  WHERE is_active=TRUE
                  ORDER BY code`);
+            /* HISTORICAL (W2-10): a source row keeps the branch it belongs to
+               after that showroom closes, so Customer 360 still finds its Kitty
+               accounts and relinkBranch is not undone by the next refresh.
+               An active roster code wins if two branches share a code. */
+            const { rows: registered } = await pool.query(`
+                SELECT id, code FROM core.branches WHERE code IS NOT NULL ORDER BY id`);
             const rosterByCode = new Map(roster.map((branch) => [upperText(branch.code), Number(branch.id)]));
+            const branchByCode = new Map(registered.map((branch) => [upperText(branch.code), Number(branch.id)]));
             const countsByCode = new Map();
             const actionableByCode = new Map();
             for (const row of normalized.rows) {
-                row._branch_id = rosterByCode.get(row.branch_code) || null;
+                row._branch_id = rosterByCode.get(row.branch_code) || branchByCode.get(row.branch_code) || null;
                 countsByCode.set(row.branch_code, (countsByCode.get(row.branch_code) || 0) + 1);
                 if (row.is_actionable) {
                     actionableByCode.set(row.branch_code, (actionableByCode.get(row.branch_code) || 0) + 1);

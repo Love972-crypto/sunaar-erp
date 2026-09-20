@@ -1,0 +1,296 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "view": "shared",
+      "state": "loading",
+      "height": 231.640625
+    },
+    {
+      "width": 360,
+      "view": "shared",
+      "state": "empty",
+      "height": 231.640625
+    },
+    {
+      "width": 360,
+      "view": "shared",
+      "state": "error",
+      "height": 231.640625
+    },
+    {
+      "width": 360,
+      "view": "Management",
+      "state": "loading",
+      "height": 231.640625
+    },
+    {
+      "width": 360,
+      "view": "Management",
+      "state": "empty",
+      "height": 231.640625
+    },
+    {
+      "width": 360,
+      "view": "Management",
+      "state": "error",
+      "height": 231.640625
+    },
+    {
+      "width": 390,
+      "view": "shared",
+      "state": "loading",
+      "height": 231.640625
+    },
+    {
+      "width": 390,
+      "view": "shared",
+      "state": "empty",
+      "height": 231.640625
+    },
+    {
+      "width": 390,
+      "view": "shared",
+      "state": "error",
+      "height": 231.640625
+    },
+    {
+      "width": 390,
+      "view": "Management",
+      "state": "loading",
+      "height": 231.640625
+    },
+    {
+      "width": 390,
+      "view": "Management",
+      "state": "empty",
+      "height": 231.640625
+    },
+    {
+      "width": 390,
+      "view": "Management",
+      "state": "error",
+      "height": 231.640625
+    },
+    {
+      "width": 430,
+      "view": "shared",
+      "state": "loading",
+      "height": 231.640625
+    },
+    {
+      "width": 430,
+      "view": "shared",
+      "state": "empty",
+      "height": 231.640625
+    },
+    {
+      "width": 430,
+      "view": "shared",
+      "state": "error",
+      "height": 231.640625
+    },
+    {
+      "width": 430,
+      "view": "Management",
+      "state": "loading",
+      "height": 231.640625
+    },
+    {
+      "width": 430,
+      "view": "Management",
+      "state": "empty",
+      "height": 231.640625
+    },
+    {
+      "width": 430,
+      "view": "Management",
+      "state": "error",
+      "height": 231.640625
+    },
+    {
+      "width": 768,
+      "view": "shared",
+      "state": "loading",
+      "height": 195
+    },
+    {
+      "width": 768,
+      "view": "shared",
+      "state": "empty",
+      "height": 195
+    },
+    {
+      "width": 768,
+      "view": "shared",
+      "state": "error",
+      "height": 195
+    },
+    {
+      "width": 768,
+      "view": "Management",
+      "state": "loading",
+      "height": 195
+    },
+    {
+      "width": 768,
+      "view": "Management",
+      "state": "empty",
+      "height": 195
+    },
+    {
+      "width": 768,
+      "view": "Management",
+      "state": "error",
+      "height": 195
+    },
+    {
+      "width": 1024,
+      "view": "shared",
+      "state": "loading",
+      "height": 195
+    },
+    {
+      "width": 1024,
+      "view": "shared",
+      "state": "empty",
+      "height": 195
+    },
+    {
+      "width": 1024,
+      "view": "shared",
+      "state": "error",
+      "height": 195
+    },
+    {
+      "width": 1024,
+      "view": "Management",
+      "state": "loading",
+      "height": 195
+    },
+    {
+      "width": 1024,
+      "view": "Management",
+      "state": "empty",
+      "height": 195
+    },
+    {
+      "width": 1024,
+      "view": "Management",
+      "state": "error",
+      "height": 195
+    },
+    {
+      "width": 1280,
+      "view": "shared",
+      "state": "loading",
+      "height": 207
+    },
+    {
+      "width": 1280,
+      "view": "shared",
+      "state": "empty",
+      "height": 207
+    },
+    {
+      "width": 1280,
+      "view": "shared",
+      "state": "error",
+      "height": 207
+    },
+    {
+      "width": 1280,
+      "view": "Management",
+      "state": "loading",
+      "height": 207
+    },
+    {
+      "width": 1280,
+      "view": "Management",
+      "state": "empty",
+      "height": 207
+    },
+    {
+      "width": 1280,
+      "view": "Management",
+      "state": "error",
+      "height": 207
+    },
+    {
+      "width": 1440,
+      "view": "shared",
+      "state": "loading",
+      "height": 207
+    },
+    {
+      "width": 1440,
+      "view": "shared",
+      "state": "empty",
+      "height": 207
+    },
+    {
+      "width": 1440,
+      "view": "shared",
+      "state": "error",
+      "height": 207
+    },
+    {
+      "width": 1440,
+      "view": "Management",
+      "state": "loading",
+      "height": 207
+    },
+    {
+      "width": 1440,
+      "view": "Management",
+      "state": "empty",
+      "height": 207
+    },
+    {
+      "width": 1440,
+      "view": "Management",
+      "state": "error",
+      "height": 207
+    },
+    {
+      "width": 1920,
+      "view": "shared",
+      "state": "loading",
+      "height": 207
+    },
+    {
+      "width": 1920,
+      "view": "shared",
+      "state": "empty",
+      "height": 207
+    },
+    {
+      "width": 1920,
+      "view": "shared",
+      "state": "error",
+      "height": 207
+    },
+    {
+      "width": 1920,
+      "view": "Management",
+      "state": "loading",
+      "height": 207
+    },
+    {
+      "width": 1920,
+      "view": "Management",
+      "state": "empty",
+      "height": 207
+    },
+    {
+      "width": 1920,
+      "view": "Management",
+      "state": "error",
+      "height": 207
+    },
+    "Long recovery copy scrolls inside its own viewport; action remains reachable"
+  ],
+  "errors": [],
+  "writes": []
+}

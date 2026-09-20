@@ -1,0 +1,69 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    "static: shared controls, no hex/fetch/BrandLoader in the page; no .ledger- in stock-pages.css; tokenised daily-ledger.css",
+    "first load renders KPI/table skeletons (no brand loader) and keeps KPI + movement heights within 8px",
+    "computed_at shown in IST; missing totals read No data / — with explicit 0 kept; absent category placeholder; anomaly check unavailable; Oswald code chip without gradient; token flow colours",
+    "verified inward drill lists the receipt tags",
+    "category and showroom filters drive the request, selection is exposed, the TOTAL label names the filter, one category cell renders, and the export carries date/branchId/mainCategory once per double click",
+    "a filtered 404 on a built date shows filter-aware empty copy with a Reset action, not the unbuilt-date message",
+    "a failed background refresh keeps the rows with a stale note and Retry clears it",
+    "a failed Mark Reviewed shows an inline role=alert on its row; the card is dated, not \"today\"",
+    "a 500 shows one friendly role=alert with no HTTP text and no toast; Retry loads the ledger",
+    "without receipt verification the movement table shows unsplit New arrivals and no drill",
+    "no horizontal overflow at every width; phone Filters drawer with 44px date/category/showroom controls, 44px actions and rows, Escape focus return; desktop toolbar controls at least 44px",
+    "a 401 from the ledger redirects to sign-in via the shared api client"
+  ],
+  "viewports": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "measurements": {
+    "firstLoad": {
+      "loadingHeights": {
+        "kpis": 140.71875,
+        "flows": 386
+      },
+      "loadedHeights": {
+        "kpis": 144.015625,
+        "flows": 386
+      }
+    },
+    "heldFilterLabels": [
+      {
+        "label": "Filtered total · Diamond",
+        "busy": false
+      },
+      {
+        "label": "Filtered total · Diamond",
+        "busy": true
+      },
+      {
+        "label": "Filtered total · A01 · Alpha · Diamond",
+        "busy": false
+      }
+    ],
+    "toolbar-360": 156,
+    "toolbar-390": 156,
+    "toolbar-430": 100
+  },
+  "errors": [],
+  "requests": {
+    "ledgerReads": 22,
+    "exportReads": [
+      "?date=2026-09-13&branchId=1&mainCategory=diamond-jewellery",
+      "?date=2026-09-13&branchId=1&mainCategory=diamond-jewellery"
+    ],
+    "eventReads": [
+      "?date=2026-09-13&eventType=verified_inward&limit=500",
+      "?date=2026-09-13&eventType=verified_inward&limit=500&mainCategory=diamond-jewellery",
+      "?date=2026-09-13&eventType=verified_inward&limit=500&branchId=1&mainCategory=diamond-jewellery"
+    ]
+  }
+}

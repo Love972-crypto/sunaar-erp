@@ -1,0 +1,65 @@
+.norm-order { display: grid; gap: var(--space-3); min-width: 0; }
+.norm-order p { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
+.norm-order__capacity { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.norm-order__capacity > div { display: grid; gap: var(--space-1); align-content: start; min-width: 0; padding: var(--space-3); background: var(--color-surface); border: thin solid var(--color-border); border-radius: var(--radius-md); }
+.norm-order__capacity dt { color: var(--text-muted); font-size: var(--fs-sm); }
+.norm-order__capacity dd { margin: 0; color: var(--text); font-size: var(--fs-lg); font-weight: var(--font-weight-heading); font-variant-numeric: tabular-nums; }
+.norm-order__capacity dd.norm-order__capacity-sub { color: var(--text-muted); font-size: var(--fs-helper); font-weight: inherit; overflow-wrap: anywhere; }
+.norm-order .norm-order__formula { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* As-of, valid-until and sync times are provenance labels (Pearl ice-blue). */
+.norm-order .norm-order__health { padding: var(--space-2) var(--space-3); color: var(--color-provenance); background: var(--color-provenance-soft); border: thin solid var(--color-provenance-border); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.norm-order__health-state { font-weight: var(--font-weight-heading); }
+.norm-order .norm-order__note { font-size: var(--fs-helper); }
+.norm-order .norm-order__error { color: var(--ruby); }
+/* Refresh allowance is a text action, not a full-width bar (the drawer body
+   is a grid, which would stretch it). */
+.norm-order > .app-button { justify-self: start; }
+.norm-order small { display: block; color: var(--text-muted); }
+/* D-Norm-coverage-to-order-t-4: one compact row per vendor item. The table
+   fits the drawer (no 64rem table minimum), the item names wrap instead of
+   scrolling away, and Pieces sits beside Add to cart, both at the touch
+   target. The field's label sits above that pair and its error below it, so
+   an error never pushes the button off the input's row. */
+.norm-order__table .app-data-table__table { min-width: 0; }
+.norm-order__table .app-data-table__table td { max-width: none; }
+.norm-order__item { display: grid; gap: var(--space-1); min-width: 0; }
+.norm-order__item strong { color: var(--text); font-weight: var(--font-weight-heading); overflow-wrap: anywhere; }
+.norm-order__item small { font-size: var(--fs-helper); overflow-wrap: anywhere; }
+.norm-order__selection { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; column-gap: var(--space-2); row-gap: var(--space-1); min-width: 0; white-space: normal; text-align: start; }
+.norm-order__selection > .app-field { display: contents; }
+.norm-order__selection .app-field__label { grid-column: 1 / -1; margin: 0; }
+.norm-order__selection .app-input-shell { grid-column: 1; grid-row: 2; min-width: 0; min-height: var(--touch-target); }
+.norm-order__selection > .app-button { grid-column: 2; grid-row: 2; min-height: var(--touch-target); }
+.norm-order__selection .app-field__error { grid-column: 1 / -1; margin: 0; }
+.norm-order__table .app-data-table__actions .norm-order__selection { grid-template-columns: calc(var(--touch-target) * 2) auto; }
+.norm-order__table .mobile-data-card__actions > .norm-order__selection { flex: 1 1 100%; }
+.norm-order__list-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.norm-order__list-head strong { color: var(--text); font-size: var(--fs-sm); font-weight: var(--font-weight-heading); }
+.norm-order__list-head span { color: var(--text-muted); font-size: var(--fs-helper); }
+.norm-order__excluded { display: grid; gap: var(--space-2); min-width: 0; text-align: start; }
+.norm-order__excluded dl { margin: 0; display: grid; gap: var(--space-1); }
+.norm-order__excluded dl > div { display: flex; justify-content: space-between; gap: var(--space-3); min-width: 0; }
+.norm-order__excluded dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: var(--font-weight-heading); }
+.norm-order__footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); }
+.norm-order__selected { flex: 1 1 auto; min-width: 0; color: var(--text-muted); font-size: var(--fs-sm); }
+
+/* Capacity notices: block states in the norm drawer and ordering readiness in
+   the norm drawer and the vendor cart (VendorCartDrawer imports this file). */
+.capacity-notice { margin: 0; display: grid; gap: var(--space-1); min-width: 0; padding: var(--space-3); color: var(--text); font-size: var(--fs-sm); background: var(--color-surface-inset); border: thin solid var(--color-border); border-inline-start-width: var(--space-1); border-radius: var(--radius-md); overflow-wrap: anywhere; }
+.capacity-notice p { margin: 0; color: inherit; font-size: inherit; }
+.capacity-notice.capacity-notice--danger { color: var(--text); background: var(--color-danger-soft); border-color: var(--color-danger); }
+.capacity-notice.capacity-notice--warning { color: var(--text); background: var(--color-warning-soft); border-color: var(--color-warning); }
+.capacity-notice.capacity-notice--quiet { color: var(--text-muted); background: var(--color-surface-inset); border-color: var(--color-border); }
+.capacity-notice__title { margin: 0; color: var(--color-text-strong); font-size: var(--fs-sm); font-weight: var(--font-weight-heading); }
+.capacity-notice--danger .capacity-notice__title { color: var(--color-danger); }
+.capacity-notice .capacity-notice__action { color: var(--text-soft); }
+.capacity-notice__code { justify-self: start; color: var(--text-muted); font-family: inherit; font-size: var(--fs-helper); }
+.capacity-notice__list { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+.capacity-notice__list li { display: grid; gap: var(--space-1); min-width: 0; }
+.capacity-notice .app-button { justify-self: start; }
+
+.norm-slab-editor { display: grid; gap: var(--space-4); }
+.norm-slab-editor__row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); padding: var(--space-3); border: thin solid var(--color-border); border-radius: var(--radius-md); min-width: 0; }
+.norm-slab-editor__row legend { font-size: var(--fs-sm); color: var(--text-muted); }
+.norm-grid-field { min-width: 0; width: var(--control-height-md); }
+@media (max-width: 47.9375rem) { .norm-slab-editor__row { grid-template-columns: minmax(0, 1fr); } }

@@ -1,0 +1,97 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 390,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 430,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 768,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 1024,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 1280,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 1440,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 1920,
+      "roster": "pass",
+      "missingVsZero": "pass",
+      "expansionKeyboard": "pass",
+      "pagination": "pass",
+      "geometry": "pass"
+    },
+    {
+      "width": 1920,
+      "aggregates": "paired attainment and common-branch MoM",
+      "csv": "filtered rows, decimals and null blanks retained"
+    },
+    {
+      "schemeMissing": "actual showroom rows retained",
+      "rsoMissing": "collection and Kitty unavailable rather than zero"
+    },
+    {
+      "width": 360,
+      "loading": 432,
+      "empty": 432,
+      "error": 432,
+      "retry": "pass"
+    },
+    {
+      "width": 1440,
+      "loading": 432,
+      "empty": 432,
+      "error": 432,
+      "retry": "pass"
+    },
+    {
+      "independentComparisonRetry": "pass",
+      "pageErrors": 0
+    }
+  ],
+  "pageErrors": []
+}

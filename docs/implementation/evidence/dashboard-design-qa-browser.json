@@ -1,0 +1,9 @@
+{
+  "fixtureOnly": true,
+  "base": "http://127.0.0.1:5463",
+  "checks": [],
+  "writes": [],
+  "errors": [],
+  "requests": 14,
+  "failure": "locator.waitFor: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.dbx-kpis .kpi').filter({ has: locator('.kpi__label').filter({ hasText: 'Current MTD' }) }).locator('.kpi-delta').first() to be visible\u001b[22m\n"
+}

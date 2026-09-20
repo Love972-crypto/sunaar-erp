@@ -1,0 +1,30 @@
+{
+  "syntheticOnly": true,
+  "databaseConnections": 0,
+  "productSourceUnchanged": true,
+  "checks": [
+    {
+      "scenario": "same logical start after committed response is lost",
+      "desiredInvariant": "FAIL",
+      "observed": {
+        "firstSessionId": 101,
+        "retrySessionId": 102,
+        "insertStatements": 2
+      },
+      "limit": "Real service with SQL boundary stub; no actual SQL or provider call. Existing schema has no start-operation uniqueness column."
+    },
+    {
+      "scenario": "foreign session owner",
+      "desiredInvariant": "PASS",
+      "writes": 0
+    },
+    {
+      "scenario": "elapsed allowance is per session, not cross-session receipt deduplication",
+      "desiredInvariant": "DOCUMENTED_LIMIT",
+      "replacementSessionElapsed": 15,
+      "replayedEarlierAcceptedSeconds": 10,
+      "addedSeconds": 10,
+      "limit": "The browser baseline separately proves retransmission. A delayed replacement pulse can fit its elapsed allowance; this planner cannot know that the 10 seconds were previously accepted in another session."
+    }
+  ]
+}

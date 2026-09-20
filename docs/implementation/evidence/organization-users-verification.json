@@ -1,0 +1,45 @@
+{
+  "fixtureOnly": true,
+  "status": "passed",
+  "browserEvidence": "users-browser.json",
+  "finalRecoveryEvidence": "users-final-browser.json",
+  "viewportWidths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "pageErrors": [],
+  "syntheticMutationAttempts": 10,
+  "actualPostgres": {
+    "users": 5,
+    "authorization": 7,
+    "failed": 0,
+    "skipped": 0
+  },
+  "pureTests": {
+    "users": 4,
+    "combinedOrganization": 15,
+    "directoryLifecycle": 3
+  },
+  "staticFindings": 0,
+  "resolvedProductRegression": "Empty Name blur inserted required error during pointer click and moved Role. Approved submit-attempt validation preserves stable first click; final real-pointer and post-submit correction checks pass.",
+  "resolvedHarnessIssues": [
+    "Final-only fixture must initialize local origin before localStorage.",
+    "Required-marker label matching replaced with canonical labelled password input IDs.",
+    "Pending focus assertion now waits for scheduled first-invalid focus.",
+    "UTF-8 fixture reads are explicit; login expands Organization before locating Users."
+  ],
+  "limitations": [
+    "No production source or account mutation.",
+    "Versionless API still permits changes after final read.",
+    "Concurrent last-active-admin mutation race remains open."
+  ],
+  "sharedHeaderFollowup": "drawer-header-browser.json:16 settled viewport/close/text/focus checks passed; no overlap.",
+  "pendingNavigationEvidence": "users-pending-browser.json: all8 edit remount plus create/status/delete/upload/export, query-clear, logout and same-actor login;24 intercepted writes,0 errors.",
+  "sharedUploadCompatibility": "org-dialog-browser.json: all8 canonical focus; failure/retry and legacy void behavior unchanged;0 API requests."
+}

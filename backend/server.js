@@ -4,8 +4,10 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import { accessLogFormat, safeAccessRoute } from './src/middleware/requestLogging.js';
 import compression from 'compression';
-import multer from 'multer';
+import { apiErrorHandler } from './src/utils/httpError.js';
+import { logInternalError } from './src/utils/httpError.js';
 
 import authRoutes    from './src/routes/auth.routes.js';
 import reportsRoutes from './src/routes/reports.routes.js';
@@ -15,6 +17,7 @@ import orgRoutes     from './src/routes/org.routes.js';
 import salesRoutes   from './src/routes/sales.routes.js';
 import paymentsRoutes from './src/routes/payments.routes.js';
 import crmRoutes     from './src/routes/crm.routes.js';
+import receptionVisitsRoutes from './src/routes/receptionVisits.routes.js';
 import customerReferenceRoutes from './src/routes/customerReference.routes.js';
 import googleReviewsRoutes from './src/routes/googleReviews.routes.js';
 import targetsRoutes from './src/routes/targets.routes.js';
@@ -26,13 +29,10 @@ import { vendorSelfRouter, vendorProductReviewRouter } from './src/routes/vendor
 import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendorOrder.routes.js';
 import realtimeRoutes from './src/routes/realtime.routes.js';
 import masterRoutes   from './src/routes/master.routes.js';
-import photoRoutes    from './src/routes/photo.routes.js';
+import photoRoutes, { createLegacyUploadsRouter } from './src/routes/photo.routes.js';
 import trainingRoutes from './src/routes/training.routes.js';
 import whatsappAdminRoutes from './src/routes/whatsappAdmin.routes.js';
 import whatsappWebhookRoutes from './src/routes/whatsappWebhook.routes.js';
-import fs from 'node:fs';
-import path from 'node:path';
-import { UPLOAD_ROOT, normalizeUploadPath } from './src/utils/imagePipeline.js';
 import { startStockCron }        from './src/cron/stockDaily.js';
 import { startStockHealingCron } from './src/cron/stockHealing.js';
 import { startBranchRelinkCron } from './src/cron/branchRelinkDaily.js';
@@ -102,7 +102,8 @@ app.use(cors({
    body and the verification token in GET query params is never persisted. */
 app.use('/api/integrations/whatsapp/webhook', whatsappWebhookRoutes);
 app.use(express.json({ limit: '1mb' }));
-app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
+morgan.token('safe-route', safeAccessRoute);
+app.use(morgan(accessLogFormat, {
     // The native video player carries a short-lived bearer ticket in this
     // path. Never persist it in application access logs.
     skip: (req) => String(req.originalUrl || req.url || '').startsWith('/api/training/media/'),
@@ -110,45 +111,21 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev', {
 
 app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'Sunaar ERP API' }));
 
-const uploadStaticOptions = {
-    fallthrough: true,    // let the fallback middleware see the request when the file is missing
-    maxAge: '7d',
-    etag: true,
-};
+/* Legacy on-disk vendor photos (vendor-products/<vendor>/<product>/img-n.webp).
+   Since U244 a request needs a valid signed photo link (?exp=&sig=), and even
+   then the product must be approved or ordered; every other path under
+   UPLOAD_ROOT is 404 (see createLegacyUploadsRouter).
 
-/* When UPLOAD_FALLBACK_URL is set (local dev pointing at production), any
-   /uploads/* request that doesn't have a matching file on local disk is
-   302-redirected to <UPLOAD_FALLBACK_URL>/uploads/<path>. This is what
-   makes vendor product photos visible on the developer machine without
-   syncing the whole uploads/ folder from the VPS. Leave the env unset in
-   production — production has its own files. */
+   When UPLOAD_FALLBACK_URL is set (local dev pointing at production), a
+   permitted photo missing on local disk is 302-redirected to
+   <UPLOAD_FALLBACK_URL>/uploads/<path>. Leave the env unset in production —
+   production has its own files. */
 const UPLOAD_FALLBACK_URL = (process.env.UPLOAD_FALLBACK_URL || '').trim().replace(/\/+$/, '');
-
-const uploadFallback = (req, res, _next) => {
-    /* Anything that reaches this middleware means express.static did not
-       find a file (or the request method isn't GET/HEAD). Decide between
-       "redirect to fallback" and "send a 404". */
-    const rel = normalizeUploadPath(decodeURIComponent(req.path || ''));
-    if (rel) {
-        const abs = path.resolve(UPLOAD_ROOT, ...rel.split('/'));
-        try {
-            if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-                /* express.static already declined (likely a non-GET). Don't
-                   over-reach — just 404 it. */
-                return res.status(404).end();
-            }
-        } catch { /* swallow */ }
-        if (UPLOAD_FALLBACK_URL && (req.method === 'GET' || req.method === 'HEAD')) {
-            const target = `${UPLOAD_FALLBACK_URL}/uploads/${rel.split('/').map(encodeURIComponent).join('/')}`;
-            return res.redirect(302, target);
-        }
-    }
-    return res.status(404).end();
-};
+const legacyUploads = createLegacyUploadsRouter({ fallbackUrl: UPLOAD_FALLBACK_URL });
 
 /* Serve uploads under /api too, so production deployments that already
    proxy /api to Node do not need a separate nginx /uploads rule. */
-app.use('/api/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions), uploadFallback);
+app.use('/api/uploads', legacyUploads);
 
 app.use('/api/auth',    authRoutes);
 app.use('/api/reports', reportsRoutes);
@@ -160,6 +137,10 @@ app.use('/api/stock',   stockRoutes);
 app.use('/api/org',     orgRoutes);
 app.use('/api/sales',   salesRoutes);
 app.use('/api/payments', paymentsRoutes);
+/* Reception register imports (W11-01) MUST be mounted BEFORE /api/crm:
+   Express resolves mounts in order, and the /api/crm router authenticates
+   every request before finding it has no /visits route. */
+app.use('/api/crm/visits', receptionVisitsRoutes);
 app.use('/api/crm',     crmRoutes);
 app.use('/api/integrations/whatsapp', whatsappAdminRoutes);
 app.use('/api/customer-references', customerReferenceRoutes);
@@ -174,8 +155,10 @@ app.use('/api/training',       trainingRoutes);
    would be swallowed by the `/api/vendors/:id` GET route in vendorRoutes. */
 app.use('/api/master',           masterRoutes);
 /* Vendor product photo BYTEA serve — pull image bytes from
-   vendors.product_photos.file_data. Public (no auth) to match how the
-   /api/uploads/* legacy route was served. */
+   vendors.product_photos.file_data. Since U244 (owner decision OQ-17) it needs
+   a valid signed photo link, and even then only for an approved or ordered
+   product; other statuses are served by the signed-in
+   /api/vendors/products/photos/:id and /api/vendor/products/photos/:id. */
 app.use('/api/photos',           photoRoutes);
 app.use('/api/vendors/products', vendorProductReviewRouter);
 app.use('/api/vendors/orders',   managerOrdersRouter);
@@ -184,59 +167,27 @@ app.use('/api/vendor/products',  vendorSelfRouter);
 app.use('/api/vendor/orders',    vendorOrdersRouter);
 
 /* Server-Sent Events stream for live UI updates (vendor approval flow,
-   order status pushes, etc.). Auth via Bearer header OR ?token= query
-   param because EventSource cannot set custom headers. */
+   order status pushes, etc.). Auth via Bearer header or a 60s ticket from
+   POST /api/events/ticket; the legacy ?token= query parameter works only
+   while ALLOW_SSE_QUERY_TOKEN=1 and is removed next release. */
 app.use('/api/events', realtimeRoutes);
 
-/* Static serve for uploaded vendor product photos. In production nginx
-   handles this directly at /uploads/ — but Express also serves it so
-   local dev (and the APK pointing to localhost) works without nginx.
-   Same fallthrough + UPLOAD_FALLBACK_URL redirect chain as /api/uploads. */
-app.use('/uploads', express.static(UPLOAD_ROOT, uploadStaticOptions), uploadFallback);
+/* Static serve for uploaded vendor product photos, for local dev and the APK
+   pointing at localhost. Same signed-link and status gate, and the same
+   fallback chain, as /api/uploads. An nginx /uploads passthrough in front of
+   Node would bypass both, so production must proxy /uploads to Node rather
+   than serve it from disk. */
+app.use('/uploads', legacyUploads);
 
 // 404
 app.use((req, res) => res.status(404).json({ message: 'Route not found.' }));
 
-// Error handler — also catches transient DB network errors and returns
-// 503 (Service Unavailable) so the client can retry instead of a
-// generic 500 / opaque crash. Without this any async route handler
-// without try/catch would bubble up to uncaughtException → process exit.
-const TRANSIENT_DB_CODES = new Set([
-    'ENETUNREACH', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED',
-    'EAI_AGAIN', 'EHOSTUNREACH', 'ENOTFOUND',
-]);
-app.use((err, _req, res, _next) => {
-    const code = err?.code;
-    if (err instanceof multer.MulterError) {
-        const limitMessages = {
-            LIMIT_FILE_SIZE: 'One image is larger than the 20 MB limit.',
-            LIMIT_FILE_COUNT: 'Too many files in one batch. Try fewer images at a time.',
-            LIMIT_UNEXPECTED_FILE: 'Too many files in one batch. Try fewer images at a time.',
-            LIMIT_PART_COUNT: 'Upload batch is too large. Try fewer images at a time.',
-            LIMIT_FIELD_VALUE: 'Upload batch is too large. Try fewer images at a time.',
-        };
-        const status = code?.startsWith('LIMIT_') ? 413 : 422;
-        return res.status(status).json({
-            message: limitMessages[code] || 'Upload could not be processed. Check the selected files and try again.',
-            code,
-        });
-    }
-    if (err?.type === 'entity.too.large' || err?.status === 413) {
-        return res.status(413).json({
-            message: 'Upload is too large. Try fewer files at a time.',
-            code: code || 'PAYLOAD_TOO_LARGE',
-        });
-    }
-    if (code && TRANSIENT_DB_CODES.has(code)) {
-        console.warn(`[server] DB transient ${code}: ${err.message}`);
-        return res.status(503).json({
-            message: 'Database temporarily unreachable — please retry in a moment.',
-            code,
-        });
-    }
-    console.error(err);
-    res.status(err.status || 500).json({ message: err.message || 'Internal server error.' });
-});
+// Error handler — upload limits keep their specific copy; transient DB
+// network errors return 503 so the client can retry; every other error
+// shows its message only when it carries a deliberate 4xx status, and is
+// otherwise answered with 'Internal server error.' and logged as tag + code
+// (never the SQL / provider text). See src/utils/httpError.js.
+app.use(apiErrorHandler);
 
 const PORT = Number(process.env.PORT || 5000);
 let devDuplicateKeepAlive = null;
@@ -324,7 +275,8 @@ const startBackgroundJobs = async () => {
     try {
         ownsCronLock = await acquireCronLeaderLock();
     } catch (err) {
-        console.error(`Crons not started: could not acquire cron leader lock (${err.message}).`);
+        /* Tag + code only: the driver message can carry connection details. */
+        logInternalError('Crons not started: could not acquire cron leader lock.', err);
         return;
     }
 

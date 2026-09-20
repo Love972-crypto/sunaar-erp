@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "mode": "strict",
+  "projectRoot": "D:\\Apps\\Sunaar The Jeweller ERP",
+  "findings": [],
+  "summary": {
+    "total": 0,
+    "errors": 0,
+    "warnings": 0,
+    "violations": 0,
+    "unresolved": 0
+  },
+  "scope": [
+    "web/src/pages/org/UsersList.jsx",
+    "web/src/pages/org/userModel.js",
+    "web/src/styles/org-pages.css"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "fixtureOnly": true,
+  "database": "Disposable localhost PostgreSQL 18.6; separate explicitly named empty test databases",
+  "productionDataUsed": false,
+  "suite": {
+    "tests": 32,
+    "passed": 32,
+    "failed": 0,
+    "skipped": 0,
+    "files": [
+      "backend/test/orderCapacity.postgres.test.js",
+      "backend/test/vendorProduct.postgres.test.js",
+      "backend/test/whatIsSold.postgres.test.js",
+      "backend/test/orderCapacity.test.js",
+      "backend/test/vendorProductIntegrity.test.js"
+    ]
+  },
+  "actualPostgreSQLChecks": [
+    "Capacity and receipt migrations apply to fresh fixture schemas and rerun",
+    "Concurrent 8+8 requests cannot both spend allowance 10",
+    "Commercial completion retains the original 20-piece obligation",
+    "Receipt record, physical verification, delayed source materialization, exact reconciliation, retry and reversal",
+    "Stock 70 plus commitment 28 becomes stock 72 plus commitment 26 once",
+    "Norm mutation waits for the capacity gate and stock mutations invalidate proof",
+    "Single-order request replay and concurrent batch-response replay produce one saved result",
+    "Reusing a committed request key with a changed payload rejects",
+    "Vendor schema and availability/capacity migrations rerun; zero valid and negative invalid",
+    "Per-row savepoint preserves successful import rows; fatal log failure rolls back products",
+    "Held-gate concurrent approval prevents stale specification edit",
+    "Completed legacy unreceived order blocks removal and withdrawal",
+    "Specification edit retires the reviewed mapping",
+    "Synthetic partition-backed replacement eligibility handles return, resale, duplicate and age boundaries"
+  ],
+  "defectFoundAndFixed": "PostgreSQL DATE local-midnight values were shifted to the previous day by UTC formatting; capacity validation now preserves their calendar date.",
+  "cleanup": "Capacity/vendor fixtures drop only schemas they created after empty-database checks; replacement fixture rolls back its entire schema and asserts zero table residue.",
+  "limitations": [
+    "Upstream live completeness manifest and product/source mappings still require verification",
+    "Legacy baseline and previously defaulted vendor availability require explicit provenance review",
+    "No migration, sync, deployment or notification was run against production"
+  ]
+}

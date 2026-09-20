@@ -17,6 +17,11 @@ import { pool } from '../src/config/db.js';
 import {
     buildOrderPdf,
     buildOrderItemPdf,
+    categorySummaryRows,
+    itemCardLines,
+    itemSpecificationFacts,
+    orderFacts,
+    piecesLabel,
     streamOrderItemsZip,
     zipFilenameFor,
 } from '../src/services/vendorOrderPdf.service.js';
@@ -117,6 +122,47 @@ test('the combined order PDF is a valid document', async () => {
         assert.equal(filename, 'vendor-order-VO-202608-0012.pdf');
         assert.equal(contentType, 'application/pdf');
     } finally { restore(); }
+});
+
+/* W10-07 follow-up 15: the order detail deletes vendor_email and vendor_mobile
+   for showroom roles (vendorOrder.service.js, W2-06). Their PDF must leave the
+   rows out, not print "Email —" as if the vendor had none. */
+test('an order without vendor contact keys prints no Email or Mobile rows and is still a valid PDF', async () => {
+    const restore = stubPhotos();
+    try {
+        const order = makeOrder([makeItem()]);
+        delete order.vendor_email;
+        delete order.vendor_mobile;
+        const labels = orderFacts(order).map(([label]) => label);
+        assert.equal(labels.includes('Email'), false);
+        assert.equal(labels.includes('Mobile'), false);
+        assert.deepEqual(labels.slice(0, 3), ['Vendor', 'Contact', 'Branch']);
+
+        const { buffer } = await buildOrderPdf(order);
+        isPdf(buffer);
+    } finally { restore(); }
+});
+
+test('vendor contact rows print when the keys are present, and a blank value still prints as a dash', () => {
+    const order = makeOrder([]);
+    const full = new Map(orderFacts(order));
+    assert.equal(full.get('Email'), order.vendor_email);
+    assert.equal(full.get('Mobile'), order.vendor_mobile);
+
+    const blank = new Map(orderFacts({ ...makeOrder([]), vendor_email: '', vendor_mobile: null }));
+    assert.equal(blank.has('Email'), true, 'a present but blank key keeps its row ("—" when drawn)');
+    assert.equal(blank.has('Mobile'), true);
+    assert.equal(blank.get('Email'), '');
+    assert.equal(blank.get('Mobile'), null);
+
+    const partial = { ...makeOrder([]) };
+    delete partial.vendor_mobile;
+    const partialLabels = orderFacts(partial).map(([label]) => label);
+    assert.equal(partialLabels.includes('Email'), true);
+    assert.equal(partialLabels.includes('Mobile'), false);
+
+    assert.doesNotThrow(() => orderFacts(null));
+    assert.deepEqual(orderFacts(null).map(([label]) => label).slice(0, 3), ['Vendor', 'Contact', 'Branch']);
 });
 
 test('WebP photos are converted and embedded, not silently dropped', async () => {
@@ -233,6 +279,43 @@ test('an order number with unsafe characters cannot escape the archive folder', 
         await streamOrderItemsZip(order, sink.stream);
         assert.doesNotMatch(sink.buffer().toString('latin1'), /\.\.\/\.\.\/etc/);
     } finally { restore(); }
+});
+
+/* U192: the vendor's documents show what is still owed after per-line cancellation. */
+test('grid cards and item pages say "N pcs ordered · C cancelled · S to supply" and total on S', async () => {
+    const cancelled = makeItem({ quantity: 10, cancelled_qty: 4, snapshot_net_weight: 2, snapshot_gross_weight: 2.5 });
+    assert.equal(piecesLabel(cancelled), '10 pcs ordered · 4 cancelled · 6 to supply');
+    /* The staff line picture wins over the line record. */
+    assert.equal(piecesLabel(makeItem({ quantity: 5, cancelled_qty: 0, line_cancelled_pcs: 5 })), '5 pcs ordered · 5 cancelled · 0 to supply');
+    assert.equal(piecesLabel(makeItem({ quantity: 2 })), '2 pcs ordered · 0 cancelled · 2 to supply');
+    assert.deepEqual(itemCardLines(cancelled), { pieces: '10 pcs ordered · 4 cancelled · 6 to supply', perPiece: '2.00 g/pc' });
+    assert.deepEqual(itemCardLines(makeItem({ snapshot_diamond_carat: 0.75 })).perPiece, '0.750 ct/pc');
+
+    const facts = Object.fromEntries(itemSpecificationFacts(cancelled));
+    assert.equal(facts.Pieces, '10 pcs ordered · 4 cancelled · 6 to supply');
+    assert.equal(facts['Total net weight (to supply)'], '12.00 g', '2 g × 6 to supply');
+    assert.equal(facts['Total gross weight (to supply)'], '15.00 g');
+    assert.equal(facts['Total diamond (to supply)'], '—');
+    const none = Object.fromEntries(itemSpecificationFacts(makeItem({ quantity: 3, cancelled_qty: 3 })));
+    assert.equal(none['Total net weight (to supply)'], '—', 'a fully cancelled line totals nothing');
+
+    const restore = stubPhotos();
+    try {
+        const order = makeOrder([cancelled, makeItem({ id: 2, product_id: 102, snapshot_name: 'RING', quantity: 3, cancelled_qty: 3 })]);
+        isPdf((await buildOrderPdf(order)).buffer);
+        isPdf((await buildOrderItemPdf(order, order.items[0], null, 1)).buffer);
+    } finally { restore(); }
+});
+
+test('the PDF category summary counts pieces to supply with cancelled pieces beside them', () => {
+    const summary = buildOrderSummary([
+        makeItem({ quantity: 10, cancelled_qty: 4, snapshot_net_weight: 2, snapshot_gross_weight: 2.5 }),
+        makeItem({ id: 2, snapshot_name: 'RING', quantity: 3, cancelled_qty: 3, snapshot_net_weight: 1, snapshot_gross_weight: 1 }),
+    ]);
+    const rows = categorySummaryRows(summary);
+    assert.deepEqual(rows[0].cells, ['Category / Product', 'Lines', 'Cancelled', 'To supply', 'Net Wt (g)', 'Gross Wt (g)', 'Diamond (ct)']);
+    assert.deepEqual(rows.find((row) => row.kind === 'category').cells, ['Gold Plain  ·  by weight', 2, 7, 6, '12.00', '15.00', '—']);
+    assert.deepEqual(rows.at(-1), { kind: 'total', cells: ['Order total', 2, 7, 6, '12.00', '15.00', '—'] });
 });
 
 test('an empty order still produces a readable PDF', async () => {

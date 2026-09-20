@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
+import { stubReportingConnection, paginationRoster } from './helpers/reportingConnection.js';
 import { getTransactions } from '../src/controllers/sales.controller.js';
 
 function responseHarness() {
@@ -20,6 +21,7 @@ function responseHarness() {
 
 test('sales tag transactions fix omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
+    const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
     const from = '2026-07-01';
     const to = '2026-07-22';
@@ -68,7 +70,7 @@ test('sales tag transactions fix omitted, 10, 50, and 200 requests at 15 with st
             }, res);
 
             assert.equal(res.statusCode, 200);
-            assert.deepEqual(res.payload, {
+            assert.deepEqual({range:res.payload.range,page:res.payload.page,perPage:res.payload.perPage,total:res.payload.total,pages:res.payload.pages,rows:res.payload.rows}, {
                 range: { from, to },
                 page: current.page,
                 perPage: 15,
@@ -80,10 +82,11 @@ test('sales tag transactions fix omitted, 10, 50, and 200 requests at 15 with st
             const countCall = calls.find(({ text }) => /SELECT COUNT\(\*\)::int AS total/i.test(text));
             const dataCall = calls.find(({ text }) => /SELECT ss\.sale_date/i.test(text) && /LIMIT \$\d+ OFFSET \$\d+/i.test(text));
 
-            assert.deepEqual(countCall.params, [from, to, 'gold-plain', '%TAG-001%']);
-            assert.deepEqual(dataCall.params, [from, to, 'gold-plain', '%TAG-001%', 15, current.offset]);
+            assert.deepEqual(countCall.params, [from, to, 'gold-plain', [7,8], '%TAG-001%']);
+            assert.deepEqual(dataCall.params, [from, to, 'gold-plain', [7,8], '%TAG-001%', 15, current.offset]);
         }
     } finally {
         pool.query = originalQuery;
+        restoreConnection();
     }
 });

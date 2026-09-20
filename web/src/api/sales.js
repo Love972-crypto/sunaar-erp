@@ -9,8 +9,16 @@ const buildQS = (params = {}) => {
     return s ? `?${s}` : '';
 };
 
-const paginated = (path, { from, to, cat, page, perPage, q, sortBy, withMix, withBranch, branchCode } = {}) =>
-    api.get(`${path}${buildQS({ from, to, cat, page, perPage, q, sortBy, withMix, withBranch, branchCode })}`,
+/* Showroom codes as the server normalizes them (trimmed, upper-case, unique,
+   sorted) so equivalent selections share one query and one server cache key. */
+const showroomCodesParam = (codes) => {
+    const list = (Array.isArray(codes) ? codes : String(codes ?? '').split(','))
+        .map((code) => String(code).trim().toUpperCase()).filter(Boolean);
+    return list.length ? [...new Set(list)].sort().join(',') : undefined;
+};
+
+const paginated = (path,{ from, to, cat, page, perPage, q, sortBy, withMix, withBranch, branchCode, branchCodes } = {}) =>
+    api.get(`${path}${buildQS({ from, to, cat, page, perPage, q, sortBy, withMix, withBranch, branchCode, branchCodes })}`,
             { timeout: 60_000 }).then((r) => r.data);
 
 export const salesApi = {
@@ -24,36 +32,42 @@ export const salesApi = {
     /* branchCode scopes the WHOLE payload to one showroom — KPIs, category
        mix, RSOs and both trend series. `branches[]` deliberately stays the
        full roster so it can drive the showroom picker while one is picked. */
-    overview:     ({ from, to, branchCode } = {}) =>
-        api.get(`/sales/insights${buildQS({ from, to, branchCode })}`,
+    overview:     ({ from, to, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/insights${buildQS({ from, to, branchCode, branchCodes })}`,
                 { timeout: 60_000 }).then(r => r.data),
-    category:     (cat, { from, to } = {}) =>
-        api.get(`/sales/insights/${cat}${buildQS({ from, to })}`,
+    category:     (cat, { from, to, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/insights/${encodeURIComponent(cat)}${buildQS({ from, to, branchCode, branchCodes })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* CEO pulse — MTD vs LM-MTD vs LY-MTD by default.
      * Pass from + to to compare a custom range vs same range last month
      * and last year (instead of MTD). */
-    pulse:        ({ asOf, from, to, cat, branchCode } = {}) =>
-        api.get(`/sales/pulse${buildQS({ asOf, from, to, cat, branchCode })}`, { timeout: 60_000 }).then(r => r.data),
+    pulse:        ({ asOf, from, to, cat, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/pulse${buildQS({ asOf, from, to, cat, branchCode, branchCodes })}`, { timeout: 60_000 }).then(r => r.data),
 
     /* Single-day snapshot (yesterday / today live) */
-    day:          ({ date, cat } = {}) =>
-        api.get(`/sales/day${buildQS({ date, cat })}`, { timeout: 60_000 }).then(r => r.data),
+    day:          ({ date, cat, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/day${buildQS({ date, cat, branchCode, branchCodes })}`, { timeout: 60_000 }).then(r => r.data),
+
+    /* Authorized active showrooms for a picker, plus whether the chosen
+     * branchCodes are valid for this account — no sales scan. Response:
+     * { roster: [{ id, code, name, active_since, selected }], selection: { branchCodes, valid } }. */
+    reportingRoster: ({ branchCodes } = {}) =>
+        api.get(`/sales/reporting-roster${buildQS({ branchCodes: showroomCodesParam(branchCodes) })}`).then(r => r.data),
 
     /* Branch × 13-month grid + main-cat mix */
-    branchesTrend: ({ from, to, cat } = {}) =>
-        api.get(`/sales/branches-trend${buildQS({ from, to, cat })}`,
+    branchesTrend: ({ from, to, cat, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/branches-trend${buildQS({ from, to, cat, branchCode, branchCodes })}`,
                 { timeout: 90_000 }).then(r => r.data),
 
     /* RSO detail — totals, 13-month trend with cat mix, branches, sub-cats */
-    rsoDetail: (name, { from, to } = {}) =>
-        api.get(`/sales/rso/${encodeURIComponent(name)}${buildQS({ from, to })}`,
+    rsoDetail: (name, { from, to, branchCode, branchCodes, cat } = {}) =>
+        api.get(`/sales/rso/${encodeURIComponent(name)}${buildQS({ from, to, branchCode, branchCodes, cat })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* Branch detail — totals, 13-month trend with cat mix, top RSOs, sub-cats */
-    branchDetail: (code, { from, to } = {}) =>
-        api.get(`/sales/branch/${encodeURIComponent(code)}${buildQS({ from, to })}`,
+    branchDetail: (code, { from, to, cat } = {}) =>
+        api.get(`/sales/branch/${encodeURIComponent(code)}${buildQS({ from, to, cat })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* Paginated lists */
@@ -106,30 +120,33 @@ export const salesApi = {
 
     /* Showrooms-by-range — paginated branch list with totals for any date
      * window. Used by the Sales Overview showroom grid. */
-    showroomsByRange: ({ from, to, page, perPage, q, sortBy, branchCode } = {}) =>
-        api.get(`/sales/showrooms-range${buildQS({ from, to, page, perPage, q, sortBy, branchCode })}`,
+    showroomsByRange: ({ from, to, page, perPage, q, sortBy, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/showrooms-range${buildQS({ from, to, page, perPage, q, sortBy, branchCode, branchCodes })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* XLSX export for the showrooms-by-range grid — returns a Blob. */
-    showroomsByRangeExportXlsx: ({ from, to, q, sortBy } = {}) =>
-        api.get(`/sales/showrooms-range/export.xlsx${buildQS({ from, to, q, sortBy })}`,
+    showroomsByRangeExportXlsx: ({ from, to, q, sortBy, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/showrooms-range/export.xlsx${buildQS({ from, to, q, sortBy, branchCode, branchCodes })}`,
                 { responseType: 'blob', timeout: 120_000 }).then(r => r.data),
 
-    rsoAudit: ({ from, to, page, perPage, q, rso, sale_date, invno, tagid } = {}) =>
-        api.get(`/sales/rso-audit${buildQS({ from, to, page, perPage, q, rso, sale_date, invno, tagid })}`,
+    rsoAudit: ({ from, to, branchCodes, page, perPage, q, group_id, sale_date, invno, tagid } = {}) =>
+        api.get(`/sales/rso-audit${buildQS({ from, to, branchCodes, page, perPage, q, group_id, sale_date, invno, tagid })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* Net-status summary: one row per (sale_date, invno, tagid).
      * status ∈ { active | resolved | reviewed | all }. */
-    rsoAuditSummary: ({ from, to, page, perPage, q, status } = {}) =>
-        api.get(`/sales/rso-audit/summary${buildQS({ from, to, page, perPage, q, status })}`,
+    rsoAuditSummary: ({ from, to, branchCodes, page, perPage, q, status } = {}) =>
+        api.get(`/sales/rso-audit/summary${buildQS({ from, to, branchCodes, page, perPage, q, status })}`,
                 { timeout: 60_000 }).then(r => r.data),
 
     /* Admin: mark / unmark a change group as reviewed. */
+    rsoAuditExport: ({ from, to, branchCodes, q, status } = {}) =>
+        api.get(`/sales/rso-audit/export${buildQS({ from, to, branchCodes, q, status })}`, { timeout: 120_000 }).then(r => r.data),
+
     rsoAuditMarkReviewed: (body) =>
-        api.post('/sales/rso-audit/review', body).then(r => r.data),
+        api.post('/sales/rso-audit/review', body, { timeout: 20_000 }).then(r => r.data),
     rsoAuditUnmarkReviewed: (body) =>
-        api.delete('/sales/rso-audit/review', { data: body }).then(r => r.data),
+        api.delete('/sales/rso-audit/review', { data: body, timeout: 20_000 }).then(r => r.data),
 
     /* What Is Sold — next-day Diamond / PJWS replenishment queue. */
     whatIsSold: ({ from, to, category, branch, vendor, status, q, page, perPage, sortBy } = {}) =>
@@ -141,11 +158,17 @@ export const salesApi = {
     whatIsSoldAction: (body) =>
         api.post('/sales/what-is-sold/actions', body).then((r) => r.data),
 
+    /* Dry run of a send: the server checks norm capacity and always rolls back. */
+    whatIsSoldCapacityPreview: (body) =>
+        api.post('/sales/what-is-sold/capacity-preview', body).then((r) => r.data),
+
     whatIsSoldVendorMapping: (body) =>
         api.post('/sales/what-is-sold/vendor-mapping', body).then((r) => r.data),
 
-    whatIsSoldSendToVendor: (body) =>
-        api.post('/sales/what-is-sold/send-to-vendor', body, { timeout: 120_000 }).then((r) => r.data),
+    whatIsSoldSendToVendor: (body, requestKey) =>
+        api.post('/sales/what-is-sold/send-to-vendor', body, {
+            timeout: 120_000, headers: { 'Idempotency-Key': requestKey },
+        }).then((r) => r.data),
 
     whatIsSoldHistory: ({ saleDate, branchCode, invoiceNo, tagId } = {}) =>
         api.get(`/sales/what-is-sold/actions/history${buildQS({

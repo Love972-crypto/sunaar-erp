@@ -1,0 +1,69 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "width": 390,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "width": 430,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "width": 768,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "width": 1024,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "width": 1280,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "width": 1440,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "width": 1920,
+      "visibleCloseIcons": "pass",
+      "canonicalPrimary": "pass",
+      "nestedFocusTrapAndRestore": "pass",
+      "uploadFocusReturn": "pass"
+    },
+    {
+      "duplicatePendingGuard": "pass",
+      "failedUploadRetry": "pass",
+      "missingCountsAndZeroSkipped": "pass",
+      "legacyVoidRetainsRetry": "pass"
+    }
+  ],
+  "errors": [],
+  "apiRequests": []
+}

@@ -199,13 +199,22 @@ BEGIN
                                'customer_name', p_customer_name, 'comment', p_comment,
                                'reply', p_reply, 'rating', p_rating,
                                'rso_name', p_rso_name, 'rso_emp_code', p_rso_emp_code))
+    -- A person's RSO decision outlives every re-sync (W9-01): once
+    -- rso_assigned_at is set (googleReviews.service.js assignRso stamps it for
+    -- an assign AND for an admin clear), the stored rso_emp_code / rso_name are
+    -- kept. Not a bare COALESCE — that would repopulate a mapping an admin
+    -- deliberately cleared. Reviews nobody has touched still take the synced RSO.
     ON CONFLICT (branch_id, review_ts, customer_name) DO UPDATE SET
         comment              = EXCLUDED.comment,
         reply                = EXCLUDED.reply,
         rating               = EXCLUDED.rating,
         rating_raw           = EXCLUDED.rating_raw,
-        rso_name             = EXCLUDED.rso_name,
-        rso_emp_code         = EXCLUDED.rso_emp_code,
+        rso_name             = CASE WHEN google_reviews.reviews.rso_assigned_at IS NOT NULL
+                                    THEN google_reviews.reviews.rso_name
+                                    ELSE EXCLUDED.rso_name END,
+        rso_emp_code         = CASE WHEN google_reviews.reviews.rso_assigned_at IS NOT NULL
+                                    THEN google_reviews.reviews.rso_emp_code
+                                    ELSE EXCLUDED.rso_emp_code END,
         branch_code_snapshot = EXCLUDED.branch_code_snapshot,
         last_synced_at       = NOW(),
         last_source          = EXCLUDED.last_source,

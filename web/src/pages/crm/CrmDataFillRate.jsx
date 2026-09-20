@@ -14,15 +14,15 @@ import toast from 'react-hot-toast';
 import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { fetchAllPages, toCsv, downloadCsv } from '../../utils/csv.js';
+import { fetchAllPages, toReportCsv, downloadCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
-    AppPagination, BrandLoader, SectionCard as Section, AppButton,
+    AppPagination, SectionCard as Section, AppButton,
 } from '../../components/shared/index.js';
 import { IconDownload, IconUsers, IconCard, IconUserCheck } from '../../components/ui/Icons.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState, CrmBars, RsoCell,
+    CrmToolbar, CrmKpiCard, CrmEmptyState, CrmBars, RsoCell,
     TONES, todayYMD, fmtN, safePct,
 } from './components/CrmShared.jsx';
 import '../../styles/crm-pages.css';
@@ -32,6 +32,15 @@ const fyStartYMD = () => {
     const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
     return `${y}-04-01`;
 };
+
+/* An overall fill % the API did not send reads "No data", never 0%. */
+const fillPctText = (pct) => (pct !== null && pct !== undefined && pct !== '' && Number.isFinite(Number(pct)) ? `${pct}%` : 'No data');
+
+/* A cell reads "—" when the field applies to nobody in the window (a_<field>
+   is 0) — for any of the tracked profile fields, not only anniversary. The
+   wording is the page's visible legend AND the cell's title, never a tooltip
+   alone: a phone shows no tooltip (GAP-14). */
+const NA_MEANING = 'Not applicable — this field applies to no customer in this window';
 
 /* Colour a fill % — green ≥80, amber 50–79, red <50, muted when no customers. */
 const pctClass = (pct, total) => {
@@ -184,14 +193,25 @@ export default function CrmDataFillRate() {
                 return o;
             });
             const cols = [
-                { key: 'rso_emp_code', label: 'RSO Emp' },
+                { key: 'rso_emp_code', label: 'RSO Emp', text: true },
                 { key: 'rso_name',     label: 'RSO Name' },
-                { key: 'showroom_code', label: 'Showroom' },
+                { key: 'showroom_code', label: 'Showroom', text: true },
                 { key: 'total',        label: 'Customers' },
                 ...fields.map((fl) => ({ key: `${fl.key}_pct`, label: `${fl.label} %` })),
                 { key: 'overall_pct',  label: 'Overall %' },
             ];
-            downloadCsv(`crm-data-fill-${from}-to-${to}.csv`, toCsv(flat, cols));
+            const meta = {
+                report: 'Customer data fill rate — RSO leaderboard',
+                scope: 'Customers within your access',
+                filters: [['Customer created from', from], ['Customer created to', to]],
+                dateBasis: 'Customer creation date in the chosen India calendar window, end day inclusive',
+                coverage: 'Customers created in the CRM customer register',
+                notes: [
+                    ['Dummy mobile numbers', totals?.dummy_excluded ? `${totals.dummy_excluded} excluded` : null],
+                    ['Blank field %', 'The field applies to no customer of that RSO (for example anniversary with no married customers)'],
+                ],
+            };
+            downloadCsv(`crm-data-fill-${from}-to-${to}.csv`, toReportCsv(meta, flat, cols));
             toast.success(`${flat.length} RSOs downloaded.`);
         } catch (error) {
             toast.error(getApiErrorMessage(error, 'CSV export failed.'));
@@ -214,75 +234,82 @@ export default function CrmDataFillRate() {
                 }
             />
 
-            {data && (
-            <>
+            {/* KPI row: each card waits on its own (OQ-18), skeletons on first
+                load and never a figure. A failed first read leaves the
+                sections' error and retry instead of a row of No data. */}
+            {(data || !err) && (
                 <div className="sov-kpis">
-                    <CrmKpiCard accent="indigo" icon={<IconUsers size={16} />}
+                    <CrmKpiCard loading={!data} accent="indigo" icon={<IconUsers size={16} />}
                         label="Customers" value={fmtN(totals?.total)}
                         sub={totals?.dummy_excluded
                             ? `real (${fmtN(totals.dummy_excluded)} dummy nos. excluded)`
                             : 'created in this window'} />
-                    <CrmKpiCard accent="violet" icon={<IconUserCheck size={16} />}
-                        label="Overall Validity" value={`${totals?.fill_pct ?? 0}%`}
+                    <CrmKpiCard loading={!data} accent="violet" icon={<IconUserCheck size={16} />}
+                        label="Overall Validity" value={fillPctText(totals?.fill_pct)}
                         sub="valid across tracked fields" />
-                    <CrmKpiCard accent="sky" icon={<IconCard size={16} />}
+                    <CrmKpiCard loading={!data} accent="sky" icon={<IconCard size={16} />}
                         label="Valid Mobile" value={`${pctOf(totals, 'mobile')}%`}
                         sub={`${fmtN(totals?.f_mobile)} valid numbers`} />
-                    <CrmKpiCard accent="emerald" icon={<IconCard size={16} />}
+                    <CrmKpiCard loading={!data} accent="emerald" icon={<IconCard size={16} />}
                         label="Valid Email" value={`${pctOf(totals, 'email')}%`}
                         sub={`${fmtN(totals?.f_email)} valid emails`} />
                 </div>
+            )}
 
                 {/* House-wide field completeness */}
                 <Section id="df-fields" title="Field Validity"
-                    sub={`${fmtN(totals?.total)} customers · ${totals?.fill_pct ?? 0}% overall valid`} defaultOpen>
-                    {Number(totals?.total) > 0
+                    sub={data ? `${fmtN(totals?.total)} customers · ${fillPctText(totals?.fill_pct)} overall valid` : undefined} defaultOpen
+                    loading={!data && !err} skeletonRows={6}
+                    error={!data ? err : null} errorTitle="Field validity could not load"
+                    backgroundError={data && err ? err : null} onRetry={load} retrying={busy}>
+                    {data && (Number(totals?.total) > 0
                         ? <CrmBars rows={fieldBars} />
-                        : <CrmEmptyState>No customers created in this window.</CrmEmptyState>}
+                        : <CrmEmptyState>No customers created in this window.</CrmEmptyState>)}
                 </Section>
-            </>
-            )}
 
                 {/* Showroom-wise */}
+                {/* The card owns its loading, error and stale states (OQ-18):
+                    bar skeletons on first load, never a page loader. */}
                 <Section id="df-showrooms" title="Showroom-wise"
-                    sub={`${showroomTotal} showrooms · % of data filled`} defaultOpen
-                    footer={(
+                    sub={data ? `${showroomTotal} showrooms · % of data filled` : undefined} defaultOpen
+                    loading={!data && !err} skeletonRows={6}
+                    error={!data ? err : null} errorTitle="Showroom data could not load"
+                    backgroundError={data && err ? err : null} onRetry={load} retrying={busy}
+                    /* No pager until the first answer: never "Records: 0" while loading. */
+                    footer={data ? (
                         <AppPagination
                             page={showroomPage}
-                            pageCount={data ? showroomPages : 0}
-                            totalRecords={data ? showroomTotal : 0}
+                            pageCount={showroomPages}
+                            totalRecords={showroomTotal}
                             onChange={setShowroomPage}
                             loading={busy}
                             ariaControls="df-showrooms"
                             ariaLabel="Data-fill showrooms pagination"
                         />
-                    )}>
-                    {err && <CrmErrorBanner message={err} onRetry={load} />}
-                    {!data ? (
-                        !err && <BrandLoader label="Loading showroom data…" className="sov-pageloader" />
-                    ) : showroomBars.length
+                    ) : undefined}>
+                    {data && (showroomBars.length
                         ? <CrmBars rows={showroomBars} />
-                        : <CrmEmptyState>No customers in this window.</CrmEmptyState>}
+                        : <CrmEmptyState>No customers in this window.</CrmEmptyState>)}
                 </Section>
 
                 {/* RSO leaderboard — per-field fill matrix */}
                 <Section id="df-rsos" title="RSO Leaderboard"
-                    sub={`${rsoTotal} RSOs · most customers first`} defaultOpen={false}
-                    footer={(
+                    sub={data ? `${rsoTotal} RSOs · most customers first` : undefined} defaultOpen={false}
+                    loading={!data && !err} skeletonRows={8}
+                    error={!data ? err : null} errorTitle="RSO data could not load"
+                    backgroundError={data && err ? err : null} onRetry={load} retrying={busy}
+                    footer={data ? (
                         <AppPagination
                             page={rsoPage}
-                            pageCount={data ? rsoPages : 0}
-                            totalRecords={data ? rsoTotal : 0}
+                            pageCount={rsoPages}
+                            totalRecords={rsoTotal}
                             onChange={setRsoPage}
                             loading={busy}
                             ariaControls="df-rsos"
                             ariaLabel="Data-fill RSO pagination"
                         />
-                    )}>
-                    {err && <CrmErrorBanner message={err} onRetry={load} />}
-                    {!data ? (
-                        !err && <BrandLoader label="Loading RSO data…" className="sov-pageloader" />
-                    ) : byRso.length ? (
+                    ) : undefined}>
+                    {data && (byRso.length ? (
                         <div className="df-tablewrap">
                             <table className="df-table">
                                 <thead>
@@ -302,7 +329,7 @@ export default function CrmDataFillRate() {
                                             <td>{fmtN(r.total)}</td>
                                             {fields.map((fl) => (
                                                 isNA(r, fl.key)
-                                                    ? <td key={fl.key} className="df-pct df-pct--none" title="Not applicable (no married customers)">—</td>
+                                                    ? <td key={fl.key} className="df-pct df-pct--none" title={NA_MEANING}>—</td>
                                                     : <td key={fl.key} className={pctClass(pctOf(r, fl.key), r[`a_${fl.key}`])}>{pctOf(r, fl.key)}%</td>
                                             ))}
                                             <td className={pctClass(r.fill_pct, r.total)}><strong>{r.fill_pct}%</strong></td>
@@ -311,7 +338,15 @@ export default function CrmDataFillRate() {
                                 </tbody>
                             </table>
                         </div>
-                    ) : <CrmEmptyState>No RSO data in this window.</CrmEmptyState>}
+                    ) : <CrmEmptyState>No RSO data in this window.</CrmEmptyState>)}
+                    {/* GAP-14: the dash used to be explained by a tooltip only,
+                        which a phone can never open. The meaning is on the page,
+                        and it covers every tracked field — not just anniversary. */}
+                    {data && byRso.length ? (
+                        <p className="df-legend" role="note" data-df-legend>
+                            <span className="df-legend__mark" aria-hidden>—</span>{' '}{NA_MEANING}
+                        </p>
+                    ) : null}
                 </Section>
         </div>
     );

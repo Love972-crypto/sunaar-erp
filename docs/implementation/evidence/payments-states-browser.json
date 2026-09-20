@@ -1,0 +1,154 @@
+{
+  "fixtureOnly": true,
+  "viewports": [],
+  "viewMatrix": [],
+  "requests": [
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/gep-issued",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-08-01",
+      "to": "2026-08-31",
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/transactions",
+      "page": 1,
+      "branchCodes": ""
+    },
+    {
+      "endpoint": "/payments/insights",
+      "from": "2026-09-01",
+      "to": "2026-09-01",
+      "branchCodes": ""
+    }
+  ],
+  "checks": [
+    "voucher loading/empty/error stable geometry at360/1440",
+    "voucher retry",
+    "issued-source error retry",
+    "report-change aborts export",
+    "page error/empty states"
+  ],
+  "errors": [],
+  "stateGeometry": [
+    {
+      "width": 360,
+      "heights": [
+        407.640625,
+        407.640625,
+        407.640625
+      ]
+    },
+    {
+      "width": 1440,
+      "heights": [
+        399,
+        399,
+        399
+      ]
+    }
+  ]
+}

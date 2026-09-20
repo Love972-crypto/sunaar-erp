@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { validationResult } from 'express-validator';
 import { pool } from '../config/db.js';
@@ -7,29 +8,48 @@ import { generateOtp, hashOtp, compareOtp } from '../utils/otp.js';
 import { sendOtpEmail } from '../services/email.service.js';
 import {
     findAccountByEmail, findAccountById,
-    updatePassword, markLastLogin, serializeAccount,
+    updatePassword, bumpSessionVersion, markLastLogin, serializeAccount,
 } from '../services/account.service.js';
 
 const OTP_LENGTH       = Number(process.env.OTP_LENGTH         || 6);
 const OTP_MINUTES      = Number(process.env.OTP_EXPIRES_MINUTES || 10);
 const OTP_MAX_ATTEMPTS = Number(process.env.OTP_MAX_ATTEMPTS   || 5);
 
+/* Same cost factor as every stored account hash (user.service, bulk import). */
+const PASSWORD_HASH_ROUNDS = 12;
+
+/* Sign-in must cost the same whether or not the email exists. An unknown
+ * email is compared against this hash of a random secret that is never
+ * stored or logged, at the same cost factor as real hashes, so the response
+ * time does not reveal which emails are registered. Hashed asynchronously
+ * once at startup; a sign-in arriving first simply waits for it. */
+const dummyPasswordHash = bcrypt.hash(crypto.randomBytes(32).toString('hex'), PASSWORD_HASH_ROUNDS);
+
+/* audit.login_audit has no reason column, so a password reset writes its
+ * reason at the start of the identifier: `password_reset:<email>` when the
+ * reset succeeds, `password_reset` when a reset token is refused. The
+ * account_type and account_id columns name the account either way. */
+const PASSWORD_RESET_AUDIT = 'password_reset';
+
 const badRequest = (res, errors) =>
     res.status(422).json({ message: 'Validation failed.', errors });
 
+const LOGIN_AUDIT_INSERT =
+    `INSERT INTO login_audit (account_type, account_id, identifier, success, ip, user_agent)
+     VALUES ($1, $2, $3, $4, $5, $6)`;
+
+const loginAuditValues = (req, identifier, success, account) => [
+    account?.account_type || null,
+    account?.id           || null,
+    String(identifier).slice(0, 180),
+    success,
+    req.ip,
+    (req.headers['user-agent'] || '').slice(0, 250),
+];
+
+/* Sign-in audit is best effort: a failed audit insert never blocks a sign-in. */
 const auditLogin = (req, identifier, success, account = null) =>
-    pool.query(
-        `INSERT INTO login_audit (account_type, account_id, identifier, success, ip, user_agent)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-            account?.account_type || null,
-            account?.id           || null,
-            String(identifier).slice(0, 180),
-            success,
-            req.ip,
-            (req.headers['user-agent'] || '').slice(0, 250),
-        ],
-    ).catch(() => {});
+    pool.query(LOGIN_AUDIT_INSERT, loginAuditValues(req, identifier, success, account)).catch(() => {});
 
 // ─── POST /api/auth/login ─────────────────────────────────────────────
 //   Body: { email, password }
@@ -43,19 +63,21 @@ export const login = async (req, res, next) => {
 
     const account = await findAccountByEmail(email);
 
-    if (!account) {
-        await auditLogin(req, email, false);
+    /* Exactly one bcrypt comparison on every path, and nothing about the
+     * account is disclosed before the password is proven: an unknown email,
+     * a wrong password and a disabled account with a wrong password all get
+     * the same 401 after the same work. Only the correct password learns that
+     * an account is disabled. An account without a stored hash never matches,
+     * whatever was typed. */
+    const storedHash = account?.password_hash || null;
+    const matched = await bcrypt.compare(password, storedHash || await dummyPasswordHash);
+    if (!account || !storedHash || !matched) {
+        await auditLogin(req, email, false, account);
         return res.status(401).json({ message: 'Invalid email or password.' });
     }
     if (!account.is_active) {
         await auditLogin(req, email, false, account);
         return res.status(403).json({ message: 'Your account is disabled. Contact your administrator.' });
-    }
-
-    const ok = await bcrypt.compare(password, account.password_hash);
-    if (!ok) {
-        await auditLogin(req, email, false, account);
-        return res.status(401).json({ message: 'Invalid email or password.' });
     }
 
     await markLastLogin(account.account_type, account.id);
@@ -65,11 +87,14 @@ export const login = async (req, res, next) => {
         sub:          account.id,
         account_type: account.account_type,
         role:         account.role,
+        /* Session version. Logout and password changes bump the account's
+         * session_version; resolveSession rejects any token whose sv no
+         * longer matches, which signs out every device at once. */
+        sv:           account.session_version ?? 0,
         /* Display fields — used by audit log "reviewed_by" attribution
          * and any other place that needs to show who did something.
-         * Branch scoping needs this on every request — embedding in the
-         * JWT avoids a DB lookup in auth middleware. If admin reassigns
-         * branches, the user re-logs in to refresh. */
+         * Auth middleware checks these claims against the current account
+         * on every request. Reassignment requires a fresh sign-in. */
         full_name:    account.full_name || null,
         email:        account.email     || null,
         emp_code:     account.emp_code  || null,   // 'user' role → own-sales scoping (by emp code)
@@ -91,6 +116,19 @@ export const login = async (req, res, next) => {
     } catch (err) { return next(err); }
 };
 
+// ─── POST /api/auth/logout ────────────────────────────────────────────
+//   Ends every session the signed-in account holds, on every device.
+//   Bumping session_version makes resolveSession reject all tokens signed
+//   before now: this one, copies of it, other devices' tokens, and open
+//   event streams at their next check. Signing out only the current device
+//   would need a token denylist table, which does not exist.
+export const logout = async (req, res, next) => {
+    try {
+        await bumpSessionVersion(pool, req.user.account_type, req.user.sub);
+        return res.status(204).end();
+    } catch (err) { return next(err); }
+};
+
 // ─── POST /api/auth/forgot-password ───────────────────────────────────
 //   Always responds 200 to avoid disclosing whether email exists.
 export const forgotPassword = async (req, res, next) => {
@@ -103,7 +141,11 @@ export const forgotPassword = async (req, res, next) => {
         message: 'If this email is registered, an OTP has been sent to it.',
     };
 
-    if (!account || !account.is_active) return res.json(genericResponse);
+    /* Vendor sign-in is managed by admin and inventory (OQ-17): vendors have
+     * no self-service reset, and identity.password_resets only accepts admin
+     * and employee rows. A vendor email gets exactly the answer an unknown
+     * email gets, so the response never reveals a vendor login. */
+    if (!account || !account.is_active || account.account_type === 'vendor') return res.json(genericResponse);
 
     const otp     = generateOtp(OTP_LENGTH);
     const otpHash = await hashOtp(otp);
@@ -163,14 +205,25 @@ export const verifyOtp = async (req, res, next) => {
 
     if (new Date(reset.expires_at) < new Date())
         return res.status(400).json({ message: 'OTP expired. Please request a new one.' });
-    if (reset.attempts >= OTP_MAX_ATTEMPTS)
+
+    /* Reserve one attempt before comparing. Reading `attempts` and then
+     * incrementing after a wrong guess let parallel requests all pass the
+     * check on the same count and guess far past the limit. The guarded
+     * UPDATE is a single row-locked step, so at most OTP_MAX_ATTEMPTS
+     * requests ever reach compareOtp for one OTP. A correct OTP also uses
+     * its reserved attempt. */
+    const claimed = await pool.query(
+        `UPDATE password_resets
+            SET attempts = attempts + 1
+          WHERE id = $1 AND consumed_at IS NULL AND attempts < $2
+      RETURNING attempts`,
+        [reset.id, OTP_MAX_ATTEMPTS],
+    );
+    if (!claimed.rowCount)
         return res.status(429).json({ message: 'Too many incorrect attempts. Request a new OTP.' });
 
     const ok = await compareOtp(otp, reset.otp_hash);
-    if (!ok) {
-        await pool.query('UPDATE password_resets SET attempts = attempts + 1 WHERE id = $1', [reset.id]);
-        return res.status(400).json({ message: 'Invalid OTP.' });
-    }
+    if (!ok) return res.status(400).json({ message: 'Invalid OTP.' });
 
     const resetToken = signToken({
         sub:          account.id,
@@ -180,6 +233,49 @@ export const verifyOtp = async (req, res, next) => {
     });
     return res.json({ message: 'OTP verified.', reset_token: resetToken });
     } catch (err) { return next(err); }
+};
+
+/* One OTP changes one password. Inside one transaction:
+ *   1. consume the OTP with a guarded UPDATE. A second submission of the same
+ *      reset token waits on the row lock, then finds consumed_at already set
+ *      and changes nothing;
+ *   2. set the new hash, which also bumps session_version and so ends every
+ *      existing session for the account;
+ *   3. write the audit row.
+ * Resolves to the updated account, or null (after rolling back) when the OTP
+ * is already used, has expired, or the account no longer exists. */
+const consumeOtpAndSetPassword = async (req, payload, passwordHash) => {
+    const client = await pool.connect();
+    let discardError;
+    try {
+        await client.query('BEGIN');
+        const consumed = await client.query(
+            `UPDATE identity.password_resets
+                SET consumed_at = NOW()
+              WHERE id = $1 AND account_type = $2 AND account_id = $3
+                AND consumed_at IS NULL AND expires_at > NOW()
+          RETURNING id`,
+            [payload.rid, payload.account_type, payload.sub],
+        );
+        const account = consumed.rowCount
+            ? await updatePassword(payload.account_type, payload.sub, passwordHash, client)
+            : null;
+        if (!account) {
+            await client.query('ROLLBACK');
+            return null;
+        }
+        await client.query(LOGIN_AUDIT_INSERT, loginAuditValues(
+            req, `${PASSWORD_RESET_AUDIT}:${account.email || ''}`, true,
+            { account_type: payload.account_type, id: account.id },
+        ));
+        await client.query('COMMIT');
+        return account;
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (rollbackError) { discardError = rollbackError; }
+        throw err;
+    } finally {
+        client.release(discardError);
+    }
 };
 
 // ─── POST /api/auth/reset-password ────────────────────────────────────
@@ -197,18 +293,15 @@ export const resetPassword = async (req, res, next) => {
     if (payload.purpose !== 'pwd_reset')
         return res.status(400).json({ message: 'Invalid reset token.' });
 
-    const { rows } = await pool.query(
-        `SELECT id, consumed_at, expires_at
-           FROM password_resets
-          WHERE id = $1 AND account_type = $2 AND account_id = $3`,
-        [payload.rid, payload.account_type, payload.sub],
-    );
-    if (!rows.length || rows[0].consumed_at || new Date(rows[0].expires_at) < new Date())
+    /* Hash before the transaction: bcrypt is the slow step and must not run
+     * while the OTP row and the account row are locked. */
+    const hash = await bcrypt.hash(new_password, PASSWORD_HASH_ROUNDS);
+    const account = await consumeOtpAndSetPassword(req, payload, hash);
+    if (!account) {
+        await auditLogin(req, PASSWORD_RESET_AUDIT, false,
+            { account_type: payload.account_type, id: Number(payload.sub) || null });
         return res.status(400).json({ message: 'Reset session expired. Start again.' });
-
-    const hash = await bcrypt.hash(new_password, 12);
-    await updatePassword(payload.account_type, payload.sub, hash);
-    await pool.query('UPDATE password_resets SET consumed_at = NOW() WHERE id = $1', [payload.rid]);
+    }
 
     return res.json({ message: 'Password reset successful. Please login.' });
     } catch (err) { return next(err); }
@@ -230,7 +323,9 @@ export const resetPassword = async (req, res, next) => {
 export const me = async (req, res, next) => {
     try {
         const account = await findAccountById(req.user.account_type, req.user.sub);
-        if (!account) return res.status(404).json({ message: 'Account not found.' });
+        if (!account || !account.is_active) {
+            return res.status(401).json({ message: 'Session is no longer active. Please sign in again.' });
+        }
 
         /* Force re-login when the signed JWT no longer matches the DB:
          * role / account_type drift, OR the admin changed this user's

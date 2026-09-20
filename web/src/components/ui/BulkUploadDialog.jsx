@@ -1,147 +1,141 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-    IconX, IconDownload, IconUpload, IconFile,
-} from './Icons.jsx';
-import AppButton from '../shared/AppButton.jsx';
+import { IconX, IconDownload, IconUpload, IconFile } from './Icons.jsx';
+import { AppButton, AppDataTable, MobileDataCard } from '../shared/index.js';
+import { ConfirmDialog } from './ConfirmDialog.jsx';
+import { useDialogFocus } from '../../hooks/useDialogFocus.js';
+import { cleanUiText, getApiErrorMessage } from '../../utils/errorText.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
+import './BulkUploadDialog.css';
 
-/**
- * Two-step bulk upload modal.
- *
- * Props:
- *   open                - boolean
- *   title               - string ("Bulk Upload - Branches")
- *   templateNote        - optional sub-line under the title
- *   acceptedColumns     - array of strings, shown as expected headers chip
- *   onClose             - () => void
- *   onDownloadTemplate  - () => void
- *   onUpload            - async (file) => any
- */
-export const BulkUploadDialog = ({
-    open, title, templateNote,
-    acceptedColumns = [],
-    onClose, onDownloadTemplate, onUpload,
-}) => {
-    const [file, setFile]         = useState(null);
+// onUpload must reject failures. Returning { inserted, updated, errors, total }
+// lets callers keep partial results reviewable; legacy close-on-success callers
+// remain supported. Only row number/message are rendered, never source payloads.
+export const BulkUploadDialog = ({ open, title, templateNote, acceptedColumns = [], maxFileBytes, onClose, onDownloadTemplate, onUpload, uploadState, onUploadReset }) => {
+    const id = useId();
+    const [file, setFile] = useState(null);
     const [dragOver, setDragOver] = useState(false);
-    const [busy, setBusy]         = useState(false);
+    const [operation, setOperation] = useState('');
+    const [localFailure, setFailure] = useState('');
+    const [localResult, setResult] = useState(null);
+    const [discard, setDiscard] = useState(false);
+    const [errorPage, setErrorPage] = useState(1);
+    const pending = useRef(false);
+    const dialogRef = useRef(null);
     const fileRef = useRef(null);
-
+    const chooseRef = useRef(null);
+    const statusRef = useRef(null);
+    const failureRef = useRef(null);
+    // Optional actor-owned state lets a caller restore an in-flight upload or
+    // its safe result. The File itself always belongs to this mounted dialog.
+    const externalPending = useRef(false);
+    externalPending.current = Boolean(uploadState?.pending);
+    const isPending = () => pending.current || externalPending.current;
+    const result = uploadState ? uploadState.result : localResult;
+    const failure = localFailure || uploadState?.failure || '';
+    const busy = Boolean(operation || uploadState?.pending);
+    const close = () => {
+        if (isPending()) return;
+        if (file && !result) setDiscard(true);
+        else onClose?.();
+    };
+    useDialogFocus({ open, containerRef: dialogRef, onClose: close, initialFocusRef: chooseRef, busy });
     useEffect(() => {
         if (!open) return;
-        setFile(null); setBusy(false);
-        const onKey = (e) => { if (e.key === 'Escape' && !busy) onClose?.(); };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [open]); // eslint-disable-line
+        setFile(null); setDragOver(false); setOperation(''); setFailure(''); setResult(null); setDiscard(false); setErrorPage(1);
+    }, [open]);
+    useEffect(() => { if (open && !busy) (failure ? failureRef : result ? statusRef : null)?.current?.focus(); }, [open, busy, failure, result]);
+    useEffect(() => {
+        if (!open) return undefined;
+        const unload = (event) => { if (isPending() || (file && !result)) { event.preventDefault(); event.returnValue = ''; } };
+        window.addEventListener('beforeunload', unload);
+        return () => window.removeEventListener('beforeunload', unload);
+    }, [open, file, result]);
 
-    if (!open) return null;
-
-    const close = () => { if (!busy) onClose?.(); };
-
-    const onDrop = (e) => {
-        e.preventDefault(); setDragOver(false);
-        const f = e.dataTransfer.files?.[0];
-        if (f && /\.(csv|xlsx|xls)$/i.test(f.name)) setFile(f);
+    const selectFile = (selected) => {
+        if (isPending() || !selected) return;
+        if (!/\.(csv|xlsx|xls)$/i.test(selected.name)) { setFailure('Choose a CSV or Excel file (.csv, .xlsx or .xls).'); return; }
+        if (!selected.size) { setFailure('This file is empty. Choose a completed CSV or Excel file.'); return; }
+        if (maxFileBytes && selected.size > maxFileBytes) { setFailure('This file exceeds the size limit shown above. Choose a smaller file.'); return; }
+        onUploadReset?.(); setFile(selected); setFailure(''); setResult(null); setErrorPage(1);
     };
-
+    const choose = () => { if (!isPending()) { fileRef.current.value = ''; fileRef.current.click(); } };
+    const download = async () => {
+        if (isPending()) return;
+        pending.current = true; setOperation('template'); setFailure('');
+        try { await onDownloadTemplate?.(); }
+        catch (error) { setFailure(getApiErrorMessage(error, 'Template download failed. Try again.')); }
+        finally { pending.current = false; setOperation(''); }
+    };
     const submit = async () => {
-        if (!file || busy) return;
-        setBusy(true);
-        try { await onUpload(file); }
-        finally { setBusy(false); }
+        if (!file || isPending() || result) return;
+        pending.current = true; setOperation('upload'); setFailure('');
+        try {
+            const response = await onUpload(file);
+            // Legacy callers own their success close and sometimes swallow a
+            // rejection. A void return must not fabricate a completed result
+            // or disable their existing retry path.
+            setResult(response && typeof response === 'object' ? response : null);
+            setErrorPage(1);
+        }
+        catch (error) { setFailure(getApiErrorMessage(error, 'Upload failed. Your selected file is retained. Try again.')); }
+        finally { pending.current = false; setOperation(''); }
     };
-
-    return createPortal(
-        <div className="modal-scrim" onClick={close}>
-            <div className="modal-card glass bulk-modal" onClick={(e) => e.stopPropagation()} role="dialog">
-                <button className="modal-x" onClick={close} aria-label="Close" disabled={busy}>
-                    <IconX size={16}/>
-                </button>
-
-                <h3 className="modal-title">{title}</h3>
-                <p className="modal-body" style={{ marginBottom: 18 }}>
-                    {templateNote || 'Only files that match this template are accepted. Download the template, fill it, then upload it.'}
-                </p>
-
-                {/* Step 1 - Download template */}
-                <div className="bulk-step">
-                    <div className="bulk-step-num">1</div>
-                    <div className="bulk-step-body">
-                        <div className="bulk-step-title">Download template</div>
-                        <p className="bulk-step-sub">Follow the exact template structure.</p>
-                        {acceptedColumns.length > 0 && (
-                            <div className="bulk-cols">
-                                {acceptedColumns.map((c) => (
-                                    <span key={c} className="bulk-col-pill">{c}</span>
-                                ))}
-                            </div>
-                        )}
-                        <AppButton
-                            variant="ghost"
-                            size="sm"
-                            onClick={onDownloadTemplate}
-                            icon={<IconDownload size={13}/>}
-                            style={{ marginTop: 12 }}
-                        >
-                            Download .csv template
-                        </AppButton>
-                    </div>
-                </div>
-
-                {/* Step 2 - Upload */}
-                <div className="bulk-step">
-                    <div className="bulk-step-num">2</div>
-                    <div className="bulk-step-body" style={{ width: '100%' }}>
-                        <div className="bulk-step-title">Upload filled file</div>
-                        <p className="bulk-step-sub">Supports <b>.csv</b>, <b>.xlsx</b>, <b>.xls</b>.</p>
-
-                        <div className={`drop-zone ${dragOver ? 'is-over' : ''} ${file ? 'is-filled' : ''}`}
-                             onClick={() => fileRef.current?.click()}
-                             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-                             onDragLeave={() => setDragOver(false)}
-                             onDrop={onDrop}>
+    if (!open) return null;
+    const count = (value) => value == null || value === '' || !Number.isFinite(Number(value)) ? 'Not reported' : new Intl.NumberFormat('en-IN').format(Number(value));
+    const rowErrors = Array.isArray(result?.errors) ? result.errors : [];
+    const errors = rowErrors.map((row, index) => ({ id: index, row: row?.row ?? 'Not reported', message: cleanUiText(typeof row === 'string' ? row : row?.message || row?.error, 'This row could not be imported.') }));
+    return createPortal(<>
+        <div className="modal-scrim bulk-upload-scrim" onClick={close}>
+            <div ref={dialogRef} className="modal-card bulk-upload-dialog" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true"
+                aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} aria-busy={busy || undefined} tabIndex={-1}>
+                <header className="bulk-upload-head"><h3 id={`${id}-title`}>{title}</h3>
+                    <AppButton variant="secondary" onClick={close} aria-label="Close upload" disabled={busy} icon={<IconX size={16} />} />
+                </header>
+                <div className="bulk-upload-body">
+                    <p id={`${id}-description`}>{templateNote || 'Download the template, fill its columns, then upload the completed file.'}</p>
+                    {uploadState?.pending && !file && <p role="status">Your upload is still running. Its result will appear here. Selected files are not restored after navigation.</p>}
+                    <section className="bulk-upload-step" aria-label="Upload template">
+                        <h4>1. Download template</h4>
+                        {acceptedColumns.length > 0 && <p>Expected columns: {acceptedColumns.join(', ')}.</p>}
+                        <AppButton variant="secondary" onClick={download} disabled={busy} loading={operation === 'template'} icon={<IconDownload size={13} />}>Download .csv template</AppButton>
+                    </section>
+                    <section className="bulk-upload-step" aria-label="Choose upload file">
+                        <h4>2. Choose the completed file</h4><p>Supports .csv, .xlsx and .xls{maxFileBytes ? ` · Maximum ${new Intl.NumberFormat('en-IN').format(maxFileBytes / 1024 / 1024)} MB` : ''}.</p>
+                        <div className={`bulk-upload-drop${dragOver ? ' is-over' : ''}`} onDragOver={(event) => { event.preventDefault(); if (!isPending()) setDragOver(true); }}
+                            onDragLeave={() => setDragOver(false)} onDrop={(event) => { event.preventDefault(); setDragOver(false); if (isPending()) return; if (event.dataTransfer.files?.length > 1) { setFailure('Choose one file per upload.'); return; } selectFile(event.dataTransfer.files?.[0]); }}>
                             <IconFile size={20} />
-                            {file ? (
-                                <>
-                                    <div className="dz-name">{file.name}</div>
-                                    <div className="dz-meta">{(file.size / 1024).toFixed(1)} KB - Click to change</div>
-                                </>
-                            ) : (
-                                <>
-                                    <div className="dz-name">Drag &amp; drop a file here</div>
-                                    <div className="dz-meta">or click to choose</div>
-                                </>
-                            )}
-                            <input ref={fileRef} type="file" hidden accept=".csv,.xlsx,.xls"
-                                   onChange={(e) => setFile(e.target.files?.[0] || null)} />
+                            <p className="bulk-upload-filename" aria-live="polite">{file ? file.name : 'Drop one file here or use Choose file.'}</p>
+                            {file && <p>{new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(file.size < 1024 ? file.size : file.size / 1024)} {file.size < 1024 ? 'bytes' : 'KB'}</p>}
+                            <AppButton ref={chooseRef} variant="secondary" onClick={choose} disabled={busy}>{file ? 'Choose another file' : 'Choose file'}</AppButton>
+                            {file && !result && <AppButton variant="ghost" disabled={busy} onClick={() => { if (!isPending()) { onUploadReset?.(); setFile(null); setFailure(''); fileRef.current.value = ''; } }}>Remove file</AppButton>}
+                            <input ref={fileRef} type="file" hidden disabled={busy} accept=".csv,.xlsx,.xls" onChange={(event) => selectFile(event.target.files?.[0])} aria-label="Upload file" />
                         </div>
-                    </div>
+                    </section>
+                    {failure && <p ref={failureRef} tabIndex={-1} role="alert" className="bulk-upload-failure">{failure}</p>}
+                    {result && <section ref={statusRef} tabIndex={-1} className="bulk-upload-result" aria-label="Upload result">
+                        <h4>{rowErrors.length ? 'Upload finished with row errors' : 'Upload result'}</h4>
+                        <>
+                            <p role="status">Inserted: {count(result.inserted)} · Updated: {count(result.updated)} · Row errors: {count(Array.isArray(result.errors) ? result.errors.length : null)}</p>
+                            {result.skipped != null && <p>Skipped: {count(result.skipped)}.</p>}
+                            {result.total != null && <p>File rows: {count(result.total)}.</p>}
+                            {rowErrors.length > 0 && <><p>Review the reported totals and correct the listed rows before choosing the file again.</p>
+                                <AppDataTable caption="Upload row errors" density="compact" rows={errors.slice((errorPage - 1) * PAGINATION_PAGE_SIZE, errorPage * PAGINATION_PAGE_SIZE)}
+                                    columns={[{ key: 'row', label: 'File row' }, { key: 'message', label: 'Issue' }]} getRowId={(row) => row.id}
+                                    mobileCard={(row) => <MobileDataCard title={`File row ${row.row}`} fields={[{ label: 'Issue', value: row.message }]} />}
+                                    pagination={{ page: errorPage, pageCount: Math.ceil(errors.length / PAGINATION_PAGE_SIZE), totalRecords: errors.length, onChange: setErrorPage }} />
+                            </>}
+                        </>
+                    </section>}
                 </div>
-
-                <div className="modal-actions">
-                    <AppButton
-                        variant="ghost"
-                        onClick={close}
-                        disabled={busy}
-                        icon={<IconX size={13}/>}
-                    >
-                        Cancel
-                    </AppButton>
-                    <AppButton
-                        variant="primary"
-                        onClick={submit}
-                        disabled={!file || busy}
-                        loading={busy}
-                        icon={<IconUpload size={13}/>}
-                    >
-                        Upload
-                    </AppButton>
-                </div>
+                <footer className="bulk-upload-actions">
+                    <AppButton variant="secondary" onClick={close} disabled={busy}>{result ? 'Done' : 'Cancel'}</AppButton>
+                    {!result && <AppButton variant="primary" onClick={submit} disabled={!file || busy} loading={operation === 'upload' || Boolean(uploadState?.pending)} icon={<IconUpload size={13} />}>Upload</AppButton>}
+                </footer>
             </div>
-        </div>,
-        document.body,
-    );
+        </div>
+        <ConfirmDialog open={discard} title="Discard selected upload?" message="The selected file has not completed an upload. Closing will clear this selection."
+            confirmLabel="Discard file" cancelLabel="Keep file" onCancel={() => setDiscard(false)} onConfirm={() => { setDiscard(false); onClose?.(); }} />
+    </>, document.body);
 };
-
 export default BulkUploadDialog;

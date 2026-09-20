@@ -1,0 +1,22 @@
+{
+  "fixtureOnly": true,
+  "database": "sunaar_org_test_20260913",
+  "host": "127.0.0.1",
+  "port": 55432,
+  "test": "backend/test/orgStaff.postgres.test.js",
+  "passed": 7,
+  "failed": 0,
+  "skipped": 0,
+  "emptyGuard": true,
+  "explicitApplicationFallbackIsolation": true,
+  "remainingBusinessTables": 0,
+  "checks": [
+    "active view includes registered showroom",
+    "scoped lookup preserves authorization boundary",
+    "new inactive/missing/malformed branch IDs reject 422",
+    "unchanged historical and missing metadata assignments retained",
+    "legacy role and unknown status retained",
+    "existing login employee code guard",
+    "mixed bulk inserted/skipped/errors envelope"
+  ]
+}

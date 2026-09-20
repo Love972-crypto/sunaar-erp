@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 import { salesApi } from '../../api/sales.js';
+import { vendorOrderApi } from '../../api/vendorOrder.api.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { canApproveVendorOrders } from '../../utils/permissions.js';
 import {
     AppButton,
     AppDataTable,
@@ -23,6 +26,12 @@ import {
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import {
+    CapacityReadinessNotice,
+    capacityReviewPath,
+    readinessDisablesOrdering,
+    readinessForBranch,
+} from '../../components/vendor/CapacityReadinessNotice.jsx';
 import {
     IconCheck,
     IconCheckCircle,
@@ -62,6 +71,7 @@ const STATUS_OPTIONS = [
     { value: 'blocked', label: 'Blocked' },
     { value: 'sent', label: 'Sent to vendor' },
     { value: 'confirmed', label: 'Vendor confirmed' },
+    { value: 'dispatched', label: 'Dispatched by vendor' },
     { value: 'rejected', label: 'Vendor rejected' },
     { value: 'cancelled', label: 'Cancelled' },
     { value: 'completed', label: 'Completed' },
@@ -145,6 +155,7 @@ const statusLabel = (status) => ({
     blocked: 'Blocked',
     sent: 'Sent',
     confirmed: 'Confirmed',
+    dispatched: 'Dispatched',
     rejected: 'Rejected',
     cancelled: 'Cancelled',
     completed: 'Completed',
@@ -160,7 +171,7 @@ const rowQueueStatus = (row) => row?.queueStatus
 
 const vendorProductCode = (row) => row?.vendorProductCode || row?.vendorTagId || '';
 
-const isPortalTracked = (status) => ['sent', 'confirmed', 'rejected', 'cancelled', 'completed'].includes(status);
+const isPortalTracked = (status) => ['sent', 'confirmed', 'dispatched', 'rejected', 'cancelled', 'completed'].includes(status);
 
 const VENDOR_MAPPING_BLOCK_CODES = new Set([
     'VENDOR_NOT_MAPPED',
@@ -174,6 +185,7 @@ const canResolveWithVendorMapping = (row) => VENDOR_MAPPING_BLOCK_CODES.has(row?
 const portalQueueStatus = (status) => ({
     sent_to_vendor: 'sent',
     confirmed_by_vendor: 'confirmed',
+    dispatched: 'dispatched',
     rejected_by_vendor: 'rejected',
     cancelled_by_manager: 'cancelled',
     completed: 'completed',
@@ -187,6 +199,7 @@ const portalStatusAt = (row) => {
     return ({
         sent: row?.portalSentAt,
         confirmed: row?.portalConfirmedAt,
+        dispatched: row?.portalDispatchedAt,
         rejected: row?.portalRejectedAt,
         cancelled: row?.portalCancelledAt,
         completed: row?.portalCompletedAt,
@@ -212,8 +225,100 @@ const actionLabel = (action, count) => {
     return 'Reopen Replacement';
 };
 
+/* Norm, stock, incoming and allowance exactly as reported: absent is "no data", never 0. */
+const capacityPcs = (value) => (value == null ? 'no data' : `${formatNumber(value, 0)} pcs`);
+
+const CAPACITY_FACT_KEYS = ['norm', 'stock', 'commitments', 'requested', 'allowance'];
+const hasCapacityFacts = (item) => CAPACITY_FACT_KEYS.some((key) => item?.[key] != null);
+
+const capacityFactsText = (item) => [
+    `Norm ${capacityPcs(item.norm)}`,
+    `Stock ${capacityPcs(item.stock)}`,
+    `Incoming ${capacityPcs(item.commitments)}`,
+    `Requested ${capacityPcs(item.requested)}`,
+    `Allowance ${capacityPcs(item.allowance)}`,
+].join(' · ');
+
+/* A usable preview carries a decision for at least one piece. An empty items
+   array is NOT a pass: without it, { ready: true, items: [] } rendered as a
+   ready result and read "All 0 pieces are within their norm allowance"
+   (CLEANUP-R1-G8-FU1). Both an absent and an empty items array fall to the
+   "returned no piece decisions" warning, where Send stays allowed (U075). */
+const isCapacityPreviewResult = (value) => Boolean(value)
+    && typeof value.ready === 'boolean'
+    && Array.isArray(value.items)
+    && value.items.length > 0;
+
+const pieceLabel = (item, rowsById) => {
+    const row = rowsById.get(sourceId(item));
+    const code = row ? vendorProductCode(row) : '';
+    return `${row?.productName || 'Sold piece'}${code ? ` (${code})` : ''} · Internal tag ${item?.tagId || row?.tagId || '-'} · Invoice ${item?.invoiceNo || row?.invoiceNo || '-'}`;
+};
+
+/* The capacity check shown in the send drawer before Send is enabled. */
+const CapacityPreviewNotice = ({ preview, rowsById, onRetry, retryDisabled }) => {
+    if (preview.status === 'idle' || preview.status === 'loading') {
+        return (
+            <div className="wis-action-summary" role="status" aria-live="polite">
+                <span>CAPACITY CHECK</span>
+                <strong>Checking norm capacity…</strong>
+                <small>Send unlocks after every piece is checked against its showroom norm, stock and incoming orders.</small>
+            </div>
+        );
+    }
+    const retry = (
+        <AppButton variant="secondary" size="sm" icon={<IconRefresh size={12} />} onClick={onRetry} disabled={retryDisabled}>
+            Check capacity again
+        </AppButton>
+    );
+    if (preview.status === 'ready') {
+        const count = preview.result.items.length;
+        return (
+            <div className="wis-action-summary" role="status" aria-live="polite">
+                <span>CAPACITY CHECK</span>
+                <strong>{count === 1 ? 'The piece is within its norm allowance' : `All ${count} pieces are within their norm allowance`}</strong>
+                <small>Checked {formatDateTime(preview.result.checkedAt)}. Sending checks capacity again; if any piece is refused, nothing is sent.</small>
+            </div>
+        );
+    }
+    if (preview.status === 'blocked') {
+        const blockedItems = preview.result.items.filter((item) => !item.ready);
+        const total = preview.result.items.length;
+        return (
+            <>
+                <div className="wis-block-reason" role="alert">
+                    <span>CAPACITY CHECK</span>
+                    <strong>{blockedItems.length} of {total} piece{total === 1 ? '' : 's'} blocked. Nothing can be sent until {blockedItems.length === 1 ? 'it is' : 'they are'} resolved or removed from this send.</strong>
+                    <div role="list" aria-label="Blocked pieces">
+                        {blockedItems.map((item) => (
+                            <small role="listitem" key={sourceId(item)}>
+                                {`${pieceLabel(item, rowsById)} — ${item.code}: ${item.message}${hasCapacityFacts(item) ? ` ${capacityFactsText(item)}` : ''}`}
+                            </small>
+                        ))}
+                    </div>
+                </div>
+                {retry}
+            </>
+        );
+    }
+    return (
+        <>
+            <div className="wis-block-reason" role={preview.status === 'refused' ? 'alert' : 'status'}>
+                <span>CAPACITY CHECK</span>
+                <strong>{preview.status === 'refused' ? 'The capacity check was refused' : 'Capacity could not be checked'}</strong>
+                <small>{preview.status === 'refused'
+                    ? preview.message
+                    : `${preview.message} You can still send: sending checks capacity again, and nothing is sent if any piece is refused.`}</small>
+            </div>
+            {retry}
+        </>
+    );
+};
+
 export const WhatIsSold = () => {
     const navigate = useNavigate();
+    const { user } = useAuth();
+    const requestSlot = user ? `sunaar.replacement-request:${user.account_type}:${user.id}:${user.role}:${[...(user.branch_ids || [])].map(String).sort().join('-')}` : null;
 
     usePageHeaderSet({
         label: 'Sales',
@@ -223,6 +328,7 @@ export const WhatIsSold = () => {
 
     const yesterday = useMemo(yesterdayYmd, []);
     const actionFocusRef = useRef(null);
+    const sendingActionRef = useRef(false);
     const stablePageFocusRef = useRef(null);
     const historyRequestRef = useRef(0);
 
@@ -250,6 +356,96 @@ export const WhatIsSold = () => {
     const [actionError, setActionError] = useState('');
     const [savingAction, setSavingAction] = useState(false);
     const [sendResult, setSendResult] = useState(null);
+    const [pendingSend, setPendingSend] = useState(null);
+    const [capacityPreview, setCapacityPreview] = useState({ status: 'idle' });
+    const previewRequestRef = useRef(0);
+
+    useEffect(() => {
+        setPendingSend(null);
+        setActionDrawer(null);
+        if (!requestSlot) return;
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(requestSlot) || 'null');
+            if (!saved?.key || !saved?.payload?.items?.length || !saved?.rows?.length) return;
+            setPendingSend(saved);
+            setActionDrawer({ action: 'send', items: saved.rows });
+            setVendorInstructions(saved.payload.vendorInstructions);
+            setInternalNote(saved.payload.internalNote || '');
+            setActionError('The previous send has no confirmed result. Check it using the same request before starting another send.');
+        } catch { /* Unreadable local drafts cannot authorize a request. */ }
+    }, [requestSlot]);
+
+    const runCapacityPreview = useCallback(async (items) => {
+        const requestId = ++previewRequestRef.current;
+        setCapacityPreview({ status: 'loading' });
+        try {
+            /* Dry run of the send. The server always rolls it back. */
+            const result = await salesApi.whatIsSoldCapacityPreview({ items: items.map(toSendItem) });
+            if (requestId !== previewRequestRef.current) return;
+            if (!isCapacityPreviewResult(result)) {
+                setCapacityPreview({ status: 'unavailable', message: 'The capacity check returned no piece decisions.' });
+                return;
+            }
+            setCapacityPreview({ status: result.ready ? 'ready' : 'blocked', result });
+        } catch (error) {
+            if (requestId !== previewRequestRef.current) return;
+            const httpStatus = error?.response?.status;
+            /* A 4xx is the server's answer (sync not ready, access, input); anything else is an outage. */
+            const refused = httpStatus >= 400 && httpStatus < 500 && ![408, 429].includes(httpStatus);
+            setCapacityPreview({
+                status: refused ? 'refused' : 'unavailable',
+                code: error?.response?.data?.code || null,
+                message: getApiErrorMessage(error, 'The capacity check did not respond.'),
+            });
+        }
+    }, []);
+
+    /* Every new send review, and every definite send refusal (which clears the
+     * pending request), re-checks capacity. An unconfirmed send never does: its
+     * result must be checked with the same request first. */
+    useEffect(() => {
+        if (actionDrawer?.action !== 'send' || pendingSend || sendResult) {
+            previewRequestRef.current += 1;
+            setCapacityPreview({ status: 'idle' });
+            return;
+        }
+        runCapacityPreview(actionDrawer.items);
+    }, [actionDrawer, pendingSend, sendResult, runCapacityPreview]);
+
+    /* Send waits for the preview and stays off while any piece is blocked or the
+     * server refused the check. If the check itself is unavailable, Send stays
+     * available: the send re-validates under the capacity gate and is all-or-nothing. */
+    /* STOCK-02: the same ordering-readiness gate as the norm drawer and the
+     * cart. A send can cover several showrooms, so each destination showroom
+     * gets its own view. A readiness load error or an 'unreported' showroom
+     * never blocks: the send re-checks capacity and is all-or-nothing. */
+    const reviewsSend = actionDrawer?.action === 'send' && !sendResult;
+    const readinessQuery = useApiQuery(['vendors', 'ordering-readiness'], () => vendorOrderApi.orderingReadiness(),
+        { enabled: Boolean(reviewsSend), retry: false, staleTime: 0 });
+    const sendReadiness = useMemo(() => {
+        if (!reviewsSend) return [];
+        const seen = new Map();
+        (actionDrawer.items || []).forEach((row) => {
+            const branchId = row?.branchId;
+            if (branchId == null || branchId === '' || seen.has(String(branchId))) return;
+            seen.set(String(branchId), { branchId, view: readinessForBranch(readinessQuery.data, branchId) });
+        });
+        return [...seen.values()];
+    }, [reviewsSend, actionDrawer, readinessQuery.data]);
+    const readinessBlocked = !readinessQuery.error && sendReadiness.some(({ view }) => readinessDisablesOrdering(view));
+
+    const sendAwaitsCapacity = actionDrawer?.action === 'send' && !pendingSend && !sendResult
+        && (['idle', 'loading', 'blocked', 'refused'].includes(capacityPreview.status) || readinessBlocked);
+
+    const drawerRowsById = useMemo(
+        () => new Map((actionDrawer?.items || []).map((row) => [sourceId(row), row])),
+        [actionDrawer],
+    );
+
+    const capacityByPiece = useMemo(
+        () => new Map((capacityPreview.result?.items || []).map((item) => [sourceId(item), item])),
+        [capacityPreview],
+    );
 
     const [mappingRow, setMappingRow] = useState(null);
     const [mappingVendorId, setMappingVendorId] = useState('');
@@ -396,6 +592,13 @@ export const WhatIsSold = () => {
 
     const openAction = (items, action) => {
         if (!actionsReady) return;
+        if (pendingSend) {
+            setActionDrawer({ action: 'send', items: pendingSend.rows });
+            setVendorInstructions(pendingSend.payload.vendorInstructions);
+            setInternalNote(pendingSend.payload.internalNote || '');
+            setActionError('Check the previous send result before starting another action.');
+            return;
+        }
         const list = Array.isArray(items) ? items : [items];
         if (list.length === 0) return;
         if (action === 'send' && list.some((row) => !isReadyRow(row))) {
@@ -423,25 +626,41 @@ export const WhatIsSold = () => {
     };
 
     const submitAction = async () => {
-        if (!actionDrawer) return;
+        if (!actionDrawer || sendingActionRef.current || sendAwaitsCapacity) return;
         if (actionDrawer.action === 'skipped' && !reason.trim()) {
             setReasonError('Enter a reason for skipping replacement');
+            actionFocusRef.current?.focus();
             return;
         }
         if (actionDrawer.action === 'send' && !vendorInstructions.trim()) {
             setInstructionsError('Enter the instruction the vendor will see');
+            actionFocusRef.current?.focus();
             return;
         }
 
+        sendingActionRef.current = true;
         setSavingAction(true);
         setActionError('');
         try {
             if (actionDrawer.action === 'send') {
-                const result = await salesApi.whatIsSoldSendToVendor({
-                    items: actionDrawer.items.map(toSendItem),
-                    vendorInstructions: vendorInstructions.trim(),
-                    internalNote: internalNote.trim() || undefined,
-                });
+                const identity = pendingSend || {
+                    key: crypto.randomUUID(), rows: actionDrawer.items,
+                    payload: {
+                        items: actionDrawer.items.map(toSendItem),
+                        vendorInstructions: vendorInstructions.trim(),
+                        internalNote: internalNote.trim() || undefined,
+                    },
+                };
+                try {
+                    if (!requestSlot) throw new Error('No signed-in actor');
+                    sessionStorage.setItem(requestSlot, JSON.stringify(identity));
+                } catch {
+                    throw Object.assign(new Error('The send request could not be saved for safe retries. Enable browser storage and try again.'), { code: 'REQUEST_STORAGE_UNAVAILABLE' });
+                }
+                setPendingSend(identity);
+                const result = await salesApi.whatIsSoldSendToVendor(identity.payload, identity.key);
+                sessionStorage.removeItem(requestSlot);
+                setPendingSend(null);
                 setSendResult(result);
                 const orderCount = result.orders?.length || 0;
                 toast.success(`${orderCount} portal order${orderCount === 1 ? '' : 's'} sent to vendor portal.`);
@@ -459,6 +678,12 @@ export const WhatIsSold = () => {
             listQuery.refetch();
         } catch (error) {
             const code = error?.response?.data?.code;
+            const definiteFailure = (error?.response?.status >= 400 && error?.response?.status < 500 && error?.response?.status !== 408)
+                || error?.code === 'REQUEST_STORAGE_UNAVAILABLE';
+            if (actionDrawer.action === 'send' && definiteFailure) {
+                if (requestSlot) sessionStorage.removeItem(requestSlot);
+                setPendingSend(null);
+            }
             if (code === 'STALE_ITEMS') {
                 toast.error('Some pieces changed after this list loaded. The list has been refreshed.');
                 setActionDrawer(null);
@@ -481,11 +706,20 @@ export const WhatIsSold = () => {
                     : getApiErrorMessage(error, 'One or more pieces are blocked. Close this drawer and resolve the highlighted issue.'));
                 listQuery.refetch();
             } else {
-                setActionError(getApiErrorMessage(error, actionDrawer.action === 'send'
-                    ? 'Could not send the portal order. No piece was marked sent.'
-                    : 'Could not update these pieces. Try again.'));
+                const details = error?.response?.data?.details;
+                const allowance = details && ['norm', 'stock', 'commitments', 'allowance'].every(key => Number.isFinite(details[key]))
+                    ? ` Norm ${details.norm} pcs · Stock ${details.stock} pcs · Incoming ${details.commitments} pcs · Allowance ${details.allowance} pcs.` : '';
+                /* A capacity refusal names the sold pieces it applies to. */
+                const affectedItems = Array.isArray(details?.items) ? details.items : [];
+                const affected = affectedItems.length
+                    ? ` ${code ? `${code} · ` : ''}Affected piece${affectedItems.length === 1 ? '' : 's'}: ${affectedItems.map((item) => pieceLabel(item, drawerRowsById)).join('; ')}.`
+                    : '';
+                setActionError(actionDrawer.action === 'send' && !definiteFailure
+                    ? 'The send result could not be confirmed. Check the same request again; it may already have created orders.'
+                    : `${getApiErrorMessage(error, actionDrawer.action === 'send' ? 'The order was not accepted. Review the reason and try again.' : 'Could not update these pieces. Try again.')}${allowance}${affected}`);
             }
         } finally {
+            sendingActionRef.current = false;
             setSavingAction(false);
         }
     };
@@ -688,6 +922,9 @@ export const WhatIsSold = () => {
                         <small title={portalStatusLabel(row)}>
                             {portalStatusLabel(row)}{portalStatusAt(row) ? ` · ${formatDateTime(portalStatusAt(row))}` : ''}
                         </small>
+                    )}
+                    {row.portalOrderNo && row.portalDispatchReference && (
+                        <small title={`Dispatch reference ${row.portalDispatchReference}`}>Ref {row.portalDispatchReference}</small>
                     )}
                 </span>
             ),
@@ -1026,10 +1263,12 @@ export const WhatIsSold = () => {
                             variant="primary"
                             icon={actionDrawer.action === 'skipped' ? <IconX size={13} /> : actionDrawer.action === 'send' ? <IconSend size={13} /> : <IconCheck size={13} />}
                             loading={savingAction}
+                            disabled={sendAwaitsCapacity}
                             onClick={submitAction}
+                            aria-label={actionDrawer.action === 'send' && pendingSend ? 'Check result of send' : undefined}
                         >
                             {actionDrawer.action === 'send'
-                                ? `Create & Send ${drawerOrderGroups.length} Order${drawerOrderGroups.length === 1 ? '' : 's'}`
+                                ? pendingSend ? 'Check result' : `Create & Send ${drawerOrderGroups.length} Order${drawerOrderGroups.length === 1 ? '' : 's'}`
                                 : actionLabel(actionDrawer.action, actionDrawer.items.length)}
                         </AppButton>
                     </div>
@@ -1059,7 +1298,7 @@ export const WhatIsSold = () => {
                         </div>
                     </div>
                 ) : (
-                    <form className="wis-action-form" onSubmit={(event) => { event.preventDefault(); submitAction(); }}>
+                    <form className="wis-action-form" onSubmit={(event) => { event.preventDefault(); submitAction(); }} noValidate>
                         <div className="wis-action-summary">
                             <span>{actionDrawer.action === 'send' ? 'VENDOR PORTAL' : 'INTERNAL WORKFLOW'}</span>
                             <strong>{actionDrawer.items.length} replacement piece{actionDrawer.items.length === 1 ? '' : 's'}</strong>
@@ -1076,6 +1315,28 @@ export const WhatIsSold = () => {
                                         <span>Only product, Vendor Product Code, quantity, specifications, destination and the instruction below are sent. Internal Tag, invoice, age and internal note stay inside Sunaar.</span>
                                     </div>
                                 </div>
+                                {!pendingSend && readinessQuery.error && (
+                                    <CapacityReadinessNotice query={readinessQuery} view={null} actionLabel="send" />
+                                )}
+                                {!pendingSend && !readinessQuery.error && sendReadiness.map(({ branchId, view }) => (view ? (
+                                    <CapacityReadinessNotice
+                                        key={`readiness-${branchId}`}
+                                        query={readinessQuery}
+                                        view={view}
+                                        actionLabel="send"
+                                        onResolve={canApproveVendorOrders(user)
+                                            ? (tab) => navigate(capacityReviewPath(tab, branchId))
+                                            : undefined}
+                                    />
+                                ) : null))}
+                                {!pendingSend && (
+                                    <CapacityPreviewNotice
+                                        preview={capacityPreview}
+                                        rowsById={drawerRowsById}
+                                        onRetry={() => runCapacityPreview(actionDrawer.items)}
+                                        retryDisabled={savingAction || capacityPreview.status === 'loading'}
+                                    />
+                                )}
                                 <div className="wis-order-groups">
                                     {drawerOrderGroups.map((group) => (
                                         <fieldset className="wis-order-group" key={group.key}>
@@ -1086,20 +1347,36 @@ export const WhatIsSold = () => {
                                                 <small>{group.pieces.length} replacement piece{group.pieces.length === 1 ? '' : 's'}</small>
                                             </div>
                                             <div className="wis-order-lines" role="list" aria-label={`Order lines for ${group.portalVendorName || 'vendor'}`}>
-                                                {group.lines.map((line) => (
-                                                    <div className="wis-order-line" role="listitem" key={line.key}>
-                                                        <div>
-                                                            <strong title={line.productName}>{line.productName || '-'}</strong>
-                                                            <span className="wis-code">{line.productCode || 'No vendor product code'}</span>
+                                                {group.lines.map((line) => {
+                                                    const capacity = pendingSend ? null : capacityByPiece.get(line.key);
+                                                    return (
+                                                        <div className="wis-order-line" role="listitem" key={line.key}>
+                                                            <div>
+                                                                <strong title={line.productName}>{line.productName || '-'}</strong>
+                                                                <span className="wis-code">{line.productCode || 'No vendor product code'}</span>
+                                                                {capacity && !capacity.ready && (
+                                                                    <span className="wis-form-error">{capacity.code}: {capacity.message}</span>
+                                                                )}
+                                                            </div>
+                                                            <div className="wis-order-line__specs">
+                                                                <span>Qty <strong>{line.quantity}</strong></span>
+                                                                <span>Net <strong>{formatMeasurement(line.netWeight, 'g')}</strong></span>
+                                                                <span>Gross <strong>{formatMeasurement(line.grossWeight, 'g')}</strong></span>
+                                                                {line.diamondCarat != null && <span>Diamond <strong>{formatMeasurement(line.diamondCarat, 'ct')}</strong></span>}
+                                                                {capacity && <span>Capacity <strong>{capacity.ready ? 'Within allowance' : 'Blocked'}</strong></span>}
+                                                                {capacity && hasCapacityFacts(capacity) && (
+                                                                    <>
+                                                                        <span>Norm <strong>{capacityPcs(capacity.norm)}</strong></span>
+                                                                        <span>Stock <strong>{capacityPcs(capacity.stock)}</strong></span>
+                                                                        <span>Incoming <strong>{capacityPcs(capacity.commitments)}</strong></span>
+                                                                        <span>Requested <strong>{capacityPcs(capacity.requested)}</strong></span>
+                                                                        <span>Allowance <strong>{capacityPcs(capacity.allowance)}</strong></span>
+                                                                    </>
+                                                                )}
+                                                            </div>
                                                         </div>
-                                                        <div className="wis-order-line__specs">
-                                                            <span>Qty <strong>{line.quantity}</strong></span>
-                                                            <span>Net <strong>{formatMeasurement(line.netWeight, 'g')}</strong></span>
-                                                            <span>Gross <strong>{formatMeasurement(line.grossWeight, 'g')}</strong></span>
-                                                            {line.diamondCarat != null && <span>Diamond <strong>{formatMeasurement(line.diamondCarat, 'ct')}</strong></span>}
-                                                        </div>
-                                                    </div>
-                                                ))}
+                                                    );
+                                                })}
                                             </div>
                                         </fieldset>
                                     ))}
@@ -1113,7 +1390,7 @@ export const WhatIsSold = () => {
                                     hint="Visible to the vendor in the portal"
                                     placeholder="Tell the vendor what to replenish"
                                     required
-                                    disabled={savingAction}
+                                    disabled={savingAction || Boolean(pendingSend)}
                                     autoFocus
                                 />
                                 <AppTextarea
@@ -1122,7 +1399,7 @@ export const WhatIsSold = () => {
                                     onChange={setInternalNote}
                                     hint="Staff-only; never shown in the vendor portal"
                                     placeholder="Optional internal follow-up"
-                                    disabled={savingAction}
+                                    disabled={savingAction || Boolean(pendingSend)}
                                 />
                             </>
                         )}
@@ -1180,7 +1457,7 @@ export const WhatIsSold = () => {
                 )}
             >
                 {mappingRow && (
-                    <form className="wis-action-form" onSubmit={(event) => { event.preventDefault(); submitMapping(); }}>
+                    <form className="wis-action-form" onSubmit={(event) => { event.preventDefault(); submitMapping(); }} noValidate>
                         <div className="wis-action-summary">
                             <span>SOURCE SALES RECORD</span>
                             <strong>{mappingRow.vendorName || 'Vendor name not available'}</strong>
@@ -1281,6 +1558,12 @@ export const WhatIsSold = () => {
                                         )}
                                         {entry.orderReference && !entry.portalOrderNo && <span>Manual reference: {entry.orderReference}</span>}
                                         {entry.vendorInstructions && <span>Vendor instructions: {entry.vendorInstructions}</span>}
+                                        {entry.portalDispatchReference && (
+                                            <span>
+                                                Dispatch reference: {entry.portalDispatchReference}
+                                                {entry.portalDispatchedAt ? ` · dispatched ${formatDateTime(entry.portalDispatchedAt)}` : ''}
+                                            </span>
+                                        )}
                                         {entry.vendorRemarks && <span>Vendor reply: {entry.vendorRemarks}</span>}
                                         {entry.reason && <span>Skip reason: {entry.reason}</span>}
                                         {entry.note && <span>Internal note: {entry.note}</span>}

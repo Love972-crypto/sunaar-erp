@@ -1,4 +1,8 @@
 import { pool } from '../config/db.js';
+import {
+    changeAction, deactivateInsteadError, findEntityReferencesTx, requireEntityActor, toEntityId,
+    withEntityChangeTx, writeEntityChangeTx,
+} from './entityChange.service.js';
 
 const SELECT_COLS = `id, code, name, location, city, address, state, gmap_link, is_active,
                      created_at, updated_at`;
@@ -62,8 +66,8 @@ export const listAllBranches = async ({ ids = null } = {}) => {
         scope = `AND id = ANY($1::int[])`;
     }
     const { rows } = await pool.query(
-        `SELECT id, code, name, city FROM branches
-          WHERE is_active = true ${scope}
+        `SELECT id, code, name, city FROM core.v_active_branches
+          WHERE is_active = TRUE ${scope}
           ORDER BY name ASC`,
         params,
     );
@@ -75,32 +79,53 @@ export const getBranchById = async (id) => {
     return rows[0] || null;
 };
 
-export const createBranch = async (data) => {
+/* W8-05: every showroom change is written to audit.entity_change_events in
+   the same transaction, with the signed-in actor, the reason when given and
+   the route or import row (SEC-07). */
+const auditRef = (audit, suffix = '') => (audit.sourceRef ? `${audit.sourceRef}${suffix}` : null);
+
+export const createBranch = async (data, actor, audit = {}) => {
+    requireEntityActor(actor);
     // The Excel sheet has no separate Name column — fall back to Location.
     const name = String(data.name || data.location || '').trim();
-    const { rows } = await pool.query(
-        `INSERT INTO branches (code, name, location, city, address, state, gmap_link)
-         VALUES (UPPER($1), $2, $3, $4, $5, $6, $7)
-         RETURNING ${SELECT_COLS}`,
-        [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link],
-    );
-    return rows[0];
+    return withEntityChangeTx(async (client) => {
+        const { rows } = await client.query(
+            `INSERT INTO branches (code, name, location, city, address, state, gmap_link)
+             VALUES (UPPER($1), $2, $3, $4, $5, $6, $7)
+             RETURNING ${SELECT_COLS}`,
+            [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link],
+        );
+        await writeEntityChangeTx(client, { entityType: 'branch', entityId: rows[0].id, action: 'create', actor,
+            after: rows[0], reason: audit.reason, sourceRef: auditRef(audit) });
+        return rows[0];
+    });
 };
 
-export const updateBranch = async (id, data) => {
+export const updateBranch = async (id, data, actor, audit = {}) => {
+    requireEntityActor(actor);
+    const branchId = toEntityId(id);
+    if (branchId === null) return null;
     const name = String(data.name || data.location || '').trim();
-    const { rows } = await pool.query(
-        `UPDATE branches SET
-            code = UPPER($1), name = $2, location = $3, city = $4,
-            address = $5, state = $6, gmap_link = $7,
-            is_active = COALESCE($8, is_active),
-            updated_at = NOW()
-          WHERE id = $9
-       RETURNING ${SELECT_COLS}`,
-        [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link,
-         data.is_active, id],
-    );
-    return rows[0] || null;
+    return withEntityChangeTx(async (client) => {
+        // Lock first: the before-state is exactly the row this change replaces.
+        const current = await client.query(`SELECT ${SELECT_COLS} FROM core.branches WHERE id = $1 FOR UPDATE`, [branchId]);
+        const { rows } = await client.query(
+            `UPDATE branches SET
+                code = UPPER($1), name = $2, location = $3, city = $4,
+                address = $5, state = $6, gmap_link = $7,
+                is_active = COALESCE($8, is_active),
+                updated_at = NOW()
+              WHERE id = $9
+           RETURNING ${SELECT_COLS}`,
+            [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link,
+             data.is_active, branchId],
+        );
+        if (!rows.length) return null;
+        const before = current.rows[0] ?? null;
+        await writeEntityChangeTx(client, { entityType: 'branch', entityId: branchId, action: changeAction(before, rows[0]),
+            actor, before, after: rows[0], reason: audit.reason, sourceRef: auditRef(audit) });
+        return rows[0];
+    });
 };
 
 /* Bookkeeping the scheme-calling pipeline DERIVES from the roster -- one row
@@ -115,24 +140,63 @@ const DERIVED_BRANCH_ROWS = [
     'kitty.scheme_calling_heal_queue',
 ];
 
-export const deleteBranch = async (id) => {
-    const client = await pool.connect();
-    try {
-        await client.query('BEGIN');
-        for (const table of DERIVED_BRANCH_ROWS) {
-            await client.query(`DELETE FROM ${table} WHERE branch_id = $1`, [id]);
+/* OQ-04: a showroom that holds history is deactivated, never deleted. Sales,
+   stock and payment facts carry no foreign key (they tolerate stale codes)
+   and norm values CASCADE, so without these checks a delete could orphan or
+   silently erase them. A delete is refused (409 ORG_DEACTIVATE_INSTEAD) while
+   any of these still point at the showroom; foreign keys (RESTRICT) refuse the
+   rest. A check for a table this database does not have yet is skipped. */
+const BRANCH_REFERENCES = Object.freeze([
+    { relation: 'sales.transactions', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'sales' },
+    { relation: 'inventory.stock_snapshots', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'stock snapshots' },
+    { relation: 'inventory.stock_norm_values', columns: ['branch_id'], match: 't.branch_id = p.id', label: 'norm values' },
+    { relation: 'inventory.stock_norm_mfg_values', columns: ['branch_id'], match: 't.branch_id = p.id', label: 'norm values' },
+    { relation: 'inventory.stock_cat_norm_values', columns: ['branch_id'], match: 't.branch_id = p.id', label: 'norm values' },
+    { relation: 'payments.collections', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'payments' },
+    { relation: 'collections.daily_performance', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'RSO collections' },
+    { relation: 'kitty.monthly_performance', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'Kitty performance' },
+    { relation: 'kitty.period_performance', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'Kitty performance' },
+    { relation: 'kitty.scheme_customer_accounts', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'Kitty accounts' },
+    { relation: 'orders.advance_orders', columns: ['_branch_id'], match: 't._branch_id = p.id', label: 'advance orders' },
+    { relation: 'crm.customers', columns: ['branch_id'], match: 't.branch_id = p.id', label: 'customers' },
+    { relation: 'hr.employees', columns: ['branch_id', 'branch_ids'], match: 't.branch_id = p.id OR p.id = ANY(t.branch_ids)', label: 'user accounts' },
+    { relation: 'hr.staff', columns: ['branch_id'], match: 't.branch_id = p.id', label: 'staff' },
+    { relation: 'targets.store_targets', columns: ['branch_id'], match: 't.branch_id = p.id', label: 'showroom targets' },
+    { relation: 'vendors.orders', columns: ['branch_id'], match: 't.branch_id = p.id', label: 'stock orders' },
+]);
+
+export const deleteBranch = async (id, actor, audit = {}) => {
+    requireEntityActor(actor);
+    const branchId = toEntityId(id);
+    if (branchId === null) return false;
+    return withEntityChangeTx(async (client) => {
+        const current = await client.query(`SELECT ${SELECT_COLS} FROM core.branches WHERE id = $1 FOR UPDATE`, [branchId]);
+        const before = current.rows[0] ?? null;
+        if (before) {
+            const references = await findEntityReferencesTx(client, {
+                checks: BRANCH_REFERENCES, bind: '$1::int AS id', values: [branchId],
+            });
+            if (references.length) throw deactivateInsteadError('showroom', references, before.is_active === false);
         }
-        const { rowCount } = await client.query(`DELETE FROM branches WHERE id = $1`, [id]);
-        await client.query('COMMIT');
-        return rowCount > 0;
-    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
-    finally { client.release(); }
+        for (const table of DERIVED_BRANCH_ROWS) {
+            await client.query(`DELETE FROM ${table} WHERE branch_id = $1`, [branchId]);
+        }
+        const deleted = await client.query(`DELETE FROM branches WHERE id = $1 RETURNING ${SELECT_COLS}`, [branchId]);
+        if (!deleted.rowCount) return false;
+        await writeEntityChangeTx(client, { entityType: 'branch', entityId: branchId, action: 'delete', actor,
+            before: deleted.rows[0] ?? before ?? { id: branchId }, reason: audit.reason, sourceRef: auditRef(audit) });
+        return true;
+    });
 };
 
-/** Bulk upsert from CSV/Excel.  Returns { inserted, updated, errors }. */
-export const bulkUpsertBranches = async (rows) => {
+/** Bulk upsert from CSV/Excel.  Returns { inserted, updated, errors }.
+ *  Each inserted or changed showroom writes its own change event; a row that
+ *  changes nothing writes none. */
+export const bulkUpsertBranches = async (rows, actor, audit = {}) => {
+    requireEntityActor(actor);
     const result = { inserted: 0, updated: 0, errors: [] };
     const client = await pool.connect();
+    let discardError;
     try {
         await client.query('BEGIN');
         for (let i = 0; i < rows.length; i++) {
@@ -151,6 +215,8 @@ export const bulkUpsertBranches = async (rows) => {
                 continue;
             }
 
+            // Lock an existing showroom first so its before-state is exact.
+            const current = await client.query(`SELECT ${SELECT_COLS} FROM core.branches WHERE code = $1 FOR UPDATE`, [code]);
             // Default name to Location (or Code if Location also missing) — Excel has no Name col.
             const resolvedName = name || loc || code;
             const upd = await client.query(
@@ -164,17 +230,22 @@ export const bulkUpsertBranches = async (rows) => {
                      state     = COALESCE(NULLIF(EXCLUDED.state, ''),     branches.state),
                      gmap_link = COALESCE(NULLIF(EXCLUDED.gmap_link, ''), branches.gmap_link),
                      updated_at = NOW()
-                 RETURNING (xmax = 0) AS was_inserted`,
+                 RETURNING (xmax = 0) AS was_inserted, ${SELECT_COLS}`,
                 [code, resolvedName, loc, city, addr, st, gmap],
             );
-            if (upd.rows[0].was_inserted) result.inserted += 1; else result.updated += 1;
+            const { was_inserted: wasInserted, ...after } = upd.rows[0];
+            await writeEntityChangeTx(client, { entityType: 'branch', entityId: after.id,
+                action: wasInserted ? 'create' : 'update', actor,
+                before: wasInserted ? null : (current.rows[0] ?? null), after,
+                reason: audit.reason, sourceRef: auditRef(audit, ` row ${i + 2}`) ?? `bulk import row ${i + 2}` });
+            if (wasInserted) result.inserted += 1; else result.updated += 1;
         }
         await client.query('COMMIT');
     } catch (err) {
-        await client.query('ROLLBACK');
+        try { await client.query('ROLLBACK'); } catch (rollbackError) { discardError = rollbackError; }
         throw err;
     } finally {
-        client.release();
+        client.release(discardError);
     }
     return result;
 };

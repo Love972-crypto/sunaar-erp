@@ -1,0 +1,8 @@
+{
+  "profile": "product-admin",
+  "sourceRoots": ["web/src/pages/targets"],
+  "locale": "en-IN",
+  "canonicalMap": "docs/implementation/rso-incentive-editor-audit.md",
+  "requiredCapabilities": ["Select/Listbox", "Form"],
+  "ownership": { "Select/Listbox": "authored", "Date": "native" }
+}

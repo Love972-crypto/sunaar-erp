@@ -1,0 +1,8 @@
+{
+  "beforeSha256": "bb2e7950fd52ff82b9829e91b0f1ee10b018ff4762bbc0859eb111072b27818f",
+  "afterSha256": "26fae9707755397cea03f887a1943bee2a4411136987cbfd77fcd5acfc9870d9",
+  "outsideOwnedAdditionUnchanged": true,
+  "addedLines": 32,
+  "backup": "docs\\implementation\\evidence\\training-pages-before-viewer.css",
+  "scope": ".training-viewer-page only"
+}

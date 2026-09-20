@@ -8,20 +8,61 @@
    Locked definitions live in docs/CONNECTION_AND_CONVERSION.md.
    If a query here disagrees with that doc, the doc wins.
 
+   Rules every legacy analytic below follows (W2-04, W4-07, W5-09):
+     - A bill belongs to a customer only through
+       payments.v_bill_net.linked_unique_customer_id (exactly one customer
+       key on the bill's documents). A bill carrying two customer keys, or
+       none, converts nobody and counts for no customer.
+     - Money stays PostgreSQL NUMERIC and reaches the API as strings.
+     - Missing is not zero: an unknown count or amount is null (the UI shows
+       "No data"), and a percentage over a zero or unknown base is null.
+     - The dashboard showroom grid starts from the active roster
+       (core.v_active_branches, is_active = TRUE), so a showroom with no
+       figures still appears, labelled by coverage_state.
+
    Endpoints:
      - dashboardOverview        — KPI tiles + branch grid + RSO leaderboard
      - nonConversionList        — walked-in but never bought (paginated)
      - returnsAnalysis          — return KPIs + top returners + full-bill list
      - conversionFunnel         — walk-in cohort × conversion in 7/30/90/365d
-     - customerProfile          — single customer 360 (bills, returns, mix)
+     - customerProfile          — scope-first single-customer 360 summary:
+                                  linked-bill totals, observed qualifying
+                                  purchases, category mix and the summary
+                                  parts (purchase, Kitty, follow-ups,
+                                  segments, identifiers, occasions, dates,
+                                  shared-mobile count, optional period);
+                                  every part settles independently
+     - callingContext           — scope-first identity + linked-document
+                                  totals for operational screens (scheme
+                                  calling); never bills, category mix,
+                                  address, GST or contact fields
 
-   Branch scope: super_admin/admin see ALL; others restricted to
-   user.branch_ids — applied via branchScope() against the relevant
-   _branch_id / branch_id column.
+   Branch scope for the CEO dashboards: super_admin/admin see ALL; others
+   restricted to user.branch_ids — applied via branchScope() against the
+   relevant _branch_id / branch_id column. Customer-level reads use the
+   shared customer scope builder in crmCustomer.service.js.
    ─────────────────────────────────────────────────────────────────── */
 
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+/* Contact masking and do-not-contact (W9-02): the policy lives in
+   contactPrivacy.service.js (owner decisions OQ-05, OQ-06, OQ-17). */
+import {
+    contactMasked, contactRestrictionJsonSql, contactRestrictionOf, exactMobileSearch, exactMobileSql, maskContactFields,
+    withContactColumns,
+} from './contactPrivacy.service.js';
+import {
+    comparableMobileSql, CUSTOMER_PROFILE_ROLES, customerScope, EFFECTIVE_BILL_NET_FROM, EFFECTIVE_BILLS_FROM, effectiveKittyFrom,
+    isMissingCustomerTasks, isMissingRelation, mobileLast10Sql, positiveBranchIds, SALE_BILL_PREDICATE, withCustomerScope,
+} from './crmCustomer.service.js';
+import { withLinkOverrides } from './crmLinkOverrides.service.js';
+import { validMisDate } from './crmCustomerMis.service.js';
+import { rsoEmpNumber } from '../utils/rso.js';
+import {
+    classifyInactivity, customerPeriodSummarySql, customerPurchaseSummaries, effectiveHistoryStart, isCustomerKey,
+    PURCHASE_HISTORY_BASIS, salesCoverageGapSql, salesHistoryStartConfig,
+} from './customerPurchaseHistory.service.js';
+import { billNetFreshnessFromNote, readBillNetFreshness } from './paymentsStorage.service.js';
 
 /* ─── Helpers ─────────────────────────────────────────────────────── */
 
@@ -58,8 +99,36 @@ const branchScope = (user, startIdx, columnExpr) => {
     };
 };
 
-const safePct = (num, den) =>
-    den > 0 ? Number(((num / den) * 100).toFixed(1)) : 0;
+/** A finite number, or null when the source value is missing or not numeric.
+ *  Missing is never coerced to 0 (UNIFIED §7/§12). */
+const finiteOrNull = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+};
+
+/** NUMERIC money exactly as the driver returns it (text), or null when missing. */
+const moneyOrNull = (value) => (value === null || value === undefined || value === '' ? null : value);
+
+/** Sum of known counts, or null as soon as one part is unknown. */
+const knownSum = (...values) => (values.some((value) => value === null)
+    ? null
+    : values.reduce((total, value) => total + value, 0));
+
+/** Percentage to one decimal, or null when either side is unknown or the base
+ *  is not positive: a zero base never reads as a misleading 0% (UNIFIED §4). */
+const safePct = (num, den) => {
+    const n = finiteOrNull(num);
+    const d = finiteOrNull(den);
+    return n !== null && d !== null && d > 0 ? Number(((n / d) * 100).toFixed(1)) : null;
+};
+
+/* What the registration figures of the dashboard, the non-conversion list
+   and the conversion funnel rest on (owner decision OQ-03, W10-06): CRM
+   customer IDs by crm.v_customers.created_date, never showroom visits. The
+   legacy field names (walked_in, walkin_month, days_since_walkin) stay; each
+   response names its basis so the page's basis note reads it (U261). */
+export const REGISTRATION_BASIS = 'crm_customer_created_date';
 
 /* ═══════════════════════════════════════════════════════════════════════
    1) DASHBOARD OVERVIEW
@@ -77,32 +146,45 @@ export const dashboardOverview = async ({ user, from, to } = {}) => {
      * committed customers even before redeeming the scheme into actual
      * jewellery. Treating them as non-conversion under-counts active
      * relationships. See docs/CONNECTION_AND_CONVERSION.md §4. */
-    const bsCust = branchScope(user, 3, 'c.branch_id');
+
+    /* One branch scope for every dashboard statement. Wherever a statement
+     * is scoped it names the SAME placeholder, $3 (the caller's branch ids),
+     * whichever column it filters, so each statement binds [from, to, ...ids]:
+     * three values for a scoped role, two for super_admin / admin and for a
+     * role with no showroom (whose fragment is AND 1=0). Appending one copy
+     * of the ids per scoped alias would bind more values than placeholders. */
+    const scopeSql = (columnExpr) => branchScope(user, 3, columnExpr).sql;
+    const params = [range.from, range.to, ...branchScope(user, 3, 'r.id').params];
+
     const kpiSql = `
         WITH window_customers AS (
             SELECT c.unique_customer_id, c.kitty
               FROM crm.v_customers c
              WHERE c.created_date BETWEEN $1::date AND $2::date
-               ${bsCust.sql}
+               ${scopeSql('c.branch_id')}
         ),
         bill_buyers AS (
-            SELECT DISTINCT b.unique_customer_id
+            /* Linked bills only (W2-04): a bill carrying two customer keys,
+             * or none, converts nobody. */
+            SELECT DISTINCT b.linked_unique_customer_id AS unique_customer_id
               FROM payments.v_bill_net b
-             WHERE b.unique_customer_id IS NOT NULL
+             WHERE b.linked_unique_customer_id IS NOT NULL
         ),
         wc_flags AS (
             SELECT
                 wc.unique_customer_id,
-                wc.kitty                                            AS is_kitty,
-                EXISTS (SELECT 1 FROM bill_buyers b
-                         WHERE b.unique_customer_id = wc.unique_customer_id)
+                (wc.kitty IS TRUE)                                  AS is_kitty,
+                EXISTS (SELECT 1 FROM bill_buyers bb
+                         WHERE bb.unique_customer_id = wc.unique_customer_id)
                                                                     AS has_bill
               FROM window_customers wc
         ),
         window_bills AS (
-            SELECT b.*
+            /* The caller's showrooms only, like the customer tiles. */
+            SELECT b.gross_invoice_amt, b.sales_return_value, b.has_return
               FROM payments.v_bill_net b
              WHERE b.bill_first_date BETWEEN $1::date AND $2::date
+               ${scopeSql('b._branch_id')}
         )
         /* SIGN-BUG WORKAROUND: payments.v_bill_net has an upstream issue.
          * Sales return lines carry BOTH qty<0 AND price<0, so qty*price
@@ -110,7 +192,9 @@ export const dashboardOverview = async ({ user, from, to } = {}) => {
          * We compute return as SUM(sales_return_value) (already a positive
          * magnitude in the view), net as gross - return manually, and
          * detect full-returns via return >= gross. See
-         * docs/CONNECTION_AND_CONVERSION.md §7a for the full note. */
+         * docs/CONNECTION_AND_CONVERSION.md §7a for the full note.
+         * Money stays NUMERIC; a window without bills sums to NULL, which the
+         * API returns as null ("No data"), never 0. */
         SELECT
             (SELECT COUNT(*)::int FROM wc_flags)                                                AS walked_in,
             (SELECT COUNT(*)::int FROM wc_flags WHERE has_bill OR is_kitty)                     AS converted,
@@ -118,38 +202,63 @@ export const dashboardOverview = async ({ user, from, to } = {}) => {
             (SELECT COUNT(*)::int FROM wc_flags WHERE has_bill AND NOT is_kitty)                AS bill_only,
             (SELECT COUNT(*)::int FROM wc_flags WHERE is_kitty AND NOT has_bill)                AS kitty_only,
             (SELECT COUNT(*)::int FROM window_bills)                                            AS bills,
-            (SELECT COALESCE(SUM(gross_invoice_amt), 0)::float FROM window_bills)               AS gross_purchase_value,
-            (SELECT COALESCE(SUM(sales_return_value), 0)::float FROM window_bills)              AS return_value,
+            (SELECT SUM(gross_invoice_amt)::numeric(18,2) FROM window_bills)                    AS gross_purchase_value,
+            (SELECT SUM(sales_return_value)::numeric(18,2) FROM window_bills)                   AS return_value,
+            (SELECT SUM(gross_invoice_amt - sales_return_value)::numeric(18,2) FROM window_bills)
+                                                                                                AS net_purchase_value,
             (SELECT COUNT(*)::int FROM window_bills WHERE has_return)                            AS bills_with_return,
             (SELECT COUNT(*)::int FROM window_bills
               WHERE has_return AND COALESCE(sales_return_value, 0) >= COALESCE(gross_invoice_amt, 0))
                                                                                                 AS bills_fully_returned
     `;
 
-    /* Branch grid — every showroom in the window.
-     * Conversion = bill OR kitty (see KPI block above). */
-    const bsBranch = branchScope(user, 3, 'b._branch_id');
+    /* Branch grid — every ACTIVE showroom in scope, whether or not it has
+     * figures: a showroom with no data is never omitted and never 0 (AGENTS.md
+     * checklist). Conversion = bill OR kitty (see KPI block above).
+     *
+     * The grid starts from the roster and LEFT JOINs the per-showroom customer
+     * and bill facts with no COALESCE to 0, so a figure the window did not
+     * observe stays NULL. Facts whose showroom is not on the active roster (a
+     * deactivated showroom, or customers with no showroom) keep rows of their
+     * own instead of being dropped. coverage_state says what a row rests on
+     * (the Customer MIS showroom pattern):
+     *   observed_source         customer IDs and bills observed
+     *   customers_only          customer IDs observed, no bills in the window
+     *   bills_only              bills observed, no customer IDs in the window
+     *   no_observed_source      active and trading, nothing observed
+     *   not_yet_trading         active_since falls after the window
+     *   registered_not_trading  no active_since yet
+     *   inactive_showroom       facts of a showroom that is no longer active
+     *   unassigned_showroom     facts with no showroom */
     const branchGridSql = `
-        WITH window_customers AS (
+        WITH roster AS (
+            /* ROSTER read: every active showroom in the caller's scope. */
+            SELECT r.id, r.code, r.name, r.active_since
+              FROM core.v_active_branches r
+             WHERE r.is_active = TRUE
+               ${scopeSql('r.id')}
+        ),
+        window_customers AS (
             SELECT c.unique_customer_id, c.branch_id, c.kitty
               FROM crm.v_customers c
              WHERE c.created_date BETWEEN $1::date AND $2::date
-               ${branchScope(user, 3, 'c.branch_id').sql}
+               ${scopeSql('c.branch_id')}
         ),
         buyer_set AS (
-            SELECT DISTINCT b.unique_customer_id
+            /* Linked bills only (W2-04). */
+            SELECT DISTINCT b.linked_unique_customer_id AS unique_customer_id
               FROM payments.v_bill_net b
-             WHERE b.unique_customer_id IS NOT NULL
+             WHERE b.linked_unique_customer_id IS NOT NULL
         ),
         cust_per_branch AS (
             SELECT wc.branch_id,
                    COUNT(*)::int                                                       AS walked_in,
                    COUNT(*) FILTER (
-                       WHERE wc.kitty = TRUE
-                          OR EXISTS (SELECT 1 FROM buyer_set b
-                                      WHERE b.unique_customer_id = wc.unique_customer_id)
+                       WHERE wc.kitty IS TRUE
+                          OR EXISTS (SELECT 1 FROM buyer_set bs
+                                      WHERE bs.unique_customer_id = wc.unique_customer_id)
                    )::int                                                              AS converted,
-                   COUNT(*) FILTER (WHERE wc.kitty = TRUE)::int                        AS kitty_count
+                   COUNT(*) FILTER (WHERE wc.kitty IS TRUE)::int                       AS kitty_count
               FROM window_customers wc
              GROUP BY 1
         ),
@@ -157,138 +266,233 @@ export const dashboardOverview = async ({ user, from, to } = {}) => {
             /* Manual net = gross - return (see sign-bug note above). */
             SELECT b._branch_id                                                        AS branch_id,
                    COUNT(*)::int                                                       AS bills,
-                   COALESCE(SUM(b.gross_invoice_amt - b.sales_return_value), 0)::float AS net_value,
-                   COALESCE(SUM(b.gross_invoice_amt), 0)::float                        AS gross_value,
-                   COALESCE(SUM(b.sales_return_value), 0)::float                       AS return_value,
+                   SUM(b.gross_invoice_amt)::numeric(18,2)                             AS gross_value,
+                   SUM(b.sales_return_value)::numeric(18,2)                            AS return_value,
+                   SUM(b.gross_invoice_amt - b.sales_return_value)::numeric(18,2)      AS net_value,
                    COUNT(*) FILTER (WHERE b.has_return)::int                           AS bills_with_return
               FROM payments.v_bill_net b
              WHERE b.bill_first_date BETWEEN $1::date AND $2::date
-               ${bsBranch.sql}
+               ${scopeSql('b._branch_id')}
              GROUP BY 1
+        ),
+        off_roster AS (
+            /* Unclassified facts are kept, never dropped. */
+            SELECT cpb.branch_id FROM cust_per_branch cpb
+             WHERE NOT EXISTS (SELECT 1 FROM roster r WHERE r.id = cpb.branch_id)
+            UNION
+            SELECT bpb.branch_id FROM bills_per_branch bpb
+             WHERE NOT EXISTS (SELECT 1 FROM roster r WHERE r.id = bpb.branch_id)
+        ),
+        grid AS (
+            SELECT r.id AS branch_id, r.code, r.name, r.active_since, TRUE AS on_roster
+              FROM roster r
+            UNION ALL
+            /* HISTORICAL label join: a deactivated showroom's past facts keep its name, so no is_active filter. */
+            SELECT o.branch_id, h.code, h.name, NULL::date, FALSE
+              FROM off_roster o
+              LEFT JOIN core.branches h ON h.id = o.branch_id
         )
         SELECT
-            COALESCE(c.branch_id, p.branch_id)                                         AS branch_id,
-            COALESCE(br.code,    '—')                                                  AS code,
-            COALESCE(br.name,    '')                                                   AS name,
-            COALESCE(c.walked_in, 0)                                                   AS walked_in,
-            COALESCE(c.converted, 0)                                                   AS converted,
-            COALESCE(c.kitty_count, 0)                                                 AS kitty_count,
-            COALESCE(p.bills, 0)                                                       AS bills,
-            COALESCE(p.gross_value, 0)                                                 AS gross_value,
-            COALESCE(p.net_value, 0)                                                   AS net_value,
-            COALESCE(p.return_value, 0)                                                AS return_value,
-            COALESCE(p.bills_with_return, 0)                                           AS bills_with_return
-          FROM cust_per_branch c
-     FULL OUTER JOIN bills_per_branch p ON p.branch_id = c.branch_id
-     LEFT JOIN branches br                ON br.id = COALESCE(c.branch_id, p.branch_id)
-         ORDER BY net_value DESC NULLS LAST
+            g.branch_id,
+            g.code,
+            g.name,
+            g.active_since::text                                                       AS active_since,
+            g.on_roster,
+            c.walked_in,
+            c.converted,
+            c.kitty_count,
+            p.bills,
+            p.gross_value,
+            p.net_value,
+            p.return_value,
+            p.bills_with_return,
+            CASE
+                WHEN NOT g.on_roster AND g.branch_id IS NULL                 THEN 'unassigned_showroom'
+                WHEN NOT g.on_roster                                         THEN 'inactive_showroom'
+                WHEN c.walked_in IS NOT NULL AND p.bills IS NOT NULL         THEN 'observed_source'
+                WHEN c.walked_in IS NOT NULL                                 THEN 'customers_only'
+                WHEN p.bills IS NOT NULL                                     THEN 'bills_only'
+                WHEN g.active_since IS NULL                                  THEN 'registered_not_trading'
+                WHEN g.active_since > $2::date                               THEN 'not_yet_trading'
+                ELSE 'no_observed_source'
+            END                                                                        AS coverage_state
+          FROM grid g
+     LEFT JOIN cust_per_branch c  ON c.branch_id IS NOT DISTINCT FROM g.branch_id
+     LEFT JOIN bills_per_branch p ON p.branch_id IS NOT DISTINCT FROM g.branch_id
+         ORDER BY p.net_value DESC NULLS LAST, g.code NULLS LAST, g.branch_id NULLS LAST
     `;
 
-    /* RSO leaderboard — top 10 by conversion-attributed net value. */
-    const bsRso = branchScope(user, 3, 'b._branch_id');
+    /* RSO leaderboard — EVERY salesperson who billed in the window, with the
+     * true totals of that same set underneath (owner decision 20-Sep-2026,
+     * batch 14). It replaces a Top-10 cap the page then captioned and totalled
+     * as if it were the whole team, so the business total under it read far
+     * too low and everyone below tenth was invisible.
+     *
+     * Customers are distinct LINKED customers (W2-04). The total's customer
+     * count is a DISTINCT count over the same rows, so a shopper billed by
+     * several salespeople counts ONCE — the per-RSO column can never be added
+     * up to get it, which is why the total comes from the database and not
+     * from the listed rows.
+     *
+     * ADMIN is the shared counter login present in every showroom. It is NOT
+     * an RSO (utils/rso.js, owner-locked), so it is excluded from the listed
+     * rows HERE rather than in the browser, and reported on its own roll-up
+     * line: the page states what it left out, so the RSO total and the
+     * company Net Purchase card reconcile instead of silently disagreeing.
+     * The emp-code suffix is stripped before the comparison, exactly as the
+     * browser's parseRsoLabel does, so "ADMIN-259" is the counter login too.
+     *
+     * ONE statement: GROUPING SETS returns the per-RSO rows and the two
+     * roll-ups (RSOs, and the ADMIN counter login) together, so the total can
+     * never be a different window or scope from the rows above it. */
     const rsoSql = `
+        WITH rso_bills AS (
+            SELECT
+                UPPER(TRIM(REGEXP_REPLACE(COALESCE(b.rso_name, ''), '[[:space:]_/-]+[0-9]{1,6}$', ''))) = 'ADMIN'
+                                                                                       AS is_admin,
+                COALESCE(NULLIF(TRIM(b.rso_name), ''), '(UNASSIGNED)')                 AS rso_name,
+                b.rso_emp_code,
+                b.linked_unique_customer_id,
+                b.gross_invoice_amt,
+                b.sales_return_value,
+                b.has_return
+              FROM payments.v_bill_net b
+             WHERE b.bill_first_date BETWEEN $1::date AND $2::date
+               ${scopeSql('b._branch_id')}
+        )
         SELECT
-            COALESCE(NULLIF(TRIM(b.rso_name), ''), '(UNASSIGNED)')                     AS rso_name,
-            b.rso_emp_code,
+            LEAST(GROUPING(rso_name, rso_emp_code), 1)::int                            AS roll_level,
+            is_admin,
+            rso_name,
+            rso_emp_code,
+            COUNT(DISTINCT (rso_name, rso_emp_code))::int                              AS rso_count,
             COUNT(*)::int                                                              AS bills,
-            COUNT(DISTINCT b.unique_customer_id)::int                                  AS customers,
-            COALESCE(SUM(b.gross_invoice_amt - b.sales_return_value), 0)::float        AS net_value,
-            COALESCE(SUM(b.sales_return_value), 0)::float                              AS return_value,
-            COUNT(*) FILTER (WHERE b.has_return)::int                                  AS bills_with_return
-          FROM payments.v_bill_net b
-         WHERE b.bill_first_date BETWEEN $1::date AND $2::date
-           ${bsRso.sql}
-         GROUP BY 1, 2
-         ORDER BY net_value DESC
-         LIMIT 10
+            COUNT(DISTINCT linked_unique_customer_id)::int                             AS customers,
+            SUM(gross_invoice_amt - sales_return_value)::numeric(18,2)                 AS net_value,
+            SUM(sales_return_value)::numeric(18,2)                                     AS return_value,
+            COUNT(*) FILTER (WHERE has_return)::int                                    AS bills_with_return
+          FROM rso_bills
+         GROUP BY GROUPING SETS ((is_admin, rso_name, rso_emp_code), (is_admin))
+         ORDER BY roll_level, net_value DESC NULLS LAST, rso_name, rso_emp_code
     `;
-
-    const params = [range.from, range.to];
-    const branchParams = [...params, ...bsCust.params, ...bsBranch.params];
-    const rsoParams    = [...params, ...bsRso.params];
-    const kpiParams    = [...params, ...bsCust.params];
 
     const [kpi, branchGrid, rsoBoard] = await Promise.all([
-        pool.query(kpiSql, kpiParams),
-        pool.query(branchGridSql, branchParams),
-        pool.query(rsoSql, rsoParams),
+        pool.query(kpiSql, params),
+        pool.query(branchGridSql, params),
+        pool.query(rsoSql, params),
     ]);
 
+    /* Missing is not zero (W4-07, W5-09): a figure the source did not supply
+     * stays null and the page shows "No data". */
+    const coldOf = (walked, conv) => (walked === null || conv === null ? null : Math.max(walked - conv, 0));
+
+    /* GROUPING SETS output: roll_level 0 is one salesperson, roll_level 1 is a
+       roll-up of every row with that is_admin flag. ADMIN never reaches the
+       listed rows (owner-locked: it is not an RSO). */
+    const rsoRows = rsoBoard.rows || [];
+    const rsoFigures = (r) => ({
+        rso_name:          r.rso_name,
+        rso_emp_code:      r.rso_emp_code,
+        bills:             finiteOrNull(r.bills),
+        customers:         finiteOrNull(r.customers),
+        net_value:         moneyOrNull(r.net_value),
+        return_value:      moneyOrNull(r.return_value),
+        bills_with_return: finiteOrNull(r.bills_with_return),
+    });
+    const rsoDetail = rsoRows.filter((r) => Number(r.roll_level) === 0 && r.is_admin !== true);
+    const rsoRollUp = (admin) => {
+        const row = rsoRows.find((r) => Number(r.roll_level) === 1 && r.is_admin === admin);
+        if (!row) return null;
+        const { rso_name: _name, rso_emp_code: _code, ...figures } = rsoFigures(row);
+        return { rsos: finiteOrNull(row.rso_count), ...figures };
+    };
+
     const t = kpi.rows[0] || {};
-    const walkedIn  = Number(t.walked_in)  || 0;
-    const converted = Number(t.converted)  || 0;
-
-    const grossT  = Number(t.gross_purchase_value) || 0;
-    const returnT = Number(t.return_value)         || 0;
-    const netT    = grossT - returnT;
-
-    const billOnly      = Number(t.bill_only)      || 0;
-    const kittyOnly     = Number(t.kitty_only)     || 0;
-    const billAndKitty  = Number(t.bill_and_kitty) || 0;
+    const walkedIn     = finiteOrNull(t.walked_in);
+    const converted    = finiteOrNull(t.converted);
+    const billOnly     = finiteOrNull(t.bill_only);
+    const kittyOnly    = finiteOrNull(t.kitty_only);
+    const billAndKitty = finiteOrNull(t.bill_and_kitty);
 
     return {
         range,
+        basis: REGISTRATION_BASIS,
         kpis: {
             walked_in:            walkedIn,
             converted:            converted,
             conversion_pct:       safePct(converted, walkedIn),
-            non_conversion:       Math.max(walkedIn - converted, 0),
+            non_conversion:       coldOf(walkedIn, converted),
             /* Conversion breakdown — CEO can see "kitty-only" as an
              * opportunity segment (they're paying-in but haven't yet
              * redeemed for actual jewellery). */
             bill_only:            billOnly,
             kitty_only:           kittyOnly,
             bill_and_kitty:       billAndKitty,
-            kitty_total:          kittyOnly + billAndKitty,
-            bill_total:           billOnly  + billAndKitty,
-            bills:                Number(t.bills) || 0,
-            gross_purchase_value: grossT,
-            net_purchase_value:   netT,
-            return_value:         returnT,
-            return_pct:           safePct(returnT, grossT),
-            bills_with_return:    Number(t.bills_with_return)    || 0,
-            bills_fully_returned: Number(t.bills_fully_returned) || 0,
+            kitty_total:          knownSum(kittyOnly, billAndKitty),
+            bill_total:           knownSum(billOnly, billAndKitty),
+            bills:                finiteOrNull(t.bills),
+            gross_purchase_value: moneyOrNull(t.gross_purchase_value),
+            net_purchase_value:   moneyOrNull(t.net_purchase_value),
+            return_value:         moneyOrNull(t.return_value),
+            return_pct:           safePct(t.return_value, t.gross_purchase_value),
+            bills_with_return:    finiteOrNull(t.bills_with_return),
+            bills_fully_returned: finiteOrNull(t.bills_fully_returned),
         },
         branches: branchGrid.rows.map((r) => {
-            const gross = Number(r.gross_value)  || 0;
-            const ret   = Number(r.return_value) || 0;
+            const rowWalkedIn  = finiteOrNull(r.walked_in);
+            const rowConverted = finiteOrNull(r.converted);
             return {
-                branch_id:         r.branch_id,
-                code:              r.code,
-                name:              r.name,
-                walked_in:         Number(r.walked_in)         || 0,
-                converted:         Number(r.converted)         || 0,
-                kitty_count:       Number(r.kitty_count)       || 0,
-                conversion_pct:    safePct(Number(r.converted), Number(r.walked_in)),
-                bills:             Number(r.bills)             || 0,
-                gross_value:       gross,
-                net_value:         Number(r.net_value) || (gross - ret),
-                return_value:      ret,
-                return_pct:        safePct(ret, gross),
-                bills_with_return: Number(r.bills_with_return) || 0,
+                branch_id:         r.branch_id ?? null,
+                code:              r.code ?? null,
+                name:              r.name ?? null,
+                on_roster:         r.on_roster === true,
+                active_since:      r.active_since ?? null,
+                coverage_state:    r.coverage_state ?? null,
+                walked_in:         rowWalkedIn,
+                converted:         rowConverted,
+                kitty_count:       finiteOrNull(r.kitty_count),
+                non_conversion:    coldOf(rowWalkedIn, rowConverted),
+                conversion_pct:    safePct(rowConverted, rowWalkedIn),
+                bills:             finiteOrNull(r.bills),
+                gross_value:       moneyOrNull(r.gross_value),
+                net_value:         moneyOrNull(r.net_value),
+                return_value:      moneyOrNull(r.return_value),
+                return_pct:        safePct(r.return_value, r.gross_value),
+                bills_with_return: finiteOrNull(r.bills_with_return),
             };
         }),
-        rsos: rsoBoard.rows.map((r) => ({
-            rso_name:          r.rso_name,
-            rso_emp_code:      r.rso_emp_code,
-            bills:             Number(r.bills)             || 0,
-            customers:         Number(r.customers)         || 0,
-            net_value:         Number(r.net_value)         || 0,
-            return_value:      Number(r.return_value)      || 0,
-            bills_with_return: Number(r.bills_with_return) || 0,
-        })),
+        rsos: rsoDetail.map(rsoFigures),
+        /* The true total of every RSO listed above — from the database, over
+           the same window and scope, with a DISTINCT customer count (one
+           shopper billed by several salespeople counts once). Null when the
+           window has no RSO bill at all: missing is not zero. */
+        rso_totals: rsoRollUp(false),
+        /* The shared ADMIN counter login the list leaves out, so the page can
+           say what is excluded and the figures reconcile with the KPI cards.
+           Null when ADMIN billed nothing in the window. */
+        rso_admin_counter: rsoRollUp(true),
     };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
    2) NON-CONVERSION LIST — walked-in, never bought (actionable for CRM team)
+
+   W9-02: the page's CSV export is built from these rows, so masking here is
+   the export's masking too (OQ-17). Mobile and email follow the viewer's
+   contact policy (display purpose); a masked viewer searches contacts by the
+   full 10-digit mobile only. Each row carries the customer's do-not-contact
+   state, so a cold lead who asked not to be contacted is labelled on screen
+   and in the file.
    ═══════════════════════════════════════════════════════════════════════ */
-export const nonConversionList = async ({
+export const nonConversionList = async (input = {}) => withContactColumns((contactColumns) => nonConversionListWith(input, contactColumns));
+
+const nonConversionListWith = async ({
     user, from, to,
     page = 1, perPage = PAGINATION_PAGE_SIZE, q = '',
     branchId = null, rso = '',
-} = {}) => {
+} = {}, contactColumns = true) => {
     const range = dateRangeBounds(from, to);
+    const masked = contactMasked(user);
     const offset = (Math.max(1, page) - 1) * Math.max(1, perPage);
 
     const params = [range.from, range.to];
@@ -311,14 +515,18 @@ export const nonConversionList = async ({
         idx += 1;
     }
     if (q) {
+        const exact = masked ? exactMobileSearch(q) : null;
+        const mobileMatch = !masked ? `c.mobile LIKE $${idx}`
+            : exact ? exactMobileSql('c.mobile', `$${idx + 2}`) : 'FALSE';
         extra += ` AND (
             LOWER(c.customer_name) LIKE LOWER($${idx})
-            OR c.mobile LIKE $${idx}
+            OR ${mobileMatch}
             OR c.customer_id = $${idx + 1}
         )`;
         params.push(`%${q}%`);
         params.push(q);
         idx += 2;
+        if (exact) { params.push(exact); idx += 1; }
     }
 
     /* Non-conversion = walked-in AND no bill AND not in a kitty scheme.
@@ -331,8 +539,9 @@ export const nonConversionList = async ({
           ${extra}
           AND COALESCE(c.kitty, FALSE) = FALSE
           AND NOT EXISTS (
+              /* Linked bills only (W2-04): an ambiguous bill converts nobody. */
               SELECT 1 FROM payments.v_bill_net b
-               WHERE b.unique_customer_id = c.unique_customer_id
+               WHERE b.linked_unique_customer_id = c.unique_customer_id
           )
     `;
 
@@ -350,7 +559,9 @@ export const nonConversionList = async ({
             c.rso_name,
             c.rso_emp_code,
             c.created_date,
-            (CURRENT_DATE - c.created_date)::int AS days_since_walkin
+            (CURRENT_DATE - c.created_date)::int AS days_since_walkin,
+            (SELECT ${contactRestrictionJsonSql('cu', contactColumns)}
+               FROM crm.customers cu WHERE cu.id = c.id) AS contact_restriction
         ${baseSql}
         ORDER BY c.created_date DESC
         LIMIT $${idx} OFFSET $${idx + 1}
@@ -362,18 +573,36 @@ export const nonConversionList = async ({
         pool.query(listSql, listParams),
     ]);
 
+    /* A row is rebuilt only when there is something to change, so a viewer
+       with full contact values receives the rows exactly as read. */
+    const rows = list.rows.map((row) => {
+        const shaped = maskContactFields(row, masked);
+        return Object.hasOwn(row, 'contact_restriction')
+            ? { ...shaped, contact_restriction: contactRestrictionOf(row.contact_restriction, { configured: contactColumns }) }
+            : shaped;
+    });
     return {
         range,
+        basis: REGISTRATION_BASIS,
         total: count.rows[0]?.total || 0,
         page,
         perPage,
-        rows: list.rows,
+        rows,
+        contact_masked: masked,
+        contact_restriction_storage: contactColumns ? 'configured' : 'not_configured',
     };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
    3) RETURNS ANALYSIS
    ═══════════════════════════════════════════════════════════════════════ */
+
+/* The top-returners leaderboard is deliberately bounded: the register a user
+   pages through is full_bill_returns. The bound is exported in the response
+   so the page can say "Top 50 of N returners" and agree with the Returners
+   KPI beside it (GAP-04, owner decision 20-Sep-2026 batch 14). */
+export const TOP_RETURNERS_LIMIT = 50;
+
 export const returnsAnalysis = async ({
     user,
     from,
@@ -390,7 +619,9 @@ export const returnsAnalysis = async ({
 
     /* Sign-bug workaround: sales_return_value is already +ve magnitude;
      * compute net manually as gross - return; detect full-return via
-     * (return ≥ gross) since the view's is_fully_returned flag is broken. */
+     * (return ≥ gross) since the view's is_fully_returned flag is broken.
+     * Returners are distinct LINKED customers (W2-04). Money stays NUMERIC,
+     * and a window without bills sums to NULL, never 0. */
     const kpiSql = `
         SELECT
             COUNT(*) FILTER (WHERE b.has_return)::int                                                AS bills_with_return,
@@ -400,10 +631,11 @@ export const returnsAnalysis = async ({
             COUNT(*) FILTER (WHERE b.has_return
                               AND COALESCE(b.sales_return_value, 0) < COALESCE(b.gross_invoice_amt, 0))::int
                                                                                                      AS bills_partial_return,
-            COALESCE(SUM(b.sales_return_value), 0)::float                                            AS return_value,
-            COALESCE(SUM(b.gross_invoice_amt), 0)::float                                             AS gross_value,
-            COUNT(DISTINCT b.unique_customer_id) FILTER (WHERE b.has_return)::int                    AS returners,
-            COUNT(DISTINCT b.unique_customer_id) FILTER (WHERE b.has_return
+            SUM(b.sales_return_value)::numeric(18,2)                                                 AS return_value,
+            SUM(b.gross_invoice_amt)::numeric(18,2)                                                  AS gross_value,
+            SUM(b.gross_invoice_amt - b.sales_return_value)::numeric(18,2)                           AS net_value,
+            COUNT(DISTINCT b.linked_unique_customer_id) FILTER (WHERE b.has_return)::int             AS returners,
+            COUNT(DISTINCT b.linked_unique_customer_id) FILTER (WHERE b.has_return
                               AND COALESCE(b.sales_return_value, 0) >= COALESCE(b.gross_invoice_amt, 0))::int
                                                                                                      AS full_returners
           FROM payments.v_bill_net b
@@ -411,24 +643,32 @@ export const returnsAnalysis = async ({
            ${bs.sql}
     `;
 
+    /* One row per LINKED customer: an ambiguous or unlinked bill has no
+     * customer to rank. Labels come from that customer's bills.
+     *
+     * This is a LEADERBOARD, not the returner register: it stops at
+     * TOP_RETURNERS_LIMIT. The response says so (top_returners_limit) so the
+     * page can name the cap against kpis.returners — the count of every
+     * returner in the window, which sits on the same screen — instead of
+     * captioning fifty rows as if they were everyone (GAP-04). */
     const topReturnersSql = `
         SELECT
-            b.unique_customer_id,
-            b.customer_id,
-            b.customer_name,
-            b.branch_code,
+            b.linked_unique_customer_id                                                              AS unique_customer_id,
+            MAX(b.customer_id)                                                                       AS customer_id,
+            MAX(b.customer_name)                                                                     AS customer_name,
+            MAX(b.branch_code)                                                                       AS branch_code,
             COUNT(*) FILTER (WHERE b.has_return)::int                                                AS return_bills,
             COUNT(*)::int                                                                            AS total_bills,
-            COALESCE(SUM(b.sales_return_value), 0)::float                                            AS total_return_value,
-            COALESCE(SUM(b.gross_invoice_amt - b.sales_return_value), 0)::float                      AS lifetime_net_purchase
+            SUM(b.sales_return_value)::numeric(18,2)                                                 AS total_return_value,
+            SUM(b.gross_invoice_amt - b.sales_return_value)::numeric(18,2)                           AS lifetime_net_purchase
           FROM payments.v_bill_net b
          WHERE b.bill_first_date BETWEEN $1::date AND $2::date
-           AND b.unique_customer_id IS NOT NULL
+           AND b.linked_unique_customer_id IS NOT NULL
            ${bs.sql}
-         GROUP BY 1, 2, 3, 4
+         GROUP BY b.linked_unique_customer_id
         HAVING COUNT(*) FILTER (WHERE b.has_return) > 0
-         ORDER BY total_return_value DESC NULLS LAST
-         LIMIT 50
+         ORDER BY total_return_value DESC NULLS LAST, unique_customer_id
+         LIMIT ${TOP_RETURNERS_LIMIT}
     `;
 
     const fullReturnsWhere = `b.bill_first_date BETWEEN $1::date AND $2::date
@@ -438,7 +678,7 @@ export const returnsAnalysis = async ({
 
     const fullReturnsCountSql = `
         SELECT COUNT(*)::int AS total,
-               COALESCE(MAX(b.sales_return_value), 0)::float AS largest_return
+               MAX(b.sales_return_value)::numeric(18,2) AS largest_return
           FROM payments.v_bill_net b
          WHERE ${fullReturnsWhere}
     `;
@@ -451,9 +691,9 @@ export const returnsAnalysis = async ({
             b.customer_name,
             b.branch_code,
             b.bill_first_date,
-            b.gross_invoice_amt::float                                                            AS gross_amt,
-            b.sales_return_value::float                                                           AS return_amt,
-            (b.gross_invoice_amt - b.sales_return_value)::float                                   AS net_amt,
+            b.gross_invoice_amt::numeric(18,2)                                                    AS gross_amt,
+            b.sales_return_value::numeric(18,2)                                                   AS return_amt,
+            (b.gross_invoice_amt - b.sales_return_value)::numeric(18,2)                           AS net_amt,
             b.rso_name
           FROM payments.v_bill_net b
          WHERE ${fullReturnsWhere}
@@ -469,30 +709,31 @@ export const returnsAnalysis = async ({
     ]);
 
     const k = kpi.rows[0] || {};
-    const gross  = Number(k.gross_value)  || 0;
-    const ret    = Number(k.return_value) || 0;
     const fullTotal = Number(fullCount.rows[0]?.total) || 0;
     return {
         range,
         kpis: {
-            bills_with_return:    Number(k.bills_with_return)    || 0,
-            bills_fully_returned: Number(k.bills_fully_returned) || 0,
-            bills_partial_return: Number(k.bills_partial_return) || 0,
-            return_value:         ret,
-            gross_value:          gross,
-            net_value:            gross - ret,
-            return_pct:           safePct(ret, gross),
-            returners:            Number(k.returners)            || 0,
-            full_returners:       Number(k.full_returners)       || 0,
+            bills_with_return:    finiteOrNull(k.bills_with_return),
+            bills_fully_returned: finiteOrNull(k.bills_fully_returned),
+            bills_partial_return: finiteOrNull(k.bills_partial_return),
+            return_value:         moneyOrNull(k.return_value),
+            gross_value:          moneyOrNull(k.gross_value),
+            net_value:            moneyOrNull(k.net_value),
+            return_pct:           safePct(k.return_value, k.gross_value),
+            returners:            finiteOrNull(k.returners),
+            full_returners:       finiteOrNull(k.full_returners),
         },
         top_returners:  top.rows,
+        /* What the list above stops at, so the page names the cap instead of
+           totalling it as if it were every returner (GAP-04). */
+        top_returners_limit: TOP_RETURNERS_LIMIT,
         full_bill_returns: full.rows,
         full_bill_pagination: {
             page,
             perPage,
             total: fullTotal,
             pages: Math.max(1, Math.ceil(fullTotal / perPage)),
-            largest_return: Number(fullCount.rows[0]?.largest_return) || 0,
+            largest_return: moneyOrNull(fullCount.rows[0]?.largest_return),
         },
     };
 };
@@ -522,10 +763,11 @@ export const conversionFunnel = async ({ user, from, to } = {}) => {
                ${bs.sql}
         ),
         first_bill AS (
-            SELECT b.unique_customer_id,
+            /* Linked bills only (W2-04): an ambiguous bill converts nobody. */
+            SELECT b.linked_unique_customer_id AS unique_customer_id,
                    MIN(b.bill_first_date) AS first_bill_date
               FROM payments.v_bill_net b
-             WHERE b.unique_customer_id IS NOT NULL
+             WHERE b.linked_unique_customer_id IS NOT NULL
              GROUP BY 1
         ),
         cohort_x_bill AS (
@@ -561,9 +803,10 @@ export const conversionFunnel = async ({ user, from, to } = {}) => {
                ${bs.sql}
         ),
         first_bill AS (
-            SELECT b.unique_customer_id, MIN(b.bill_first_date) AS first_bill_date
+            /* Linked bills only (W2-04). */
+            SELECT b.linked_unique_customer_id AS unique_customer_id, MIN(b.bill_first_date) AS first_bill_date
               FROM payments.v_bill_net b
-             WHERE b.unique_customer_id IS NOT NULL
+             WHERE b.linked_unique_customer_id IS NOT NULL
              GROUP BY 1
         )
         SELECT
@@ -591,136 +834,771 @@ export const conversionFunnel = async ({ user, from, to } = {}) => {
 
     return {
         range,
+        basis: REGISTRATION_BASIS,
         cohort: cohort.rows.map((r) => ({
             walkin_month:   r.walkin_month,
-            walked_in:      Number(r.walked_in)      || 0,
-            ever_converted: Number(r.ever_converted) || 0,
-            bill_converted: Number(r.bill_converted) || 0,
-            kitty_only:     Number(r.kitty_only)     || 0,
-            conv_7d:        Number(r.conv_7d)        || 0,
-            conv_30d:       Number(r.conv_30d)       || 0,
-            conv_90d:       Number(r.conv_90d)       || 0,
-            conv_365d:      Number(r.conv_365d)      || 0,
-            pct_ever:       safePct(Number(r.ever_converted), Number(r.walked_in)),
-            pct_30d:        safePct(Number(r.conv_30d),        Number(r.walked_in)),
-            pct_90d:        safePct(Number(r.conv_90d),        Number(r.walked_in)),
+            walked_in:      finiteOrNull(r.walked_in),
+            ever_converted: finiteOrNull(r.ever_converted),
+            bill_converted: finiteOrNull(r.bill_converted),
+            kitty_only:     finiteOrNull(r.kitty_only),
+            conv_7d:        finiteOrNull(r.conv_7d),
+            conv_30d:       finiteOrNull(r.conv_30d),
+            conv_90d:       finiteOrNull(r.conv_90d),
+            conv_365d:      finiteOrNull(r.conv_365d),
+            pct_ever:       safePct(r.ever_converted, r.walked_in),
+            pct_30d:        safePct(r.conv_30d,       r.walked_in),
+            pct_90d:        safePct(r.conv_90d,       r.walked_in),
         })),
         histogram: histogram.rows,
+    };
+};
+
+/* Linked-bill lifetime totals for ONE customer (aggregate only — never a
+   per-bill row). Shared by customerProfile and callingContext so both show
+   the same definition. $1 = unique_customer_id.
+
+   A bill is linked only when its payment documents carry exactly one
+   customer key (payments.v_bill_net.linked_unique_customer_id, W2-04): a bill
+   carrying two customer IDs, or a blank one, counts for nobody. Money stays
+   NUMERIC and reaches the API as strings.
+
+   U202: with link storage (withLinks, from withLinkOverrides) the totals
+   read the Bills section's effective set (crmCustomer
+   EFFECTIVE_BILL_NET_FROM): source links without an override plus current
+   manual links, so a manually linked ambiguous bill counts here too and an
+   unlinked one stops counting. Without it, source links only. */
+const lifetimeSql = (withLinks) => `
+        SELECT
+            COUNT(*)::int                                                                   AS total_bills,
+            COALESCE(SUM(b.gross_invoice_amt), 0)::numeric(18,2)                            AS lifetime_gross,
+            COALESCE(SUM(b.sales_return_value), 0)::numeric(18,2)                           AS lifetime_return,
+            COALESCE(SUM(b.gross_invoice_amt - b.sales_return_value), 0)::numeric(18,2)     AS lifetime_net,
+            COUNT(*) FILTER (WHERE b.has_return)::int                                       AS bills_with_return,
+            COUNT(*) FILTER (WHERE b.has_return
+                              AND COALESCE(b.sales_return_value, 0) >= COALESCE(b.gross_invoice_amt, 0))::int
+                                                                                            AS bills_fully_returned,
+            MIN(b.bill_first_date)::text                                                    AS first_purchase,
+            MAX(b.bill_first_date)::text                                                    AS last_purchase
+          FROM ${withLinks ? EFFECTIVE_BILL_NET_FROM : `payments.v_bill_net b
+         WHERE b.linked_unique_customer_id = $1`}
+    `;
+/** The link basis label of a figure read with or without link storage. */
+const LINK_BASIS = (linkOverrides) => (linkOverrides ? 'source_links_then_current_manual_overrides' : 'source_links_only');
+
+/* ═══════════════════════════════════════════════════════════════════════
+   5a) CALLING CONTEXT — operational customer summary (scheme calling)
+   ═══════════════════════════════════════════════════════════════════════
+   The operational screens only need to know WHO the customer is and their
+   linked-bill totals. The full Customer 360 (every bill with payment modes,
+   category mix, contact fields) stays behind /api/crm/customer/:id and its
+   own role-scoped policy; address, GST and marital status are never sent.
+
+   Order is deliberate: the key is validated, then ONE identity query with
+   the caller's scope in its WHERE clause runs first. Out of scope and not
+   found are indistinguishable (null) and no other query runs. Only then do
+   the three summary parts run together, each settling on its own (as in
+   customerProfile): the aggregate lifetimeSql, the eligible sale-bill
+   summary (customerPurchaseSummaries, owner decision OQ-14) and the bill
+   freshness note. A failed part is null with status 'failed', never zero. */
+
+/* Linked-bill totals follow the Customer 360 role scope (owner decision,
+   14-Sep-2026, batch 7b), not a flat role list:
+     - super_admin, admin                      → every customer
+     - branch_manager, manager, floor_manager  → customers of their authorized showrooms
+     - user (RSO)                              → within their showrooms, customers they own,
+                                                 hold a scheme-calling task for, or have an
+                                                 open assigned crm.customer_tasks task for
+   The same scope gates the identity query and the totals, so a customer the
+   viewer may see always carries its totals and any other customer returns
+   null. A role outside the map sees no customer context at all.
+
+   W8-04 folded this policy into Customer 360: it IS CUSTOMER_PROFILE_ROLES
+   (crmCustomer.service.js), so a customer whose calling context loads is a
+   customer whose Customer 360 profile the viewer may open. */
+export const CUSTOMER_FINANCIAL_SUMMARY_SCOPES = CUSTOMER_PROFILE_ROLES;
+/* Derived from the scope map for existing importers; the map is the policy. */
+export const CUSTOMER_FINANCIAL_SUMMARY_ROLES = Object.freeze(Object.keys(CUSTOMER_FINANCIAL_SUMMARY_SCOPES));
+
+/** Scope fragment ('' or 'AND …') on crm.v_customers alias `c` from the
+ *  shared customerScope, or null when the role can see no customer at all
+ *  (no query runs). RSOs reach customers they own (crm RSO), hold a
+ *  scheme-calling task for (scheme RSO), or have an open CRM task assigned to
+ *  their employee account. */
+const callingContextScope = (user, startIdx, { includeTasks = true } = {}) => {
+    if (!Object.hasOwn(CUSTOMER_FINANCIAL_SUMMARY_SCOPES, String(user?.role ?? ''))) return null;
+    const scope = customerScope(user, { alias: 'c', start: startIdx, includeTasks });
+    if (scope.sql === 'FALSE') return null;
+    return {
+        sql: scope.sql === 'TRUE' ? '' : `AND ${scope.sql}`,
+        params: scope.params,
+        access_scope: scope.access_scope,
+        usesTasks: scope.usesTasks,
+    };
+};
+
+const callingIdentity = (scope, key) => pool.query(`
+        SELECT c.customer_name, c.customer_id, c.branch_code, c.rso_name
+          FROM crm.v_customers c
+         WHERE c.unique_customer_id = $1
+           ${scope.sql}
+         ORDER BY c.last_synced_at DESC NULLS LAST
+         LIMIT 1`, [key, ...scope.params]);
+
+const invalidCustomerKey = () => {
+    const err = new Error('A valid customer reference is required.');
+    err.status = 400;
+    return err;
+};
+
+export const callingContext = async ({ user, uniqueCustomerId } = {}) => {
+    const key = typeof uniqueCustomerId === 'string' ? uniqueCustomerId : '';
+    if (!isCustomerKey(key)) throw invalidCustomerKey();
+
+    let scope = callingContextScope(user, 2);
+    if (!scope) return null;
+
+    let rows;
+    try {
+        ({ rows } = await callingIdentity(scope, key));
+    } catch (error) {
+        /* Before the workflow migration is applied the assignment arm cannot
+           run: fall back to ownership and scheme tasks instead of failing. */
+        if (!scope.usesTasks || !isMissingCustomerTasks(error)) throw error;
+        scope = callingContextScope(user, 2, { includeTasks: false });
+        if (!scope) return null;
+        ({ rows } = await callingIdentity(scope, key));
+    }
+    const identity = rows[0];
+    if (!identity) return null;
+
+    const asOf = todayIST();
+    /* U202: the linked totals and the eligible summary apply current manual
+       links, as Customer 360 does, when the link storage exists. */
+    const [lifetimeResult, purchaseResult, freshness] = await Promise.allSettled([
+        withLinkOverrides((present) => pool.query(lifetimeSql(present), [key])),
+        withLinkOverrides((present) => customerPurchaseSummaries({ keys: [key], asOf, linkOverrides: present })),
+        readBillNetFreshness(),
+    ]);
+    const lifetimeStatus = settledSection(lifetimeResult, 'calling_lifetime');
+    const purchaseStatus = settledSection(purchaseResult, 'calling_purchase_history');
+
+    const totals = lifetimeStatus === 'ok' ? lifetimeResult.value.value.rows[0] : null;
+    const lifetime = totals ? {
+        total_bills:     totals.total_bills,
+        lifetime_gross:  totals.lifetime_gross,
+        lifetime_return: totals.lifetime_return,
+        lifetime_net:    totals.lifetime_net,
+        first_purchase:  totals.first_purchase,
+        last_purchase:   totals.last_purchase,
+    } : null;
+
+    /* Eligible sale bills (owner decision OQ-14: only real sale bills are
+       bills), built like customerProfile's summary.purchase. */
+    const purchaseRow = purchaseStatus === 'ok' ? (purchaseResult.value.value.get(key) ?? null) : null;
+    const purchaseHistory = {
+        status: purchaseStatus,
+        basis: PURCHASE_HISTORY_BASIS,
+        as_of: asOf,
+        eligible_bill_count: purchaseRow?.eligible_bill_count ?? null,
+        eligible_net: purchaseRow?.eligible_net ?? null,
+        average_bill_value: purchaseRow?.average_bill_value ?? null,
+        last_bill: purchaseRow?.last_qualifying_bill_id ? {
+            unique_bill_id: purchaseRow.last_qualifying_bill_id,
+            invoice_no: purchaseRow.last_qualifying_invoice_no,
+            purchase_date: purchaseRow.last_qualifying_purchase,
+            net: purchaseRow.last_qualifying_net,
+        } : null,
+    };
+
+    /* `lifetime` holds LINKED-document totals (payments.v_bill_net): a
+       payment-only advance or booking document with an invoice number is one
+       of them, so the screens label them as linked invoice records, not
+       bills. `purchase_history` holds the eligible sale bills. bills_as_of,
+       stale and stale_reason say how fresh the bill figures are. */
+    return {
+        identity: {
+            customer_name: identity.customer_name ?? null,
+            customer_id:   identity.customer_id ?? null,
+            branch_code:   identity.branch_code ?? null,
+            rso_name:      identity.rso_name ?? null,
+        },
+        lifetime,
+        lifetime_status: lifetimeStatus,
+        link_basis: lifetimeStatus === 'ok' ? LINK_BASIS(lifetimeResult.value.linkOverrides) : null,
+        history_basis: 'all_available_linked_records',
+        access_scope: scope.access_scope,
+        purchase_history: purchaseHistory,
+        ...(freshness.status === 'fulfilled' ? freshness.value : billNetFreshnessFromNote(null)),
     };
 };
 
 /* ═══════════════════════════════════════════════════════════════════════
    5) CUSTOMER PROFILE — single-customer 360
    ═══════════════════════════════════════════════════════════════════════ */
-export const customerProfile = async ({ user, uniqueCustomerId } = {}) => {
-    if (!uniqueCustomerId) throw new Error('uniqueCustomerId required');
+/* Order (C360-22): validate the key and any period, then ONE identity query
+   with an explicit projection and the shared customer scope
+   (crmCustomer.customerScope, policy CUSTOMER_PROFILE_ROLES) in its WHERE
+   clause. A role outside the policy is 403 before any query; out of scope and
+   not found are indistinguishable (null → 404) and nothing else runs. Only
+   then do the summary parts run, each settling on its own: a failed part is
+   reported in `sections` and its figures are null (never zero) while the
+   others still load. Money is NUMERIC, returned as strings. The bill list is
+   paginated by crmCustomer.relatedRecords; this summary never returns every
+   bill. */
 
-    /* Identity card from crm.v_customers — may match more than one row
-     * if the customer walked into multiple branches under same id pattern.
-     * We dedupe to the latest. */
-    const idSql = `
-        SELECT c.*
+/* Birthday / anniversary: the CRM correction (crm.customers.corrected_*, set
+   in Celebrations) overrides the source date. crm.v_customers does not project
+   the correction columns (the view is created before they are added on a
+   fresh install), so the base table is joined by id. `birthday` and
+   `anniversary` are the EFFECTIVE dates; the source dates stay alongside. */
+const profileIdentitySql = (scopeSql, contactColumns = true) => `
+        SELECT ${contactRestrictionJsonSql('cu', contactColumns)} AS contact_restriction,
+               c.id, c.unique_customer_id, c.customer_id, c.customer_name,
+               c.branch_id, c.branch_code, c.branch_name, c.mobile, c.email,
+               c.rso_name, c.rso_emp_code, c.created_date::text AS created_date,
+               COALESCE(cu.corrected_birthday, c.birthday)::text AS birthday,
+               COALESCE(cu.corrected_anniversary, c.anniversary)::text AS anniversary,
+               c.birthday::text AS birthday_source,
+               COALESCE(cu.corrected_birthday, c.birthday)::text AS birthday_effective,
+               (cu.corrected_birthday IS NOT NULL) AS birthday_corrected,
+               c.anniversary::text AS anniversary_source,
+               COALESCE(cu.corrected_anniversary, c.anniversary)::text AS anniversary_effective,
+               (cu.corrected_anniversary IS NOT NULL) AS anniversary_corrected,
+               CASE WHEN cu.corrected_birthday IS NOT NULL OR cu.corrected_anniversary IS NOT NULL
+                    THEN cu.dates_corrected_by_name END AS dates_corrected_by_name,
+               CASE WHEN cu.corrected_birthday IS NOT NULL OR cu.corrected_anniversary IS NOT NULL
+                    THEN cu.dates_corrected_at END AS dates_corrected_at,
+               c.first_synced_at, c.last_synced_at, c.last_source
           FROM crm.v_customers c
+          JOIN crm.customers cu ON cu.id = c.id
          WHERE c.unique_customer_id = $1
+           AND ${scopeSql}
          ORDER BY c.last_synced_at DESC NULLS LAST
          LIMIT 1
     `;
 
-    const billsSql = `
-        SELECT
-            b.unique_bill_id,
-            b.invoice_no,
-            b.bill_first_date,
-            b.first_date,
-            b.last_date,
-            b.branch_code,
-            b.branch_name,
-            b.rso_name,
-            b.rso_emp_code,
-            b.gross_invoice_amt::float                            AS gross_amt,
-            b.sales_return_value::float                           AS return_amt,
-            (b.gross_invoice_amt - b.sales_return_value)::float   AS net_amt,
-            b.total_paid::float                                   AS total_paid,
-            b.has_return                                          AS sale_has_return,
-            (b.has_return AND COALESCE(b.sales_return_value, 0) >= COALESCE(b.gross_invoice_amt, 0))
-                                                                  AS sale_fully_returned,
-            (b.has_return AND COALESCE(b.sales_return_value, 0) <  COALESCE(b.gross_invoice_amt, 0))
-                                                                  AS is_partial_return,
-            b.net_app::float    AS app,
-            b.net_cash::float   AS cash,
-            b.net_cc::float     AS cc,
-            b.net_cheque::float AS cheque,
-            b.net_cn::float     AS cn,
-            b.net_credit::float AS credit,
-            b.net_neft::float   AS neft,
-            b.net_upi::float    AS upi,
-            b.net_adv::float    AS adv,
-            b.net_bok::float    AS bok,
-            b.net_coa::float    AS coa,
-            b.net_gep::float    AS gep,
-            b.net_grn::float    AS grn,
-            b.net_ibt::float    AS ibt,
-            b.net_sep::float    AS sep,
-            b.net_sls::float    AS sls
-          FROM payments.v_bill_net b
-         WHERE b.unique_customer_id = $1
-         ORDER BY b.bill_first_date DESC NULLS LAST
+/* Kitty account snapshots of this showroom + customer code. "Active" is the
+   calling-register rule (latest snapshot AND actionable). $1 branch, $2 code.
+   U220: with link storage the counts run over the Kitty section's own
+   effective set (crmCustomer effectiveKittyFrom: source links an override
+   moved away are dropped, current manual links added), so the Kitty KPI, the
+   identity chip and the Kitty list agree; without it, source links only. */
+export const kittySummarySql = (withLinks) => `
+        SELECT COUNT(*)::int                                                   AS accounts_total,
+               COUNT(*) FILTER (WHERE k.seen_now AND k.is_actionable)::int     AS accounts_active,
+               COUNT(*) FILTER (WHERE k.account_close_date IS NOT NULL)::int   AS accounts_closed,
+               COUNT(*) FILTER (WHERE k.seen_now)::int                         AS accounts_in_latest_snapshot,
+               MAX(k.last_seen_at)                                             AS latest_snapshot_at
+          FROM ${withLinks ? effectiveKittyFrom('$1', '$2') : 'kitty.scheme_customer_accounts k'}
+         WHERE k._branch_id = $1 AND k.customer_id = $2
     `;
 
-    const lifetimeSql = `
-        SELECT
-            COUNT(*)::int                                                                              AS total_bills,
-            COALESCE(SUM(b.gross_invoice_amt), 0)::float                                               AS lifetime_gross,
-            COALESCE(SUM(b.sales_return_value), 0)::float                                              AS lifetime_return,
-            COALESCE(SUM(b.gross_invoice_amt - b.sales_return_value), 0)::float                        AS lifetime_net,
-            COUNT(*) FILTER (WHERE b.has_return)::int                                                  AS bills_with_return,
-            COUNT(*) FILTER (WHERE b.has_return
-                              AND COALESCE(b.sales_return_value, 0) >= COALESCE(b.gross_invoice_amt, 0))::int
-                                                                                                       AS bills_fully_returned,
-            MIN(b.bill_first_date)                                                                     AS first_purchase,
-            MAX(b.bill_first_date)                                                                     AS last_purchase
-          FROM payments.v_bill_net b
-         WHERE b.unique_customer_id = $1
+/* The Bills tab count (U209, owner decision OQ-14): the Bills list's own set,
+   sale bills only (payment-only documents are under Payments), with the same
+   link basis as the list. $1 unique_customer_id. */
+export const saleBillsCountSql = (withLinks) => `
+        SELECT COUNT(*)::int AS sale_bills_total
+          FROM ${withLinks ? EFFECTIVE_BILLS_FROM : 'payments.v_bill_net b'}
+         WHERE b.linked_unique_customer_id = $1 AND ${SALE_BILL_PREDICATE}
     `;
 
-    /* Category mix uses sales lines (item-level) — for "kya kya kharida".
-     * Splits gross (qty>0) vs return (qty<0) so display can show both. */
-    const categoryMixSql = `
+/* The Payments tab count (U220): the Payments list's own count basis, every
+   recorded payment document with this showroom and customer code. Not
+   history.payment_document_count, which is limited to the as-of date.
+   $1 branch, $2 code. */
+export const PAYMENT_DOCUMENTS_COUNT_SQL = `
+        SELECT COUNT(*)::int AS documents_total
+          FROM payments.collections p
+         WHERE p._branch_id = $1 AND p.customer_id = $2
+    `;
+
+/* The tasks Customer Follow-ups opens for this viewer (owner decision
+   14-Sep: Customer 360 is role-scoped). This is the rule of
+   customerWorkflow.service.js scope(), repeated here because that module
+   imports this one; change the two together. Admins: every task. An RSO
+   ('user'): tasks assigned to them, and unassigned tasks of customers whose
+   RSO number is theirs (the canonical rsoEmpNumber; an emp code without
+   digits owns nobody). Every other Customer 360 role: the tasks of their
+   showrooms. The showroom is the customer's own (c.branch_id), with no
+   is_active filter, as in Follow-ups: a closed showroom's task still opens.
+   Alias o is the task and c the customer; placeholders start at `start`.
+   Returns { sql, params }. */
+export const followUpTaskScope = (user, start = 2) => {
+    const role = String(user?.role ?? '');
+    if (['super_admin', 'admin'].includes(role)) return { sql: 'TRUE', params: [] };
+    const branch = `c.branch_id = ANY($${start}::int[])`;
+    const params = [positiveBranchIds(user)];
+    if (role !== 'user') return { sql: branch, params };
+    const arms = [];
+    const self = Number(user?.sub ?? user?.id);
+    if (Number.isSafeInteger(self) && self > 0) {
+        params.push(self);
+        arms.push(`o.assigned_employee_id = $${start + params.length - 1}::int`);
+    }
+    const rso = rsoEmpNumber(user);
+    if (rso !== null) {
+        params.push(rso);
+        arms.push(`(o.assigned_employee_id IS NULL AND c.rso_emp_code = $${start + params.length - 1}::int)`);
+    }
+    if (!arms.length) return { sql: 'FALSE', params: [] };
+    return { sql: `${branch} AND (${arms.join(' OR ')})`, params };
+};
+
+/* General follow-ups (crm.customer_tasks, 2026-09-13 migration). Next task is
+   the earliest open task not yet due, with its own assignee; overdue is open
+   and past due. The current assignee is the one on the most recently created
+   open task. These counts cover every open task of the customer.
+   The action task (Customer 360 "Next action", "Log a call" and
+   "Reschedule", U069) is the earliest-due open task, overdue ones first,
+   that Customer Follow-ups will open for this viewer (followUpTaskScope),
+   never a celebration call (workflow 'occasion': those are logged on the
+   Celebrations register). open_tasks_outside_scope counts the open tasks
+   the viewer cannot open there, so the page can say why no action is offered.
+   $1 crm.customers.id, then the scope's parameters from $2. */
+export const ACTION_TASK_BASIS = 'earliest_due_open_task_in_viewer_follow_up_scope_excluding_celebration_calls';
+export const taskSummarySql = (scopeSql) => `
+        WITH open_tasks AS (
+            SELECT t.id, t.reason, t.due_at, t.created_at, t.assigned_employee_id, t.workflow, t.task_state
+              FROM crm.customer_tasks t
+             WHERE t.customer_id = $1 AND t.task_state NOT IN ('completed', 'cancelled')
+        ), next_task AS (
+            SELECT n.id, n.due_at, n.reason, e.full_name
+              FROM open_tasks n LEFT JOIN hr.employees e ON e.id = n.assigned_employee_id
+             WHERE n.due_at >= NOW()
+             ORDER BY n.due_at, n.id LIMIT 1
+        ), latest_open AS (
+            SELECT o.assigned_employee_id, e.full_name
+              FROM open_tasks o LEFT JOIN hr.employees e ON e.id = o.assigned_employee_id
+             ORDER BY o.created_at DESC, o.id DESC LIMIT 1
+        ), in_scope AS (
+            SELECT o.id, o.due_at, o.reason, o.workflow, o.task_state, o.assigned_employee_id
+              FROM open_tasks o JOIN crm.customers c ON c.id = $1
+             WHERE ${scopeSql}
+        ), action_task AS (
+            SELECT a.id, a.due_at, a.reason, a.workflow, a.task_state, e.full_name, (a.due_at < NOW()) AS overdue
+              FROM in_scope a LEFT JOIN hr.employees e ON e.id = a.assigned_employee_id
+             WHERE a.workflow IS DISTINCT FROM 'occasion'
+             ORDER BY a.due_at NULLS LAST, a.id LIMIT 1
+        )
+        SELECT (SELECT COUNT(*)::int FROM open_tasks)                       AS open_tasks,
+               (SELECT COUNT(*)::int FROM open_tasks WHERE due_at < NOW())  AS overdue_tasks,
+               (SELECT due_at FROM next_task)                               AS next_task_due_at,
+               (SELECT id FROM next_task)                                   AS next_task_id,
+               (SELECT reason FROM next_task)                               AS next_task_reason,
+               (SELECT full_name FROM next_task)                            AS next_task_assignee_name,
+               (SELECT full_name FROM latest_open)                          AS current_assignee_name,
+               (SELECT assigned_employee_id FROM latest_open)               AS current_assignee_employee_id,
+               ((SELECT COUNT(*) FROM open_tasks) - (SELECT COUNT(*) FROM in_scope))::int
+                                                                            AS open_tasks_outside_scope,
+               (SELECT id FROM action_task)                                 AS action_task_id,
+               (SELECT due_at FROM action_task)                             AS action_task_due_at,
+               (SELECT reason FROM action_task)                             AS action_task_reason,
+               (SELECT workflow FROM action_task)                           AS action_task_workflow,
+               (SELECT task_state FROM action_task)                         AS action_task_state,
+               (SELECT full_name FROM action_task)                          AS action_task_assignee_name,
+               (SELECT overdue FROM action_task)                            AS action_task_overdue
+    `;
+
+/* Scheme-calling callbacks: the latest event of each scheme task, keeping a
+   follow-up date on or after the IST business date. A DATE, never a time.
+   $1 branch, $2 code, $3 IST today. */
+const SCHEME_FOLLOW_UP_SQL = `
+        SELECT MIN(latest.follow_up_date)::text AS next_scheme_follow_up_date
+          FROM (SELECT DISTINCT ON (e.task_id) e.follow_up_date
+                  FROM crm.scheme_call_events e
+                  JOIN crm.scheme_call_tasks t ON t.id = e.task_id
+                 WHERE t.branch_id = $1 AND t.customer_id = $2
+                 ORDER BY e.task_id, e.created_at DESC, e.id DESC) latest
+         WHERE latest.follow_up_date >= $3::date
+    `;
+
+/* History coverage for the inactivity segment. HISTORICAL lookup: no
+   is_active filter — a closed showroom's sales history is still that
+   history. $1 branch id, $2 customer created date (may be NULL). */
+const HISTORY_COVERAGE_SQL = `
+        SELECT r.active_since::text AS active_since,
+               ${salesCoverageGapSql({ branchCodeExpr: 'r.code', fromDateExpr: '$2::date' })} AS coverage_gap
+          FROM core.v_active_branches r
+         WHERE r.id = $1
+    `;
+
+/* Next occurrences of the EFFECTIVE occasions via crm.next_occurrence (29-Feb
+   is observed on 28-Feb in non-leap years). $1 crm.customers.id, $2 IST today. */
+const OCCASIONS_SQL = `
+        SELECT o.next_birthday::text AS next_birthday,
+               o.next_anniversary::text AS next_anniversary,
+               LEAST(o.next_birthday, o.next_anniversary)::text AS next_occasion_date,
+               CASE WHEN o.next_birthday IS NULL AND o.next_anniversary IS NULL THEN NULL
+                    WHEN o.next_birthday = o.next_anniversary THEN 'birthday_and_anniversary'
+                    WHEN o.next_anniversary IS NULL OR o.next_birthday < o.next_anniversary THEN 'birthday'
+                    ELSE 'anniversary' END AS next_occasion_type,
+               (LEAST(o.next_birthday, o.next_anniversary) - $2::date) AS days_until
+          FROM (SELECT crm.next_occurrence(COALESCE(cu.corrected_birthday, cu.birthday), $2::date) AS next_birthday,
+                       crm.next_occurrence(COALESCE(cu.corrected_anniversary, cu.anniversary), $2::date) AS next_anniversary
+                  FROM crm.customers cu
+                 WHERE cu.id = $1) o
+    `;
+
+/* Category mix ("kya kya kharida") from the sale lines of LINKED bills, gross
+   (qty>0) and return (qty<0) split. Branch + invoice + FY date range reach
+   sales.transactions through its indexes; unique_bill_id keeps the match exact. */
+/* U202: over the same effective bill set as the lifetime totals. */
+const categoryMixSql = (withLinks) => `
         SELECT
-            COALESCE(s._main_category, 'others')                                                       AS cat,
-            SUM(GREATEST(COALESCE(s.qty, 0), 0))::int                                                  AS pieces,
-            COALESCE(SUM(CASE WHEN s.qty > 0 THEN s.finalsalepricewithtax ELSE 0 END), 0)::float       AS gross_value,
-            COALESCE(SUM(CASE WHEN s.qty < 0 THEN ABS(s.finalsalepricewithtax) ELSE 0 END), 0)::float  AS return_value
-          FROM sales.v_transactions s
-          JOIN payments.v_bill_net b ON b.unique_bill_id = s.unique_bill_id
-         WHERE b.unique_customer_id = $1
+            COALESCE(s._main_category, 'others')                                               AS cat,
+            SUM(GREATEST(COALESCE(s.qty, 0), 0))::int                                          AS pieces,
+            COALESCE(SUM(CASE WHEN s.qty > 0 THEN s.finalsalepricewithtax ELSE 0 END), 0)       AS gross_value,
+            COALESCE(SUM(CASE WHEN s.qty < 0 THEN ABS(s.finalsalepricewithtax) ELSE 0 END), 0)  AS return_value
+          FROM ${withLinks ? EFFECTIVE_BILL_NET_FROM : 'payments.v_bill_net b'}
+          JOIN sales.v_transactions s
+            ON s._branch_id = b._branch_id
+           AND s.invno = b.invoice_no
+           AND s.sale_date >= make_date(b.fy_year, 4, 1)
+           AND s.sale_date <  make_date(b.fy_year + 1, 4, 1)
+           AND s.unique_bill_id = b.unique_bill_id
+         ${withLinks ? '' : 'WHERE b.linked_unique_customer_id = $1'}
          GROUP BY 1
-         ORDER BY gross_value DESC NULLS LAST
+         ORDER BY gross_value DESC NULLS LAST, cat
     `;
 
-    const [id, bills, lifetime, catMix] = await Promise.all([
-        pool.query(idSql,         [uniqueCustomerId]),
-        pool.query(billsSql,      [uniqueCustomerId]),
-        pool.query(lifetimeSql,   [uniqueCustomerId]),
-        pool.query(categoryMixSql, [uniqueCustomerId]),
+/* Possible related records (U210, C360-06): how many OTHER customer records
+   the viewer may open have a mobile with the same last 10 digits. The rule is
+   the directory's (crmCustomer buildDirectoryDisplayStatement shared_mobile)
+   and the count is the total of the shared_mobile related section: the same
+   join, the same exclusion of this record and the viewer's customer scope on
+   alias o. Listed only, never merged. A mobile with fewer than 10 digits is
+   not comparable, so the count is NULL ("not comparable"), never 0; a
+   comparable mobile no other visible record shares is a real 0.
+   Comparability is the directory's own comparableMobileSql (at least 10
+   digits), imported rather than restated, so the two can never drift.
+   $1 crm.customers.id, the scope's parameters from $2. */
+export const sharedMobileCountSql = (scopeSql) => `
+        SELECT CASE WHEN ${comparableMobileSql('me.mobile')}
+                    THEN (SELECT COUNT(o.id)::int
+                            FROM crm.v_customers o
+                           WHERE ${mobileLast10Sql('o.mobile')} = ${mobileLast10Sql('me.mobile')}
+                             AND o.id <> me.id
+                             AND ${scopeSql})
+               END AS shared_mobile_records
+          FROM crm.customers me
+         WHERE me.id = $1
+    `;
+
+const STORAGE_NOT_CONFIGURED = 'storage_not_configured';
+
+/* 'ok' | 'storage_not_configured' (the optional table is missing) | 'failed'. */
+const settledSection = (result, name, { optionalRelation } = {}) => {
+    if (result.status === 'fulfilled') return 'ok';
+    if (optionalRelation && isMissingRelation(result.reason, optionalRelation)) return STORAGE_NOT_CONFIGURED;
+    console.warn(`[crm-profile] ${name} section failed: ${result.reason?.message}`);
+    return 'failed';
+};
+
+const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+
+/* Optional selected period: both dates or neither, calendar-valid (the MIS
+   validator), in order, and not beyond the IST business date. */
+const profilePeriod = (from, to) => {
+    const given = (value) => value !== undefined && value !== null && value !== '';
+    if (!given(from) && !given(to)) return null;
+    if (!given(from) || !given(to)) throw badRequest('Choose both period dates.');
+    const start = validMisDate(from);
+    const end = validMisDate(to);
+    if (start > end || end > todayIST()) throw badRequest('Period dates must be in order and cannot extend into the future.');
+    return { from: start, to: end };
+};
+
+/* Which fields the source sync rewrites and which the CRM owns. Source and
+   financial fields have no edit endpoint; a date is a CRM override only while
+   a correction is stored. The contact preference (do not contact, W9-02) is
+   CRM-owned: the sync never writes it. */
+export const profileFieldOwnership = (identity) => ({
+    customer_name: 'source',
+    customer_id: 'source',
+    mobile: 'source',
+    email: 'source',
+    showroom: 'source',
+    rso_name: 'source',
+    created_date: 'source',
+    birthday: identity?.birthday_corrected ? 'crm_override' : 'source',
+    anniversary: identity?.anniversary_corrected ? 'crm_override' : 'source',
+    follow_up_assignee: 'crm',
+    contact_preference: 'crm',
+    bills: 'source',
+    payments: 'source',
+    kitty_accounts: 'source',
+});
+
+const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row?.[field] ?? null]));
+
+/* Occasion dates with a placeholder year (C360-25). The source sync already
+   stores exactly 01-Jan-1900 as "no date" (crmStorage parseDateOrSentinel).
+   Any other date in or before 1900 keeps a real day and month, but its year
+   cannot be a living customer's birth or wedding year, so it is shown as
+   "DD Mon (year not recorded)" and no age or anniversary count is derived
+   from it. Nothing is rewritten: the stored date stays as the source sent it.
+   The Celebrations register applies the same limit in SQL
+   (celebrations.service.js imports OCCASION_YEAR_UNKNOWN_MAX). */
+export const OCCASION_YEAR_UNKNOWN_MAX = 1900;
+export const OCCASION_YEAR_RULE = `year_${OCCASION_YEAR_UNKNOWN_MAX}_or_earlier_is_not_recorded`;
+/** true / false for a 'YYYY-MM-DD' occasion; null when there is no date. */
+export const occasionYearKnown = (value) => {
+    const match = /^(\d{4})-\d{2}-\d{2}/.exec(String(value ?? ''));
+    if (!match) return null;
+    return Number(match[1]) > OCCASION_YEAR_UNKNOWN_MAX;
+};
+
+export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {}) => {
+    const key = typeof uniqueCustomerId === 'string' ? uniqueCustomerId : '';
+    if (!isCustomerKey(key)) throw invalidCustomerKey();
+    const period = profilePeriod(from, to);
+
+    const { identity: identityRow, accessScope, contactColumns } = await withContactColumns((columns) => (
+        withCustomerScope(user, { alias: 'c', start: 2 }, async (scope) => {
+            const { rows } = await pool.query(profileIdentitySql(scope.sql, columns), [key, ...scope.params]);
+            return { identity: rows[0], accessScope: scope.access_scope, contactColumns: columns };
+        })));
+    if (!identityRow) return null;
+    /* The do-not-contact state leaves the identity: it is a CRM field with
+       its own change record, returned as contact_preference below. */
+    const { contact_restriction: contactRestriction, ...identity } = identityRow;
+
+    const asOf = todayIST();
+    const asOfAt = new Date().toISOString();
+    /* U202: every bill figure (lifetime, eligible purchases, category mix,
+       the selected period, the Bills count) and the Kitty counts apply the
+       current manual links when the link storage exists, the same basis as
+       the Bills and Kitty sections; without it, source links only. */
+    const [lifetime, purchaseHistory, categoryMix, freshness, kitty, tasks, schemeFollowUp, coverage, occasions, periodResult, saleBills, paymentDocuments,
+        sharedMobile] = await Promise.allSettled([
+        withLinkOverrides((present) => pool.query(lifetimeSql(present), [key])),
+        withLinkOverrides((present) => customerPurchaseSummaries({ keys: [key], asOf, linkOverrides: present })),
+        withLinkOverrides((present) => pool.query(categoryMixSql(present), [key])),
+        readBillNetFreshness(),
+        withLinkOverrides((present) => pool.query(kittySummarySql(present), [identity.branch_id, identity.customer_id])),
+        (async () => {
+            const taskScope = followUpTaskScope(user);
+            return pool.query(taskSummarySql(taskScope.sql), [identity.id, ...taskScope.params]);
+        })(),
+        pool.query(SCHEME_FOLLOW_UP_SQL, [identity.branch_id, identity.customer_id, asOf]),
+        pool.query(HISTORY_COVERAGE_SQL, [identity.branch_id, identity.created_date]),
+        pool.query(OCCASIONS_SQL, [identity.id, asOf]),
+        period
+            ? withLinkOverrides((present) => pool.query(customerPeriodSummarySql({ keysParam: '$1', fromParam: '$2', toParam: '$3', linkOverrides: present }),
+                [[key], period.from, period.to]))
+            : Promise.resolve(null),
+        withLinkOverrides((present) => pool.query(saleBillsCountSql(present), [key])),
+        pool.query(PAYMENT_DOCUMENTS_COUNT_SQL, [identity.branch_id, identity.customer_id]),
+        /* U210: other records the viewer may open with the same last 10
+           mobile digits, in the viewer's own customer scope (alias o). */
+        withCustomerScope(user, { alias: 'o', start: 2 }, (scope) => pool.query(sharedMobileCountSql(scope.sql), [identity.id, ...scope.params])),
     ]);
 
-    if (!id.rows[0]) return null;
+    const state = {
+        lifetime: settledSection(lifetime, 'lifetime'),
+        purchase_history: settledSection(purchaseHistory, 'purchase_history'),
+        category_mix: settledSection(categoryMix, 'category_mix'),
+        kitty: settledSection(kitty, 'kitty'),
+        tasks: settledSection(tasks, 'follow_up_tasks', { optionalRelation: 'customer_tasks' }),
+        scheme_follow_up: settledSection(schemeFollowUp, 'scheme_follow_up'),
+        coverage: settledSection(coverage, 'history_coverage'),
+        occasions: settledSection(occasions, 'occasions'),
+        period: period ? settledSection(periodResult, 'period') : null,
+        bills: settledSection(saleBills, 'sale_bills'),
+        payments: settledSection(paymentDocuments, 'payment_documents'),
+        shared_mobile: settledSection(sharedMobile, 'shared_mobile'),
+    };
 
-    /* Branch scope guard — non-admin can only view customers from their branches. */
-    if (user && !['super_admin', 'admin'].includes(user.role)) {
-        const allowed = Array.isArray(user.branch_ids) ? user.branch_ids.map(Number) : [];
-        if (!allowed.includes(Number(id.rows[0].branch_id))) {
-            const err = new Error('Forbidden — customer is outside your branch scope.');
-            err.status = 403;
-            throw err;
-        }
+    /* Purchase (observed qualifying, the MIS definition). */
+    const purchaseRow = state.purchase_history === 'ok' ? (purchaseHistory.value.value.get(key) ?? null) : null;
+    const purchase = {
+        status: state.purchase_history,
+        basis: PURCHASE_HISTORY_BASIS,
+        as_of: asOf,
+        eligible_bill_count: purchaseRow?.eligible_bill_count ?? null,
+        eligible_net: purchaseRow?.eligible_net ?? null,
+        average_bill_value: purchaseRow?.average_bill_value ?? null,
+        last_bill: purchaseRow?.last_qualifying_bill_id ? {
+            unique_bill_id: purchaseRow.last_qualifying_bill_id,
+            invoice_no: purchaseRow.last_qualifying_invoice_no,
+            purchase_date: purchaseRow.last_qualifying_purchase,
+            net: purchaseRow.last_qualifying_net,
+        } : null,
+    };
+
+    /* Kitty accounts (current source snapshots), over the Kitty list's set. */
+    const kittyRow = state.kitty === 'ok' ? kitty.value.value.rows[0] : null;
+    const kittySummary = {
+        status: state.kitty,
+        basis: 'source_account_snapshots',
+        link_basis: state.kitty === 'ok' ? LINK_BASIS(kitty.value.linkOverrides) : null,
+        ...pick(kittyRow, ['accounts_total', 'accounts_active', 'accounts_closed', 'accounts_in_latest_snapshot', 'latest_snapshot_at']),
+    };
+
+    /* Tab counts that match their lists; a failed part is null, never zero. */
+    const billsSummary = {
+        status: state.bills,
+        basis: 'sale_bills_only_payment_documents_under_payments',
+        link_basis: state.bills === 'ok' ? LINK_BASIS(saleBills.value.linkOverrides) : null,
+        sale_bills_total: state.bills === 'ok' ? (saleBills.value.value.rows[0]?.sale_bills_total ?? null) : null,
+    };
+    const paymentsSummary = {
+        status: state.payments,
+        basis: 'recorded_payment_documents_not_an_allocation_ledger',
+        documents_total: state.payments === 'ok' ? (paymentDocuments.value.rows[0]?.documents_total ?? null) : null,
+    };
+
+    /* Follow-ups: general tasks (optional storage) and scheme callbacks. */
+    const taskRow = state.tasks === 'ok' ? tasks.value.rows[0] : null;
+    const followUp = {
+        status: [state.tasks, state.scheme_follow_up].includes('failed') ? 'failed'
+            : (state.tasks === STORAGE_NOT_CONFIGURED ? STORAGE_NOT_CONFIGURED : 'ok'),
+        tasks_status: state.tasks,
+        scheme_status: state.scheme_follow_up,
+        timezone: 'Asia/Kolkata',
+        ...pick(taskRow, ['next_task_due_at', 'next_task_id', 'next_task_reason', 'next_task_assignee_name', 'overdue_tasks', 'open_tasks',
+            'current_assignee_name', 'current_assignee_employee_id', 'open_tasks_outside_scope']),
+        /* Customer 360's Next action: the earliest-due open task, overdue
+           first, that Follow-ups opens for this viewer (never a celebration
+           call). Null when there is none. */
+        action_task_basis: ACTION_TASK_BASIS,
+        action_task: taskRow?.action_task_id ? {
+            id: taskRow.action_task_id,
+            due_at: taskRow.action_task_due_at ?? null,
+            reason: taskRow.action_task_reason ?? null,
+            workflow: taskRow.action_task_workflow ?? null,
+            task_state: taskRow.action_task_state ?? null,
+            assignee_name: taskRow.action_task_assignee_name ?? null,
+            overdue: taskRow.action_task_overdue === true,
+        } : null,
+        next_scheme_follow_up_date: state.scheme_follow_up === 'ok' ? (schemeFollowUp.value.rows[0]?.next_scheme_follow_up_date ?? null) : null,
+    };
+
+    /* Segments. Inactivity needs the purchase part; "never purchased" also
+       needs the showroom's history coverage. A missing input is a failed
+       segment, never a guessed bucket. */
+    const historyConfig = salesHistoryStartConfig();
+    const coverageRow = state.coverage === 'ok' ? (coverage.value.rows[0] ?? null) : null;
+    const lastPurchase = purchaseRow?.last_qualifying_purchase ?? null;
+    let inactivity = null;
+    let inactivityState = 'ok';
+    if (state.purchase_history !== 'ok') inactivityState = 'failed';
+    else if (!lastPurchase && state.coverage !== 'ok') inactivityState = 'failed';
+    else {
+        inactivity = classifyInactivity({
+            lastQualifyingPurchase: lastPurchase,
+            customerCreatedDate: identity.created_date,
+            historyStart: coverageRow ? effectiveHistoryStart({ activeSince: coverageRow.active_since, configured: historyConfig.configured }) : null,
+            coverageComplete: coverageRow ? coverageRow.coverage_gap === false : null,
+            asOf,
+        });
     }
+    const segments = {
+        status: inactivityState === 'ok' && state.purchase_history === 'ok' && state.kitty === 'ok' ? 'ok' : 'failed',
+        inactivity_bucket: inactivity?.inactivity_bucket ?? null,
+        inactivity_as_of: inactivity?.inactivity_as_of ?? null,
+        inactivity_thresholds: inactivity?.inactivity_thresholds ?? null,
+        inactivity_basis: inactivity?.inactivity_basis ?? null,
+        inactivity_reason: inactivity?.inactivity_reason ?? null,
+        history_start: inactivity?.history_start ?? null,
+        history_start_config: historyConfig.state,
+        coverage_complete: inactivity?.coverage_complete ?? null,
+        repeat_buyer: purchaseRow ? purchaseRow.eligible_bill_count >= 2 : null,
+        kitty_member: kittyRow ? kittyRow.accounts_total > 0 : null,
+    };
 
+    const occasionRow = state.occasions === 'ok' ? occasions.value.rows[0] : null;
+    const periodRow = state.period === 'ok' ? periodResult.value.value.rows[0] : null;
+    /* A failed part and a mobile that is not comparable are both null (the
+       sections map says which); only a comparable mobile gives a count. */
+    const sharedMobileRecords = state.shared_mobile === 'ok'
+        ? finiteOrNull(sharedMobile.value.rows[0]?.shared_mobile_records)
+        : null;
+    const summary = {
+        as_of: { date: asOf, at: asOfAt, timezone: 'Asia/Kolkata' },
+        purchase,
+        kitty: kittySummary,
+        bills: billsSummary,
+        payments: paymentsSummary,
+        follow_up: followUp,
+        segments,
+        /* Possible related records (U210): the Possible related records
+           section's total; null when it failed or the mobile has fewer than
+           10 digits. */
+        shared_mobile_records: sharedMobileRecords,
+        identifiers: {
+            canonical_key: identity.unique_customer_id,
+            source_customer_code: identity.customer_id,
+            source: identity.last_source ?? null,
+            showroom_namespace: identity.branch_code ?? null,
+            showroom_id: identity.branch_id,
+        },
+        occasions: {
+            status: state.occasions,
+            as_of: asOf,
+            basis: 'effective_dates_crm_correction_over_source',
+            ...pick(occasionRow, ['next_birthday', 'next_anniversary', 'next_occasion_date', 'next_occasion_type', 'days_until']),
+        },
+        dates: {
+            birthday: { source: identity.birthday_source, effective: identity.birthday_effective, corrected: identity.birthday_corrected },
+            anniversary: { source: identity.anniversary_source, effective: identity.anniversary_effective, corrected: identity.anniversary_corrected },
+            corrected_by_name: identity.dates_corrected_by_name ?? null,
+            corrected_at: identity.dates_corrected_at ?? null,
+            /* C360-25: false = day and month only; show no year and no age. */
+            birthday_year_known: occasionYearKnown(identity.birthday_effective ?? identity.birthday),
+            anniversary_year_known: occasionYearKnown(identity.anniversary_effective ?? identity.anniversary),
+            year_rule: OCCASION_YEAR_RULE,
+        },
+        period: period ? {
+            status: state.period,
+            from: period.from,
+            to: period.to,
+            basis: PURCHASE_HISTORY_BASIS,
+            as_of: period.to,
+            ...pick(periodRow, ['eligible_bill_count', 'eligible_gross', 'eligible_returns', 'eligible_net']),
+        } : null,
+    };
+
+    /* OQ-05: phone and email are masked below manager. The raw values never
+       leave the server for a masked viewer. */
+    const masked = contactMasked(user);
     return {
-        identity: id.rows[0],
-        lifetime: lifetime.rows[0] || {},
-        bills:    bills.rows,
-        category_mix: catMix.rows,
+        identity: maskContactFields(identity, masked),
+        access_scope: accessScope,
+        contact_masked: masked,
+        /* OQ-06: captured in the app. restriction is unknown | allowed |
+           do_not_call | do_not_contact, with the latest change's reason,
+           where it was made (source), when and by whom. storage
+           'not_configured' means the approved columns are not applied yet. */
+        contact_preference: contactRestrictionOf(contactRestriction, { configured: contactColumns }),
+        /* Linked-bill basis (payments.v_bill_net), as of bills_as_of. */
+        lifetime: state.lifetime === 'ok' ? (lifetime.value.value.rows[0] ?? null) : null,
+        /* Observed qualifying purchases — the Customer MIS definition, read
+           live through purchase_history.as_of. */
+        purchase_history: purchaseRow,
+        category_mix: state.category_mix === 'ok' ? categoryMix.value.value.rows : null,
+        summary,
+        field_ownership: profileFieldOwnership(identity),
+        sections: {
+            lifetime: state.lifetime,
+            purchase_history: state.purchase_history,
+            category_mix: state.category_mix,
+            kitty: kittySummary.status,
+            follow_up: followUp.status,
+            segments: segments.status,
+            occasions: state.occasions,
+            bills: state.bills,
+            payments: state.payments,
+            shared_mobile: state.shared_mobile,
+            ...(period ? { period: state.period } : {}),
+        },
+        ...(freshness.status === 'fulfilled' ? freshness.value : billNetFreshnessFromNote(null)),
+        history_basis: 'all_available_linked_records',
+        financial_coverage: {
+            receivable: 'source_unavailable',
+            unallocated_credit: 'source_unavailable',
+            kitty_collection_ledger: 'source_unavailable',
+            full_lifetime_history: 'not_verified',
+        },
     };
 };

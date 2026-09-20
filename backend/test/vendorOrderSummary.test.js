@@ -10,7 +10,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildOrderSummary } from '../src/services/vendorOrderSummary.service.js';
+import { buildOrderSummary, linePieces } from '../src/services/vendorOrderSummary.service.js';
 
 const item = (over = {}) => ({
     snapshot_master_category: 'gold-plain',
@@ -135,11 +135,46 @@ test('float drift does not leak into the displayed weight', () => {
     assert.equal(categoryOf(summary, 'gold-plain').netWeight, 0.3);
 });
 
+/* U192: vendor documents show what is still owed after per-line cancellation. */
+test('pieces and weights count what is still to supply; ordered and cancelled pieces ride beside them', () => {
+    const summary = buildOrderSummary([
+        item({ snapshot_name: 'RING', quantity: 10, cancelled_qty: 4, snapshot_net_weight: 2, snapshot_gross_weight: 2.5 }),
+        item({ snapshot_name: 'BANGLE', quantity: 3, cancelled_qty: 3 }),          // fully cancelled line
+        item({ snapshot_name: 'CHAIN', quantity: 2 }),                            // nothing cancelled
+        item({ snapshot_master_category: 'diamond-jewellery', snapshot_name: 'SOLITAIRE', quantity: 4, cancelled_qty: 1, snapshot_diamond_carat: 0.5 }),
+    ]);
+    const gold = categoryOf(summary, 'gold-plain');
+    assert.deepEqual([gold.lines, gold.orderedPieces, gold.cancelledPieces, gold.pieces], [3, 15, 7, 8], 'gold: 15 ordered · 7 cancelled · 8 to supply');
+    assert.equal(gold.netWeight, 16);       // 2 × (6 + 0 + 2)
+    assert.equal(gold.grossWeight, 20);     // 2.5 × 8
+    const ring = gold.products.find((product) => product.name === 'RING');
+    assert.deepEqual([ring.orderedPieces, ring.cancelledPieces, ring.pieces], [10, 4, 6]);
+    const bangle = gold.products.find((product) => product.name === 'BANGLE');
+    assert.deepEqual([bangle.lines, bangle.pieces, bangle.cancelledPieces, bangle.netWeight], [1, 0, 3, 0], 'a fully cancelled line stays listed with nothing to supply');
+    const diamond = categoryOf(summary, 'diamond-jewellery');
+    assert.deepEqual([diamond.orderedPieces, diamond.cancelledPieces, diamond.pieces, diamond.diamondCarat], [4, 1, 3, 1.5]);
+    assert.deepEqual([summary.totals.orderedPieces, summary.totals.cancelledPieces, summary.totals.pieces], [19, 8, 11]);
+});
+
+test('line_cancelled_pcs (the staff line picture) wins over cancelled_qty; cancelled never exceeds ordered or goes negative', () => {
+    assert.deepEqual(linePieces({ quantity: 20, cancelled_qty: 8, line_cancelled_pcs: 8 }), { ordered: 20, cancelled: 8, toSupply: 12 });
+    /* A closed order: every piece not received is no longer owed. */
+    assert.deepEqual(linePieces({ quantity: 20, cancelled_qty: 0, line_cancelled_pcs: 20 }), { ordered: 20, cancelled: 20, toSupply: 0 });
+    assert.deepEqual(linePieces({ quantity: 5, cancelled_qty: 2, line_cancelled_pcs: null }), { ordered: 5, cancelled: 2, toSupply: 3 }, 'unknown picture → the line record');
+    assert.deepEqual(linePieces({ quantity: 5 }), { ordered: 5, cancelled: 0, toSupply: 5 }, 'no cancellation columns → nothing cancelled');
+    assert.deepEqual(linePieces({ quantity: 5, cancelled_qty: 9 }), { ordered: 5, cancelled: 5, toSupply: 0 });
+    assert.deepEqual(linePieces({ quantity: 5, cancelled_qty: -2 }), { ordered: 5, cancelled: 0, toSupply: 5 });
+    assert.deepEqual(linePieces({ quantity: 5, cancelled_qty: 'x' }), { ordered: 5, cancelled: 0, toSupply: 5 });
+    const summary = buildOrderSummary([item({ quantity: 20, cancelled_qty: 0, line_cancelled_pcs: 20 })]);
+    assert.deepEqual([summary.totals.pieces, summary.totals.cancelledPieces, summary.totals.netWeight], [0, 20, 0]);
+});
+
 test('an empty order returns an empty, still-renderable summary', () => {
     const summary = buildOrderSummary([]);
     assert.deepEqual(summary.categories, []);
     assert.equal(summary.totals.pieces, 0);
     assert.equal(summary.totals.netWeight, 0);
+    assert.deepEqual([summary.totals.orderedPieces, summary.totals.cancelledPieces], [0, 0]);
 
     /* List endpoints call decorate() without items — must not throw. */
     assert.doesNotThrow(() => buildOrderSummary(undefined));

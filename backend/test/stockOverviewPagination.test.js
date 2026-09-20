@@ -1,122 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
 import { pool } from '../src/config/db.js';
-import {
-    overviewBranches,
-    overviewVendors,
-} from '../src/controllers/stock.controller.js';
+import { overviewBranches,overviewVendors } from '../src/controllers/stock.controller.js';
 
-const responseHarness = () => {
-    const state = { status: 200, body: null };
-    const res = {
-        status(code) {
-            state.status = code;
-            return res;
-        },
-        json(body) {
-            state.body = body;
-            return body;
-        },
-    };
-    return { res, state };
-};
-
-const fixedPageCases = [
-    { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 15 },
-    { page: 3, perPage: 50, offset: 30 },
-    { page: 4, perPage: 200, offset: 45 },
-];
-
-const verifyOverviewPagination = async ({
-    handler,
-    q,
-    expectedSearch,
-    sortBy,
-    countPattern,
-}) => {
-    const originalQuery = pool.query;
-    const calls = [];
-    const date = '2026-07-22';
-
-    try {
-        pool.query = async (sql, params = []) => {
-            calls.push({ sql, params });
-
-            if (/information_schema\.columns/i.test(sql)) {
-                return { rows: [{ exists: 1 }], rowCount: 1 };
+for (const [name,handler] of [['branches',overviewBranches],['vendors',overviewVendors]]) {
+    test(`stock overview ${name} fixes all requested sizes at 15 inside the read snapshot`,async()=>{
+        const originalConnect=pool.connect;
+        const calls=[];
+        pool.connect=async()=>({release(){},async query(sql,params=[]){
+            calls.push({sql,params});
+            if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return {rows:[]};
+            if (/SELECT id, code, name, active_since/.test(sql)) return {rows:Array.from({length:123},(_,i)=>({id:i+1,code:`B${String(i+1).padStart(3,'0')}`,name:`Showroom ${i+1}`,active_since:'2026-01-01'}))};
+            if (/information_schema.columns/.test(sql)) return {rows:['Stock_Value','NW','Carat','AGE','AGE_HO','VENDERNAME','Mkg_Code'].map(column_name=>({column_name}))};
+            if (/AS fingerprint/.test(sql)) return {rows:[]};
+            if (/to_regclass/.test(sql)) return {rows:[{available:false}]};
+            if (/COUNT\(DISTINCT/.test(sql)) return {rows:[{total:123}]};
+            if (/LIMIT \$\d+ OFFSET \$\d+/.test(sql)) return {rows:[]};
+            if (/AS branch_id/.test(sql)) return {rows:[]};
+            if (/COUNT\(\*\)::int AS total/.test(sql)) return {rows:[{total:0}]};
+            throw new Error(`Unexpected fixture SQL: ${sql}`);
+        }});
+        try {
+            for(const size of [undefined,10,50,200]) {
+                calls.length=0;
+                const result={status:200};const response={status(code){result.status=code;return response;},json(body){result.body=body;}};
+                await handler({user:{role:'admin'},query:{date:'2026-07-22',page:'2',perPage:size==null?undefined:String(size),q:'',sortBy:'age'}},response);
+                assert.equal(result.status,200);assert.equal(result.body.page,2);assert.equal(result.body.perPage,15);
+                assert.equal(result.body.total,123);assert.equal(result.body.pages,9);assert.ok(result.body.sourceVersion);
+                assert.equal(calls[0].sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+                assert.equal(calls.at(-1).sql,'COMMIT');
+                if(name==='vendors') assert.deepEqual(calls.find(call=>/LIMIT \$\d+ OFFSET \$\d+/.test(call.sql)).params.slice(-2),[15,15]);
+                else {assert.equal(result.body.rows.length,15);assert.equal(result.body.rows[0].code,'B016');assert.equal(result.body.rows[0].coverage,false);}
             }
-            if (countPattern.test(sql)) {
-                return { rows: [{ total: 123 }], rowCount: 1 };
-            }
-            if (/LIMIT \$\d+ OFFSET \$\d+/i.test(sql)) {
-                return { rows: [], rowCount: 0 };
-            }
-            if (/SELECT COUNT\(\*\)::int AS total FROM stock_snapshots ss WHERE snapshot_date/i.test(sql)) {
-                return { rows: [{ total: 1000 }], rowCount: 1 };
-            }
-
-            throw new Error(`Unexpected SQL in stock overview pagination test: ${sql}`);
-        };
-
-        for (const expected of fixedPageCases) {
-            calls.length = 0;
-            const query = {
-                date,
-                page: String(expected.page),
-                q,
-                sortBy,
-            };
-            if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
-            const { res, state } = responseHarness();
-
-            await handler({
-                user: { role: 'super_admin', branch_ids: [] },
-                query,
-            }, res);
-
-            assert.equal(state.status, 200);
-            assert.deepEqual(state.body, {
-                date,
-                page: expected.page,
-                perPage: 15,
-                total: 123,
-                pages: 9,
-                sortBy,
-                rows: [],
-            });
-
-            const countCall = calls.find(({ sql }) => countPattern.test(sql));
-            const dataCall = calls.find(({ sql }) => /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
-            const grandCall = calls.find(({ sql }) =>
-                /SELECT COUNT\(\*\)::int AS total FROM stock_snapshots ss WHERE snapshot_date/i.test(sql));
-
-            assert.deepEqual(countCall.params, [date, expectedSearch]);
-            assert.deepEqual(dataCall.params, [date, expectedSearch, 15, expected.offset]);
-            assert.deepEqual(grandCall.params, [date]);
-        }
-    } finally {
-        pool.query = originalQuery;
-    }
-};
-
-test('stock overview branches fix omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
-    await verifyOverviewPagination({
-        handler: overviewBranches,
-        q: ' BR01 ',
-        expectedSearch: '%BR01%',
-        sortBy: 'age',
-        countPattern: /SELECT COUNT\(DISTINCT ss\._branch_id\)::int AS total/i,
+        }finally{pool.connect=originalConnect;}
     });
-});
-
-test('stock overview vendors fix omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
-    await verifyOverviewPagination({
-        handler: overviewVendors,
-        q: ' vendor one ',
-        expectedSearch: '%VENDOR ONE%',
-        sortBy: 'dead',
-        countPattern: /SELECT COUNT\(DISTINCT[\s\S]+\)::int AS total/i,
-    });
-});
+}

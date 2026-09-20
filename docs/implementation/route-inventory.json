@@ -1,0 +1,1266 @@
+[
+  {
+    "route": "/",
+    "roles": [],
+    "components": [],
+    "redirect": "/login",
+    "line": 114
+  },
+  {
+    "route": "/login",
+    "roles": [],
+    "components": [
+      {
+        "name": "Login",
+        "file": "web/src/pages/Login.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 115
+  },
+  {
+    "route": "/forgot-password",
+    "roles": [],
+    "components": [
+      {
+        "name": "ForgotPassword",
+        "file": "web/src/pages/ForgotPassword.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 116
+  },
+  {
+    "route": "/unauthorized",
+    "roles": [],
+    "components": [
+      {
+        "name": "Unauthorized",
+        "file": "web/src/pages/Unauthorized.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 117
+  },
+  {
+    "route": "/dashboard",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "Dashboard",
+        "file": "web/src/pages/Dashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 127
+  },
+  {
+    "route": "/training/manage",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "TrainingManage",
+        "file": "web/src/pages/training/TrainingManage.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 132
+  },
+  {
+    "route": "/training/reports",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "TrainingReports",
+        "file": "web/src/pages/training/TrainingReports.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 135
+  },
+  {
+    "route": "/training/:resourceId",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "TrainingViewer",
+        "file": "web/src/pages/training/TrainingViewer.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 138
+  },
+  {
+    "route": "/training",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "TrainingLibrary",
+        "file": "web/src/pages/training/TrainingLibrary.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 141
+  },
+  {
+    "route": "/stock",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/stock/dashboard",
+    "line": 147
+  },
+  {
+    "route": "/stock/dashboard",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "StockDashboard",
+        "file": "web/src/pages/stock/StockDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 148
+  },
+  {
+    "route": "/stock/norms",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/stock/norms/gold-plain",
+    "line": 151
+  },
+  {
+    "route": "/stock/norms/:main",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "StockNorms",
+        "file": "web/src/pages/stock/StockNorms.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 152
+  },
+  {
+    "route": "/stock/cat-norms",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/stock/cat-norms/gold-plain",
+    "line": 155
+  },
+  {
+    "route": "/stock/cat-norms/:main",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "StockCategoryNorms",
+        "file": "web/src/pages/stock/StockCategoryNorms.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 156
+  },
+  {
+    "route": "/stock/daily-ledger",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "DailyLedgerDashboard",
+        "file": "web/src/pages/stock/DailyLedgerDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 161
+  },
+  {
+    "route": "/stock/:cat",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "StockCategory",
+        "file": "web/src/pages/stock/StockCategory.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 164
+  },
+  {
+    "route": "/sales",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/sales/dashboard",
+    "line": 169
+  },
+  {
+    "route": "/sales/dashboard",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "SalesDashboard",
+        "file": "web/src/pages/sales/SalesDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 170
+  },
+  {
+    "route": "/sales/audit",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "SalesAudit",
+        "file": "web/src/pages/sales/SalesAudit.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 173
+  },
+  {
+    "route": "/sales/rso/:name",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "SalesRsoDetail",
+        "file": "web/src/pages/sales/SalesRsoDetail.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 176
+  },
+  {
+    "route": "/sales/branch/:code",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "SalesBranchDetail",
+        "file": "web/src/pages/sales/SalesBranchDetail.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 179
+  },
+  {
+    "route": "/sales/vendor-turn",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "VendorTurnDashboard",
+        "file": "web/src/pages/sales/VendorTurnDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 183
+  },
+  {
+    "route": "/sales/vendor-turn-2",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/sales/vendor-turn",
+    "line": 194
+  },
+  {
+    "route": "/advance-orders",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "AdvanceOrdersList",
+        "file": "web/src/pages/orders/AdvanceOrdersList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 195
+  },
+  {
+    "route": "/sales/what-is-sold",
+    "roles": [
+      "super_admin",
+      "admin",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "WhatIsSold",
+        "file": "web/src/pages/sales/WhatIsSold.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 198
+  },
+  {
+    "route": "/sales/achievement",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "TargetDashboard",
+        "file": "web/src/pages/targets/TargetDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 204
+  },
+  {
+    "route": "/sales/incentive",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "RsoIncentivePayout",
+        "file": "web/src/pages/targets/RsoIncentivePayout.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 207
+  },
+  {
+    "route": "/sales/:cat",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "SalesCategory",
+        "file": "web/src/pages/sales/SalesCategory.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 210
+  },
+  {
+    "route": "/targets",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/sales/achievement",
+    "line": 217
+  },
+  {
+    "route": "/targets/set",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/targets/set/showroom",
+    "line": 218
+  },
+  {
+    "route": "/targets/set/showroom",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "SetShowroomTargets",
+        "file": "web/src/pages/targets/SetShowroomTargets.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 219
+  },
+  {
+    "route": "/targets/set/rso",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "SetRsoTargets",
+        "file": "web/src/pages/targets/SetRsoTargets.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 222
+  },
+  {
+    "route": "/targets/kitty",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "KittySchemes",
+        "file": "web/src/pages/targets/KittySchemes.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 225
+  },
+  {
+    "route": "/targets/incentive",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "SetRsoIncentive",
+        "file": "web/src/pages/targets/SetRsoIncentive.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 228
+  },
+  {
+    "route": "/targets/staff-incentive",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "SetStaffIncentive",
+        "file": "web/src/pages/targets/SetStaffIncentive.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 231
+  },
+  {
+    "route": "/targets/scoring",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "SetScoring",
+        "file": "web/src/pages/targets/SetScoring.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 234
+  },
+  {
+    "route": "/targets/incentive-payout",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/sales/incentive",
+    "line": 237
+  },
+  {
+    "route": "/org",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/org/dashboard",
+    "line": 240
+  },
+  {
+    "route": "/org/dashboard",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "OrgDashboard",
+        "file": "web/src/pages/org/OrgDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 241
+  },
+  {
+    "route": "/org/branches",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "BranchesList",
+        "file": "web/src/pages/org/BranchesList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 244
+  },
+  {
+    "route": "/org/users",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "UsersList",
+        "file": "web/src/pages/org/UsersList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 247
+  },
+  {
+    "route": "/org/admins",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "AdminsList",
+        "file": "web/src/pages/org/AdminsList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 252
+  },
+  {
+    "route": "/org/staff",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "StaffList",
+        "file": "web/src/pages/org/StaffList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 255
+  },
+  {
+    "route": "/org/categories",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "CategoriesList",
+        "file": "web/src/pages/org/CategoriesList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 258
+  },
+  {
+    "route": "/org/activity",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "RecentActivity",
+        "file": "web/src/pages/org/RecentActivity.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 261
+  },
+  {
+    "route": "/org/integrations/whatsapp",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "WhatsAppBusiness",
+        "file": "web/src/pages/org/WhatsAppBusiness.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 264
+  },
+  {
+    "route": "/reports",
+    "roles": [
+      "super_admin",
+      "admin"
+    ],
+    "components": [
+      {
+        "name": "Reports",
+        "file": "web/src/pages/Reports.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 268
+  },
+  {
+    "route": "/crm",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/crm/dashboard",
+    "line": 273
+  },
+  {
+    "route": "/crm/dashboard",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "CrmDashboard",
+        "file": "web/src/pages/crm/CrmDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 274
+  },
+  {
+    "route": "/crm/conversion",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "CrmConversion",
+        "file": "web/src/pages/crm/CrmConversion.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 277
+  },
+  {
+    "route": "/crm/non-conversion",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "CrmNonConversion",
+        "file": "web/src/pages/crm/CrmNonConversion.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 280
+  },
+  {
+    "route": "/crm/returns",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "CrmReturns",
+        "file": "web/src/pages/crm/CrmReturns.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 283
+  },
+  {
+    "route": "/crm/scheme-calling",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "SchemeCalling",
+        "file": "web/src/pages/crm/SchemeCalling.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 286
+  },
+  {
+    "route": "/crm/follow-ups",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "CustomerFollowUps",
+        "file": "web/src/pages/crm/CustomerFollowUps.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 289
+  },
+  {
+    "route": "/crm/data-fill",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "CrmDataFillRate",
+        "file": "web/src/pages/crm/CrmDataFillRate.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 294
+  },
+  {
+    "route": "/crm/customer-mis",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "CustomerMis",
+        "file": "web/src/pages/crm/CustomerMis.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 297
+  },
+  {
+    "route": "/crm/customers",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "CustomerDirectory",
+        "file": "web/src/pages/crm/CustomerDirectory.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 300
+  },
+  {
+    "route": "/crm/customer/*",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "Customer360",
+        "file": "web/src/pages/crm/Customer360.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 304
+  },
+  {
+    "route": "/customer-references",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "CustomerReferences",
+        "file": "web/src/pages/crm/CustomerReferences.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 310
+  },
+  {
+    "route": "/google-reviews",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "GoogleReviews",
+        "file": "web/src/pages/crm/GoogleReviews.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 316
+  },
+  {
+    "route": "/crm/celebrations",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user"
+    ],
+    "components": [
+      {
+        "name": "Celebrations",
+        "file": "web/src/pages/crm/Celebrations.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 321
+  },
+  {
+    "route": "/payments",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": "/payments/dashboard",
+    "line": 326
+  },
+  {
+    "route": "/payments/:view",
+    "roles": [
+      "super_admin"
+    ],
+    "components": [
+      {
+        "name": "PaymentMethodPage",
+        "file": "web/src/pages/payments/PaymentMethodPage.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 327
+  },
+  {
+    "route": "/vendors",
+    "roles": [
+      "super_admin",
+      "admin",
+      "branch_manager",
+      "manager",
+      "floor_manager",
+      "user",
+      "inventory"
+    ],
+    "components": [],
+    "redirect": null,
+    "line": 333
+  },
+  {
+    "route": "/vendors/approval-queue",
+    "roles": [
+      "super_admin",
+      "admin",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "VendorApprovalQueue",
+        "file": "web/src/pages/vendors/VendorApprovalQueue.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 335
+  },
+  {
+    "route": "/vendors/list",
+    "roles": [
+      "super_admin",
+      "admin",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "VendorsList",
+        "file": "web/src/pages/vendors/VendorsList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 338
+  },
+  {
+    "route": "/vendors/products",
+    "roles": [
+      "super_admin",
+      "admin",
+      "inventory",
+      "branch_manager",
+      "manager",
+      "floor_manager"
+    ],
+    "components": [
+      {
+        "name": "VendorProductReview",
+        "file": "web/src/pages/vendors/VendorProductReview.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 341
+  },
+  {
+    "route": "/vendors/dashboard",
+    "roles": [
+      "super_admin",
+      "admin",
+      "inventory"
+    ],
+    "components": [
+      {
+        "name": "VendorOrdersDashboard",
+        "file": "web/src/pages/vendors/VendorOrdersDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 344
+  },
+  {
+    "route": "/vendors/orders",
+    "roles": [
+      "super_admin",
+      "admin",
+      "inventory",
+      "branch_manager",
+      "manager",
+      "floor_manager"
+    ],
+    "components": [
+      {
+        "name": "VendorOrdersList",
+        "file": "web/src/pages/vendors/VendorOrdersList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 347
+  },
+  {
+    "route": "/vendors/orders/:id",
+    "roles": [
+      "super_admin",
+      "admin",
+      "inventory",
+      "branch_manager",
+      "manager",
+      "floor_manager"
+    ],
+    "components": [
+      {
+        "name": "VendorOrderDetail",
+        "file": "web/src/pages/vendors/VendorOrderDetail.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 350
+  },
+  {
+    "route": "/vendor",
+    "roles": [
+      "vendor"
+    ],
+    "components": [],
+    "redirect": "/vendor/dashboard",
+    "line": 363
+  },
+  {
+    "route": "/vendor/dashboard",
+    "roles": [
+      "vendor"
+    ],
+    "components": [
+      {
+        "name": "VendorDashboard",
+        "file": "web/src/pages/vendors/VendorDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 364
+  },
+  {
+    "route": "/vendor/products",
+    "roles": [
+      "vendor"
+    ],
+    "components": [
+      {
+        "name": "VendorMyProducts",
+        "file": "web/src/pages/vendors/VendorMyProducts.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 367
+  },
+  {
+    "route": "/vendor/products/new",
+    "roles": [
+      "vendor"
+    ],
+    "components": [],
+    "redirect": "/vendor/products",
+    "line": 373
+  },
+  {
+    "route": "/vendor/products/bulk",
+    "roles": [
+      "vendor"
+    ],
+    "components": [],
+    "redirect": "/vendor/products",
+    "line": 374
+  },
+  {
+    "route": "/vendor/products/:id/edit",
+    "roles": [
+      "vendor"
+    ],
+    "components": [],
+    "redirect": "/vendor/products",
+    "line": 375
+  },
+  {
+    "route": "/vendor/orders-dashboard",
+    "roles": [
+      "vendor"
+    ],
+    "components": [
+      {
+        "name": "VendorOrdersDashboard",
+        "file": "web/src/pages/vendors/VendorOrdersDashboard.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 376
+  },
+  {
+    "route": "/vendor/orders",
+    "roles": [
+      "vendor"
+    ],
+    "components": [
+      {
+        "name": "VendorOrdersList",
+        "file": "web/src/pages/vendors/VendorOrdersList.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 379
+  },
+  {
+    "route": "/vendor/advance-orders",
+    "roles": [
+      "vendor"
+    ],
+    "components": [
+      {
+        "name": "VendorAdvanceOrders",
+        "file": "web/src/pages/vendors/VendorAdvanceOrders.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 382
+  },
+  {
+    "route": "/vendor/orders/:id",
+    "roles": [
+      "vendor"
+    ],
+    "components": [
+      {
+        "name": "VendorOrderDetail",
+        "file": "web/src/pages/vendors/VendorOrderDetail.jsx"
+      }
+    ],
+    "redirect": null,
+    "line": 385
+  },
+  {
+    "route": "*",
+    "roles": [],
+    "components": [],
+    "redirect": "/login",
+    "line": 390
+  }
+]

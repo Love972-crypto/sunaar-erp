@@ -1,0 +1,16 @@
+{
+  "fileKey": "bSw3PYUgn9EGVOecAeUVT1",
+  "pageId": "36:2",
+  "frames": { "desktop": "36:3", "mobileContent": "36:4", "mobileViewport": "47:322" },
+  "desktopContainer": "39:11",
+  "mobileContainer": "39:23",
+  "desktopSidebar": "45:297",
+  "desktopWorkspace": "45:332",
+  "tables": ["43:54", "43:121", "43:173"],
+  "fixture": "web/test/fixtures/figma-capture.html",
+  "source": "web/src/pages/payments/PaymentMethodPage.jsx",
+  "syntheticOnly": true,
+  "reviewed": ["desktop layout", "mobile full content", "mobile viewport", "single-page navigation states", "Oswald fonts"],
+  "referenceScope": "Workflow reference, with combined bills/customer columns on desktop. Runtime retains separate columns, complete controls and verified interactions.",
+  "remainingFigmaWork": ["Detailed filter drawer and inline parameter components", "Bill expansion and GEP reference states", "Remaining application workspaces"]
+}

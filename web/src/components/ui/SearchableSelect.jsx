@@ -17,6 +17,16 @@ import {
 
 const normalizeText = (value) => String(value ?? '').trim().toLocaleLowerCase();
 
+const tokenPixels = (styles, name, percentageBase) => {
+    const value = styles.getPropertyValue(name).trim();
+    const number = Number.parseFloat(value);
+    if (!Number.isFinite(number)) return percentageBase;
+    if (value.endsWith('rem')) return number * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    if (value.endsWith('em')) return number * Number.parseFloat(styles.fontSize);
+    if (value.endsWith('%')) return number * percentageBase / 100;
+    return number;
+};
+
 const keepOptionClickAlive = (event) => {
     // Options stay non-focusable while aria-activedescendant owns keyboard focus.
     // Prevent the wrapper blur from unmounting the panel before click can select.
@@ -102,6 +112,7 @@ export const SearchableSelect = ({
     const triggerRef = useRef(null);
     const inputRef = useRef(null);
     const listRef = useRef(null);
+    const panelRef = useRef(null);
 
     const safeOptions = Array.isArray(options) ? options : [];
     const mergedOptions = useMemo(() => {
@@ -123,6 +134,12 @@ export const SearchableSelect = ({
     const singleSelected = multi && selectedCount === 1
         ? mergedOptions.find((option) => arrValSet.has(option.value))
         : null;
+    /* The closed control truncates long labels (.ss-val is single-line with an
+       ellipsis), so the full selection is always readable as a tooltip. */
+    const selectedLabelsTitle = multi && selectedCount > 1
+        ? mergedOptions.filter((option) => arrValSet.has(option.value))
+            .map((option) => String(option.label ?? option.value)).join(', ')
+        : undefined;
 
     const filtered = useMemo(() => {
         if (!searchable || !q) return mergedOptions;
@@ -150,12 +167,13 @@ export const SearchableSelect = ({
         && !hasExactMatch
         && !loading;
 
+    const enabledFiltered = filtered.filter(option => !option.disabled);
     const filteredSelectedCount = multi
-        ? filtered.reduce((count, option) => count + (arrValSet.has(option.value) ? 1 : 0), 0)
+        ? enabledFiltered.reduce((count, option) => count + (arrValSet.has(option.value) ? 1 : 0), 0)
         : 0;
     const allFilteredSelected = multi
-        && filtered.length > 0
-        && filteredSelectedCount === filtered.length;
+        && enabledFiltered.length > 0
+        && filteredSelectedCount === enabledFiltered.length;
     const multiCountLabel = q ? `${filtered.length} found` : `${filtered.length} available`;
     const multiActionLabel = q ? 'Select filtered' : 'Select all';
 
@@ -203,6 +221,7 @@ export const SearchableSelect = ({
     }, [open, setPanelOpen]);
 
     const choose = useCallback((option) => {
+        if (disabled || loading || option.disabled) return;
         if (multi) {
             const next = new Set(arrVal);
             if (next.has(option.value)) next.delete(option.value);
@@ -213,7 +232,7 @@ export const SearchableSelect = ({
             onChange?.(option.value, option);
             setPanelOpen(false, { returnFocus: true });
         }
-    }, [multi, arrVal, onChange, setPanelOpen]);
+    }, [multi, arrVal, onChange, setPanelOpen, disabled, loading]);
 
     const createOption = useCallback(async () => {
         if (!canCreate || creating) return;
@@ -272,20 +291,80 @@ export const SearchableSelect = ({
     useLayoutEffect(() => {
         if (!open || !wrapRef.current) return undefined;
 
+        const panel = panelRef.current;
+        // The browser top layer escapes clipped table/card ancestors while
+        // keeping DOM ancestry, inherited styles and dialog focus ownership.
+        // Older WebViews retain the existing positioned dropdown fallback.
+        const usesTopLayer = typeof panel?.showPopover === 'function';
+        const isSheet = getComputedStyle(panel).position === 'fixed';
+        if (usesTopLayer) {
+            panel.setAttribute('popover', 'manual');
+            if (!isSheet) panel.dataset.ssFloating = 'true';
+            panel.showPopover();
+        }
+
         const updatePlacement = () => {
             const rect = wrapRef.current?.getBoundingClientRect();
             if (!rect) return;
+            if (usesTopLayer && !isSheet) {
+                const viewport = window.visualViewport;
+                const viewportLeft = viewport?.offsetLeft || 0;
+                const viewportTop = viewport?.offsetTop || 0;
+                const viewportWidth = viewport?.width || document.documentElement.clientWidth;
+                const viewportBottom = viewportTop + (viewport?.height || window.innerHeight);
+                const styles = getComputedStyle(panel);
+                const gap = tokenPixels(styles, '--space-1', 0);
+                const minimum = tokenPixels(styles, '--cols-card-min', rect.width);
+                const width = Math.min(viewportWidth, Math.max(rect.width, minimum));
+                const left = Math.max(viewportLeft, Math.min(rect.left, viewportLeft + viewportWidth - width));
+                panel.style.setProperty('--ss-popup-width', `${width}px`);
+                panel.style.setProperty('--ss-popup-left', `${left}px`);
+                const list = listRef.current;
+                const contentHeight = panel.scrollHeight + (list ? list.scrollHeight - list.clientHeight : 0);
+                const controlHeight = tokenPixels(styles, '--control-height-lg', rect.height);
+                const preferredHeight = Math.min(contentHeight, controlHeight * 8);
+                const below = Math.max(0, viewportBottom - rect.bottom - gap);
+                const above = Math.max(0, rect.top - viewportTop - gap);
+                const upward = below < preferredHeight && above > below;
+                const available = upward ? above : below;
+                const top = upward ? Math.max(viewportTop, rect.top - gap - Math.min(preferredHeight, available)) : rect.bottom + gap;
+                panel.style.setProperty('--ss-popup-top', `${top}px`);
+                panel.style.setProperty('--ss-popup-available', `${available}px`);
+                setFlipUp(upward);
+                return;
+            }
             const spaceBelow = window.innerHeight - rect.bottom;
             const spaceAbove = rect.top;
             setFlipUp(spaceBelow < 260 && spaceAbove > spaceBelow);
+            if (panel && getComputedStyle(panel).position !== 'fixed') {
+                const viewportWidth = document.documentElement.clientWidth;
+                const minimum = Number.parseFloat(getComputedStyle(panel).minWidth) || rect.width;
+                const width = Math.min(viewportWidth, Math.max(rect.width, minimum));
+                const left = Math.max(0, Math.min(rect.left, viewportWidth - width));
+                panel.style.setProperty('--ss-popup-width', `${width}px`);
+                panel.style.setProperty('--ss-popup-left', `${left - rect.left}px`);
+            }
         };
 
         updatePlacement();
+        const observer = new ResizeObserver(updatePlacement);
+        observer.observe(panel);
+        observer.observe(wrapRef.current);
         window.addEventListener('resize', updatePlacement);
         window.addEventListener('scroll', updatePlacement, true);
+        window.visualViewport?.addEventListener('resize', updatePlacement);
+        window.visualViewport?.addEventListener('scroll', updatePlacement);
         return () => {
+            observer.disconnect();
             window.removeEventListener('resize', updatePlacement);
             window.removeEventListener('scroll', updatePlacement, true);
+            window.visualViewport?.removeEventListener('resize', updatePlacement);
+            window.visualViewport?.removeEventListener('scroll', updatePlacement);
+            if (usesTopLayer) {
+                if (panel.matches(':popover-open')) panel.hidePopover();
+                panel.removeAttribute('popover');
+                delete panel.dataset.ssFloating;
+            }
         };
     }, [open]);
 
@@ -321,8 +400,11 @@ export const SearchableSelect = ({
     const moveHighlight = (direction) => {
         if (!filtered.length) return;
         setHighlight((current) => {
-            if (direction > 0) return current >= filtered.length - 1 ? 0 : current + 1;
-            return current <= 0 ? filtered.length - 1 : current - 1;
+            for (let step = 1; step <= filtered.length; step += 1) {
+                const next = (current + direction * step + filtered.length) % filtered.length;
+                if (!filtered[next].disabled) return next;
+            }
+            return current;
         });
     };
 
@@ -420,11 +502,11 @@ export const SearchableSelect = ({
                         selectedCount === 0
                             ? <span className="ss-placeholder">{placeholder}</span>
                             : selectedCount === 1
-                                ? <span className="ss-val">{singleSelected?.label || '1 selected'}</span>
-                                : <span className="ss-val">{selectedCount} selected</span>
+                                ? <span className="ss-val" title={typeof singleSelected?.label === 'string' ? singleSelected.label : undefined}>{singleSelected?.label || '1 selected'}</span>
+                                : <span className="ss-val" title={selectedLabelsTitle}>{selectedCount} selected</span>
                     ) : (
                         single
-                            ? <span className="ss-val">{single.label}</span>
+                            ? <span className="ss-val" title={typeof single.label === 'string' ? single.label : undefined}>{single.label}</span>
                             : <span className="ss-placeholder">{placeholder}</span>
                     )}
                     <IconChevD size={12} />
@@ -445,6 +527,7 @@ export const SearchableSelect = ({
 
             {open && (
                 <div
+                    ref={panelRef}
                     className="ss-panel"
                     onClick={(event) => event.stopPropagation()}
                     onMouseDown={(event) => event.stopPropagation()}
@@ -500,10 +583,11 @@ export const SearchableSelect = ({
                                         className={`ss-clear-all ss-select-all ${allFilteredSelected ? 'is-complete' : ''}`}
                                         aria-label={`${multiActionLabel}: ${multiCountLabel}`}
                                         aria-pressed={allFilteredSelected}
+                                        disabled={enabledFiltered.length === 0 || disabled || loading}
                                         onClick={(event) => {
                                             event.stopPropagation();
                                             const next = new Set(arrVal);
-                                            filtered.forEach((option) => next.add(option.value));
+                                            enabledFiltered.forEach((option) => next.add(option.value));
                                             onChange?.([...next]);
                                         }}
                                     >
@@ -543,6 +627,7 @@ export const SearchableSelect = ({
                                     id={`${listboxId}-option-${index}`}
                                     role="option"
                                     aria-selected={selected}
+                                    aria-disabled={option.disabled || undefined}
                                     data-idx={index}
                                     className={`ss-opt ${index === highlight ? 'is-hl' : ''} ${selected ? 'is-sel' : ''}`}
                                     onMouseEnter={() => setHighlight(index)}

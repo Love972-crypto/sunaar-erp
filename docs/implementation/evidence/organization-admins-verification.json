@@ -1,0 +1,37 @@
+{
+  "fixtureOnly": true,
+  "status": "passed",
+  "browserEvidence": "admins-browser.json",
+  "viewportWidths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "pageErrors": [],
+  "syntheticMutationAttempts": 8,
+  "pureTests": {
+    "admins": 3,
+    "combinedOrganizationIncludingLifecycle": 21
+  },
+  "staticFindings": 0,
+  "sharedHook": "useOwnedDraft.js via unchanged Org compatibility wrapper; mounted pending create Back/Forward failure/retry/success passed.",
+  "screenshots": [
+    "admins-360.png",
+    "admins-1440.png",
+    "admins-edit-360.png",
+    "admins-edit-1440.png"
+  ],
+  "limitations": [
+    "No production/account/database mutation or deployment.",
+    "Earlier actual PostgreSQL account-authorization evidence is reused; no backend changed in this UI phase.",
+    "Versionless API permits changes after the last read.",
+    "Concurrent last-active-admin count-then-write race remains open.",
+    "Staff, Branches and Categories pending-operation adoption remains a separate phase."
+  ],
+  "resolvedHarnessIssue": "Native disabled combobox button is checked with isDisabled, not aria-disabled."
+}

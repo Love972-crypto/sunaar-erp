@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "mode": "strict",
+  "projectRoot": "D:\\Apps\\Sunaar The Jeweller ERP",
+  "findings": [],
+  "summary": {
+    "total": 0,
+    "errors": 0,
+    "warnings": 0,
+    "violations": 0,
+    "unresolved": 0
+  },
+  "scope": [
+    "web/src/pages/org/StaffList.jsx",
+    "web/src/pages/org/staffModel.js",
+    "web/src/pages/org/OrgDashboard.jsx",
+    "web/src/pages/org/RecentActivity.jsx",
+    "web/src/pages/org/CategoriesList.jsx",
+    "web/src/pages/org/categoryModel.js",
+    "web/src/pages/org/orgReportModel.js",
+    "web/src/styles/org-pages.css",
+    "web/src/components/ui/BulkUploadDialog.jsx",
+    "web/src/components/ui/BulkUploadDialog.css",
+    "web/src/components/shared/AppSearchBar.jsx",
+    "web/src/components/shared/search-bar.css"
+  ]
+}

@@ -47,3 +47,20 @@ export const empCodeKey = (code) => {
     const m = String(code ?? '').match(/\d+/);
     return m ? `E:${Number(m[0])}` : null;
 };
+
+/** Numeric emp code from an employee's emp_code column — the SAME first-digit-run
+ *  rule as empCodeKey, as a positive safe integer so it can be compared with the
+ *  INTEGER rso_emp_code columns (crm.customers, crm.scheme_call_tasks, …):
+ *    '09' → 9   'E42' → 42   'SJ0123' → 123   158 → 158
+ *    'ABC' / '' / '0' / an unsafe digit run → null (matches no RSO). */
+export const empCodeNumber = (code) => {
+    const m = String(code ?? '').match(/\d+/);
+    if (!m) return null;
+    const n = Number(m[0]);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+
+/** Canonical RSO number for a signed-in user (req.user.emp_code), or null.
+ *  Every RSO-scoped workspace (customer follow-ups, scheme calling,
+ *  celebrations) uses this, so one employee sees the same customers in each. */
+export const rsoEmpNumber = (user) => empCodeNumber(user?.emp_code);

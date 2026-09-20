@@ -2,6 +2,8 @@
 
 > Status: **DESIGN (Phase 1 not yet started)** · Kickoff 2026-06-06 · Spec captured 2026-06-07
 > Related: [[AGENTS.md]] schema governance · `sales.transactions` is the achievement source.
+>
+> **Superseded formulas (15-Sep-2026, W4-07):** §2, §3c, §4 and §10 Q-3 keep their original June 2026 text as history. Each superseded line is marked **[Superseded: S-n]** and the notes S-1 to S-4 give the running formula. The complete, current definitions are in [`implementation/metric-dictionary.md`](implementation/metric-dictionary.md). The markers change no business rule.
 
 ---
 
@@ -46,12 +48,16 @@ These are **not** the canonical category slugs — they are business heads:
 
 | Head | Achievement source | Category mapping | Notes |
 |------|-------------------|------------------|-------|
-| **Sale** (total) | `sales.transactions` | ALL categories | `SUM(qty * finalsalepricewithtax)`; target is **₹ only** |
+| **Sale** (total) | `sales.transactions` | ALL categories | `SUM(qty * finalsalepricewithtax)`; target is **₹ only** **[Superseded: S-1]** |
 | **Diamond** | `sales.transactions` | `_main_category = 'diamond-jewellery'` ✅ | ₹ or % of total sale; multiple tiers allowed |
 | **Antique / PJWS** | `sales.transactions` | `_main_category = 'pjws'` ✅ (owner: "Antique hi PJWS hain") | ₹ or % of total sale; multiple tiers allowed |
-| **Kitty** (saving scheme collection) | ⚠️ **source TBD** | not a sale category | target enterable now; achievement pending owner's source |
+| **Kitty** (saving scheme collection) | ⚠️ **source TBD** | not a sale category | target enterable now; achievement pending owner's source **[Superseded: S-2]** |
 
 > **Owner refinement (2026-06-07):** Sale target = **₹ only**. Diamond / Antique-PJWS / Kitty targets can each be **₹ OR % of total sale**, and a head may carry **multiple entries (tiers)** — e.g. Diamond 9% / 10% / 12.5%. Incentive (the ₹/% payout at each tier) is a **separate** layer (Phase 2) — not captured during target-setting. `targets.store_targets` therefore has a `tier` column and UNIQUE (scheme, branch, head, **tier**).
+
+> **S-1 — Superseded (W4-07, 15-Sep-2026): Sale formula.** The running formula is the signed `SUM(finalsalepricewithtax)` with **no `qty` factor**. Return lines already carry a negative price, so `qty × price` would turn a return into a positive sale. The dashboards read it null-strict (one unknown line amount makes the figure unknown) through `branchHeadActuals` over `sales.v_transactions`, for the target month's actual window (the 1st through the month end, or today in IST), for active roster showrooms on or after their opening date, as the whole showroom's total. Incentive and payout keep `storeAchievement`: `COALESCE(SUM(finalsalepricewithtax), 0)` over `sales.transactions` for the whole calendar month. Dictionary rows: `total_sales`, `diamond`, `antique_pjws`.
+>
+> **S-2 — Superseded (W4-07, 15-Sep-2026): Kitty source.** Kitty achievement comes from `kitty.monthly_performance.new_value_total`, the gross new Kitty value (owner rule 2026-06-09; confirmed as the Kitty headline by owner decision OQ-13 on 14-Sep-2026). Pre-matured value does not reduce it, and it is never added to Total Sales. The legacy `collections.daily_performance.new_enrollment` is read only while the Kitty table does not exist. Dictionary rows: `kitty_gross_new`, `kitty_pre_matured`, `kitty_net`, `kitty_collection`.
 
 Heads kept in a small config table so new heads (e.g. gold-plain target) can be added without code.
 
@@ -100,11 +106,13 @@ A target row stores **method + param → resolved value**:
 | **Sale** | salary × 6 | same for all stores |
 | **Diamond** | salary × M | S22=60 · MMK=54 · Lajpat=33 · Pittampura=25 · Rajouri=24 |
 | **Antique** | salary × M | S22=167 · MMK=152 · Lajpat=76 · Pittampura=68 · Rajouri=67 |
-| **Kitty collection** | (target value TBD) | achievement slabs only given (90%→1000, 100%→1500) |
+| **Kitty collection** | (target value TBD) | achievement slabs only given (90%→1000, 100%→1500) **[Superseded: S-3]** |
 
 > **Salary gap:** `hr.employees` has **no salary** column. Recommended (Open Q-1): capture **monthly RSO salary
 > inside the RSO-target grid** (columns: RSO · salary · sale-mult · diamond-mult · antique-mult → auto-computes
 > targets). Avoids payroll integration and keeps the salary *used that month* pinned to the scheme.
+
+> **S-3 — Superseded (W4-07, 15-Sep-2026): RSO Kitty collection target.** Set RSO Targets now stores a Kitty and a Collection target for each RSO, as salary × multiple (rounded to paise) or an absolute ₹. Collection achievement is `collections.daily_performance.collection_value` (COLLECTION − NEW_ENROLLMENT) for the month, summed by emp code across showrooms. The business meaning of that field is still an open owner question, so screens show its JewelDB source name. Dictionary rows: `rso_target`, `rso_achievement`, `kitty_collection`.
 
 ---
 
@@ -112,15 +120,17 @@ A target row stores **method + param → resolved value**:
 
 | Metric | Formula (from `sales.transactions`) |
 |--------|-------------------------------------|
-| Store/RSO **Sale** | `SUM(qty * finalsalepricewithtax)` over scope + month |
+| Store/RSO **Sale** | `SUM(qty * finalsalepricewithtax)` over scope + month **[Superseded: S-1]** |
 | **Diamond** | same, filtered `_main_category='diamond-jewellery'` |
-| **Antique** | same, filtered by antique rule (Open Q-2) |
+| **Antique** | same, filtered by antique rule (Open Q-2) **[Superseded: Q-2 resolved, `_main_category = 'pjws'`, see §10]** |
 | **Diamond/Antique mix %** (store) | diamond(or antique) sale ÷ total sale |
 | **tag ≤ 40000** (for RSO bonus) | per-line-item: rows where `tagid <= 40000` (the numeric TAG ID, not the sale value); bonus = bonus_pct of those rows' `finalsalepricewithtax` |
-| **Kitty collection** | from kitty source (Open Q-3) |
+| **Kitty collection** | from kitty source (Open Q-3) **[Superseded: S-2]** |
 
-Scope filters reuse `salesInsights.service.js` → `buildWhere(user, from, to, cat)` / `branchScope()`.
+Scope filters reuse `salesInsights.service.js` → `buildWhere(user, from, to, cat)` / `branchScope()`. **[Superseded: S-4]**
 RSO identity = `rsoname` + emp_code parser regex `(?:[\s,/_\-]+|^)(\d+)\s*$`.
+
+> **S-4 — Superseded (W4-07, 15-Sep-2026): scope and dashboard formulas.** Dashboard store actuals use `reportingWhere`: the date window, active roster showrooms on or after their opening date, and the resolved showroom selection (empty = all authorized; one unknown code denies the set). Store actuals are read as the whole showroom (`showroom_total`) for every role. RSO rows stay emp-code keyed across all showrooms for the whole month. On the dashboards a ratio target is `ROUND(param × showroom sale actual ÷ 100, 0)` in SQL; the saved `resolved_value` used by the editor and incentive layer is `ROUND(sale target × param ÷ 100, 2)`. Overall achievement is Σ actual ÷ Σ base (first) tier target, never an average of percentages (owner decision OQ-13). Incentive math keeps `storeAchievement` / `rsoAchievement`. Dictionary rows: `target_ratio`, `target_tier`, `overall_achievement`, `scope_label`.
 
 ---
 
@@ -252,7 +262,8 @@ All in `targets` schema (never `public`). DDL → `backend/db/targets-schema.sql
 
 ## 8. Permissions (locked earlier)
 - **SET:** admin/super_admin → all · branch_manager/manager → own branch(es) · user → no · vendor → no
-- **VIEW:** admin → all · branch_manager → whole branch · user → only own · vendor → no
+- **VIEW:** admin → all · branch_manager → whole branch · user → own figures in full plus their showroom's total, labelled "Showroom total" (OQ-13); never other showrooms or other RSOs · vendor → no
+- **Update (15-Sep-2026, owner decision OQ-13):** a `user` (RSO) sees their own figures in full plus their showroom's total, labelled "Showroom total" (the dashboard payload labels it "Showroom total (all RSOs)"). They never see other showrooms or other RSOs. Target actuals are always the whole showroom (`storeScope.scope = 'showroom_total'`).
 - Reuse `requireRole`, `seesAllBranches()`, `user.branch_ids[]`, `ProtectedRoute`, Sidebar `rolesOnly`.
 
 ---
@@ -275,7 +286,7 @@ All in `targets` schema (never `public`). DDL → `backend/db/targets-schema.sql
 ## 10. Open questions — RESOLVED (2026-06-07)
 - **Q-1 RSO salary source** → ✅ **enter in the monthly RSO-target grid.** No payroll integration; salary is pinned per scheme. `targets.rso_salary(scheme_id, branch_id, rso_key, rso_name, salary)`.
 - **Q-2 Antique identification** → ✅ **Antique = PJWS** (owner). Counted via `_main_category = 'pjws'` (config `targets.heads.category_filter = {"_main_category":"pjws"}`). (Superseded the earlier mastercat guess.)
-- **Q-3 Kitty collection source** → ⏳ **owner will provide later.** Phase 1 still lets kitty **targets** be entered; kitty **achievement** stays "pending source" (manual/Excel) until the feed is defined. Sale / Diamond / Antique are fully live from `sales.transactions`.
+- **Q-3 Kitty collection source** → ⏳ **owner will provide later.** Phase 1 still lets kitty **targets** be entered; kitty **achievement** stays "pending source" (manual/Excel) until the feed is defined. Sale / Diamond / Antique are fully live from `sales.transactions`. **[Superseded: S-2 — Kitty achievement is live from `kitty.monthly_performance.new_value_total`; see the metric dictionary.]**
 
 ## 11. Phase 1 task list (after Q-1..3 answered)
 1. Migration `2026_06_07_targets.sql` (schemes, heads, store_targets, rso_targets).

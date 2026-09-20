@@ -1,0 +1,60 @@
+{
+  "createdNodeIds": [],
+  "createdFoundationIds": [
+    "VariableID:57:2",
+    "VariableID:57:3",
+    "VariableID:57:4",
+    "VariableID:57:5",
+    "VariableID:57:6",
+    "VariableID:57:7",
+    "VariableID:57:8",
+    "VariableID:57:9",
+    "VariableID:57:10",
+    "VariableID:57:11",
+    "VariableID:57:12",
+    "VariableID:57:13",
+    "VariableID:57:14",
+    "VariableID:57:15",
+    "VariableID:57:16",
+    "VariableID:57:17",
+    "VariableID:57:18",
+    "VariableID:57:19",
+    "VariableID:57:20",
+    "VariableID:57:21",
+    "VariableID:57:22",
+    "VariableID:57:23",
+    "VariableID:57:24",
+    "VariableID:57:25",
+    "S:d38c3f737b74015fbce899f8d5bf84ec95ce2606,",
+    "S:d62d36584137e6ba3aa93d9927ccfed32b714df6,",
+    "S:04b62fe4688ed32c3c863b152dbbc622343e9da7,",
+    "S:5b09e2239ef5af45c87cb69c687d6385b1dedd09,",
+    "S:08a7258c9bb6281c4f3d251eb549abe1503c4fb8,",
+    "S:a375a6c81cf5aba59b8072fb4547fec919abf0fd,",
+    "S:59c17d7dc6815ff219f5c8cdca9528ed8af06f20,"
+  ],
+  "variables": {
+    "info-soft": "VariableID:57:4",
+    "primary": "VariableID:57:7",
+    "primary-soft": "VariableID:57:10",
+    "primary-border": "VariableID:57:13",
+    "glass-fill": "VariableID:57:16",
+    "glass-fill-strong": "VariableID:57:19",
+    "glass-border": "VariableID:57:22",
+    "gold-glow": "VariableID:57:25"
+  },
+  "styles": {
+    "Field label": "S:d38c3f737b74015fbce899f8d5bf84ec95ce2606,",
+    "Dropdown value": "S:d62d36584137e6ba3aa93d9927ccfed32b714df6,",
+    "Resource title": "S:04b62fe4688ed32c3c863b152dbbc622343e9da7,",
+    "Resource description": "S:5b09e2239ef5af45c87cb69c687d6385b1dedd09,",
+    "Resource topic": "S:08a7258c9bb6281c4f3d251eb549abe1503c4fb8,",
+    "Resource metadata": "S:a375a6c81cf5aba59b8072fb4547fec919abf0fd,",
+    "Workspace title": "S:59c17d7dc6815ff219f5c8cdca9528ed8af06f20,"
+  },
+  "totals": {
+    "variables": 111,
+    "textStyles": 18
+  },
+  "invalidVariables": []
+}

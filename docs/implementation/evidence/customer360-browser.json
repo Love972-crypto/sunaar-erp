@@ -1,0 +1,328 @@
+{
+  "fixtureOnly": true,
+  "timezone": "Pacific/Auckland",
+  "checks": [
+    {
+      "width": 360,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 390,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 430,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 768,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1024,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1280,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1440,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "width": 1920,
+      "header": "pass",
+      "kittyPartFailure": "pass",
+      "lazySections": "pass",
+      "sectionRetry": "pass",
+      "billDetailFy": "pass",
+      "kittyFields": "pass",
+      "followUps": "pass",
+      "overflow": "pass"
+    },
+    {
+      "storageNotConfigured": "pass"
+    },
+    {
+      "width": 360,
+      "billStatusPartRetry": "pass",
+      "sectionCounts": "pass"
+    },
+    {
+      "width": 1440,
+      "billStatusPartRetry": "pass",
+      "sectionCounts": "pass"
+    },
+    {
+      "profileError": "pass"
+    }
+  ],
+  "pageErrors": [],
+  "blockedExternal": [],
+  "requests": [
+    {
+      "kind": "profile",
+      "id": "999/00012",
+      "from": null,
+      "to": null
+    },
+    {
+      "kind": "profile",
+      "id": "999/00012",
+      "from": null,
+      "to": null
+    },
+    {
+      "kind": "records",
+      "section": "timeline",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "timeline",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "timeline",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "bills",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "bills",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "bills",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "payments",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "payments",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "payments",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "kitty",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "kitty",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "kitty",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "tasks",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "calls",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "tasks",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "calls",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "tasks",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "calls",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "profile",
+      "id": "999/00012",
+      "from": null,
+      "to": null
+    },
+    {
+      "kind": "records",
+      "section": "tasks",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "records",
+      "section": "calls",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "profile",
+      "id": "999/00012",
+      "from": null,
+      "to": null
+    },
+    {
+      "kind": "records",
+      "section": "bills",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "profile",
+      "id": "999/00012",
+      "from": null,
+      "to": null
+    },
+    {
+      "kind": "records",
+      "section": "bills",
+      "page": "1",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "bill",
+      "billId": "2025/999/1949",
+      "customerId": "999/00012"
+    },
+    {
+      "kind": "profile",
+      "id": "999/99999",
+      "from": null,
+      "to": null
+    },
+    {
+      "kind": "profile",
+      "id": "999/99999",
+      "from": null,
+      "to": null
+    }
+  ]
+}

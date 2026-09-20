@@ -1,285 +1,112 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-
 import { stockApi } from '../../api/stock.js';
-import { AppButton } from '../shared/AppButton.jsx';
-import { AppInput } from '../shared/AppInput.jsx';
-import { AppPagination } from '../shared/AppPagination.jsx';
-import { IconDownload, IconRotate, IconSearch, IconX } from '../ui/Icons.jsx';
+import { queryClient } from '../../api/queryClient.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { principalKey } from '../../utils/principalKey.js';
+import { stockToday, stockCoverageText } from '../../utils/stockReporting.js';
+import { saveWorkbook, readBlobError } from '../../utils/workbookDownload.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
-import { prettyDate } from '../../utils/numberFormat.js';
-import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
+import { FormDrawer } from '../ui/FormDrawer.jsx';
+import { AppButton, AppInput, AppDataTable, MobileDataCard } from '../shared/index.js';
+import { IconDownload, IconRotate, IconSearch } from '../ui/Icons.jsx';
+import { drillFilters, drillRowId, drillNumber, drillNumberTitle, drillValue,
+    decodeDrillResponse } from './stockDrilldownModel.js';
 
-const fmtN = (n, digits = 2) =>
-    Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: digits });
-
-const fmtCompact = (n, digits = 2) =>
-    new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: digits }).format(Number(n || 0));
-
-const isStockValueColumn = (column) => /stock[\s_-]*value/i.test(String(column || ''));
-
-const fmtCellValue = (v, column) => {
-    if (v === null || v === undefined || v === '') return '-';
-    if (isStockValueColumn(column)) return `Rs ${fmtN(v, 0)}`;
-    if (v instanceof Date) return prettyDate(v);
-    if (typeof v === 'object') return JSON.stringify(v);
-    if (typeof v === 'number') return v.toLocaleString('en-IN', { maximumFractionDigits: 2 });
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) {
-        const d = new Date(v); if (!isNaN(d)) return prettyDate(d);
-    }
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return prettyDate(v);
-    return String(v);
-};
-
-const isNumericColumn = (rows, col) => {
-    for (let i = 0; i < Math.min(rows.length, 20); i += 1) {
-        const v = rows[i]?.[col];
-        if (v === null || v === undefined || v === '') continue;
-        if (typeof v !== 'number') return false;
-    }
-    return true;
-};
-
-export const StockDrilldownModal = ({
-    open,
-    onClose,
-    cat,
-    date,
-    title = 'Stock Drill-down',
-    subtitle,
-    filters = {},
-    unit = 'g',
-    allowExport = false,
-}) => {
-    const filterKey = useMemo(() => JSON.stringify(filters || {}), [filters]);
-    const [q, setQ] = useState('');
-    const [debouncedQ, setDebouncedQ] = useState('');
-    const [page, setPage] = useState(1);
-    const [data, setData] = useState(null);
-    const [busy, setBusy] = useState(false);
-    const [loadError, setLoadError] = useState('');
-    const [busyExport, setBusyExport] = useState(false);
-
+const StockDrillContent = ({ actor, cat, date, filters, unit, allowExport, searchRef }) => {
+    const session = useId();
+    const [query, setQuery] = useState(''), [appliedQuery, setAppliedQuery] = useState(''), [page, setPage] = useState(1);
+    const [exporting, setExporting] = useState(false);
+    const mounted = useRef(false), activity = useRef(0), exportController = useRef(null);
+    const key = useMemo(() => ['stock', 'drill-rows', actor, session, cat, date, filters, appliedQuery, page],
+        [actor, session, cat, date, filters, appliedQuery, page]);
+    const result = useApiQuery(key, async ({ signal }) => decodeDrillResponse(
+        await stockApi.byCategory(cat, { date, ...filters, q: appliedQuery, page, perPage: 15 }, { signal }), { cat, date, page }),
+    { gcTime: 0, staleTime: 0 });
+    const data = result.data, owner = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+    const view = useRef(null);
+    view.current = JSON.stringify([key, query, data?.sourceVersion, allowExport]);
+    const cancelExport = () => { activity.current += 1; exportController.current?.abort(); exportController.current = null; setExporting(false); };
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false; activity.current += 1; exportController.current?.abort(); }; }, []);
+    useEffect(() => { const timer = setTimeout(() => setAppliedQuery(query.trim()), 250); return () => clearTimeout(timer); }, [query]);
     useEffect(() => {
-        const t = setTimeout(() => setDebouncedQ(q.trim()), 250);
-        return () => clearTimeout(t);
-    }, [q]);
+        if (data && page > data.pagination.pages) { cancelExport(); setPage(data.pagination.pages); }
+    }, [data, page]);
+    const search = value => { cancelExport(); setQuery(value); setPage(1); if (!value.trim()) setAppliedQuery(''); };
+    const changePage = next => { cancelExport(); setPage(next); };
+    const reload = () => { cancelExport(); return result.refetch(); };
+    const pendingSearch = query.trim() !== appliedQuery;
 
-    useEffect(() => {
-        if (!open) return;
-        setPage(1);
-    }, [open, cat, date, debouncedQ, filterKey]);
-
-    const loadRows = async (nextPage = page) => {
-        if (!open || !cat) return;
-        setBusy(true);
-        setLoadError('');
+    /* One server workbook (requireExport('stock')) with every tag of this
+       selection: the panel's filters and applied search, every source field
+       and the source coverage, read in one snapshot on the server. */
+    const exportRows = async () => {
+        if (!allowExport || !data || pendingSearch || exportController.current || !owner) return;
+        if (data.total === 0) { toast.error('Nothing to export for this selection.'); return; }
+        const controller = new AbortController(), generation = activity.current, snapshot = view.current;
+        exportController.current = controller; setExporting(true);
+        const current = () => mounted.current && !controller.signal.aborted && activity.current === generation
+            && view.current === snapshot && queryClient.getQueryCache().find({ queryKey: key, exact: true }) === owner;
         try {
-            const res = await stockApi.byCategory(cat, {
-                date,
-                q: debouncedQ,
-                page: nextPage,
-                perPage: PAGINATION_PAGE_SIZE,
-                ...(filters || {}),
-            });
-            setData(res);
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load stock drill-down.');
-            setLoadError(message);
-            toast.error(message);
+            const response = await stockApi.byCategoryExportXlsx(cat, { date, ...filters, q: appliedQuery }, { signal: controller.signal });
+            if (!current()) return;
+            saveWorkbook(response, `stock-tags-${cat}-${date}.xlsx`);
+            toast.success('Excel report downloaded.');
+        } catch (error) {
+            if (current()) toast.error(getApiErrorMessage(await readBlobError(error), 'Stock export was not completed. Reload and try again.'));
         } finally {
-            setBusy(false);
+            if (exportController.current === controller) { exportController.current = null; if (mounted.current) setExporting(false); }
         }
     };
 
-    useEffect(() => {
-        if (!open) return;
-        loadRows(1);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open, cat, date, debouncedQ, filterKey]);
-
-    useEffect(() => {
-        if (!data || busy) return;
-        const responsePage = Math.max(1, Number.parseInt(data.pagination?.page ?? data.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(
-            data.pagination?.pages ?? data.pages ?? Math.ceil((data.total || 0) / PAGINATION_PAGE_SIZE),
-            10,
-        ) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) setPage(validPage);
-    }, [busy, data, page]);
-
-    const handlePage = (nextPage) => {
-        setPage(nextPage);
-        loadRows(nextPage);
-    };
-
-    const handleExport = async () => {
-        if (!allowExport || !cat) return;
-        setBusyExport(true);
-        try {
-            const all = await fetchAllPages(
-                (args) => stockApi.byCategory(cat, args),
-                { date, q: debouncedQ, ...(filters || {}) },
-                { perPage: PAGINATION_PAGE_SIZE },
-            );
-            const cols = [
-                { key: '_tag_id', label: 'Tag' },
-                { key: '_branch_code_now', label: 'Branch' },
-                { key: '_branch_name_now', label: 'Showroom' },
-                ...((all.columns || []).map((c) => ({
-                    key: c,
-                    label: c,
-                    format: (v) => (v === null || v === undefined) ? '' : String(v),
-                }))),
-            ];
-            downloadCsv(`stock-drilldown-${cat}-${date || 'latest'}.csv`, toCsv(all.rows || [], cols));
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'CSV export failed.'));
-        } finally {
-            setBusyExport(false);
-        }
-    };
-
-    if (!open) return null;
-
-    const rows = data?.rows || [];
-    const columns = data?.columns || [];
-    const metrics = data?.metrics || {};
-    const isCaratUnit = unit === 'ct';
-    const stockValueColumn = columns.find(isStockValueColumn);
-    const stockValue = Number(
-        metrics.stockValue ??
-        metrics.stock_value ??
-        metrics.value ??
-        (stockValueColumn ? rows.reduce((sum, row) => sum + (Number(row?.[stockValueColumn]) || 0), 0) : 0),
-    ) || 0;
-
-    return (
-        <div className="modal-scrim stock-drill-scrim" role="presentation">
-            <div className="modal-card glass stock-drill-modal" role="dialog" aria-modal="true" aria-labelledby="stock-drill-title">
-                <header className="stock-drill-head">
-                    <div>
-                        <h2 id="stock-drill-title">{title}</h2>
-                        {subtitle && <p>{subtitle}</p>}
-                    </div>
-                    <AppButton
-                        variant="ghost"
-                        size="sm"
-                        className="stock-drill-close"
-                        icon={<IconX size={14} />}
-                        onClick={onClose}
-                        aria-label="Close stock drill-down"
-                    >
-                        Close
-                    </AppButton>
-                </header>
-
-                <div className="stock-drill-toolbar">
-                    <div className="stock-drill-summary" aria-label="Selection totals">
-                        <span><em>Tags</em><strong>{fmtN(metrics.pieces ?? data?.total, 0)}</strong></span>
-                        {isCaratUnit ? (
-                            <span><em>Carat</em><strong>{fmtN(metrics.carat, 2)} ct</strong></span>
-                        ) : (
-                            <span><em>Net weight</em><strong>{fmtN(metrics.netWeight, 2)} g</strong></span>
-                        )}
-                        <span><em>Stock value</em><strong>Rs {fmtCompact(stockValue)}</strong></span>
-                    </div>
-
-                    <div className="stock-drill-controls">
-                        <AppInput
-                            value={q}
-                            onChange={setQ}
-                            placeholder="Tag, branch, product..."
-                            prefix={<IconSearch size={14} />}
-                            aria-label="Search tags"
-                        />
-                        <div className="stock-drill-actions">
-                            <AppButton variant="secondary" size="sm" icon={<IconRotate size={13} />} loading={busy} onClick={() => loadRows(page)}>
-                                Reload
-                            </AppButton>
-                            {allowExport && (
-                                <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />} loading={busyExport} onClick={handleExport}>
-                                    Download CSV
-                                </AppButton>
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                <div id="stock-drill-results">
-                {busy && !data && (
-                    <div className="stock-drill-state">Loading tag-level rows...</div>
-                )}
-
-                {!busy && loadError && !data && (
-                    <div className="stock-drill-state" role="alert">
-                        <p>{loadError}</p>
-                        <AppButton variant="secondary" size="sm" onClick={() => loadRows(page)}>
-                            Try again
-                        </AppButton>
-                    </div>
-                )}
-
-                {!busy && data && rows.length === 0 && (
-                    <div className="stock-drill-state">No tags found for this selection.</div>
-                )}
-
-                {data && rows.length > 0 && (
-                    <>
-                        <div className="stock-drill-meta">
-                            <span><em>Rows</em><strong>{fmtN(rows.length, 0)}</strong></span>
-                            <span><em>Total</em><strong>{fmtN(data.total, 0)}</strong></span>
-                            <span><em>Branches</em><strong>{fmtN(data.branches, 0)}</strong></span>
-                        </div>
-                        <div className={`table-wrap stock-drill-table ${busy ? 'is-busy' : ''}`}>
-                            <table className="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>Tag</th>
-                                        <th>Branch</th>
-                                        <th>Showroom</th>
-                                        {columns.map((c) => (
-                                            <th key={c} className={isNumericColumn(rows, c) ? 'num' : ''}>
-                                                {isStockValueColumn(c) ? 'Stock Value' : c}
-                                            </th>
-                                        ))}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {rows.map((row, i) => (
-                                        <tr key={`${row._tag_id || 'row'}-${i}`}>
-                                            <td>{row._tag_id || '-'}</td>
-                                            <td>{row._branch_code_now || row._branch_code || '-'}</td>
-                                            <td>{row._branch_name_now || '-'}</td>
-                                            {columns.map((c) => (
-                                                <td key={c} className={isNumericColumn(rows, c) ? 'num' : ''}>
-                                                    {fmtCellValue(row[c], c)}
-                                                </td>
-                                            ))}
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </>
-                )}
-                </div>
-                <AppPagination
-                    page={data ? (data.pagination?.page ?? data.page ?? page) : page}
-                    pageCount={data
-                        ? (data.pagination?.pages ?? data.pages ?? Math.max(1, Math.ceil((data.total || 0) / PAGINATION_PAGE_SIZE)))
-                        : 0}
-                    totalRecords={data?.total || 0}
-                    onChange={handlePage}
-                    loading={busy}
-                    ariaControls="stock-drill-results"
-                    ariaLabel="Stock drill-down pagination"
-                />
+    const rawColumns = data?.columns || [];
+    const sourceValue = (row, column) => <span title={row[column] == null ? 'Not available' : String(row[column])}>{drillValue(row[column], column)}</span>;
+    const columns = [
+        { key: '_tag_id', label: 'Tag' }, { key: '_branch_code_now', label: 'Branch' }, { key: '_branch_name_now', label: 'Showroom' },
+        ...rawColumns.map(column => ({ key: column, label: column, render: row => sourceValue(row, column) })),
+    ];
+    const metrics = data?.metrics, weight = unit === 'ct' ? metrics?.carat : metrics?.netWeight;
+    return <div className="stock-drill-content">
+        <div className="stock-drill-summary" aria-label="Selection totals">
+            <span title={drillNumberTitle(metrics?.pieces, 'tags')}><em>Observed tags</em><strong>{drillNumber(metrics?.pieces, 0)}</strong></span>
+            <span title={drillNumberTitle(weight, unit)}><em>{unit === 'ct' ? 'Carat' : 'Net weight'}</em><strong>{drillNumber(weight)} {unit}</strong></span>
+            <span title={metrics?.stockValue == null ? 'Not available' : `₹${drillNumberTitle(metrics.stockValue)}`}><em>Stock value</em><strong>{metrics?.stockValue == null ? '—' : `₹${drillNumber(metrics.stockValue)}`}</strong></span>
+        </div>
+        {data && <p className="stock-drill-source" role="status">{stockCoverageText(data.coverage)} Values are observed stock for {date}; unavailable source fields remain blank.</p>}
+        {result.backgroundError && <p className="stock-drill-source" role="alert">Refresh failed. The previous selection remains visible. {result.backgroundError}</p>}
+        <div className="stock-drill-read-controls">
+            <AppInput ref={searchRef} value={query} onChange={search} maxLength={120} placeholder="Tag, branch, product..."
+                prefix={<IconSearch size={14}/>} aria-label="Search tags" />
+            <div className="stock-drill-read-actions">
+                <AppButton variant="secondary" icon={<IconRotate size={14}/>} loading={result.isFetching} onClick={reload}>Reload</AppButton>
+                {allowExport && <AppButton variant="secondary" icon={<IconDownload size={14}/>} loading={exporting}
+                    disabled={!data || pendingSearch || result.isFetching} onClick={exportRows}>Download Excel</AppButton>}
             </div>
         </div>
-    );
+        {pendingSearch && <p className="stock-drill-source" role="status">Updating the tag search…</p>}
+        <AppDataTable caption="Stock tag details" columns={columns} rows={data?.rows || []} getRowId={drillRowId}
+            className="stock-drill-data" minRows={15} loading={!data && !result.error} refreshing={Boolean(data && (result.isFetching || pendingSearch))}
+            error={result.error} onRetry={reload} emptyTitle="No matching tags"
+            emptyMessage="This search has no observed rows. Review source coverage before interpreting an empty result as zero stock."
+            mobileCard={row => <MobileDataCard title={row._tag_id} meta={`${row._branch_code_now || row._branch_code || '—'} · ${row._branch_name_now || '—'}`}
+                fields={rawColumns.slice(0, 4).map(column => ({ label: column, value: sourceValue(row, column) }))} />}
+            renderExpandedRow={row => <dl className="stock-drill-fields">{rawColumns.map(column => <div key={column}><dt>{column}</dt><dd>{sourceValue(row, column)}</dd></div>)}</dl>}
+            expandLabel="source fields"
+            pagination={{ page, pageCount: data?.pagination.pages ?? 0, totalRecords: data?.total ?? 0, onChange: changePage, ariaLabel: 'Stock drill-down pagination' }} />
+    </div>;
+};
+
+export const StockDrilldownModal = ({ open, onClose, cat, date, title = 'Stock details', subtitle, filters = {}, unit = 'g', allowExport = false }) => {
+    const { user } = useAuth(), searchRef = useRef(null);
+    const actor = principalKey(user), selectedDate = date || stockToday(), filterSignature = JSON.stringify(drillFilters(filters));
+    const normalizedFilters = useMemo(() => JSON.parse(filterSignature), [filterSignature]);
+    const context = JSON.stringify([actor, cat, selectedDate, normalizedFilters, unit, allowExport]);
+    return <FormDrawer open={open} onClose={onClose} title={title} sub={subtitle} initialFocusRef={searchRef}
+        className="stock-drill-drawer" footer={<AppButton variant="secondary" onClick={onClose}>Close details</AppButton>}>
+        {open && <StockDrillContent key={context} actor={actor} cat={cat} date={selectedDate} filters={normalizedFilters}
+            unit={unit} allowExport={allowExport} searchRef={searchRef} />}
+    </FormDrawer>;
 };
 
 export default StockDrilldownModal;

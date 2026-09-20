@@ -1,0 +1,30 @@
+{
+  "status": "passed",
+  "suite": "backend/test/orgAccountGuards.postgres.test.js",
+  "fixtureOnly": true,
+  "database": "sunaar_org_test_20260913",
+  "host": "127.0.0.1",
+  "port": 55432,
+  "tests": 7,
+  "passed": 7,
+  "failed": 0,
+  "skipped": 0,
+  "preFixRegression": "An ordinary administrator's generic Admin-account create request reached the mocked database and returned 500 instead of the expected authorization 403.",
+  "checks": [
+    "Ordinary admin creation of Admin or Super Admin accounts rejected before any database query",
+    "Ordinary admin role, password, status updates and deletion of admin accounts rejected before any database query",
+    "Generic route self demotion, deactivation and deletion retain dedicated 409 guards",
+    "Last-active Super Admin protection is retained through both service and generic route dispatch",
+    "Authorized other-admin update hashes its synthetic password without returning the hash",
+    "Authorized self profile edit preserves its Super Admin role",
+    "Authorized generic admin create and delete retain admin-only identity fields",
+    "Ordinary-admin employee create/update/delete remains available",
+    "Invalid account type remains 400 and missing admin accounts remain 404"
+  ],
+  "isolation": "Explicit DB_* fallback overrides and DOTENV_CONFIG_PATH=NUL; local password read privately; empty-business-table guard; fixture schemas identity, hr and core dropped after test. The additive core fixture supports current employee assignment validation.",
+  "postRunBusinessTableCount": 0,
+  "limits": [
+    "This route dispatch fix does not serialize concurrent last-active-admin mutations; that existing race remains a separate security audit item."
+  ],
+  "followup": "Users role choices now match the Admin-management policy; see organization-users-verification.json. Admins presentation remains separate."
+}

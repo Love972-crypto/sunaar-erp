@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
+import { stubReportingConnection, paginationRoster } from './helpers/reportingConnection.js';
 import { getProducts } from '../src/controllers/sales.controller.js';
 
 function responseHarness() {
@@ -20,6 +21,7 @@ function responseHarness() {
 
 test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
+    const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
     const from = '2026-07-01';
     const to = '2026-07-22';
@@ -96,6 +98,7 @@ test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 15 wi
                 key: 'TEST PRODUCT',
                 name: 'TEST PRODUCT',
                 pieces: 10,
+                sourceLines: 10,
                 bills: 2,
                 value: 1000,
                 pct: 50,
@@ -109,11 +112,12 @@ test('sales product leaderboard fixes omitted, 10, 50, and 200 requests at 15 wi
             const grandCall = calls.find(({ text }) => /AS grand/i.test(text));
             const dataCall = calls.find(({ text }) => /AS group_key/i.test(text) && /LIMIT \$\d+ OFFSET \$\d+/i.test(text));
 
-            assert.deepEqual(countCall.params, [from, to]);
-            assert.deepEqual(grandCall.params, [from, to]);
-            assert.deepEqual(dataCall.params, [from, to, 15, current.offset]);
+            assert.deepEqual(countCall.params, [from, to, [7,8]]);
+            assert.deepEqual(grandCall.params, [from, to, [7,8]]);
+            assert.deepEqual(dataCall.params, [from, to, [7,8], 15, current.offset]);
         }
     } finally {
         pool.query = originalQuery;
+        restoreConnection();
     }
 });

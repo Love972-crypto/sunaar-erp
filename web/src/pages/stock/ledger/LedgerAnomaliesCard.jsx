@@ -1,15 +1,22 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 
-import { IconChevD } from '../../../components/ui/Icons.jsx';
+import { IconChevD, IconInfo } from '../../../components/ui/Icons.jsx';
 import { AppButton } from '../../../components/shared/AppButton.jsx';
+import { DisclosureButton } from '../../../components/shared/DisclosureButton.jsx';
 import { api } from '../../../api/client.js';
-import { compactRs, fullN } from '../../../utils/numberFormat.js';
+import { compactRs, fullN, fullRs, prettyDate } from '../../../utils/numberFormat.js';
+
+/* A count is known only when the ledger reported a finite number. The
+ * clean state needs every count explicitly reported as zero; an absent
+ * count makes the check unavailable, never clean (UIA-07). */
+const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+
+const REVIEW_ERROR = 'Could not mark reviewed. Try again.';
 
 /* Inline warning icon — Icons.jsx has no IconWarning yet and adding a
  * token-system icon is a design-system change. We render a self-contained
- * SVG using currentColor so it inherits the card's tone (danger when
- * has-issues, success when clean). */
+ * SVG using currentColor so it inherits the card's tone. */
 const WarnGlyph = ({ size = 16 }) => (
     <svg
         width={size}
@@ -44,41 +51,17 @@ const CheckGlyph = ({ size = 16 }) => (
     </svg>
 );
 
-const SectionList = ({ title, hint, items, ledgerDate, kind, onReviewed }) => {
-    if (!items || items.length === 0) return null;
-
-    return (
-        <section className="ledger-anomalies-section">
-            <header className="ledger-anomalies-section__head">
-                <h4>{title}</h4>
-                {hint && <p>{hint}</p>}
-            </header>
-            <ul className="ledger-anomalies-list">
-                {items.slice(0, 20).map((it) => (
-                    <AnomalyRow
-                        key={`${kind}-${it.tag_id || it.id}`}
-                        item={it}
-                        ledgerDate={ledgerDate}
-                        kind={kind}
-                        onReviewed={onReviewed}
-                    />
-                ))}
-            </ul>
-            {items.length > 20 && (
-                <p className="ledger-anomalies-section__more">
-                    +{fullN(items.length - 20)} more not shown
-                </p>
-            )}
-        </section>
-    );
-};
-
-const AnomalyRow = ({ item, ledgerDate, kind, onReviewed }) => {
+const AnomalyRow = ({ item, ledgerDate, kind }) => {
     const [busy, setBusy] = useState(false);
     const [reviewed, setReviewed] = useState(false);
+    const [error, setError] = useState('');
+    const pending = useRef(false);
 
     const markReviewed = useCallback(async () => {
+        if (pending.current) return;
+        pending.current = true;
         setBusy(true);
+        setError('');
         try {
             await api.post('/stock/daily-ledger/anomaly-review', {
                 ledger_date: ledgerDate,
@@ -86,14 +69,14 @@ const AnomalyRow = ({ item, ledgerDate, kind, onReviewed }) => {
                 event_type: kind,
             });
             setReviewed(true);
-            onReviewed?.(item);
-        } catch (err) {
-            // Surface failure but don't crash the card — the next ledger
-            // refresh will re-list the item, the user can retry.
+        } catch {
+            // The row stays listed; the next ledger refresh re-lists it too.
+            setError(REVIEW_ERROR);
+        } finally {
+            pending.current = false;
             setBusy(false);
-            console.warn('[LedgerAnomaliesCard] review failed', err);
         }
-    }, [item, ledgerDate, kind, onReviewed]);
+    }, [item, ledgerDate, kind]);
 
     return (
         <li className={`ledger-anomalies-row${reviewed ? ' is-reviewed' : ''}`}>
@@ -103,8 +86,8 @@ const AnomalyRow = ({ item, ledgerDate, kind, onReviewed }) => {
                     <span className="ledger-anomalies-row__branch">{item.branch_name}</span>
                 )}
             </div>
-            <div className="ledger-anomalies-row__value">
-                {item.value != null ? compactRs(item.value) : '—'}
+            <div className="ledger-anomalies-row__value" title={known(item.value) ? fullRs(item.value) : undefined}>
+                {known(item.value) ? compactRs(item.value) : '—'}
             </div>
             <div className="ledger-anomalies-row__action">
                 {reviewed ? (
@@ -119,34 +102,71 @@ const AnomalyRow = ({ item, ledgerDate, kind, onReviewed }) => {
                         Mark Reviewed
                     </AppButton>
                 )}
+                {error && (
+                    <span role="alert" className="ledger-anomalies-row__error">{error}</span>
+                )}
             </div>
         </li>
     );
 };
 
-/* anomalies shape (counts + per-section item arrays expected from the
- * /api/stock/daily-ledger endpoint):
+const SectionList = ({ title, hint, items, count, ledgerDate, kind }) => {
+    if (!items || items.length === 0) return null;
+    const shownOf = known(count) && Number(count) > items.length
+        ? `Showing the top ${fullN(items.length)} of ${fullN(count)} by value.`
+        : null;
+
+    return (
+        <section className="ledger-anomalies-section">
+            <header className="ledger-anomalies-section__head">
+                <h4>{title}</h4>
+                {hint && <p>{hint}</p>}
+            </header>
+            <ul className="ledger-anomalies-list">
+                {items.map((it) => (
+                    <AnomalyRow
+                        key={`${kind}-${it.tag_id || it.id}`}
+                        item={it}
+                        ledgerDate={ledgerDate}
+                        kind={kind}
+                    />
+                ))}
+            </ul>
+            {shownOf && <p className="ledger-anomalies-section__more">{shownOf}</p>}
+        </section>
+    );
+};
+
+/* anomalies shape (from GET /api/stock/daily-ledger):
  * {
  *   unknown_out_pcs, unknown_out_weight,
  *   same_day_churn_pcs, same_day_churn_value,
  *   orphan_sale_pcs,
  *   recon_failures_count,
- *   unknown_out_items?:    [{ tag_id, branch_name, value, ... }],
+ *   arrival_verification_conflicts,   // null while receipt verification is unavailable
+ *   unknown_out_items?:    [{ tag_id, branch_name, value, ... }],   // top 20 by value
  *   same_day_churn_items?: [...],
  *   orphan_sale_items?:    [...],
  * }
  *
- * When the *_items arrays are missing the counts still render in the
- * collapsed header. The expanded sections simply show nothing for that
- * kind — gracefully degrading instead of throwing. */
-export const LedgerAnomaliesCard = ({ anomalies, ledgerDate }) => {
+ * States:
+ *   has issues   — any reported count above zero; expandable.
+ *   clean        — all four counts explicitly reported as zero.
+ *   unavailable  — any of the four counts absent; neutral, never "clean". */
+export const LedgerAnomaliesCard = ({ anomalies, ledgerDate, className = '', busy = false }) => {
     const safe = anomalies || {};
-    const unknownPcs   = Number(safe.unknown_out_pcs    || 0);
-    const sameDayPcs   = Number(safe.same_day_churn_pcs || 0);
-    const orphanPcs    = Number(safe.orphan_sale_pcs    || 0);
-    const reconFails   = Number(safe.recon_failures_count || 0);
-    const total        = unknownPcs + sameDayPcs + orphanPcs;
-    const hasIssues    = total > 0 || reconFails > 0;
+    const counts = {
+        unknown: safe.unknown_out_pcs,
+        sameDay: safe.same_day_churn_pcs,
+        orphan:  safe.orphan_sale_pcs,
+        recon:   safe.recon_failures_count,
+    };
+    const value = (v) => (known(v) ? Number(v) : 0);
+    const checkAvailable = Object.values(counts).every(known);
+    const conflicts = value(safe.arrival_verification_conflicts);
+    const issueTotal = value(counts.unknown) + value(counts.sameDay) + value(counts.orphan) + value(counts.recon) + conflicts;
+    const hasIssues = checkAvailable && issueTotal > 0;
+    const dateLabel = prettyDate(ledgerDate);
 
     const [open, setOpen] = useState(false);
 
@@ -154,34 +174,51 @@ export const LedgerAnomaliesCard = ({ anomalies, ledgerDate }) => {
      * sections from a previous day still showing this day's headline". */
     useEffect(() => { setOpen(false); }, [ledgerDate]);
 
+    const issueParts = [
+        `${fullN(value(counts.unknown))} unexplained out`,
+        `${fullN(value(counts.sameDay))} same-day churn`,
+        `${fullN(value(counts.orphan))} orphan sales`,
+        `${fullN(value(counts.recon))} recon failures`,
+    ];
+    if (conflicts > 0) issueParts.push(`${fullN(conflicts)} receipt mismatches`);
+
+    const reportedParts = [
+        known(counts.unknown) && Number(counts.unknown) > 0 && `${fullN(counts.unknown)} unexplained out`,
+        known(counts.sameDay) && Number(counts.sameDay) > 0 && `${fullN(counts.sameDay)} same-day churn`,
+        known(counts.orphan) && Number(counts.orphan) > 0 && `${fullN(counts.orphan)} orphan sales`,
+        known(counts.recon) && Number(counts.recon) > 0 && `${fullN(counts.recon)} recon failures`,
+    ].filter(Boolean);
+
+    const summary = !checkAvailable
+        ? `Anomaly check unavailable for ${dateLabel}${reportedParts.length ? ` · reported so far: ${reportedParts.join(' · ')}` : ''}`
+        : hasIssues
+            ? `Anomalies · ${dateLabel}: ${issueParts.join(' · ')}`
+            : `Anomalies · ${dateLabel}: none. All movements reconciled cleanly.`;
+
+    const stateClass = !checkAvailable ? ' is-unavailable' : hasIssues ? ' has-issues' : ' is-clean';
+
     return (
         <article
-            className={
-                `ledger-anomalies-card${open ? ' is-open' : ''}${hasIssues ? ' has-issues' : ''}`
-            }
+            className={`ledger-anomalies-card${open ? ' is-open' : ''}${stateClass}${className ? ` ${className}` : ''}`}
+            aria-busy={busy || undefined}
         >
-            <button
-                type="button"
+            <DisclosureButton
                 className="ledger-anomalies-card__head"
                 onClick={() => setOpen((o) => (hasIssues ? !o : false))}
-                aria-expanded={open}
-                aria-controls="ledger-anomalies-body"
+                expanded={hasIssues ? open : undefined}
+                controls={hasIssues ? 'ledger-anomalies-body' : undefined}
                 disabled={!hasIssues}
             >
                 <span className="ledger-anomalies-card__icon" aria-hidden>
-                    {hasIssues ? <WarnGlyph size={18} /> : <CheckGlyph size={18} />}
+                    {!checkAvailable ? <IconInfo size={18} /> : hasIssues ? <WarnGlyph size={18} /> : <CheckGlyph size={18} />}
                 </span>
-                <span className="ledger-anomalies-card__summary">
-                    {hasIssues
-                        ? `Today's anomalies: ${fullN(unknownPcs)} unknown · ${fullN(sameDayPcs)} same-day · ${fullN(orphanPcs)} orphan · ${fullN(reconFails)} recon-fail`
-                        : 'No anomalies today — all movements reconciled cleanly'}
-                </span>
+                <span className="ledger-anomalies-card__summary">{summary}</span>
                 {hasIssues && (
                     <span className="ledger-anomalies-card__chev" aria-hidden>
                         <IconChevD size={14} />
                     </span>
                 )}
-            </button>
+            </DisclosureButton>
 
             <AnimatePresence initial={false}>
                 {open && hasIssues && (
@@ -195,33 +232,42 @@ export const LedgerAnomaliesCard = ({ anomalies, ledgerDate }) => {
                     >
                         <div className="ledger-anomalies-card__body-inner">
                             <SectionList
-                                title="Unknown disappearances"
-                                hint={`Tags that left stock without a sale, transfer, or return event. ${fullN(unknownPcs)} pcs.`}
+                                title="Unexplained out (adjustment candidates)"
+                                hint={`Tags that left stock without a sale, transfer, or return event. ${fullN(value(counts.unknown))} pcs.`}
                                 items={safe.unknown_out_items}
+                                count={counts.unknown}
                                 ledgerDate={ledgerDate}
                                 kind="unknown_out"
                             />
                             <SectionList
                                 title="Same-day churn"
-                                hint={`Tags that arrived and exited the same day. ${fullN(sameDayPcs)} pcs.`}
+                                hint={`Tags that arrived and exited the same day. ${fullN(value(counts.sameDay))} pcs.`}
                                 items={safe.same_day_churn_items}
+                                count={counts.sameDay}
                                 ledgerDate={ledgerDate}
                                 kind="same_day_churn"
                             />
                             <SectionList
                                 title="Orphan sales"
-                                hint={`Sale rows with no matching stock-out movement. ${fullN(orphanPcs)} pcs.`}
+                                hint={`Sale rows with no matching stock-out movement. ${fullN(value(counts.orphan))} pcs.`}
                                 items={safe.orphan_sale_items}
+                                count={counts.orphan}
                                 ledgerDate={ledgerDate}
                                 kind="orphan_sale"
                             />
-                            {reconFails > 0
+                            {conflicts > 0 && (
+                                <p className="ledger-anomalies-card__hint">
+                                    {fullN(conflicts)} showroom-category {conflicts === 1 ? 'cell reports' : 'cells report'} more
+                                    verified receipts than snapshot arrivals. Check those receipts against the stock snapshot.
+                                </p>
+                            )}
+                            {value(counts.recon) > 0
                                 && !safe.unknown_out_items?.length
                                 && !safe.same_day_churn_items?.length
                                 && !safe.orphan_sale_items?.length && (
                                     <p className="ledger-anomalies-card__hint">
-                                        {fullN(reconFails)} reconciliation failure
-                                        {reconFails === 1 ? '' : 's'} flagged. Detail rows are
+                                        {fullN(value(counts.recon))} reconciliation failure
+                                        {value(counts.recon) === 1 ? '' : 's'} flagged. Detail rows are
                                         unavailable for this date.
                                     </p>
                                 )}

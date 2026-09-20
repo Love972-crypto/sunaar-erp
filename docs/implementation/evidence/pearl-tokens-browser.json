@@ -1,0 +1,439 @@
+{
+  "fixtureOnly": true,
+  "package": "W2-09",
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "fixture": [
+    {
+      "width": 360,
+      "checks": {
+        "bodyFontSize": "12px",
+        "mobileSelected": {
+          "backgroundColor": "rgb(243, 246, 250)",
+          "borderTopColor": "rgb(211, 223, 235)"
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "checks": {
+        "bodyFontSize": "12px",
+        "mobileSelected": {
+          "backgroundColor": "rgb(243, 246, 250)",
+          "borderTopColor": "rgb(211, 223, 235)"
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    },
+    {
+      "width": 430,
+      "checks": {
+        "bodyFontSize": "12px",
+        "mobileSelected": {
+          "backgroundColor": "rgb(243, 246, 250)",
+          "borderTopColor": "rgb(211, 223, 235)"
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    },
+    {
+      "width": 768,
+      "checks": {
+        "bodyFontSize": "13px",
+        "table": {
+          "cell": "12.5px",
+          "header": "10.5px",
+          "letterSpacing": "0.525px",
+          "rowHeights": [
+            39.296875,
+            39.796875,
+            39.296875
+          ]
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "[data-testid=\"table\"] tbody tr:nth-child(2) td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] tbody td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] thead th:nth-child(2)",
+          "ratio": 5.08
+        },
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    },
+    {
+      "width": 1024,
+      "checks": {
+        "bodyFontSize": "13px",
+        "table": {
+          "cell": "12.5px",
+          "header": "10.5px",
+          "letterSpacing": "0.525px",
+          "rowHeights": [
+            39.296875,
+            39.796875,
+            39.296875
+          ]
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "[data-testid=\"table\"] tbody tr:nth-child(2) td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] tbody td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] thead th:nth-child(2)",
+          "ratio": 5.08
+        },
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    },
+    {
+      "width": 1280,
+      "checks": {
+        "bodyFontSize": "13px",
+        "table": {
+          "cell": "13px",
+          "header": "11px",
+          "letterSpacing": "0.55px",
+          "rowHeights": [
+            39.296875,
+            39.796875,
+            39.296875
+          ]
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "[data-testid=\"table\"] tbody tr:nth-child(2) td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] tbody td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] thead th:nth-child(2)",
+          "ratio": 5.08
+        },
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "checks": {
+        "bodyFontSize": "13px",
+        "table": {
+          "cell": "13px",
+          "header": "11px",
+          "letterSpacing": "0.55px",
+          "rowHeights": [
+            39.296875,
+            39.796875,
+            39.296875
+          ]
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "[data-testid=\"table\"] tbody tr:nth-child(2) td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] tbody td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] thead th:nth-child(2)",
+          "ratio": 5.08
+        },
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    },
+    {
+      "width": 1920,
+      "checks": {
+        "bodyFontSize": "13px",
+        "table": {
+          "cell": "13px",
+          "header": "11px",
+          "letterSpacing": "0.55px",
+          "rowHeights": [
+            39.296875,
+            39.796875,
+            39.296875
+          ]
+        },
+        "overflow": false
+      },
+      "contrast": [
+        {
+          "selector": "[data-testid=\"table\"] tbody tr:nth-child(2) td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] tbody td:nth-child(2)",
+          "ratio": 15.12
+        },
+        {
+          "selector": "[data-testid=\"table\"] thead th:nth-child(2)",
+          "ratio": 5.08
+        },
+        {
+          "selector": "h1",
+          "ratio": 15.28
+        },
+        {
+          "selector": "[data-testid=\"kpi\"] .kpi__label",
+          "ratio": 5.31
+        },
+        {
+          "selector": ".sov-card__sub",
+          "ratio": 5.31
+        },
+        {
+          "selector": "[data-testid=\"pagination\"] .app-pagination__summary",
+          "ratio": 5.29
+        }
+      ]
+    }
+  ],
+  "darkTheme": {
+    "surface": "rgb(22, 25, 28)",
+    "canvas": "rgb(15, 17, 19)",
+    "contrast": [
+      {
+        "selector": "[data-testid=\"table\"] tbody td:nth-child(2)",
+        "ratio": 13.18
+      },
+      {
+        "selector": "[data-testid=\"table\"] thead th:nth-child(2)",
+        "ratio": 6.48
+      },
+      {
+        "selector": "[data-testid=\"kpi\"] .kpi__label",
+        "ratio": 6.76
+      },
+      {
+        "selector": ".sov-card__sub",
+        "ratio": 6.76
+      }
+    ]
+  },
+  "shell": [
+    {
+      "width": 360
+    },
+    {
+      "width": 390
+    },
+    {
+      "width": 430
+    },
+    {
+      "width": 768,
+      "label": {
+        "color": "rgb(72, 104, 143)",
+        "backgroundColor": "rgb(238, 243, 248)",
+        "borderTopColor": "rgb(211, 223, 235)"
+      },
+      "labelContrast": 5.15,
+      "roleChip": true
+    },
+    {
+      "width": 1024,
+      "label": {
+        "color": "rgb(72, 104, 143)",
+        "backgroundColor": "rgb(238, 243, 248)",
+        "borderTopColor": "rgb(211, 223, 235)"
+      },
+      "labelContrast": 5.15,
+      "roleChip": true
+    },
+    {
+      "width": 1280,
+      "label": {
+        "color": "rgb(72, 104, 143)",
+        "backgroundColor": "rgb(238, 243, 248)",
+        "borderTopColor": "rgb(211, 223, 235)"
+      },
+      "labelContrast": 5.15,
+      "roleChip": true,
+      "activeNav": {
+        "backgroundColor": "rgb(251, 244, 231)",
+        "borderTopColor": "rgba(184, 134, 47, 0.34)",
+        "color": "rgb(28, 32, 36)"
+      }
+    },
+    {
+      "width": 1440,
+      "label": {
+        "color": "rgb(72, 104, 143)",
+        "backgroundColor": "rgb(238, 243, 248)",
+        "borderTopColor": "rgb(211, 223, 235)"
+      },
+      "labelContrast": 5.15,
+      "roleChip": true,
+      "activeNav": {
+        "backgroundColor": "rgb(251, 244, 231)",
+        "borderTopColor": "rgba(184, 134, 47, 0.34)",
+        "color": "rgb(28, 32, 36)"
+      }
+    },
+    {
+      "width": 1920,
+      "label": {
+        "color": "rgb(72, 104, 143)",
+        "backgroundColor": "rgb(238, 243, 248)",
+        "borderTopColor": "rgb(211, 223, 235)"
+      },
+      "labelContrast": 5.15,
+      "roleChip": true,
+      "activeNav": {
+        "backgroundColor": "rgb(251, 244, 231)",
+        "borderTopColor": "rgba(184, 134, 47, 0.34)",
+        "color": "rgb(28, 32, 36)"
+      }
+    }
+  ],
+  "errors": [],
+  "requests": [],
+  "writes": []
+}

@@ -145,6 +145,7 @@ export const refreshAnalyticsCache = async ({ force = false } = {}) => {
         await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY sales.v_bill_net');
         await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY payments.v_bill_net');
         console.log(`[payments-analytics] matviews refreshed in ${Date.now() - t0}ms`);
+        await recordBillNetRefresh(true);
     } catch (e) {
         /* CONCURRENT REFRESH requires a UNIQUE index AND a previously
            populated matview. On first deploy these prereqs may be missing —
@@ -156,9 +157,73 @@ export const refreshAnalyticsCache = async ({ force = false } = {}) => {
             await pool.query('REFRESH MATERIALIZED VIEW sales.v_bill_net');
             await pool.query('REFRESH MATERIALIZED VIEW payments.v_bill_net');
             console.log(`[payments-analytics] matviews refreshed (non-concurrent) in ${Date.now() - t0}ms`);
+            await recordBillNetRefresh(true);
         } catch (e2) {
             console.error(`[payments-analytics] refresh FAILED: ${e2.message}`);
+            await recordBillNetRefresh(false);
         }
+    }
+};
+
+/* ─── v_bill_net refresh outcome (C360-M1) ─────────────────────────────
+   Customer readers show linked-bill figures from the payments.v_bill_net
+   matview. Every refresh attempt persists its outcome in
+   payments.system_flags (flag 'bill_net_refresh', note JSON
+   {at, ok, last_success_at}); a failed attempt keeps the previous
+   last_success_at. Responses then carry bills_as_of (the last successful
+   refresh) and stale: true when that success is older than 26 hours, the
+   last attempt failed, or no outcome was ever recorded. Unknown is never
+   reported as fresh. */
+export const BILL_NET_REFRESH_FLAG = 'bill_net_refresh';
+export const BILL_NET_STALE_AFTER_MS = 26 * 60 * 60 * 1000;
+
+export const recordBillNetRefresh = async (ok, { db = pool } = {}) => {
+    try {
+        await db.query(`
+            INSERT INTO payments.system_flags AS f (flag, applied_at, note)
+            VALUES ($1, NOW(), jsonb_build_object(
+                        'at', NOW(), 'ok', $2::boolean,
+                        'last_success_at', CASE WHEN $2::boolean THEN NOW() END)::text)
+            ON CONFLICT (flag) DO UPDATE
+               SET applied_at = EXCLUDED.applied_at,
+                   note = jsonb_build_object(
+                        'at', NOW(), 'ok', $2::boolean,
+                        'last_success_at', CASE WHEN $2::boolean THEN NOW()
+                                                ELSE (f.note::jsonb ->> 'last_success_at')::timestamptz END)::text`,
+        [BILL_NET_REFRESH_FLAG, ok === true]);
+    } catch (e) {
+        console.warn(`[payments-analytics] could not record the v_bill_net refresh outcome: ${e.message}`);
+    }
+};
+
+/** Pure: freshness of linked-bill figures from the stored flag note. */
+export const billNetFreshnessFromNote = (note, now = Date.now()) => {
+    let state = null;
+    try { state = note ? JSON.parse(note) : null; } catch { state = null; }
+    if (!state || typeof state !== 'object') state = null;
+    const lastSuccess = state?.last_success_at ? Date.parse(state.last_success_at) : Number.NaN;
+    const succeeded = Number.isFinite(lastSuccess);
+    let staleReason = null;
+    if (!state) staleReason = 'never_recorded';
+    else if (state.ok !== true) staleReason = 'refresh_failed';
+    else if (!succeeded) staleReason = 'never_recorded';
+    else if (now - lastSuccess > BILL_NET_STALE_AFTER_MS) staleReason = 'older_than_26h';
+    return {
+        bills_as_of: succeeded ? new Date(lastSuccess).toISOString() : null,
+        stale: staleReason !== null,
+        stale_reason: staleReason,
+    };
+};
+
+/** Read the stored outcome. Never throws: an unreadable flag is stale. */
+export const readBillNetFreshness = async ({ db = pool, now = Date.now() } = {}) => {
+    try {
+        const { rows } = await db.query(
+            'SELECT note FROM payments.system_flags WHERE flag = $1', [BILL_NET_REFRESH_FLAG]);
+        return billNetFreshnessFromNote(rows[0]?.note ?? null, now);
+    } catch (e) {
+        console.warn(`[payments-analytics] v_bill_net freshness unavailable: ${e.message}`);
+        return { bills_as_of: null, stale: true, stale_reason: 'unavailable' };
     }
 };
 
@@ -170,8 +235,11 @@ const BRANCH_TTL_MS = 5 * 60 * 1000;
 const refreshBranchCache = async () => {
     const now = Date.now();
     if (now - branchCacheAt < BRANCH_TTL_MS && branchByCode.size > 0) return;
+    /* HISTORICAL (W2-10): resolves past payment rows; a closed showroom's late
+       rows still belong to it, and relinkAllBranches only walks active codes,
+       so an active-only cache would leave them _branch_id NULL for good. */
     const { rows } = await pool.query(
-        `SELECT id, UPPER(TRIM(code)) AS code FROM branches WHERE is_active = TRUE`,
+        `SELECT id, UPPER(TRIM(code)) AS code FROM core.branches`,
     );
     const next = new Map();
     for (const r of rows) if (r.code) next.set(r.code, r.id);

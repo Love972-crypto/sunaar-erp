@@ -10,9 +10,13 @@
    • Process-local. Single pm2 process per deploy (see memory: VPS runs one
      `sunaar-erp-api`), so a shared store across the app is enough — no Redis,
      no new dependency.
-   • TTL only. With a ~60s TTL the 10-min intraday cron / live-refresh heals
-     any staleness well inside the window, so no explicit invalidation is
-     needed. bustNamespace() is exposed for the rare manual-sync case.
+   • TTL plus explicit invalidation. The ~60s TTL heals the drift the 10-min
+     intraday cron causes on its own, but a DELIBERATE write must be visible
+     at once: a manual sync/backfill/heal, a Kitty or Collections sync or
+     cut-off save, and every branch/user/staff write change the figures these
+     entries hold. Those call bustPrefix('sales:') and
+     bustNamespace('targets:dashboard'); without it an admin correction stayed
+     invisible for a full TTL with nothing on screen to say so.
 
    ── SECURITY ────────────────────────────────────────────────────────────
    Most analytics is branch/role scoped (see branchScope in
@@ -97,18 +101,26 @@ export const withCache = (namespace, keyParts, ttlMs, producer) => {
 
     /* Mark in-flight synchronously (before producer runs) so concurrent
        callers in the same tick coalesce onto this promise. */
+    const entry = {};
     const pending = Promise.resolve()
         .then(producer)
         .then((data) => {
-            store.set(key, { data, expires: Date.now() + ttlMs });
-            evictIfNeeded();
+            /* Store ONLY while this entry is still the live one. A bust that
+               lands while the producer is running (an admin sync, an org write)
+               was otherwise undone the instant the pre-write producer resolved,
+               re-seeding the figures it had just invalidated for a full TTL. */
+            if (store.get(key) === entry) {
+                store.set(key, { data, expires: Date.now() + ttlMs });
+                evictIfNeeded();
+            }
             return data;
         })
         .catch((err) => {
-            store.delete(key);   // don't cache failures
+            if (store.get(key) === entry) store.delete(key);   // don't cache failures
             throw err;
         });
-    store.set(key, { pending });
+    entry.pending = pending;
+    store.set(key, entry);
     return pending;
 };
 
@@ -118,6 +130,28 @@ export const bustNamespace = (namespace) => {
     let n = 0;
     for (const k of store.keys()) {
         if (k.startsWith(prefix)) { store.delete(k); n += 1; }
+    }
+    return n;
+};
+
+/**
+ * Drop every entry whose KEY starts with `prefix` — one call for a whole
+ * FAMILY of namespaces. A manual sales sync rewrites the rows behind
+ * 'sales:insights', 'sales:insights-cat', 'sales:branches',
+ * 'sales:showrooms-range', 'sales:pulse', 'sales:reporting-roster' and
+ * 'sales:branch-trend' at once, so bustPrefix('sales:') drops them together
+ * while leaving 'targets:dashboard' — a separate namespace with its own
+ * writer — alone. Keys are `${namespace}::${parts}`, so a prefix ending in ':'
+ * cannot collide with an unrelated namespace that merely starts the same way
+ * (a hypothetical 'salesaudit:' is untouched). An empty prefix is a no-op
+ * rather than a silent clearCache(); returns the number of entries dropped.
+ */
+export const bustPrefix = (prefix) => {
+    const start = String(prefix ?? '');
+    if (!start) return 0;
+    let n = 0;
+    for (const k of store.keys()) {
+        if (k.startsWith(start)) { store.delete(k); n += 1; }
     }
     return n;
 };

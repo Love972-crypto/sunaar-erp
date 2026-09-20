@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { IconX } from '../ui/Icons.jsx';
+import { AppButton } from './AppButton.jsx';
 
 /* BulkActionBar — sticky action shelf that surfaces when ≥1 row is
  * selected. Used by vendor catalog bulk submit, approval bulk approve /
@@ -12,9 +13,12 @@ import { IconX } from '../ui/Icons.jsx';
  *   actions          — Array<{
  *                          key, label, icon?, variant?, onClick(ids[]),
  *                          disabled?, loading?, title?
- *                      }>. variant ∈ 'primary' | 'secondary' | 'danger'
- *                      (default 'secondary').
- *   onClear          — () => void. Called when "Clear" link is pressed.
+ *                      }>. variant ∈ 'primary' | 'secondary' | 'danger' |
+ *                      'ghost' (default 'secondary'). Every action renders
+ *                      as the shared AppButton, so loading keeps the label
+ *                      width, shows the spinner, sets aria-busy and disables
+ *                      the button; mobile gets the 44px touch target.
+ *   onClear          — () => void. Called when "Clear" is pressed.
  *   totalAvailable   — optional number. When provided we render
  *                      "X of Y selected" instead of "X selected".
  *   position         — 'bottom' (default) | 'top'.
@@ -23,9 +27,12 @@ import { IconX } from '../ui/Icons.jsx';
  *                      the action buttons (e.g. inline summary).
  *
  * The bar exits cleanly via AnimatePresence; consumers don't need to
- * unmount it manually. Mobile (<640px) stacks actions vertically with
+ * unmount it manually. The slide respects reduced motion through the
+ * AppShell MotionConfig. Mobile (<640px) stacks actions vertically with
  * full-width buttons.
  */
+const BUTTON_VARIANTS = new Set(['primary', 'secondary', 'danger', 'ghost']);
+
 export const BulkActionBar = ({
     selected,
     actions = [],
@@ -71,14 +78,16 @@ export const BulkActionBar = ({
                                     : ' selected'}
                             </span>
                             {onClear && (
-                                <button
-                                    type="button"
-                                    className="bulk-action-bar__clear"
+                                <AppButton
+                                    variant="ghost"
+                                    size="sm"
+                                    className="bulk-action-bar__clear-button"
+                                    icon={<IconX size={11} />}
                                     onClick={onClear}
                                     aria-label="Clear selection"
                                 >
-                                    <IconX size={11} /> Clear
-                                </button>
+                                    Clear
+                                </AppButton>
                             )}
                         </div>
 
@@ -87,27 +96,21 @@ export const BulkActionBar = ({
                         )}
 
                         <div className="bulk-action-bar__actions">
-                            {actions.map((a) => {
-                                const variant = a.variant || 'secondary';
-                                return (
-                                    <button
-                                        key={a.key}
-                                        type="button"
-                                        className={`bulk-action-bar__btn is-${variant}`}
-                                        onClick={() => a.onClick?.(ids)}
-                                        disabled={a.disabled || a.loading}
-                                        aria-busy={a.loading || undefined}
-                                        title={a.title || a.label}
-                                    >
-                                        {a.icon && (
-                                            <span className="bulk-action-bar__btn-icon" aria-hidden>
-                                                {a.icon}
-                                            </span>
-                                        )}
-                                        <span>{a.loading ? 'Working…' : a.label}</span>
-                                    </button>
-                                );
-                            })}
+                            {actions.map((a) => (
+                                <AppButton
+                                    key={a.key}
+                                    variant={BUTTON_VARIANTS.has(a.variant) ? a.variant : 'secondary'}
+                                    size="sm"
+                                    className="bulk-action-bar__action"
+                                    icon={a.icon}
+                                    loading={Boolean(a.loading)}
+                                    disabled={Boolean(a.disabled)}
+                                    onClick={() => a.onClick?.(ids)}
+                                    title={a.title || a.label}
+                                >
+                                    {a.label}
+                                </AppButton>
+                            ))}
                         </div>
                     </div>
                 </motion.div>

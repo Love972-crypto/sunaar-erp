@@ -1,0 +1,39 @@
+{
+  "assessedAt": "2026-09-14",
+  "scope": "Sales Audit approved phases A-E",
+  "productionApplied": false,
+  "providerCalls": false,
+  "postgres": {
+    "version": "18.6",
+    "host": "127.0.0.1",
+    "port": 55432,
+    "database": "sunaar_sales_audit_test_20260914",
+    "ownershipGuard": true,
+    "syntheticRowsCleaned": true,
+    "actualTests": 14,
+    "offlineTests": 17,
+    "passed": 31,
+    "skipped": 0,
+    "checkpoint": "44df55"
+  },
+  "browser": {
+    "allApisMocked": true,
+    "nonlocalNetworkAborted": true,
+    "widths": [360, 390, 430, 768, 1024, 1280, 1440, 1920],
+    "audit": "sales-audit-browser.json",
+    "auditCheckpoint": "afd9cd",
+    "focusedLifecycle": "sales-audit-lifecycle-browser.json",
+    "focusedCheckpoint": "be366e",
+    "defaultFilters": "sales-filters-browser.json",
+    "defaultFiltersCheckpoint": "562ac0",
+    "pageErrors": 0
+  },
+  "strictPremium": { "artifact": "sales-audit-premium-audit.json", "findings": 0, "checkpoint": "baacfe" },
+  "integratedBuild": { "owner": "root", "modules": 722, "checkpoint": "eea949", "result": "PASS", "limitation": "Subsequent headline explanation is text/metadata only." },
+  "releaseLimits": [
+    "Coordinated schema/application rollout must stop old tuple review writers.",
+    "No production migration or live historical reconciliation.",
+    "Old events and review notes deliberately remain separate unresolved history.",
+    "Captured RSO changes do not prove HR assignments, reasons, misconduct or source completeness."
+  ]
+}

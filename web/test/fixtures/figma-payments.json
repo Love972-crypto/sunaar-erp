@@ -1,0 +1,165 @@
+{
+  "headline": {
+    "label": "Net invoice value",
+    "value": 0,
+    "basis": "net",
+    "formulaVersion": "payments-v1"
+  },
+  "totals": {
+    "rows": 2,
+    "value": 1234.56,
+    "bills": 2,
+    "customers": 1,
+    "branches": 2,
+    "rsos": 1,
+    "avg_bill": 617.28
+  },
+  "returns": {
+    "gross_value": 1234.56,
+    "return_value": 1234.56,
+    "net_value": 0,
+    "avg_bill_net": 0,
+    "bills_total": 2,
+    "bills_with_return": 1,
+    "bills_fully_returned": 1,
+    "bills_partial_return": 0
+  },
+  "reconciliation": {
+    "sales_net": 0,
+    "pay_net": 1234.56,
+    "diff_net": -1234.56
+  },
+  "methodSummary": {
+    "total": 1234.56,
+    "activeMethodCount": 1,
+    "basis": "gross"
+  },
+  "byMode": [
+    {
+      "mode": "cash",
+      "label": "CASH",
+      "value": 1234.56,
+      "pct": 100
+    }
+  ],
+  "branches": [
+    {
+      "code": "QA1",
+      "name": "Synthetic Payment Showroom",
+      "value": 1234.56,
+      "bills": 2,
+      "customers": 1,
+      "coverage": true,
+      "method_mix": [
+        {
+          "mode": "cash",
+          "label": "CASH",
+          "value": 1234.56,
+          "pct": 100
+        }
+      ],
+      "coverageState": "data_present"
+    },
+    {
+      "code": "QA2",
+      "name": "Synthetic Registered Showroom",
+      "value": null,
+      "bills": null,
+      "customers": null,
+      "coverage": false,
+      "coverageState": "registered",
+      "method_mix": []
+    },
+    {
+      "code": "QA3",
+      "name": "Synthetic Missing Showroom",
+      "value": null,
+      "bills": null,
+      "customers": null,
+      "coverage": false,
+      "coverageState": "missing",
+      "method_mix": []
+    },
+    {
+      "code": "QA4",
+      "name": "Synthetic Zero Showroom",
+      "value": 0,
+      "bills": 1,
+      "customers": 1,
+      "coverage": true,
+      "coverageState": "data_present",
+      "method_mix": []
+    }
+  ],
+  "rsos": [
+    {
+      "name": "Synthetic RSO-900001",
+      "value": 1234.56,
+      "bills": 2,
+      "customers": 1,
+      "method_mix": [
+        {
+          "mode": "cash",
+          "label": "CASH",
+          "value": 1234.56,
+          "pct": 100
+        }
+      ]
+    },
+    {
+      "id": "unassigned",
+      "name": "Unassigned",
+      "value": 0,
+      "bills": 1,
+      "customers": 1,
+      "method_mix": []
+    }
+  ],
+  "showroomHealth": [
+    {
+      "code": "QA1",
+      "name": "Synthetic Payment Showroom",
+      "bills_total": 2,
+      "bills_match": 1,
+      "bills_diff_other": 1,
+      "bills_diff_grn": 0,
+      "bills_missing": 0,
+      "sale_net_value": 0,
+      "pay_net_value": 1234.56,
+      "value_diff": -1234.56,
+      "value_diff_other": -1234.56,
+      "value_diff_grn": 0,
+      "sales_present": true,
+      "payments_present": true
+    },
+    {
+      "code": "QA2",
+      "coverage": false,
+      "coverageState": "registered",
+      "bills_total": null,
+      "bills_match": null
+    },
+    {
+      "code": "QA3",
+      "coverage": false,
+      "coverageState": "missing",
+      "bills_total": null,
+      "bills_match": null
+    },
+    {
+      "code": "QA4",
+      "coverage": true,
+      "coverageState": "data_present",
+      "bills_total": 1,
+      "bills_match": 1,
+      "bills_diff_grn": 1,
+      "bills_return_differences": 0
+    }
+  ],
+  "customers": [],
+  "dailyTrend": [],
+  "monthlyTrend": [],
+  "selection": {
+    "valid": true
+  }
+}

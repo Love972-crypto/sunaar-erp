@@ -1,570 +1,180 @@
-/* RSO Profile (drill target of Sales Overview / Branch detail RSO rows).
- *
- * Anvatrix language (.sdx): compact sov-toolbar (back · presets ·
- * dates · current-showroom chip · refresh), shared KpiCard row,
- * every section in the shared SectionCard. All data, URL-param
- * handling (?from&to), exports and the master→sub-category drill
- * unchanged. Styles: styles/sales-drill.css.
- */
+/* RSO detail: selected reporting scope, observed source amounts and canonical bills. */
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
-import toast from 'react-hot-toast';
-import { AnimatePresence, motion } from 'framer-motion';
-
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { salesApi } from '../../api/sales.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import {
-    IconArrowL, IconRefresh, IconDownload,
-    IconShield, IconReports, IconFile, IconGrid, IconClock, IconHome,
-} from '../../components/ui/Icons.jsx';
-import {
-    AnimatedRupee, AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
-} from '../../components/shared/index.js';
+import { useSalesReportingFilters } from '../../hooks/useSalesReportingFilters.js';
+import { SalesReportingFilters } from '../../components/sales/SalesReportingFilters.jsx';
+import { AppButton, AppDataTable, AppSearchBar, KpiCard, MobileDataCard, PageContainer,
+    ResponsiveGrid, SectionCard as Section } from '../../components/shared/index.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
-import {
-    CAT_ORDER, CAT_LABEL,
-    SalesCategoryGrid,
-    SalesEntityRow,
-    SalesPeriodRow,
-    SalesSummaryCard,
-    SalesTrendLineChart,
-    SalesCadenceToggle,
-    STAGGER_EASE,
-    DAILY_LIST_VARIANTS,
-} from '../../components/sales/SalesCadenceParts.jsx';
-import { AsyncContentRegion, CardGridSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
-import { parseRsoLabel } from '../../utils/rso.js';
+import { CAT_LABEL, CAT_ORDER, SalesCategoryGrid, SalesTrendLineChart } from '../../components/sales/SalesCadenceParts.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { canExportStock } from '../../utils/permissions.js';
-import { toCsv, downloadCsv } from '../../utils/csv.js';
-import { compactRs, fullRs, fullN, prettyMonth, prettyDate } from '../../utils/numberFormat.js';
-import '../../styles/sales-drill.css';
+import { canExportSales } from '../../utils/permissions.js';
+import { parseRsoLabel } from '../../utils/rso.js';
+import { compactRs, fullN, prettyDate, prettyMonth } from '../../utils/numberFormat.js';
+import { paymentMoneyTitle } from '../../utils/paymentPresentation.js';
+import { toReportCsv, downloadCsv } from '../../utils/csv.js';
+import { salesDetailBackLink, salesDetailCategory } from './salesDetailNavigation.js';
+import { rsoTrendExportMeta, rsoTrendExportRows, RSO_TREND_COLUMNS } from './rsoDetailModel.js';
+import './SalesDetail.css';
 
-const fmtN      = (n) => fullN(n, 0);
-const fmtRsFull = (n) => fullRs(n);
+const known = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+const count = value => known(value) ? fullN(value, 0) : 'No data';
+const amount = value => known(value) ? <span title={paymentMoneyTitle(value)}>{compactRs(value)}</span> : 'No data';
+const percent = value => known(value) ? `${Number(value).toFixed(1)}%` : 'Not available';
+const coverageLabel = row => ({ registered: 'Registered · trading date not set', not_open: 'Not open in this period',
+    missing: 'No observed RSO sales', data_present: 'RSO sales observed' }[row.coverageState] || (row.coverage ? 'RSO sales observed' : 'No observed RSO sales'));
+const pagination = (pager, label) => ({ page: pager.page, pageCount: pager.pages, totalRecords: pager.filteredTotal,
+    onChange: pager.setPage, ariaLabel: label });
+/* `buckets` (five disjoint buckets, Unclassified on its own) wins; an older
+   payload without it keeps the four-bucket grid and its Others disclosure. */
+const categoryGrid = (rows, totals, buckets) => <SalesCategoryGrid byCategory={rows || []} buckets={buckets} totalValue={totals?.value}
+    totalPieces={totals?.sourceLines ?? totals?.pieces} totalShare={known(totals?.value) && Number(totals.value) > 0 ? 100 : null}
+    pieceLabel="source lines" pieceShortLabel="source lines" preserveMissing animateValues={false} />;
 
-/* ─── Date helpers + presets (same set as Sales Overview) ──────────── */
-const ymd = (d) => {
-    const x = new Date(d);
-    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-};
-const todayYMD     = () => ymd(new Date());
-const firstOfMonth = () => { const d = new Date(); d.setDate(1); return ymd(d); };
-const lastMonthRange = () => {
-    const d = new Date(); d.setDate(1); d.setDate(0);
-    const to = ymd(d); d.setDate(1);
-    return { from: ymd(d), to };
-};
-const fyStart = () => {
-    const d = new Date();
-    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-    return `${fy}-04-01`;
-};
-const PRESETS = [
-    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
-    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonth(), to: todayYMD() }) },
-    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
-    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
-];
-const presetFor = (from, to) =>
-    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
-
-/* Category palette — single source, same hexes as Sales Overview. */
-const DRILL_CATS = [
-    { slug: 'gold-plain',        label: 'Gold Plain', color: '#f59e0b' },
-    { slug: 'diamond-jewellery', label: 'Diamond',    color: '#06b6d4' },
-    { slug: 'pjws',              label: 'PJWS',       color: '#f43f5e' },
-    { slug: 'others',            label: 'Others',     color: '#8b5cf6' },
-];
-const DRILL_CAT_COLOR = Object.fromEntries(DRILL_CATS.map((c) => [c.slug, c.color]));
-const CatLegend = () => (
-    <div className="sov-legend" aria-hidden>
-        {DRILL_CATS.map((c) => (
-            <span key={c.slug} className="sov-legend__item">
-                <span className="sov-legend__dot" style={{ background: c.color }} />{c.label}
-            </span>
-        ))}
-    </div>
-);
-
-const ProductSubcategoryCards = ({ rows, masterValue, grandValue, masterLabel }) => {
-    const pager = useClientPager(rows);
-    return (
-        <>
-            <div className="sales-subcat-grid">
-                {pager.pageRows.map((s) => {
-                    const within = masterValue > 0 ? (s.value / masterValue) * 100 : 0;
-                    const overall = grandValue > 0 ? (s.value / grandValue) * 100 : 0;
-                    return (
-                        <div key={s.subcat} className="sales-subcat-card">
-                            <div className="sales-subcat-card__head">
-                                <strong>{s.subcat}</strong>
-                                <span>{within.toFixed(1)}%</span>
-                            </div>
-                            <div className="sales-subcat-card__value" title={fmtRsFull(s.value)}>
-                                <AnimatedRupee value={s.value} />
-                            </div>
-                            <div className="sales-subcat-card__meta">
-                                {fmtN(s.pieces)} pcs · {fmtN(s.bills)} bills · {overall.toFixed(1)}% overall
-                            </div>
-                        </div>
-                    );
-                })}
-                {!rows.length && (
-                    <div className="sov-empty">No sub-category breakdown for {masterLabel}.</div>
-                )}
-            </div>
-            <AppPagination
-                page={pager.page}
-                pageCount={pager.pages}
-                totalRecords={pager.filteredTotal}
-                onChange={pager.setPage}
-                ariaLabel={`${masterLabel} sub-category pagination`}
-            />
-        </>
-    );
-};
+function ProductSubcategories({ rows, label }) {
+    const pager = useClientPager(rows, { searchKeys: ['subcat'] });
+    const columns = [
+        { key: 'subcat', label: 'Sub-category' },
+        { key: 'value', label: 'Sales value', align: 'right', render: row => amount(row.value) },
+        { key: 'sourceLines', label: 'Source lines', align: 'right', render: row => count(row.sourceLines) },
+        { key: 'bills', label: 'Distinct bills', align: 'right', render: row => count(row.bills) },
+        { key: 'pct', label: 'Overall share', align: 'right', render: row => percent(row.pct) },
+    ];
+    return <div className="sales-detail__stack">
+        <AppSearchBar ariaLabel={`${label} sub-categories`} value={pager.q} onChange={pager.setQ} placeholder="Search sub-categories" />
+        <AppDataTable rows={pager.pageRows} columns={columns} caption={`${label} sub-categories`} density="compact"
+            getRowId={row => `${row.mainCat}/${row.subcat}`} emptyTitle="No sub-category records" emptyMessage="No observed source lines for this category in the selected period."
+            mobileCard={row => <MobileDataCard title={row.subcat} fields={columns.slice(1).map(column => ({ label: column.label, value: column.render(row) }))} />}
+            pagination={pagination(pager, `${label} sub-category pagination`)} />
+        <p className="sales-detail__note">A bill can contain several sub-categories. Their distinct bill counts cannot be added together.</p>
+    </div>;
+}
 
 export const SalesRsoDetail = () => {
-    const { name }  = useParams();
-    const navigate  = useNavigate();
-    const { user }  = useAuth();
-    const allowExport = canExportStock(user);
-
-    const [searchParams, setSearchParams] = useSearchParams();
-    const [from, setFrom] = useState(searchParams.get('from') || firstOfMonth());
-    const [to, setTo]     = useState(searchParams.get('to')   || todayYMD());
-    const preset = presetFor(from, to);
-
+    const { name = '' } = useParams(); // React Router has already decoded the route parameter.
+    const navigate = useNavigate();
+    const [params] = useSearchParams();
+    const { user } = useAuth();
+    const allowExport = canExportSales(user);
+    const reporting = useSalesReportingFilters();
+    const category = salesDetailCategory(params);
+    const filters = {...reporting.filters,cat:category.cat};
+    const filterKey = JSON.stringify(filters);
+    const query = useApiQuery(['sales', 'rso-detail', { name, ...filters }],
+        () => salesApi.rsoDetail(name, filters), { enabled: !reporting.error && !category.error });
+    const data = query.data;
+    const invalidSelection = data?.selection?.valid === false;
+    const error = reporting.error?.message || category.error || query.error;
+    const loading = !data && query.loading && !error;
+    const [openMonths, setOpenMonths] = useState(new Set());
+    const [openMasters, setOpenMasters] = useState(new Set());
+    const [showMonths, setShowMonths] = useState(false);
+    const showroomPager = useClientPager(data?.branches, { searchKeys: ['code', 'name'] });
+    const monthPager = useClientPager(data?.trend);
     useEffect(() => {
-        const sp = new URLSearchParams(searchParams);
-        sp.set('from', from); sp.set('to', to);
-        setSearchParams(sp, { replace: true });
-        // eslint-disable-next-line
-    }, [from, to]);
-
-    const [openMonths, setOpenMonths] = useState({});
-    const [openMasters, setOpenMasters] = useState({});
-    const [showMonthBreakdown, setShowMonthBreakdown] = useState(false);
-
-    const decodedName = decodeURIComponent(name || '');
-    /* Owner-locked RSO standard: emp-code chip + clean name — never "Name-259". */
-    const titleNode = useMemo(() => {
-        const { name: cleanName, empCode } = parseRsoLabel(decodedName);
-        if (!cleanName) return 'RSO Profile';
-        if (!empCode) return cleanName;
-        return (
-            <span className="srd-title">
-                <span className="srd-title__emp">{empCode}</span>
-                {cleanName}
-            </span>
-        );
-    }, [decodedName]);
-    /* RSO profile — keyed by route param + range, so a new RSO or a new
-       range refetches automatically (and React Query nulls→loads the gate
-       on key change; no manual setData(null) needed). Cached 60s.
-       NOTE: declared BEFORE currentBranch below, which reads data?.currentBranch. */
-    const rsoQuery = useApiQuery(
-        ['sales', 'rso-detail', { name: decodedName, from, to }],
-        () => salesApi.rsoDetail(decodeURIComponent(name), { from, to }),
-    );
-    const data = rsoQuery.data;
-    const busy = rsoQuery.isFetching;
-    const load = rsoQuery.refetch;
-
-    const currentBranch = data?.currentBranch
-        ? `${data.currentBranch.code}${data.currentBranch.name ? ` - ${data.currentBranch.name}` : ''}`
-        : '';
-    usePageHeaderSet({
-        label: 'Sales',
-        title: titleNode,
-        tag: currentBranch
-            ? `Current showroom ${currentBranch}. RSO sales contribution, trend and category mix.`
-            : 'RSO sales contribution, trend, showroom history and category mix.',
-    });
-
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (rsoQuery.error) toast.error(rsoQuery.error); }, [rsoQuery.error]);
-
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
-
-    const toggleMonth  = (m) => setOpenMonths((s) => ({ ...s, [m]: !s[m] }));
-    const toggleMaster = (slug) => setOpenMasters((m) => ({ ...m, [slug]: !m[slug] }));
-
-    /* 13-month aggregate + category roll-up so the Monthly Cadence
-     * summary card can render the colour ratio without a re-walk. */
-    const trendWithTotal = useMemo(() => {
-        const list = data?.trend || [];
-        const tot  = list.reduce(
-            (acc, r) => ({
-                pieces: acc.pieces + (r.pieces || 0),
-                bills:  acc.bills  + (r.bills  || 0),
-                value:  acc.value  + (r.value  || 0),
-            }),
-            { pieces: 0, bills: 0, value: 0 },
-        );
-        const avgTicket = tot.bills > 0 ? tot.value / tot.bills : 0;
-        const catTotals = {};
-        for (const r of list) {
-            for (const c of (r.byCategory || [])) {
-                if (!catTotals[c.slug]) catTotals[c.slug] = { value: 0, pieces: 0 };
-                catTotals[c.slug].value  += Number(c.value)  || 0;
-                catTotals[c.slug].pieces += Number(c.pieces) || 0;
-            }
-        }
-        const byCategory = CAT_ORDER.map((slug) => {
-            const v = catTotals[slug] || { value: 0, pieces: 0 };
-            return {
-                slug,
-                value:  v.value,
-                pieces: v.pieces,
-                pct:    tot.value > 0
-                    ? Number(((v.value / tot.value) * 100).toFixed(1))
-                    : 0,
-            };
-        });
-        return { list, total: { ...tot, avgTicket, byCategory } };
-    }, [data?.trend]);
-
-    /* Group sub-cats by master cat once, so the master-row body just
-     * reads from the bucket without re-filtering. */
+        setOpenMonths(new Set()); setOpenMasters(new Set()); setShowMonths(false);
+        showroomPager.setPage(1); showroomPager.setQ(''); monthPager.setPage(1);
+    }, [name, filterKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    const identity = parseRsoLabel(data?.emp_code ? `${data.name}-${data.emp_code}` : data?.name || name);
+    const title = useMemo(() => identity.empCode
+        ? <span className="rso-detail-title"><span className="rso-detail-title__code">{identity.empCode}</span><span>{identity.name}{category.cat&&!category.error?` · ${category.label}`:''}</span></span>
+        : identity.name || 'RSO profile', [identity.empCode, identity.name, category.cat, category.label, category.error]);
+    usePageHeaderSet({ label: 'Sales', title, tag: `${category.label} · RSO contribution within the applied showroom and date selection.` });
     const subsByMaster = useMemo(() => {
-        const subs = data?.subCategories || [];
-        const KNOWN = new Set(CAT_ORDER);
-        const map = new Map();
-        for (const s of subs) {
-            const key = KNOWN.has(s.mainCat) ? s.mainCat : 'others';
-            if (!map.has(key)) map.set(key, []);
-            map.get(key).push(s);
-        }
-        return map;
+        const groups = new Map(CAT_ORDER.map(slug => [slug, []]));
+        for (const row of data?.subCategories || []) groups.get(CAT_ORDER.includes(row.mainCat) ? row.mainCat : 'others').push(row);
+        return groups;
     }, [data?.subCategories]);
-
-    const exportTrendCsv = () => {
-        if (!allowExport || !trendWithTotal.list.length) return;
-        const rows = trendWithTotal.list.map((t) => ({
-            month: t.month,
-            label: prettyMonth(t.month),
-            pieces: t.pieces, bills: t.bills, value: t.value,
-            gold:  t.byCategory?.find((c) => c.slug === 'gold-plain')?.value || 0,
-            dmd:   t.byCategory?.find((c) => c.slug === 'diamond-jewellery')?.value || 0,
-            pjws:  t.byCategory?.find((c) => c.slug === 'pjws')?.value || 0,
-            other: t.byCategory?.find((c) => c.slug === 'others')?.value || 0,
-        }));
-        const fmt0 = (n) => String(Math.round(Number(n) || 0));
-        const cols = [
-            { key: 'month',  label: 'Month' },
-            { key: 'label',  label: 'Pretty' },
-            { key: 'pieces', label: 'Pieces',   format: fmt0 },
-            { key: 'bills',  label: 'Bills',    format: fmt0 },
-            { key: 'value',  label: 'Total ₹', format: fmt0 },
-            { key: 'gold',   label: 'Gold ₹',  format: fmt0 },
-            { key: 'dmd',    label: 'Dmd ₹',   format: fmt0 },
-            { key: 'pjws',   label: 'PJWS ₹',  format: fmt0 },
-            { key: 'other',  label: 'Other ₹', format: fmt0 },
-        ];
-        downloadCsv(`rso-${name}-13m-trend.csv`, toCsv(rows, cols));
+    const masterRows = CAT_ORDER.map(slug => ({ ...(data?.byCategory || []).find(row => row.slug === slug), slug, label: CAT_LABEL(slug) }));
+    const totals = data?.totals;
+    const rangeLabel = `${prettyDate(filters.from)} – ${prettyDate(filters.to)}`;
+    const trendLabel = data?.trendRange ? `${prettyDate(data.trendRange.from)} – ${prettyDate(data.trendRange.to)}` : '13-month context to selected end date';
+    const exportTrend = () => {
+        if (!allowExport || !data || invalidSelection || query.isFetching) return;
+        const subject = data.emp_code ? `${data.emp_code} ${data.name || ''}`.trim() : data.name;
+        downloadCsv(`rso-${data.emp_code || 'profile'}-13m-trend.csv`,
+            toReportCsv(rsoTrendExportMeta(data, filters, { subject, kind: 'RSO' }), rsoTrendExportRows(data, filters), RSO_TREND_COLUMNS));
     };
-
-    const rangeLabel = `${prettyDate(from)} → ${prettyDate(to)}`;
-
-    return (
-        <div className="page sales-page sales-rso-detail-page sdx">
-
-            {/* ── Toolbar: back · presets · dates · current showroom · refresh ── */}
-            <div className="sov-toolbar" role="group" aria-label="Date range">
-                <button
-                    type="button"
-                    className="sov-iconbtn"
-                    onClick={() => navigate(-1)}
-                    aria-label="Back"
-                    title="Back"
-                >
-                    <IconArrowL size={15} />
-                </button>
-
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    {data?.currentBranch?.code && (
-                        <span
-                            className="sov-code sov-code--soft"
-                            title={`Current showroom — most recent sale on ${String(data.currentBranch.lastSaleDate).slice(0, 10)}`}
-                        >
-                            {data.currentBranch.code}
-                            {data.currentBranch.name ? ` · ${data.currentBranch.name}` : ''}
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={load}
-                        disabled={busy}
-                        aria-label="Refresh"
-                        title="Refresh"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                </div>
-            </div>
-
-            {/* ONE brand loader until data EXISTS — `busy` is false on the
-               first paint, so gating on it flashes ₹0 content. */}
-            {!data ? (
-                <BrandLoader label="Loading RSO profile…" className="sov-pageloader" />
-            ) : (
-            <>
-            {/* ── KPI row (range-scoped) ── */}
-            <div className="sov-kpis">
-                <KpiCard
-                    accent="indigo"
-                    icon={<IconReports size={16} />}
-                    label="Sale Value"
-                    value={compactRs(data?.totals?.value)}
-                    title={fmtRsFull(data?.totals?.value)}
-                    sub={`${fmtN(data?.totals?.bills)} bills · ${fmtN(data?.totals?.pieces)} pcs in range`}
-                />
-                <KpiCard
-                    accent="blue"
-                    icon={<IconFile size={16} />}
-                    label="Pieces"
-                    value={fmtN(data?.totals?.pieces)}
-                    sub="Tag line items"
-                />
-                <KpiCard
-                    accent="violet"
-                    icon={<IconGrid size={16} />}
-                    label="Bills"
-                    value={fmtN(data?.totals?.bills)}
-                    sub="Unique invoices"
-                />
-                <KpiCard
-                    accent="amber"
-                    icon={<IconClock size={16} />}
-                    label="Avg Ticket"
-                    value={compactRs(data?.totals?.avgTicket)}
-                    title={fmtRsFull(data?.totals?.avgTicket)}
-                    sub="Per bill"
-                />
-                <KpiCard
-                    accent="teal"
-                    icon={<IconHome size={16} />}
-                    label="Showrooms"
-                    value={fmtN(data?.totals?.branches)}
-                    sub="Branches operated in"
-                />
-                <KpiCard
-                    accent="rose"
-                    icon={<IconShield size={16} />}
-                    label="Discount"
-                    value={compactRs(data?.totals?.discount)}
-                    title={fmtRsFull(data?.totals?.discount)}
-                    sub="Total discount given"
-                />
-            </div>
-
-            {/* ── Range-scoped category mix ── */}
-            {data && (
-                <Section id="srd-cats" title="Category Pulse" sub={rangeLabel}>
-                    <div className="sdx-stack">
-                        <SalesSummaryCard
-                            label="RANGE TOTAL"
-                            totalValue={data?.totals?.value || 0}
-                            totalBills={data?.totals?.bills || 0}
-                            totalPieces={data?.totals?.pieces || 0}
-                            avgTicket={data?.totals?.avgTicket || 0}
-                            byCategory={data?.byCategory || []}
-                        />
-                        <SalesCategoryGrid
-                            byCategory={data?.byCategory || []}
-                            totalValue={data?.totals?.value || 0}
-                            totalPieces={data?.totals?.pieces || 0}
-                        />
-                        <CatLegend />
-                    </div>
+    const showroomColumns = [
+        { key: 'code', label: 'Showroom', render: row => <div className="sales-detail__identity"><strong title={row.name}>{row.code} · {row.name}</strong><span>{coverageLabel(row)}{row.activeSince ? ` · Trading since ${prettyDate(row.activeSince)}` : ''}</span></div> },
+        { key: 'value', label: 'Sales value', align: 'right', render: row => amount(row.value) },
+        { key: 'bills', label: 'Distinct bills', align: 'right', render: row => count(row.bills) },
+        { key: 'sourceLines', label: 'Source lines', align: 'right', render: row => count(row.sourceLines) },
+        { key: 'pct', label: 'Share', align: 'right', render: row => percent(row.pct) },
+    ];
+    const monthColumns = [
+        { key: 'month', label: 'Month', render: row => prettyMonth(row.month) },
+        { key: 'value', label: 'Sales value', align: 'right', render: row => amount(row.value) },
+        { key: 'bills', label: 'Distinct bills', align: 'right', render: row => count(row.bills) },
+        { key: 'sourceLines', label: 'Source lines', align: 'right', render: row => count(row.sourceLines) },
+        { key: 'avgTicket', label: 'Average per bill', align: 'right', render: row => amount(row.avgTicket) },
+    ];
+    const masterColumns = [
+        { key: 'label', label: 'Category' },
+        { key: 'value', label: 'Sales value', align: 'right', render: row => amount(row.value) },
+        { key: 'pieces', label: 'Source lines', align: 'right', render: row => count(row.pieces) },
+        { key: 'pct', label: 'Overall share', align: 'right', render: row => percent(row.pct) },
+    ];
+    return <PageContainer as="div" className="page sales-page sales-detail rso-detail">
+        <SalesReportingFilters value={filters} onApply={reporting.apply} onReset={reporting.reset} showrooms={data?.showrooms || []}
+            loading={loading} error={query.error} onRetry={query.refetch} actions={<>
+                <AppButton variant="ghost" onClick={() => navigate(salesDetailBackLink(params, filters))}>Back to sales</AppButton>
+                <AppButton variant="secondary" onClick={query.refetch} disabled={query.isFetching || Boolean(reporting.error || category.error)}>Refresh report</AppButton>
+            </>} />
+        {query.backgroundError && <p className="sales-detail__notice" role="alert">Refresh failed. Previously loaded data remains visible. <AppButton variant="ghost" onClick={query.refetch}>Try again</AppButton></p>}
+        {invalidSelection || reporting.error || category.error ? <Section id="rso-selection" title="Report selection">
+            <p className="sales-detail__notice" role="alert">{reporting.error?.message || category.error || 'A selected showroom is unavailable or outside your access. Reset the selection to continue.'}</p>
+            <AppButton onClick={reporting.reset}>Reset report selection</AppButton>
+        </Section> : <>
+            {data && <>
+                <p className="sales-detail__note">{data.currentBranch ? <>Latest observed showroom: <strong>{data.currentBranch.code} · {data.currentBranch.name}</strong> on {prettyDate(data.currentBranch.lastSaleDate)}. </> : 'No latest showroom observation is available. '}
+                    This is sales activity within the selected showrooms on or before the end date; it does not establish an employment assignment.</p>
+                <ResponsiveGrid mobile={2} tablet={3} desktop={3}>
+                    <KpiCard label="Sales value" value={amount(totals?.value)} sub="Signed source amounts · INR" />
+                    <KpiCard label="Distinct bills" value={count(totals?.bills)} sub="Financial year + showroom + invoice" />
+                    <KpiCard label="Source lines" value={count(totals?.sourceLines)} sub="Includes return lines" />
+                    <KpiCard label="Average per bill" value={amount(totals?.avgTicket)} sub="Sales value / distinct bills" />
+                    <KpiCard label="Selected showrooms" value={count(totals?.branches)} sub={`${count(totals?.observedBranches)} with observed RSO sales`} />
+                    <KpiCard label="Discount" value={amount(totals?.discount)} sub="Observed source discount amounts" />
+                </ResponsiveGrid>
+                <p className="sales-detail__note">{category.label} · observed sales records; synchronization completeness is unverified. Missing observations do not establish zero sales.</p>
+                <Section id="rso-categories" title="Category contribution" sub={rangeLabel}>{categoryGrid(data.byCategory, totals, data.buckets)}</Section>
+            </>}
+            <Section id="rso-showrooms" title="Selected showrooms" sub={rangeLabel}>
+                <AppSearchBar ariaLabel="Search showrooms" value={showroomPager.q} onChange={showroomPager.setQ} placeholder="Code or showroom name" />
+                <AppDataTable rows={showroomPager.pageRows} columns={showroomColumns} caption="RSO contribution by selected showroom" density="compact"
+                    loading={loading} refreshing={query.isFetching && Boolean(data)} error={error} onRetry={query.refetch}
+                    getRowId={row => row.branchId ?? row.code} emptyTitle="No selected showrooms" emptyMessage="No authorized active showroom matches this search or selection."
+                    mobileCard={row => <MobileDataCard title={`${row.code} · ${row.name}`} meta={coverageLabel(row)} fields={showroomColumns.slice(1).map(column => ({ label: column.label, value: column.render(row) }))} />}
+                    pagination={pagination(showroomPager, 'RSO showroom pagination')} />
+            </Section>
+            {data && <>
+                <Section id="rso-trend" title="Monthly cadence" sub={trendLabel} right={allowExport && <AppButton variant="ghost" onClick={exportTrend} disabled={query.isFetching || !data.trend?.length}>Export trend CSV</AppButton>}>
+                    <p className="sales-detail__summary" data-testid="rso-trend-total"><strong>{amount(data.trendTotals?.value)}</strong> · {count(data.trendTotals?.bills)} distinct bills · {count(data.trendTotals?.sourceLines)} source lines across this context.</p>
+                    <p className="sales-detail__note">A bill with activity in several months is counted once in the context total. Missing months remain gaps; returns can make an observed month negative.</p>
+                    <SalesTrendLineChart data={data.trend || []} xKey="month" xLabel={prettyMonth} headTitle="Monthly sales value" preserveMissing pieceLabel="source lines" />
+                    <AppButton variant="secondary" aria-expanded={showMonths} aria-controls="rso-month-rows" onClick={() => setShowMonths(value => !value)}>{showMonths ? 'Hide' : 'Show'} monthly breakdown</AppButton>
+                    {showMonths && <div id="rso-month-rows" className="sales-detail__stack">
+                        {categoryGrid(data.trendTotals?.byCategory, data.trendTotals, data.trendTotals?.buckets)}
+                        <AppDataTable rows={monthPager.pageRows} columns={monthColumns} caption="RSO monthly sales" density="compact"
+                            getRowId={row => row.month} emptyTitle="No eligible monthly periods" emptyMessage="The selected showrooms had no trading period within this context."
+                            expanded={openMonths} onExpandedChange={setOpenMonths} expandLabel={row => `${prettyMonth(row.month)} categories`}
+                            isRowExpandable={row => Boolean(row.coverage)} renderExpandedRow={row => categoryGrid(row.byCategory, row, row.buckets)}
+                            mobileCard={row => <MobileDataCard title={prettyMonth(row.month)} meta={row.coverage ? 'Sales observed' : 'No observed sales'} fields={monthColumns.slice(1).map(column => ({ label: column.label, value: column.render(row) }))} />}
+                            pagination={pagination(monthPager, 'RSO monthly pagination')} />
+                    </div>}
                 </Section>
-            )}
-
-            {/* ── Monthly Cadence (13 months) ── */}
-            <Section
-                id="srd-cadence"
-                title="Monthly Cadence"
-                sub="13 months · category mix per month"
-                right={allowExport ? (
-                    <AppButton
-                        variant="ghost"
-                        size="sm"
-                        onClick={exportTrendCsv}
-                        icon={<IconDownload size={13} />}
-                        disabled={!trendWithTotal.list.length}
-                    >
-                        CSV
-                    </AppButton>
-                ) : undefined}
-            >
-                <div className="sdx-stack">
-                    {trendWithTotal.list.length > 0 && (
-                        <SalesSummaryCard
-                            label={`TOTAL · ${trendWithTotal.list.length} ${trendWithTotal.list.length === 1 ? 'MONTH' : 'MONTHS'}`}
-                            totalValue={trendWithTotal.total.value}
-                            totalBills={trendWithTotal.total.bills}
-                            totalPieces={trendWithTotal.total.pieces}
-                            avgTicket={trendWithTotal.total.avgTicket}
-                            byCategory={trendWithTotal.total.byCategory || []}
-                        />
-                    )}
-
-                    {busy && !data && <CardGridSkeleton cards={6} />}
-
-                    {trendWithTotal.list.length > 0 && (
-                        <SalesTrendLineChart
-                            data={trendWithTotal.list}
-                            xKey="month"
-                            xLabel={prettyMonth}
-                            headTitle="Monthly trend"
-                        />
-                    )}
-
-                    {trendWithTotal.list.length > 0 && (
-                        <SalesCadenceToggle
-                            open={showMonthBreakdown}
-                            onToggle={() => setShowMonthBreakdown((s) => !s)}
-                            label="month-by-month breakdown"
-                            count={trendWithTotal.list.length}
-                            unit={trendWithTotal.list.length === 1 ? 'month' : 'months'}
-                            id="sales-rso-month-list"
-                        />
-                    )}
-
-                    <AnimatePresence initial={false}>
-                        {showMonthBreakdown && trendWithTotal.list.length > 0 && (
-                            <motion.div
-                                id="sales-rso-month-list"
-                                key="trend-month-list"
-                                initial={{ height: 0, opacity: 0 }}
-                                animate={{ height: 'auto', opacity: 1 }}
-                                exit={{ height: 0, opacity: 0 }}
-                                transition={{ duration: 0.3, ease: STAGGER_EASE }}
-                                style={{ overflow: 'hidden' }}
-                            >
-                                <motion.div
-                                    className="sales-daily-rows"
-                                    role="list"
-                                    initial="hidden"
-                                    animate="show"
-                                    variants={DAILY_LIST_VARIANTS}
-                                >
-                                    {trendWithTotal.list.map((m) => (
-                                        <SalesPeriodRow
-                                            key={m.month}
-                                            row={m}
-                                            isOpen={!!openMonths[m.month]}
-                                            onToggle={() => toggleMonth(m.month)}
-                                        />
-                                    ))}
-                                </motion.div>
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
-
-                    {trendWithTotal.list.length > 0 && <CatLegend />}
-
-                    {!busy && !trendWithTotal.list.length && (
-                        <div className="sov-empty">No monthly trend data.</div>
-                    )}
-                </div>
-            </Section>
-
-            {/* ── Product Mix (master → sub-cat drill) ── */}
-            <Section
-                id="srd-products"
-                title="Product Pulse"
-                sub="master category · click to drill into sub-categories"
-            >
-                <AsyncContentRegion
-                    busy={busy && !data}
-                    ready={!!data}
-                    minHeight={240}
-                    skeleton={<CardGridSkeleton cards={4} />}
-                >
-                    {data && (
-                        <motion.div
-                            className="sales-daily-rows"
-                            role="list"
-                            initial="hidden"
-                            animate="show"
-                            variants={DAILY_LIST_VARIANTS}
-                        >
-                            {CAT_ORDER.map((slug) => {
-                                const mc = (data?.byCategory || []).find((c) => c.slug === slug) || { value: 0, pieces: 0, pct: 0 };
-                                const childs = subsByMaster.get(slug) || [];
-                                const bills = childs.reduce((a, s) => a + (s.bills || 0), 0);
-                                const hasData = (mc.value || 0) > 0 || childs.length > 0;
-                                const grandValue = data?.totals?.value || 0;
-                                /* Sub-cats render as their own mini-card grid in
-                                 * extras — the standard 4-cat grid stays hidden. */
-                                const subCards = (
-                                    <ProductSubcategoryCards
-                                        rows={childs}
-                                        masterValue={Number(mc.value) || 0}
-                                        grandValue={Number(grandValue) || 0}
-                                        masterLabel={CAT_LABEL(slug)}
-                                    />
-                                );
-                                return (
-                                    <SalesEntityRow
-                                        key={slug}
-                                        row={{ value: mc.value || 0, bills, pieces: mc.pieces || 0, avgTicket: 0 }}
-                                        isOpen={!!openMasters[slug] && hasData}
-                                        onToggle={() => hasData && toggleMaster(slug)}
-                                        badge={(
-                                            <span
-                                                aria-hidden
-                                                className="sdx-catdot"
-                                                style={{ background: DRILL_CAT_COLOR[slug] }}
-                                            />
-                                        )}
-                                        title={CAT_LABEL(slug)}
-                                        subtitle={`${Number(mc.pct || 0).toFixed(1)}% share`}
-                                        extras={subCards}
-                                        showCategoryGrid={false}
-                                    />
-                                );
-                            })}
-                        </motion.div>
-                    )}
-                </AsyncContentRegion>
-            </Section>
-            </>
-            )}
-        </div>
-    );
+                <Section id="rso-products" title="Product contribution" sub={rangeLabel}>
+                    <AppDataTable rows={masterRows} columns={masterColumns} caption="RSO categories and sub-categories" density="compact"
+                        getRowId={row => row.slug} expanded={openMasters} onExpandedChange={setOpenMasters} expandLabel={row => `${row.label} sub-categories`}
+                        renderExpandedRow={row => <ProductSubcategories key={`${filterKey}/${row.slug}`} rows={subsByMaster.get(row.slug) || []} label={row.label} />}
+                        mobileCard={row => <MobileDataCard title={row.label} fields={masterColumns.slice(1).map(column => ({ label: column.label, value: column.render(row) }))} />} />
+                </Section>
+            </>}
+        </>}
+    </PageContainer>;
 };
-
 export default SalesRsoDetail;

@@ -11,6 +11,7 @@
     ───────────────────────────────────────────────────────────────────── */
 import 'dotenv/config';
 import { pool } from '../src/config/db.js';
+import { readStockHealGaps } from '../src/services/stockHealing.service.js';
 
 const banner = (t) => console.log(`\n${'─'.repeat(70)}\n${t}\n${'─'.repeat(70)}`);
 
@@ -151,31 +152,19 @@ const DETECTORS = [
          WHERE s._branch_id IS NULL OR COALESCE(s.cats_count,0)=0 GROUP BY 1 ORDER BY 1`,
     },
     {
-        name: 'stock', args: [30, 14, 2],
-        sql: `
-        WITH active_branches AS (
-            SELECT v.id AS _branch_id, v.active_since
-              FROM core.v_active_branches v
-             WHERE v.is_active AND v.active_since IS NOT NULL
-               AND (EXISTS (SELECT 1 FROM inventory.branch_day_sync s WHERE s._branch_id=v.id AND s.rows_count>0
-                             AND s.snapshot_date >= CURRENT_DATE - ($2||' days')::interval)
-                 OR EXISTS (SELECT 1 FROM sales.transactions t WHERE t._branch_id=v.id
-                             AND t.sale_date >= CURRENT_DATE - ($2||' days')::interval))),
-        peer_dates AS (
-            SELECT snapshot_date FROM inventory.branch_day_sync
-             WHERE snapshot_date BETWEEN CURRENT_DATE - ($1||' days')::interval AND CURRENT_DATE - INTERVAL '1 day'
-               AND rows_count > 0 GROUP BY snapshot_date HAVING COUNT(DISTINCT _branch_id) >= $3),
-        expected AS (
-            SELECT pd.snapshot_date AS d, ab._branch_id AS b FROM peer_dates pd CROSS JOIN active_branches ab
-             WHERE ab.active_since IS NOT NULL AND pd.snapshot_date >= ab.active_since)
-        SELECT br.code AS branch, COUNT(*)::int AS n,
-               to_char(MIN(e.d),'YYYY-MM-DD') AS mn, to_char(MAX(e.d),'YYYY-MM-DD') AS mx
-          FROM expected e
-          LEFT JOIN inventory.branch_day_sync s ON s.snapshot_date=e.d AND s._branch_id=e.b
-          JOIN core.branches br ON br.id = e.b
-         WHERE s._branch_id IS NULL OR COALESCE(s.rows_count,0)=0 GROUP BY 1 ORDER BY 1`,
-    },
-];
+        name: 'stock',
+        async read() {
+            const cells=await readStockHealGaps(),byBranch=new Map();
+            for(const cell of cells){
+                const entry=byBranch.get(cell._branch_code)||{branch:cell._branch_code,n:0,mn:cell.snapshot_date,mx:cell.snapshot_date};
+                entry.n+=1;
+                if(cell.snapshot_date<entry.mn)entry.mn=cell.snapshot_date;
+                if(cell.snapshot_date>entry.mx)entry.mx=cell.snapshot_date;
+                byBranch.set(cell._branch_code,entry);
+            }
+            return {rows:[...byBranch.values()].sort((a,b)=>a.branch.localeCompare(b.branch))};
+        },
+    },];
 
 banner('Branch opening dates (core.v_active_branches)');
 console.table((await pool.query(
@@ -185,7 +174,7 @@ console.table((await pool.query(
 banner('What each detector WOULD queue right now (read-only)');
 for (const d of DETECTORS) {
     try {
-        const { rows } = await pool.query(d.sql, d.args);
+        const { rows } = d.read ? await d.read() : await pool.query(d.sql, d.args);
         console.log(`\n  ${d.name}`);
         if (!rows.length) { console.log('      (nothing — clean)'); continue; }
         for (const r of rows) console.log(`      ${String(r.branch).padEnd(6)} ${String(r.n).padStart(4)}   ${r.mn} … ${r.mx}`);

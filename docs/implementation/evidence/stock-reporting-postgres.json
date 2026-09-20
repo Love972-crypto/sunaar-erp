@@ -1,0 +1,9 @@
+{
+  "fixtureOnly": true,
+  "database": "owned empty localhost PostgreSQL 18.6",
+  "stockReadTests": {"passed":14,"failed":0,"skipped":0},
+  "capacitySourceRegression": {"passed":23,"failed":0,"skipped":0},
+  "capacityPostgresRerun": {"passed":2,"failed":0,"skipped":0},
+  "checks": ["authorized active roster including missing and pre-opening states","repeatable-read roster/facts/count/rows/source version","exact PostgreSQL numeric amount and weight","source-owned complete manifest plus current content fingerprint","legacy count-only proof is not certification","expired current-day empty proof preserves unknown stock","tag history branch authorization","branch filter metadata matches row scope","fixed-15 paging and current branch labels","invalid source/filter values remain unknown or reject","source mutation during read preserves coherent response","no-scope source publication chronology guard"],
+  "limits": ["no live database or source synchronization","upstream source completeness and production mappings not certified","latest stock canonical table migration remains separate","broad build scheduling owned by root task"]
+}

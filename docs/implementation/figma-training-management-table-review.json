@@ -1,0 +1,14 @@
+{
+  "figma": "bSw3PYUgn9EGVOecAeUVT1",
+  "loadedComparison": "Source table/captions/source uppercase corrected and visually inspected; native shared footer typography updated; existing pagination glyphs retained",
+  "pending": "Empty/loading/error variants mirror corrected shared compact state144px +footer60.8 +border1.6. Original6-row loaded register grows455.35px; not a claim of equal loaded vs recovery heights.",
+  "typographyCorrection": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"mutatedNodeIds\":[\"106:86\",\"106:88\",\"106:90\",\"106:92\",\"106:94\",\"106:96\",\"106:101\",\"106:103\",\"106:106\",\"106:109\",\"106:111\",\"106:113\",\"106:135\",\"106:137\",\"106:140\",\"106:143\",\"106:145\",\"106:147\",\"106:169\",\"106:171\",\"106:174\",\"106:177\",\"106:179\",\"106:181\",\"106:203\",\"106:205\",\"106:208\",\"106:211\",\"106:213\",\"106:215\",\"106:237\",\"106:239\",\"106:242\",\"106:245\",\"106:247\",\"106:249\",\"106:271\",\"106:273\",\"106:276\",\"106:279\",\"106:281\",\"106:283\"],\"fonts\":[\"Oswald\"]}"
+      }
+    ],
+    "isError": false
+  }
+}

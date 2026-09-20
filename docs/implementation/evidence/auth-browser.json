@@ -1,0 +1,253 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "immediateForm": "pass",
+      "touchAndOswald": "pass",
+      "emailOtpReset": "pass",
+      "leadingZeroOtp": "pass",
+      "overflow": "none"
+    },
+    {
+      "firstInvalidFocus": "pass",
+      "duplicateSignInAndCodeRequests": "blocked",
+      "signIn503Recovery": "pass",
+      "generic401ClearsPasswordOnly": "pass",
+      "failedCodeSendRetry": "pass",
+      "invalidOtpRetry": "pass",
+      "resendClearsOldOtp": "pass",
+      "expiredResetRestart": "pass"
+    },
+    {
+      "authorizedReturnSearchAndHash": "pass",
+      "missingDisplayNameDoesNotBreakSignIn": "pass"
+    },
+    {
+      "role": "vendor",
+      "destination": "/vendor/dashboard",
+      "externalReturnRejected": "pass"
+    },
+    {
+      "role": "inventory",
+      "destination": "/stock/dashboard",
+      "externalReturnRejected": "pass"
+    },
+    {
+      "role": "super_admin",
+      "destination": "/dashboard",
+      "externalReturnRejected": "pass"
+    },
+    {
+      "collapsedRail": "role=group flyout",
+      "enterFocusesFirstChild": "pass",
+      "escapeReturnsFocus": "pass",
+      "focusOutCloses": "pass",
+      "linkReturnsFocus": "pass",
+      "hoverPreview": "pass",
+      "brandMark": "pass",
+      "roleChipDot": "removed"
+    },
+    {
+      "width": 360,
+      "drawerRowsMeasured": 33,
+      "minRowHeight": 44
+    },
+    {
+      "width": 390,
+      "drawerRowsMeasured": 33,
+      "minRowHeight": 44
+    },
+    {
+      "targetsRedirectKeepsMonth": "2026-06",
+      "incentiveRedirectKeepsMonth": "2026-05",
+      "hashKept": "pass"
+    },
+    {
+      "width": 390,
+      "trainingViewer": {
+        "main": 1,
+        "nestedMain": 0,
+        "h1": 1,
+        "h1Text": "Synthetic showroom greeting video"
+      },
+      "captionsNote": "shown"
+    },
+    {
+      "width": 1440,
+      "trainingViewer": {
+        "main": 1,
+        "nestedMain": 0,
+        "h1": 1,
+        "h1Text": "Synthetic showroom greeting video"
+      },
+      "captionsNote": "shown"
+    },
+    {
+      "role": "inventory",
+      "unauthorizedHome": "/stock/dashboard",
+      "loop": "none",
+      "signOut": "pass"
+    },
+    {
+      "role": "vendor",
+      "unauthorizedHome": "/vendor/dashboard",
+      "loop": "none",
+      "signOut": "pass"
+    },
+    {
+      "role": "admin",
+      "unauthorizedHome": "/dashboard",
+      "loop": "none",
+      "signOut": "pass"
+    },
+    {
+      "signedOutRecovery": "sign in",
+      "unknownRoleRecovery": "sign out only"
+    }
+  ],
+  "pageErrors": [],
+  "blockedExternal": [],
+  "authRequests": [
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "login",
+    "login",
+    "forgot-password",
+    "forgot-password",
+    "verify-otp",
+    "forgot-password",
+    "verify-otp",
+    "reset-password",
+    "login",
+    "login",
+    "login",
+    "login",
+    "login",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "me",
+    "login",
+    "me",
+    "me",
+    "me",
+    "me",
+    "logout",
+    "login",
+    "me",
+    "me",
+    "me",
+    "me",
+    "logout",
+    "login",
+    "me",
+    "me",
+    "me",
+    "me",
+    "logout",
+    "login",
+    "logout"
+  ],
+  "decorativeRequests": [],
+  "unexpectedWrites": [],
+  "trainingWrites": [
+    "/api/training/resources/42/media-ticket",
+    "/api/training/resources/42/sessions",
+    "/api/training/resources/42/media-ticket",
+    "/api/training/resources/42/sessions"
+  ],
+  "targetReads": [
+    "/api/targets/dashboard?month=2026-06",
+    "/api/targets/dashboard?month=2026-05",
+    "/api/targets/branches",
+    "/api/targets/incentive-payout?month=2026-05",
+    "/api/targets/dashboard?month=2026-09"
+  ]
+}

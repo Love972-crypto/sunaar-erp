@@ -3,11 +3,18 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 
 import { pool } from '../src/config/db.js';
-import { exportMineXlsx } from '../src/controllers/vendorOrder.controller.js';
+import { exportMineList, exportMineXlsx } from '../src/controllers/vendorOrder.controller.js';
 import { vendorOrdersRouter } from '../src/routes/vendorOrder.routes.js';
 import {
+    buildReportWorkbook,
     buildVendorOrderXlsx,
     exportOrderXlsx,
+    exportOrdersXlsx,
+    exportReceiptRegisterXlsx,
+    exportVendorOrdersXlsx,
+    getOrder,
+    listOrders,
+    normalizeOrderListFilters,
 } from '../src/services/vendorOrder.service.js';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -33,14 +40,20 @@ const SUMMARY_FIELDS = [
     'Vendor Reply',
     'Item Lines',
     'Total Pieces',
+    'Cancelled Pieces',
+    'Pieces To Supply',
 ];
 
+/* U192: what is still owed after per-line cancellation sits right after the
+   ordered quantity, and the totals count the pieces to supply. */
 const ITEM_HEADERS = [
     'Line',
     'Product',
     'Vendor Product Code',
     'Category',
     'Quantity (PCS)',
+    'Cancelled PCS',
+    'To Supply PCS',
     'Net Weight / Piece (g)',
     'Total Net Weight (g)',
     'Gross Weight / Piece (g)',
@@ -143,7 +156,7 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
                 snapshot_gross_weight: '4.43',
                 snapshot_diamond_carat: '0.44',
                 snapshot_primary_photo: 'PRIVATE-CATALOG-PHOTO.jpg',
-                primary_photo_url: '/api/photos/900000301',
+                primary_photo_url: '/api/vendors/products/photos/900000301?exp=1893456000&sig=PRIVATE-SIGNED-PHOTO-LINK-SIGNATURE-0000001',
             },
             {
                 id: 900000102,
@@ -157,7 +170,7 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
                 snapshot_gross_weight: 2.9,
                 snapshot_diamond_carat: 0.13,
                 snapshot_primary_photo: 'PRIVATE-CATALOG-PHOTO-2.jpg',
-                primary_photo_url: '/api/photos/900000302',
+                primary_photo_url: '/api/vendors/products/photos/900000302?exp=1893456000&sig=PRIVATE-SIGNED-PHOTO-LINK-SIGNATURE-0000002',
             },
         ],
     });
@@ -170,7 +183,8 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
     assert.ok(exported.buffer.length > 0);
 
     const workbook = readWorkbook(exported.buffer);
-    assert.deepEqual(workbook.SheetNames, ['Order Summary', 'Category Summary', 'Items']);
+    // SEC-19 (W7-04): the shared 'Report info' sheet opens every server export.
+    assert.deepEqual(workbook.SheetNames, ['Report info', 'Order Summary', 'Category Summary', 'Items']);
 
     const summaryRows = sheetRows(workbook, 'Order Summary');
     assert.deepEqual(summaryRows.map(([field]) => field), SUMMARY_FIELDS);
@@ -192,6 +206,8 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
     assert.equal(summary['Vendor Reply'], 'Accepted for production.');
     assert.equal(summary['Item Lines'], 2);
     assert.equal(summary['Total Pieces'], 3);
+    assert.equal(summary['Cancelled Pieces'], 0);
+    assert.equal(summary['Pieces To Supply'], 3);
 
     for (const [field, unsafeValue] of Object.entries({
         Vendor: formulaLikeValues.vendor_name,
@@ -209,25 +225,24 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
         assert.equal(summarySheet[address].f, undefined,
             `${address} must remain plain text, never an Excel formula`);
     }
-    assert.equal(summarySheet.B19.t, 'n');
-    assert.equal(summarySheet.B20.t, 'n');
+    for (const address of ['B19', 'B20', 'B21', 'B22']) assert.equal(summarySheet[address].t, 'n', `${address} is a number`);
 
-    /* Category rollup sheet — totals are per-piece values × quantity, gold
-       and PJWS lead with weight, diamond with carat, and the sheet closes on
-       an order total. Same numbers the detail screen and the PDF print. */
+    /* Category rollup sheet — totals are per-piece values × pieces to supply,
+       gold and PJWS lead with weight, diamond with carat, and the sheet closes
+       on an order total. Same numbers the detail screen and the PDF print. */
     const categoryRows = sheetRows(workbook, 'Category Summary');
     assert.deepEqual(categoryRows[0], [
-        'Category', 'Product', 'Item Lines', 'Pieces',
+        'Category', 'Product', 'Item Lines', 'Cancelled Pieces', 'Pieces To Supply',
         'Net Weight (g)', 'Gross Weight (g)', 'Diamond (ct)',
     ]);
     assert.deepEqual(categoryRows.slice(1), [
         /* Gold Plain sorts first (catalog order), 1 pc at 2.86 g. */
-        ['Gold Plain', 'All products', 1, 1, 2.86, 2.9, 0.13],
-        ['Gold Plain', 'BRACELET LADIES', 1, 1, 2.86, 2.9, 0.13],
+        ['Gold Plain', 'All products', 1, 0, 1, 2.86, 2.9, 0.13],
+        ['Gold Plain', 'BRACELET LADIES', 1, 0, 1, 2.86, 2.9, 0.13],
         /* Diamond line is qty 2, so 4.34 g and 0.44 ct each are doubled. */
-        ['Diamond Jewellery', 'All products', 1, 2, 8.68, 8.86, 0.88],
-        ['Diamond Jewellery', 'BRACELET LADIES', 1, 2, 8.68, 8.86, 0.88],
-        ['Total', '', 2, 3, 11.54, 11.76, 1.01],
+        ['Diamond Jewellery', 'All products', 1, 0, 2, 8.68, 8.86, 0.88],
+        ['Diamond Jewellery', 'BRACELET LADIES', 1, 0, 2, 8.68, 8.86, 0.88],
+        ['Total', '', 2, 0, 3, 11.54, 11.76, 1.01],
     ]);
 
     const itemsRows = sheetRows(workbook, 'Items');
@@ -237,6 +252,8 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
         'BRACELET LADIES',
         'LMD0998',
         'Diamond Jewellery',
+        2,
+        0,
         2,
         4.34,
         8.68,
@@ -251,6 +268,8 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
         'LMD5530',
         'Gold Plain',
         1,
+        0,
+        1,
         2.86,
         2.86,
         2.9,
@@ -261,8 +280,8 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
 
     const itemsSheet = workbook.Sheets.Items;
     for (const address of [
-        'A2', 'E2', 'F2', 'G2', 'H2', 'I2', 'J2', 'K2',
-        'A3', 'E3', 'F3', 'G3', 'H3', 'I3', 'J3', 'K3',
+        'A2', 'E2', 'F2', 'G2', 'H2', 'I2', 'J2', 'K2', 'L2', 'M2',
+        'A3', 'E3', 'F3', 'G3', 'H3', 'I3', 'J3', 'K3', 'L3', 'M3',
     ]) {
         assert.equal(itemsSheet[address].t, 'n', `${address} must be a numeric Excel cell`);
     }
@@ -284,7 +303,10 @@ test('buildVendorOrderXlsx emits the exact vendor-safe catalog workbook contract
         'PRIVATE-CATALOG-SOURCE-LINE-2',
         'PRIVATE-CATALOG-PHOTO.jpg',
         'PRIVATE-CATALOG-PHOTO-2.jpg',
+        // U244: photo URLs are signed links now; neither the route nor a signature is ever exported.
+        '/products/photos/',
         '/api/photos/',
+        'PRIVATE-SIGNED-PHOTO-LINK-SIGNATURE',
     ]) {
         assert.equal(exportedValues.includes(privateValue), false,
             `workbook must not expose internal value "${privateValue}"`);
@@ -338,6 +360,8 @@ test('buildVendorOrderXlsx exports self-contained replacement snapshot fields', 
         'VPC-991',
         'PJWS Jewellery',
         1,
+        0,
+        1,
         20.5,
         20.5,
         22.75,
@@ -351,6 +375,39 @@ test('buildVendorOrderXlsx exports self-contained replacement snapshot fields', 
         exportedValues,
         /900000401|PRIVATE-REPLACEMENT-(?:BATCH|SOURCE-LINE|PHOTO)|\/api\/uploads\//,
     );
+});
+
+test('U192: cancelled pieces leave the vendor workbook\'s totals; ordered, cancelled and to-supply pieces are all shown', () => {
+    const exported = buildVendorOrderXlsx(baseOrder({
+        items: [
+            /* The staff line picture: 10 ordered, 4 cancelled after confirmation. */
+            { quantity: 10, cancelled_qty: 4, line_cancelled_pcs: 4, snapshot_name: 'RING', snapshot_vendor_tag_id: 'R-1',
+                snapshot_master_category: 'gold-plain', snapshot_net_weight: 2, snapshot_gross_weight: 2.5, snapshot_diamond_carat: null },
+            /* The vendor projection carries only cancelled_qty: a fully cancelled line. */
+            { quantity: 3, cancelled_qty: 3, snapshot_name: 'BANGLE', snapshot_vendor_tag_id: 'B-1',
+                snapshot_master_category: 'gold-plain', snapshot_net_weight: 10, snapshot_gross_weight: 11, snapshot_diamond_carat: null },
+            { quantity: 4, cancelled_qty: 1, snapshot_name: 'SOLITAIRE', snapshot_vendor_tag_id: 'S-1',
+                snapshot_master_category: 'diamond-jewellery', snapshot_net_weight: 3, snapshot_gross_weight: 3.25, snapshot_diamond_carat: 0.5 },
+        ],
+    }));
+    const workbook = readWorkbook(exported.buffer);
+    const summary = Object.fromEntries(sheetRows(workbook, 'Order Summary').slice(1));
+    assert.deepEqual([summary['Total Pieces'], summary['Cancelled Pieces'], summary['Pieces To Supply']], [17, 8, 9]);
+
+    const items = sheetRows(workbook, 'Items');
+    assert.deepEqual(items[0].slice(4, 7), ['Quantity (PCS)', 'Cancelled PCS', 'To Supply PCS']);
+    assert.deepEqual(items[1], [1, 'RING', 'R-1', 'Gold Plain', 10, 4, 6, 2, 12, 2.5, 15, '', '']);
+    assert.deepEqual(items[2], [2, 'BANGLE', 'B-1', 'Gold Plain', 3, 3, 0, 10, 0, 11, 0, '', ''], 'a fully cancelled line totals 0');
+    assert.deepEqual(items[3], [3, 'SOLITAIRE', 'S-1', 'Diamond Jewellery', 4, 1, 3, 3, 9, 3.25, 9.75, 0.5, 1.5]);
+
+    const categories = sheetRows(workbook, 'Category Summary');
+    assert.deepEqual(categories.at(-1), ['Total', '', 3, 8, 9, 21, 24.75, 1.5], 'the rollup counts pieces to supply');
+    const gold = categories.find((row) => row[0] === 'Gold Plain' && row[1] === 'All products');
+    assert.deepEqual(gold, ['Gold Plain', 'All products', 2, 7, 6, 12, 15, 0]);
+
+    const info = sheetRows(workbook, 'Report info').flat().map(String).join(' | ');
+    assert.match(info, /Pieces to supply/);
+    assert.match(info, /weight totals count the pieces to supply/);
 });
 
 test('formula-like branch, remarks, product, code, and category values stay plain text', () => {
@@ -521,7 +578,7 @@ test('vendor export controller validates IDs, sends XLSX headers, and hides unow
         assert.ok(Buffer.isBuffer(success.state.ended));
         assert.deepEqual(
             readWorkbook(success.state.ended).SheetNames,
-            ['Order Summary', 'Category Summary', 'Items'],
+            ['Report info', 'Order Summary', 'Category Summary', 'Items'],
         );
 
         const missing = responseHarness();
@@ -564,4 +621,447 @@ test('vendor XLSX route is GET-only, vendor-only, and wired to exportMineXlsx', 
     assert.equal(callGuard({ role: 'admin' }).status, 403);
     assert.equal(callGuard({ role: 'inventory' }).status, 403);
     assert.equal(callGuard(undefined).status, 401);
+});
+
+/* ─── W5-02 server exports (RCPT-23) ─────────────────────────────────── */
+
+const EXPORT_NOW = new Date('2026-07-20T06:00:00.000Z');
+const showroomManager = { role: 'branch_manager', account_type: 'employee', sub: 41, branch_ids: [4] };
+const inventoryUser = { role: 'inventory', account_type: 'employee', sub: 42, branch_ids: [] };
+
+const withQuery = async (query, work) => {
+    const original = pool.query;
+    pool.query = query;
+    try { return await work(); } finally { pool.query = original; }
+};
+
+test('buildReportWorkbook: the Report info sheet first, then the data sheet; numbers stay numeric, text is formula-safe, blanks stay blank', () => {
+    const built = buildReportWorkbook({
+        sheetName: 'Orders',
+        headers: ['Order No', 'Outstanding PCS', 'Vendor'],
+        rows: [['1001', 5, '=HYPERLINK("x")'], ['VO-2', null, undefined]],
+        info: [['Report', 'Vendor orders'], ['Rows', 2], ['Search', '+SUM(1,2)']],
+        filenameStem: 'vendor-orders',
+        generatedAt: EXPORT_NOW,
+    });
+    assert.equal(built.filename, 'vendor-orders-2026-07-20.xlsx');
+    assert.equal(built.contentType, XLSX_MIME);
+    const workbook = readWorkbook(built.buffer);
+    assert.deepEqual(workbook.SheetNames, ['Report info', 'Orders']);
+    const sheet = workbook.Sheets.Orders;
+    assert.equal(sheet.A2.t, 's', 'a numeric-looking order number stays text');
+    assert.equal(sheet.A2.v, '1001');
+    assert.equal(sheet.B2.t, 'n');
+    assert.equal(sheet.C2.v, `'=HYPERLINK("x")`);
+    assert.deepEqual(sheetRows(workbook, 'Orders')[2], ['VO-2', '', ''], 'missing values stay blank, never zero');
+    // Report info cells are all text; unset metadata reads 'Not available', never blank or 0.
+    assert.deepEqual(sheetRows(workbook, 'Report info'), [
+        ['Field', 'Value'], ['Report', 'Vendor orders'],
+        ['Generated (IST)', '20-Jul-2026 11:30:00 IST'], ['Generated (ISO 8601)', '2026-07-20T11:30:00+05:30'],
+        ['Timezone', 'Asia/Kolkata (IST)'], ['Access scope', 'Not available'], ['Date basis', 'Not available'],
+        ['Data as of', 'Not available'], ['Coverage', 'Not available'], ['Rows', '2'], ['Search', "'+SUM(1,2)"],
+    ]);
+    for (const name of workbook.SheetNames) {
+        for (const cell of Object.values(workbook.Sheets[name])) {
+            if (cell && typeof cell === 'object' && 'v' in cell) assert.equal(cell.f, undefined);
+        }
+    }
+});
+
+test('list export: the same WHERE and parameters as the list, unpaged, pieces blank when unknown, IST stamps and a Report info sheet', async () => {
+    const calls = [];
+    const exportRows = [
+        { order_no: '1001', order_type: 'catalog', vendor_name: 'Vendor Twelve', branch_code: 'TEST', branch_name: 'Fixture Showroom', status: 'completed',
+            created_at: '2026-07-01T04:30:00.000Z', submitted_at: null, sent_at: '2026-07-01T05:00:00.000Z', confirmed_at: null, dispatched_at: null, dispatch_reference: null,
+            completed_at: '2026-07-10T06:00:00.000Z', cancelled_at: null, rejected_at: null, lines: 2, pieces: 5,
+            committed_pcs: 5, cancelled_pcs: 0, reflected_pcs: 0, outstanding_pcs: 5, receipt_state: 'awaiting_receipt' },
+        { order_no: 'VO-LEGACY', order_type: 'replacement', vendor_name: 'Vendor Twelve', branch_code: 'TEST', branch_name: 'Fixture Showroom', status: 'completed',
+            created_at: '2026-06-01T04:30:00.000Z', submitted_at: null, sent_at: null, confirmed_at: null, dispatched_at: null, dispatch_reference: null,
+            completed_at: null, cancelled_at: null, rejected_at: null, lines: 1, pieces: 1,
+            committed_pcs: null, cancelled_pcs: null, reflected_pcs: null, outstanding_pcs: null, receipt_state: 'not_applicable' },
+    ];
+    const filters = normalizeOrderListFilters({ q: '=cmd', status: 'completed', branch_id: '4', receipt_state: 'awaiting_receipt,not_applicable' });
+    const exported = await withQuery(async (sql, params = []) => {
+        calls.push({ sql, params });
+        if (/^\s*SELECT COUNT\(\*\)::int AS total/.test(sql)) return { rows: [{ total: 2 }], rowCount: 1 };
+        if (/ORDER BY o\.created_at DESC, o\.id DESC\s+LIMIT \$\d+ OFFSET/.test(sql)) return { rows: [], rowCount: 0 };
+        return { rows: exportRows, rowCount: exportRows.length };
+    }, async () => {
+        const listed = await listOrders({ filters, actor: showroomManager, limit: 15, offset: 0, now: EXPORT_NOW });
+        assert.equal(listed.total, 2);
+        return exportOrdersXlsx(filters, showroomManager, { now: EXPORT_NOW });
+    });
+    const [count, , exportCall] = calls;
+    const whereOf = (sql) => sql.slice(sql.indexOf('WHERE (o.order_no ILIKE')).replace(/\s+ORDER BY[\s\S]*$/, '').trim();
+    assert.ok(whereOf(count.sql).length > 20);
+    assert.equal(whereOf(exportCall.sql), whereOf(count.sql), 'the export selects exactly the listed orders');
+    assert.deepEqual(exportCall.params.slice(0, -1), count.params, 'same bound filters, plus the row ceiling');
+    assert.equal(exportCall.params.at(-1), 50001);
+    assert.doesNotMatch(exportCall.sql, /OFFSET|LATERAL|product_photos/i, 'unpaged, grouped, no photo lookups');
+    assert.match(exportCall.sql, /o\.branch_id = ANY\(\$\d+::int\[\]\)/, 'the showroom scope of the screen');
+
+    const workbook = readWorkbook(exported.buffer);
+    assert.deepEqual(workbook.SheetNames, ['Report info', 'Orders']);
+    const rows = sheetRows(workbook, 'Orders');
+    assert.equal(rows.length - 1, 2, 'export rows equal the list total');
+    const header = rows[0];
+    const cell = (row, name) => row[header.indexOf(name)];
+    assert.equal(workbook.Sheets.Orders.A2.t, 's');
+    assert.equal(cell(rows[1], 'Outstanding PCS'), 5);
+    assert.equal(cell(rows[1], 'Receipt State'), 'Awaiting receipt');
+    assert.equal(cell(rows[1], 'Completed (IST)'), '10-Jul-2026 11:30:00 IST');
+    assert.equal(cell(rows[2], 'Outstanding PCS'), '', 'a legacy order without commitments is blank, not zero');
+    assert.equal(cell(rows[2], 'Order Type'), 'Replacement');
+    const info = Object.fromEntries(sheetRows(workbook, 'Report info').slice(1));
+    assert.equal(info['Generated (IST)'], '20-Jul-2026 11:30:00 IST');
+    assert.equal(info['Access scope'], 'Your assigned showrooms only');
+    assert.equal(info['Filter: Search'], "'=cmd");
+    assert.equal(info['Filter: Receipt state'], 'Awaiting receipt, Not applicable');
+    assert.match(info.Coverage, /blank, not zero/);
+
+    await withQuery(async () => ({ rows: exportRows, rowCount: 2 }), async () => {
+        await assert.rejects(exportOrdersXlsx(filters, showroomManager, { now: EXPORT_NOW, limit: 1 }), { status: 422, code: 'EXPORT_TOO_LARGE' });
+    });
+});
+
+test('list export retries without dispatch columns on 42703 and never answers RECEIPTS_NOT_CONFIGURED', async () => {
+    const calls = [];
+    const built = await withQuery(async (sql, params = []) => {
+        calls.push({ sql, params });
+        if (/\bo\.dispatched_at\b/.test(sql)) {
+            throw Object.assign(new Error('column "dispatched_at" does not exist'), { code: '42703' });
+        }
+        return { rows: [], rowCount: 0 };
+    }, async () => exportOrdersXlsx(normalizeOrderListFilters({}), showroomManager, { now: EXPORT_NOW }));
+    assert.ok(calls.some(({ sql }) => /\bo\.dispatched_at\b/.test(sql)));
+    assert.ok(calls.some(({ sql }) => /NULL::timestamptz AS dispatched_at/.test(sql)));
+    assert.equal(built.contentType, XLSX_MIME);
+});
+
+test('vendor list export (U253): only the signed-in vendor\'s sent orders, only the list filters, never receipt or approval columns', async () => {
+    const calls = [];
+    const vendorRows = [
+        { order_no: '0001', order_type: 'replacement', branch_code: 'TEST', branch_name: 'Fixture Showroom', status: 'dispatched',
+            created_at: '2026-07-01T04:30:00.000Z', sent_at: '2026-07-01T05:00:00.000Z', confirmed_at: '2026-07-02T05:00:00.000Z',
+            dispatched_at: '2026-07-05T05:00:00.000Z', dispatch_reference: '=DISPATCH', completed_at: null, cancelled_at: null, rejected_at: null,
+            lines: 2, pieces: 5 },
+    ];
+    const query = {
+        q: 'VO', status: 'dispatched', date_from: '2026-07-01', date_to: '2026-07-31',
+        /* Staff-only filters and another vendor's id: all ignored. */
+        vendor_id: '99', branch_id: '4', receipt_state: 'awaiting_receipt', outstanding: 'true', age_basis: 'sent_at', age_min: '8',
+    };
+    const exported = await withQuery(async (sql, params = []) => {
+        calls.push({ sql, params });
+        return { rows: vendorRows, rowCount: vendorRows.length };
+    }, () => exportVendorOrdersXlsx(query, { vendorId: 12, now: EXPORT_NOW }));
+
+    assert.equal(calls.length, 1, 'one unpaged statement');
+    const [{ sql, params }] = calls;
+    assert.match(sql, /o\.vendor_id = \$1/, 'the vendor filter comes first and is the signed-in vendor');
+    assert.equal(params[0], 12);
+    assert.ok(!params.includes(99) && !params.includes(4), 'another vendor or a showroom id never reaches the statement');
+    assert.match(sql, /o\.sent_at IS NOT NULL/, 'never an order the vendor was not sent');
+    assert.doesNotMatch(sql, /order_commitments|stock_receipts|outstanding_pcs|receipt_state|submitted_at|approv|created_by|OFFSET|LATERAL/i,
+        'no receipt picture, approval trail or paging');
+    assert.equal(params.at(-1), 50001);
+
+    const workbook = readWorkbook(exported.buffer);
+    assert.deepEqual(workbook.SheetNames, ['Report info', 'Orders']);
+    const [header, first] = sheetRows(workbook, 'Orders');
+    assert.deepEqual(header, [
+        'Order No', 'Order Type', 'Branch Code', 'Branch', 'Status',
+        'Created (IST)', 'Sent (IST)', 'Confirmed (IST)', 'Dispatched (IST)', 'Dispatch Reference',
+        'Completed (IST)', 'Cancelled (IST)', 'Rejected (IST)', 'Lines', 'Pieces Ordered',
+    ]);
+    for (const staffOnly of ['Committed PCS', 'Cancelled PCS', 'Reflected PCS', 'Outstanding PCS', 'Receipt State', 'Submitted (IST)', 'Vendor']) {
+        assert.equal(header.includes(staffOnly), false, `${staffOnly} is staff-only`);
+    }
+    const cell = (name) => first[header.indexOf(name)];
+    assert.equal(workbook.Sheets.Orders.A2.t, 's', 'the order number stays text, leading zeros kept');
+    assert.equal(cell('Order No'), '0001');
+    assert.equal(cell('Order Type'), 'Replacement');
+    assert.equal(cell('Dispatch Reference'), "'=DISPATCH", 'formula-safe text');
+    assert.equal(cell('Completed (IST)'), '', 'a missing date is blank');
+    assert.equal(cell('Pieces Ordered'), 5);
+    const info = Object.fromEntries(sheetRows(workbook, 'Report info').slice(1));
+    assert.equal(info['Access scope'], 'Your own orders, as sent to you');
+    assert.equal(info['Filter: Status'], 'Dispatched');
+    assert.equal(info['Filter: Created from'], '2026-07-01');
+    assert.equal(Object.keys(info).some((key) => /^Filter: (Vendor ID|Showroom ID|Receipt state|Age|Pieces outstanding)$/.test(key)), false,
+        'the staff filters are neither applied nor described');
+    assert.equal(exported.filename, 'my-orders-2026-07-20.xlsx');
+
+    await assert.rejects(exportVendorOrdersXlsx({}, { vendorId: null }), { status: 403 });
+    await withQuery(async () => ({ rows: vendorRows, rowCount: 1 }), async () => {
+        await assert.rejects(exportVendorOrdersXlsx({}, { vendorId: 12, now: EXPORT_NOW, limit: 0 }), { status: 422, code: 'EXPORT_TOO_LARGE' });
+    });
+    await withQuery(async () => ({ rows: [], rowCount: 0 }), async () => {
+        await assert.rejects(exportVendorOrdersXlsx({ date_from: '2026-07-31', date_to: '2026-07-01' }, { vendorId: 12 }), { status: 422, code: 'INVALID_DATE_RANGE' });
+    });
+});
+
+test('vendor list export controller (U253): vendors only, the vendor id from the session, XLSX headers', async () => {
+    const calls = [];
+    await withQuery(async (sql, params = []) => {
+        calls.push({ sql, params });
+        return { rows: [], rowCount: 0 };
+    }, async () => {
+        const refused = responseHarness();
+        await exportMineList({ query: {}, user: { account_type: 'employee', role: 'admin', sub: 1 } }, refused.res);
+        assert.equal(refused.state.status, 403);
+        assert.equal(calls.length, 0, 'refused before any read');
+
+        const ok = responseHarness();
+        await exportMineList({ query: { vendor_id: '99' }, user: { account_type: 'vendor', role: 'vendor', sub: 12 } }, ok.res);
+        assert.equal(ok.state.status, 200);
+        assert.equal(ok.state.headers['content-type'], XLSX_MIME);
+        assert.match(ok.state.headers['content-disposition'], /^attachment; filename="my-orders-\d{4}-\d{2}-\d{2}\.xlsx"$/);
+        assert.equal(calls[0].params[0], 12, 'the session vendor, never the query');
+    });
+    const layer = vendorOrdersRouter.stack.find((entry) => entry.route?.path === '/export.xlsx');
+    assert.ok(layer, 'GET /api/vendor/orders/export.xlsx is registered');
+    assert.equal(layer.route.stack.at(-1).handle, exportMineList);
+    assert.equal(layer.route.stack[0].handle.exportDataset, 'vendorOrders');
+});
+
+const RECEIPT_REGISTER_HEADERS = [
+    'Receipt Reference', 'Order No', 'Order Branch', 'Receiving Branch', 'Vendor', 'Received (IST)', 'Recorded By',
+    'State', 'Exception Code', 'Exception', 'Verified By', 'Verified (IST)',
+    'Received PCS', 'Reflected PCS', 'Items Outside Reviewed Scopes', 'Stock Source Reference', 'Latest Stock Snapshot Date',
+    'Accepted PCS', 'Returned PCS', 'Returned PCS (Replacement Expected)', 'Written Off PCS', 'Kept Unassigned PCS',
+    'Reversal Obligation', 'Reversal Cancelled PCS',
+];
+const DISPOSITION_HEADERS = RECEIPT_REGISTER_HEADERS.slice(17);
+
+const registerRow = (overrides) => ({
+    id: 31, source_reference: 'INWARD-9', state: 'verified', exception_code: 'RECEIPT_RECONCILIATION_PENDING',
+    received_at: '2026-07-19T04:30:00.000Z', verified_at: '2026-07-19T06:30:00.000Z', updated_at: '2026-07-19T06:30:00.000Z',
+    recorded_by_name: 'Fixture Manager', verified_by_name: 'Fixture Inventory',
+    order_id: 88, order_no: 'VO-202607-0088', vendor_name: 'Vendor Twelve', order_branch_code: 'TEST', receiving_branch_code: 'TEST',
+    received_pcs: 4, reflected_pcs: 2, unmapped_lines: 0, stock_source_references: 'SRC-1', latest_snapshot_date: '2026-07-19',
+    ...overrides,
+});
+
+/* A receipt with no resolved line: the register's CASE WHEN resolved_lines > 0
+   guard returns NULL for every figure, so the export prints blank, never 0. */
+const pendingDispositions = () => ({
+    reversal_obligation: null, reversal_cancelled_pcs: null,
+    accepted_pcs: null, returned_pcs: null, replacement_expected_pcs: null, written_off_pcs: null, kept_unassigned_pcs: null,
+});
+
+/* CLEANUP-R3-G1-FU1: there is ONE read. listReceiptRegister brings the U196
+   disposition and reversal columns back with the rest of the row, inside its
+   REPEATABLE READ READ ONLY snapshot, through pool.connect; nothing reads
+   pool.query afterwards, so this harness fails the test if anything does.
+   `schemaError` makes the first (with-dispositions) statement raise it, which
+   is how a database without the U196 columns behaves. */
+const withReceiptRegister = async ({ register, schemaError = null }, work) => {
+    const originalConnect = pool.connect;
+    const originalQuery = pool.query;
+    const statements = [];
+    const strayReads = [];
+    let connected = 0;
+    pool.connect = async () => {
+        connected += 1;
+        return {
+            query: async (sql, params = []) => {
+                statements.push({ sql, params });
+                if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [], rowCount: 0 };
+                if (schemaError && /dp\.resolved_lines/.test(sql)) throw schemaError;
+                /* The fallback read selects none of the disposition columns, so
+                   neither do its rows — the export then has nothing to print. */
+                const rows = /dp\.resolved_lines/.test(sql) ? register : register.map((row) => {
+                    const { reversal_obligation: _o, reversal_cancelled_pcs: _c, accepted_pcs: _a, returned_pcs: _r,
+                        replacement_expected_pcs: _re, written_off_pcs: _w, kept_unassigned_pcs: _k, ...rest } = row;
+                    return rest;
+                });
+                return { rows, rowCount: rows.length };
+            },
+            release() {},
+        };
+    };
+    pool.query = async (sql, params = []) => {
+        strayReads.push({ sql, params });
+        throw new Error('the receipt register must not read outside its snapshot');
+    };
+    try {
+        const result = await work({ statements, strayReads, connected: () => connected });
+        assert.deepEqual(strayReads, [], 'no second read after the register snapshot closes');
+        return result;
+    } finally {
+        pool.connect = originalConnect;
+        pool.query = originalQuery;
+    }
+};
+
+test('receipt register export: approvers only, grouped register columns with state and exception labels', async () => {
+    const register = [registerRow({ ...pendingDispositions() })];
+    await withReceiptRegister({ register }, async ({ statements, connected }) => {
+        await assert.rejects(exportReceiptRegisterXlsx({}, showroomManager), { status: 403 });
+        assert.equal(connected(), 0, 'refused before a connection is taken');
+        assert.equal(statements.length, 0, 'refused before any read');
+        await assert.rejects(exportReceiptRegisterXlsx({ state: 'lost' }, inventoryUser), { status: 422, code: 'RECEIPT_STATE_INVALID' });
+        const exported = await exportReceiptRegisterXlsx({ state: 'verified,exception', vendor_id: '12', date_from: '2026-07-01' }, inventoryUser, { now: EXPORT_NOW });
+        const registerRead = statements.find(({ sql }) => /FROM inventory\.stock_receipts r/.test(sql));
+        assert.match(registerRead.sql, /WHERE r\.state = ANY\(\$1::text\[\]\) AND o\.vendor_id = \$2 AND \(r\.received_at AT TIME ZONE 'Asia\/Kolkata'\)::date >= \$3::date/);
+        assert.deepEqual(registerRead.params, [['verified', 'exception'], 12, '2026-07-01', 50001]);
+        assert.match(registerRead.sql, /GROUP BY l\.receipt_id\) lp ON lp\.receipt_id = r\.id/);
+        assert.doesNotMatch(registerRead.sql, /LATERAL/i);
+        assert.equal(statements[0].sql, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        const workbook = readWorkbook(exported.buffer);
+        assert.deepEqual(workbook.SheetNames, ['Report info', 'Receipts']);
+        const rows = sheetRows(workbook, 'Receipts');
+        const header = rows[0];
+        assert.deepEqual(header, RECEIPT_REGISTER_HEADERS);
+        const value = (name) => rows[1][header.indexOf(name)];
+        assert.equal(value('Receipt Reference'), 'INWARD-9');
+        assert.equal(value('State'), 'Awaiting stock proof');
+        assert.equal(value('Exception'), 'Waiting for the received tags to appear in authoritative stock.');
+        assert.equal(value('Received (IST)'), '19-Jul-2026 10:00:00 IST');
+        assert.deepEqual([value('Received PCS'), value('Reflected PCS')], [4, 2]);
+        assert.equal(value('Latest Stock Snapshot Date'), '2026-07-19');
+        assert.deepEqual(DISPOSITION_HEADERS.map(value), ['', '', '', '', '', '', ''],
+            'a receipt nobody resolved line by line has blank disposition cells, never zeros');
+        assert.equal(exported.filename, 'receipt-register-2026-07-20.xlsx');
+    });
+});
+
+test('receipt register export (U196): one grouped read inside the register snapshot; resolved figures, reversal choice, blank when unknown', async () => {
+    const register = [
+        /* Resolved with nothing accepted: every figure is known, zeros included. */
+        registerRow({ id: 41, source_reference: 'INWARD-41', state: 'resolved', exception_code: null, ...pendingDispositions(),
+            accepted_pcs: 0, returned_pcs: 3, replacement_expected_pcs: 2, written_off_pcs: 1, kept_unassigned_pcs: 1 }),
+        registerRow({ id: 42, source_reference: 'INWARD-42', state: 'reversed', exception_code: null, ...pendingDispositions(),
+            accepted_pcs: 2, returned_pcs: 0, replacement_expected_pcs: 0, written_off_pcs: 0, kept_unassigned_pcs: 1,
+            reversal_obligation: 'cancel', reversal_cancelled_pcs: 2 }),
+        registerRow({ id: 43, source_reference: 'INWARD-43', state: 'reversed', exception_code: null, ...pendingDispositions(),
+            reversal_obligation: 'restore', reversal_cancelled_pcs: 0 }),
+        /* Reversed before the choice was recorded: unknown, so blank. */
+        registerRow({ id: 44, source_reference: 'INWARD-44', state: 'reversed', exception_code: null, ...pendingDispositions() }),
+        /* An exception nobody resolved line by line: blank, never zeros. */
+        registerRow({ id: 45, source_reference: 'INWARD-45', state: 'exception', exception_code: 'RECEIPT_CONDITION_EXCEPTION', ...pendingDispositions() }),
+    ];
+    await withReceiptRegister({ register }, async ({ statements }) => {
+        const exported = await exportReceiptRegisterXlsx({}, inventoryUser, { now: EXPORT_NOW });
+        const reads = statements.filter(({ sql }) => /FROM inventory\.stock_receipts r/.test(sql));
+        assert.equal(reads.length, 1, 'one read for the whole register, never a second pass');
+        const [{ sql }] = reads;
+        /* It is inside the snapshot, and the snapshot is read-only. */
+        assert.equal(statements[0].sql, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        assert.ok(statements.indexOf(reads[0]) > 0 && statements.at(-1).sql === 'COMMIT');
+        assert.match(sql, /FROM inventory\.stock_receipt_lines l\s+GROUP BY l\.receipt_id\) dp ON dp\.receipt_id = r\.id/);
+        assert.doesNotMatch(sql, /LATERAL/i);
+        for (const disposition of ['accepted_against_order', 'returned_to_vendor', 'written_off', 'retained_unassigned']) {
+            assert.match(sql, new RegExp(`l\\.disposition = '${disposition}'`), disposition);
+        }
+        assert.match(sql, /l\.disposition = 'returned_to_vendor' AND l\.replacement_expected = TRUE/);
+        assert.match(sql, /CASE WHEN dp\.resolved_lines > 0 THEN dp\.accepted_pcs END/, 'an unresolved receipt reads NULL, never 0');
+        assert.match(sql, /r\.reversal_obligation, r\.reversal_cancelled_pcs/);
+
+        const workbook = readWorkbook(exported.buffer);
+        const rows = sheetRows(workbook, 'Receipts');
+        const header = rows[0];
+        assert.deepEqual(header, RECEIPT_REGISTER_HEADERS);
+        const byReference = new Map(rows.slice(1).map((row) => [row[0], row]));
+        const cells = (reference) => DISPOSITION_HEADERS.map((name) => byReference.get(reference)[header.indexOf(name)]);
+        const state = (reference) => byReference.get(reference)[header.indexOf('State')];
+        assert.equal(state('INWARD-41'), 'Exception resolved');
+        assert.equal(state('INWARD-42'), 'Receipt reversed');
+        assert.deepEqual(cells('INWARD-41'), [0, 3, 2, 1, 1, '', '']);
+        assert.deepEqual(cells('INWARD-42'), [2, 0, 0, 0, 1, 'Cancelled from the order', 2]);
+        assert.deepEqual(cells('INWARD-43'), ['', '', '', '', '', 'Owed again', 0]);
+        assert.deepEqual(cells('INWARD-44'), ['', '', '', '', '', '', '']);
+        assert.deepEqual(cells('INWARD-45'), ['', '', '', '', '', '', ''], 'no line resolved: blank, never zeros');
+        const sheet = workbook.Sheets.Receipts;
+        const acceptedColumn = XLSX.utils.encode_col(header.indexOf('Accepted PCS'));
+        assert.equal(sheet[`${acceptedColumn}2`].t, 'n', 'a known zero stays a number');
+        assert.equal(sheet[`${acceptedColumn}4`].v, '', 'unknown stays blank, never 0');
+        const cancelledColumn = XLSX.utils.encode_col(header.indexOf('Reversal Cancelled PCS'));
+        assert.equal(sheet[`${cancelledColumn}3`].t, 'n');
+
+        const info = Object.fromEntries(sheetRows(workbook, 'Report info').slice(1));
+        assert.match(info.Coverage, /resolved line by line; blank means its pieces follow the receipt state/);
+        assert.match(info.Coverage, /same snapshot as the rest of the row/);
+        assert.match(info.Coverage, /reversed before the choice was recorded/);
+        /* One read, so there is no "changed while exporting" case left to report. */
+        assert.equal(Object.hasOwn(info, 'Receipts changed while exporting (disposition columns left blank)'), false);
+        assert.equal(info.Rows, '5');
+    });
+});
+
+test('receipt register export (U196): disposition columns missing are blank, never zero; other failures surface', async () => {
+    const register = [registerRow({ id: 51, source_reference: 'INWARD-51', state: 'resolved', exception_code: null, ...pendingDispositions(),
+        accepted_pcs: 3, returned_pcs: 0, replacement_expected_pcs: 0, written_off_pcs: 0, kept_unassigned_pcs: 0 })];
+    const missingColumn = Object.assign(new Error('column l.disposition does not exist'), { code: '42703' });
+    await withReceiptRegister({ register, schemaError: missingColumn }, async ({ statements }) => {
+        const workbook = readWorkbook((await exportReceiptRegisterXlsx({}, inventoryUser, { now: EXPORT_NOW })).buffer);
+        const [header, row] = sheetRows(workbook, 'Receipts');
+        assert.deepEqual(DISPOSITION_HEADERS.map((name) => row[header.indexOf(name)]), ['', '', '', '', '', '', '']);
+        assert.equal(row[header.indexOf('Received PCS')], 4, 'the register itself is unaffected');
+        /* The aborted statement poisons the snapshot, so the fallback opens its
+           own transaction rather than reading on inside the failed one. */
+        const kinds = statements.map(({ sql }) => (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql) ? sql.split(' ')[0] : 'SELECT'));
+        assert.deepEqual(kinds, ['BEGIN', 'SELECT', 'ROLLBACK', 'BEGIN', 'SELECT', 'COMMIT']);
+        assert.doesNotMatch(statements[4].sql, /dp\.resolved_lines/, 'the retry asks for no disposition column');
+        const info = Object.fromEntries(sheetRows(workbook, 'Report info').slice(1));
+        assert.match(info.Coverage, /no receipt disposition columns yet/);
+    });
+    /* Any other failure is still a failure: it is not mistaken for an old schema. */
+    const timeout = Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+    await withReceiptRegister({ register, schemaError: timeout }, async () => {
+        await assert.rejects(exportReceiptRegisterXlsx({}, inventoryUser, { now: EXPORT_NOW }), { code: '57014' });
+    });
+    await withReceiptRegister({ register: [] }, async ({ statements }) => {
+        const workbook = readWorkbook((await exportReceiptRegisterXlsx({}, inventoryUser, { now: EXPORT_NOW })).buffer);
+        assert.deepEqual(sheetRows(workbook, 'Receipts'), [RECEIPT_REGISTER_HEADERS]);
+        assert.equal(statements.filter(({ sql }) => /FROM inventory\.stock_receipts r/.test(sql)).length, 1,
+            'an empty register still takes exactly one read');
+    });
+});
+
+test('a hidden vendor contact leaves its workbook row out, never exports it blank', () => {
+    /* getOrder deletes vendor_email and vendor_mobile for the showroom roles
+       (W2-06), so a missing key means "hidden", not "blank". Exporting an empty
+       cell would read as if the vendor had no email or mobile — the same defect
+       U255 fixed in the PDF. */
+    const visible = baseOrder();
+    const hidden = baseOrder();
+    delete hidden.vendor_email;
+    delete hidden.vendor_mobile;
+
+    const fields = (order) => sheetRows(readWorkbook(buildVendorOrderXlsx(order).buffer), 'Order Summary').map(([field]) => field);
+    assert.deepEqual(fields(visible), SUMMARY_FIELDS, 'a vendor-contact role sees both rows');
+    assert.deepEqual(fields(hidden), SUMMARY_FIELDS.filter((field) => field !== 'Email' && field !== 'Mobile'),
+        'a showroom role gets no Email and no Mobile row at all');
+
+    /* A key that IS present but blank still exports its empty cell: that is a
+       vendor with no recorded email, not a hidden one. */
+    const blank = baseOrder({ vendor_email: '', vendor_mobile: null });
+    const blankSummary = Object.fromEntries(sheetRows(readWorkbook(buildVendorOrderXlsx(blank).buffer), 'Order Summary').slice(1));
+    assert.equal(blankSummary.Email, '');
+    assert.equal(blankSummary.Mobile, '');
+});
+
+test('staff order detail omits vendor email and mobile outside the vendor-contact roles; the vendor keeps its own contacts', async () => {
+    const detail = { ...databaseOrder, status: 'completed', branch_id: 4, submitted_at: null };
+    const read = (scope) => withQuery(async (sql) => {
+        if (/FROM vendors\.orders o/i.test(sql)) return { rows: [{ ...detail }], rowCount: 1 };
+        if (/FROM vendors\.order_items/i.test(sql)) return { rows: [databaseItem], rowCount: 1 };
+        throw new Error(`Unexpected SQL: ${sql}`);
+    }, () => getOrder(88, scope));
+    for (const role of ['branch_manager', 'manager', 'floor_manager']) {
+        const order = await read({ actor: { ...showroomManager, role } });
+        assert.equal(Object.hasOwn(order, 'vendor_email'), false, role);
+        assert.equal(Object.hasOwn(order, 'vendor_mobile'), false, role);
+        assert.equal(order.contact_person, 'Test Contact', 'the contact person stays visible');
+        assert.equal(order.outstanding_pcs, null);
+        assert.equal(order.receipt_state_label, null);
+    }
+    const inventory = await read({ actor: { ...inventoryUser, branch_ids: [4] } });
+    assert.equal(inventory.vendor_email, 'vendor12@example.com');
+    assert.equal(inventory.vendor_mobile, '9000000012');
+    const mine = await read({ vendorId: 12 });
+    assert.equal(mine.vendor_email, 'vendor12@example.com');
+    assert.equal(Object.hasOwn(mine, 'outstanding_pcs'), false, 'the vendor projection carries no receipt picture');
 });

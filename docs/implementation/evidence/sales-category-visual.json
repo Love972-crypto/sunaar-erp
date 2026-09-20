@@ -1,0 +1,192 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    1440
+  ],
+  "requests": [
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-12",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-13",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-12",
+        "to": "2026-09-12",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/pulse",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/insights/gold-plain",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches-trend",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-13",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/day",
+      "query": {
+        "date": "2026-09-12",
+        "cat": "gold-plain",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-13",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/branches",
+      "query": {
+        "from": "2026-09-12",
+        "to": "2026-09-12",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/vendors",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    },
+    {
+      "path": "/api/sales/products",
+      "query": {
+        "from": "2025-04-01",
+        "to": "2026-09-13",
+        "cat": "gold-plain",
+        "page": "1",
+        "perPage": "15",
+        "sortBy": "value",
+        "branchCodes": "AA,BB,CC,DD,HH"
+      }
+    }
+  ],
+  "errors": [],
+  "checks": [],
+  "passed": true
+}

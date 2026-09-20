@@ -105,6 +105,7 @@ CREATE OR REPLACE FUNCTION customer_reference.ingest_referral(
 ) RETURNS JSONB LANGUAGE plpgsql AS $fn$
 DECLARE
     v_branch_id INTEGER;
+    v_active    BOOLEAN;
     v_date      DATE;
     v_emp       INTEGER;
     v_mobile    TEXT;
@@ -114,11 +115,20 @@ DECLARE
     v_dup       RECORD;
 BEGIN
     -- Showroom code → rename-stable branch_id (HARD requirement)
-    SELECT id INTO v_branch_id
+    SELECT id, is_active INTO v_branch_id, v_active
       FROM core.branches
      WHERE UPPER(code) = UPPER(btrim(COALESCE(p_showroom_code, '')));
     IF v_branch_id IS NULL THEN
         RETURN jsonb_build_object('ok', false, 'error', 'unknown_showroom',
+                                  'value', p_showroom_code);
+    END IF;
+    -- A deactivated showroom takes no new work (owner decision, batch 7), and
+    -- a referral is new work. Checked here, before any insert, so the n8n
+    -- form, the in-app create (admins skip the service-level active check)
+    -- and the bulk import (ingest_referral_bulk loops over this function)
+    -- all refuse it. Existing referrals of a closed showroom stay as history.
+    IF v_active IS FALSE THEN
+        RETURN jsonb_build_object('ok', false, 'error', 'inactive_showroom',
                                   'value', p_showroom_code);
     END IF;
 

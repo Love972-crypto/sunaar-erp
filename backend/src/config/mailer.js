@@ -25,11 +25,22 @@ const sanitiseFromName = (raw = 'Sunaar The Jeweller') => raw
 const safeFromName = sanitiseFromName(process.env.MAIL_FROM_NAME);
 export const fromAddress = `"${safeFromName}" <${process.env.MAIL_FROM_EMAIL}>`;
 
-// Verify on boot (non-blocking, logs only)
-transporter.verify().then(
-    () => console.log('✓ Mailer ready  (' + process.env.MAIL_USER + ')'),
-    (err) => console.warn('⚠ Mailer not ready:', err.message)
-);
+/* Verify on boot (non-blocking, logs only) — but only when a host is actually
+ * configured. With MAIL_HOST unset nodemailer defaults to localhost:587, so
+ * every process that merely imports this module (a script, a test, a one-off
+ * CLI) opened an SMTP connection to itself, and outside a network guard it also
+ * asked the configured DNS server to resolve 'localhost' first. Nothing is
+ * sendable without a host anyway, so say so once instead (CLEANUP-R2-G4-FU3). */
+export const mailerConfigured = Boolean(process.env.MAIL_HOST);
+
+if (mailerConfigured) {
+    transporter.verify().then(
+        () => console.log('✓ Mailer ready  (' + process.env.MAIL_USER + ')'),
+        (err) => console.warn('⚠ Mailer not ready:', err.message)
+    );
+} else {
+    console.log('· Mailer not configured (MAIL_HOST unset) — no SMTP check was made and no mail can be sent.');
+}
 
 /* ─── Vendor-facing sender ───────────────────────────────────────────────
    A SECOND, independent transporter so vendor order emails go from a separate
@@ -56,11 +67,15 @@ export const vendorFromAddress = hasVendorMailer
     ? `"${vendorFromName}" <${process.env.VENDOR_MAIL_FROM_EMAIL || process.env.VENDOR_MAIL_USER}>`
     : fromAddress;
 
-if (hasVendorMailer) {
+/* Same rule for the vendor sender: a mailbox without a host is not verifiable.
+   VENDOR_MAIL_HOST falls back to MAIL_HOST, so this is the same host check. */
+if (hasVendorMailer && (process.env.VENDOR_MAIL_HOST || process.env.MAIL_HOST)) {
     vendorTransporter.verify().then(
         () => console.log('✓ Vendor mailer ready  (' + process.env.VENDOR_MAIL_USER + ')'),
         (err) => console.warn('⚠ Vendor mailer not ready:', err.message)
     );
-} else {
+} else if (!hasVendorMailer) {
     console.log('· Vendor mailer not configured (VENDOR_MAIL_USER unset) — vendor emails use the primary sender.');
+} else {
+    console.log('· Vendor mailer has a mailbox but no host (VENDOR_MAIL_HOST and MAIL_HOST unset) — no SMTP check was made.');
 }

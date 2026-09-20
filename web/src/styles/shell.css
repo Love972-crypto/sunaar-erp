@@ -1,33 +1,19 @@
-/* ============================================================
-   APP SHELL — Anvatrix visual language (reskin layer)
-   Loaded AFTER globals.css: re-skins the existing .shell / .sb /
-   .shell-topbar classes so Sidebar.jsx + AppShell.jsx keep their
-   markup and logic untouched.
+/* Sunaar shared shell, drawers and filters. Runtime semantic tokens own
+   appearance; layout rules below retain the established responsive shell. */
 
-   LEFT  — deep-indigo navigation rail (dark, concentrated vibrancy:
-           the ACTIVE item carries an indigo→violet gradient tile).
-   TOP   — white bar with a lavender wash and the thin vibrant
-           hairline on the very top edge.
-   CANVAS— light neutral with a faint grid; no more beige orbs.
-   ============================================================ */
-
-/* ---------- OSWALD EVERYWHERE (owner mandate) ----------
-   Legacy CSS sets Segoe/system/mono font-families at dozens of spots
-   with high specificity. This flattens ALL of it: every text-bearing
-   element renders in Oswald. Numbers stay aligned via tabular-nums
-   (set where tables need it), not via a mono font. */
-
-*, *::before, *::after {
+/* Oswald is the only typeface. body sets it (responsive-system.css) and text
+   inherits it, so there is no universal !important rule. Form controls and
+   code-style elements take the browser's own system or monospace font by
+   default, so they are named here. No stylesheet declares a monospace stack
+   any more (U124). :where() keeps the specificity at zero, so a rule that
+   deliberately sets another !important font on one of these elements still
+   wins. */
+:where(button, input, select, textarea, optgroup, code, kbd, samp, pre) {
     font-family: var(--font) !important;
 }
 
-/* ---------- Canvas ---------- */
+.shell { background: var(--color-canvas); }
 
-.shell {
-    background: #f6f8fc;
-}
-
-/* kill the legacy gold/emerald ambient orbs */
 .shell::before,
 .shell::after {
     content: none;
@@ -37,300 +23,285 @@
     position: relative;
 }
 
-/* faint grid so the canvas belongs to the same family as auth/splash */
 .shell-main {
-    background-image:
-        linear-gradient(rgba(99, 102, 241, 0.035) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(99, 102, 241, 0.035) 1px, transparent 1px);
-    background-size: 30px 30px;
+    background: var(--color-canvas);
 }
-
-/* ---------- Sidebar rail ---------- */
 
 .sb {
-    background:
-        radial-gradient(120% 70% at 100% 0%, rgba(124, 58, 237, 0.16) 0%, rgba(124, 58, 237, 0) 55%),
-        radial-gradient(110% 60% at 0% 100%, rgba(34, 184, 240, 0.10) 0%, rgba(34, 184, 240, 0) 55%),
-        linear-gradient(180deg, #0e0b22 0%, #141132 58%, #100d28 100%);
-    border-right: 1px solid rgba(124, 110, 220, 0.16);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    box-shadow: 8px 0 28px -18px rgba(10, 8, 32, 0.55);
+    background: var(--glass-fill-strong);
+    border-right: var(--app-border-width) solid var(--color-border);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    box-shadow: var(--shadow-card);
 }
 
-.sb-nav::-webkit-scrollbar-thumb {
-    background: rgba(148, 163, 255, 0.18);
+.sb-nav {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-text-muted) transparent;
 }
 
-/* head / brand */
+/* The side head sits plain on the sidebar surface (design canvas). */
 .sb-head {
-    border-bottom: 1px solid rgba(148, 163, 255, 0.10);
+    border-bottom: var(--app-border-width) solid var(--color-border);
+    background: transparent;
 }
 
-/* legacy responsive layer sets .brand-line size with !important —
-   match it so the full wordmark always fits the 232px rail */
 .sb-brand .brand-line {
-    color: #f2f3fa;
+    color: var(--color-text);
     font-size: var(--fs-xs) !important;
-    font-weight: 600;
-    letter-spacing: 0.06em !important;
-    line-height: 1.2 !important;
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-normal) !important;
+    line-height: var(--line-height-ui) !important;
 }
 
+/* D-tokens-18: a gold hairline rule paints --color-accent-hover. */
 .sb-brand .brand-rule {
-    width: 38px;
-    height: 2px;
-    border-radius: 2px;
-    background: linear-gradient(90deg, #22b8f0, #8b5cf6, #f5500a);
+    width: var(--space-10);
+    height: var(--app-border-width);
+    background: var(--color-accent-hover);
 }
 
-/* geometry (28px circle) is locked in globals; colours live here */
 .sb-toggle,
 .sb-close {
-    color: rgba(196, 203, 230, 0.60);
-    background: rgba(148, 163, 255, 0.08);
-    border: 1px solid rgba(148, 163, 255, 0.18);
+    color: var(--color-text-soft);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
     box-shadow: none;
 }
 
 .sb-toggle:hover,
 .sb-close:hover {
-    color: #ffffff;
-    background: rgba(124, 58, 237, 0.45);
-    border-color: rgba(148, 163, 255, 0.35);
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
 }
 
-/* nav text */
 .sb-link,
 .sb-group-head,
 .sb-sublink,
 .sb-subgroup-head {
-    color: rgba(206, 212, 236, 0.74);
+    color: var(--color-text-soft);
     font-family: var(--font);
-    font-weight: 400;
-    letter-spacing: 0.03em;
-    border-radius: 10px;
+    font-weight: var(--font-weight-body);
+    letter-spacing: var(--ls-normal);
+    border-radius: var(--r-control);
+}
+
+/* D-tokens-16: a nested category head is a control, not a caption — its 8px
+   padding around 11px caps left it 33px tall, under the canvas's 36px child
+   nav row. --control-height-sm is that 36px; touch widths raise every nav row
+   to --touch-target further down this file. */
+.sb-subgroup-head {
+    min-height: var(--control-height-sm);
 }
 
 .sb-link:hover,
 .sb-group-head:hover,
 .sb-sublink:hover,
 .sb-subgroup-head:hover {
-    color: #ffffff;
-    background: rgba(148, 163, 255, 0.08);
+    color: var(--color-text);
+    background: var(--color-surface-inset);
 }
 
-/* Icons always follow their item's text colour — the legacy theme forced
-   gold on svg at several depths with !important; flatten all of it. */
 .sb svg { color: currentColor !important; }
 .sb .sb-link.is-active svg,
 .sb .sb-sublink.is-active svg,
 .sb .sb-group-head svg,
 .sb .sb-subgroup-head svg { color: currentColor !important; }
 
-/* ACTIVE item — the one concentrated burst of vibrancy on the rail.
-   Legacy paints a dark-green + gold pill with !important; out-shout it. */
 .sb .sb-link.is-active,
 .sb .sb-sublink.is-active {
-    color: #ffffff !important;
-    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%) !important;
-    border: 1px solid rgba(148, 163, 255, 0.28) !important;
-    box-shadow:
-        0 2px 6px rgba(33, 25, 110, 0.45),
-        0 10px 22px -10px rgba(124, 58, 237, 0.55) !important;
-    letter-spacing: 0.04em !important;
-    font-weight: 500;
+    color: var(--color-text) !important;
+    background: var(--color-accent-soft) !important;
+    border: var(--app-border-width) solid var(--color-accent-border) !important;
+    box-shadow: none !important;
+    letter-spacing: var(--ls-normal) !important;
+    font-weight: var(--font-weight-label);
 }
 
 .sb .sb-link.is-active:hover,
 .sb .sb-sublink.is-active:hover {
-    color: #ffffff !important;
-    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%) !important;
-    border-color: rgba(148, 163, 255, 0.45) !important;
+    color: var(--color-text) !important;
+    background: var(--color-accent-soft) !important;
+    /* D-tokens-18: a gold rule is --color-accent-hover. */
+    border-color: var(--color-accent-hover) !important;
 }
 
-/* groups */
+/* An open group reads pearl-2 with no border; the active leaf inside keeps
+   accent-soft / accent-border (canvas .nav-i.open and .nav-i.on). */
 .sb-group.is-open > .sb-group-head,
 .sb-group.is-route-active > .sb-group-head {
-    color: #ffffff;
-}
-
-.sb-group.is-route-active > .sb-group-head {
-    background: rgba(99, 102, 241, 0.12);
+    color: var(--color-text);
+    background: var(--color-surface-inset);
+    border-color: transparent;
 }
 
 .sb-group-nested.is-open > .sb-subgroup-head {
-    color: #ffffff;
+    color: var(--color-text);
 }
 
 .sb-chev {
-    color: rgba(196, 203, 230, 0.40);
+    color: var(--color-text-muted);
 }
 
-/* children — indented with a soft guide line */
 .sb-children {
-    border-left: 1px solid rgba(148, 163, 255, 0.12);
-    margin-left: 14px;
-    padding-left: 8px;
+    border-left: var(--app-border-width) solid var(--color-border);
+    margin-left: var(--space-3);
+    padding-left: var(--space-2);
 }
 
-/* (sublink active now shares the gradient-tile treatment above) */
+.sb-group-nested .sb-children {
+    border-left-color: var(--color-border);
+}
 
-/* flyout (collapsed-rail hover panel) */
 .sb-flyout {
-    background: linear-gradient(180deg, #14112e 0%, #100d26 100%);
-    border: 1px solid rgba(148, 163, 255, 0.16);
-    border-radius: 12px;
-    box-shadow: 0 18px 44px -16px rgba(8, 6, 28, 0.7);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--elevation-dropdown);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
 
 .sb-flyout-head {
-    background: rgba(148, 163, 255, 0.08);
-    color: rgba(206, 212, 236, 0.78);
-    border-bottom: 1px solid rgba(148, 163, 255, 0.12);
+    background: var(--color-surface-inset);
+    color: var(--color-text-soft);
+    border-bottom: var(--app-border-width) solid var(--color-border);
 }
 
 .sb-flyout-body .sb-children {
-    border-left-color: rgba(148, 163, 255, 0.14);
+    border-left-color: var(--color-border);
 }
 
-/* collapsed rail: the icon that spawned the open flyout */
 .shell.sb-hidden .sb-group.has-flyout > .sb-group-head {
-    background: rgba(99, 102, 241, 0.20);
-    border-color: rgba(148, 163, 255, 0.30);
-    color: #ffffff;
+    background: var(--color-surface-inset);
+    border-color: var(--color-border-strong);
+    color: var(--color-text);
 }
 
-/* badges */
 .sidebar-nav-badge {
     font-family: var(--font);
-    font-weight: 600;
+    font-weight: var(--font-weight-heading);
 }
 
-/* footer / user chip */
 .sb-foot {
-    border-top: 1px solid rgba(148, 163, 255, 0.10);
+    border-top: var(--app-border-width) solid var(--color-border);
 }
 
 .sb-user {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 12px;
-    background: rgba(148, 163, 255, 0.07);
-    border: 1px solid rgba(148, 163, 255, 0.12);
-    border-radius: 12px;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--color-surface-inset);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
 }
 
 .sb-user-avatar {
     flex: 0 0 auto;
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    border-radius: var(--r-pill);
+    background: var(--color-surface);
+    color: var(--color-text);
     font-size: var(--fs-xs);
-    font-weight: 600;
-    letter-spacing: 0.04em;
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-normal);
 }
 
 .sb-user-info { min-width: 0; }
 
 .sb-user-name {
-    color: #f2f3fa;
+    color: var(--color-text);
     font-size: var(--fs-sm);
-    font-weight: 500;
-    letter-spacing: 0.03em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .sb-user-role {
-    color: rgba(196, 203, 230, 0.55);
+    color: var(--color-text-muted);
     font-size: var(--fs-2xs);
-    font-weight: 300;
-    letter-spacing: 0.12em;
+    font-weight: var(--font-weight-body);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
 }
 
-/* mobile scrim */
+/* One veil colour for both states (D-tokens-15). The closed scrim keeps the
+   same paint because the drawer fades out through opacity: if only .is-open
+   were painted, closing it would snap the veil away instead of fading. No
+   stylesheet declares a scrim colour literal any more. */
+.sb-scrim,
 .sb-scrim.is-open {
-    background: rgba(10, 8, 30, 0.55);
-    backdrop-filter: blur(2px);
+    background: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
+    backdrop-filter: blur(calc(var(--space-1) / 2));
 }
 
-/* ---------- Topbar ---------- */
-
-/* Geometry (fixed position, 60px height, left offset, padding) is locked
-   by the legacy layout layer in globals.css — this layer owns the SURFACE. */
 .shell-topbar {
     display: flex;
     align-items: center;
-    gap: 12px;
-    background:
-        linear-gradient(90deg, rgba(99, 102, 241, 0.10) 0%, rgba(99, 102, 241, 0) 340px),
-        #ffffff;
-    border-bottom: 1px solid rgba(18, 28, 60, 0.08);
-    box-shadow: 0 8px 24px -18px rgba(18, 28, 60, 0.18);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+    gap: var(--space-3);
+    background: var(--glass-fill-strong);
+    border-bottom: var(--app-border-width) solid var(--color-border);
+    box-shadow: none;
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
 }
 
-/* the Anvatrix signature: thin vibrant hairline on the very top edge */
 .shell-topbar::before {
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, #2563eb 0%, #6366f1 34%, #8b5cf6 62%, #d946ef 100%);
+    content: none;
 }
 
 .topbar-menu {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 10px;
-    background: #ffffff;
-    color: #3c4357;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
+    padding: 0;
+    flex-shrink: 0;
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background var(--app-motion-fast) var(--ease-ios), color var(--app-motion-fast) var(--ease-ios), border-color var(--app-motion-fast) var(--ease-ios);
 }
 
 .topbar-menu:hover {
-    background: rgba(99, 102, 241, 0.08);
-    color: #4f46e5;
-    border-color: rgba(99, 102, 241, 0.30);
+    background: var(--color-surface-inset);
+    color: var(--color-text);
+    border-color: var(--color-border-strong);
 }
 
-/* page heading */
-.topbar-page { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.topbar-page { display: flex; flex-direction: column; gap: var(--app-border-width); min-width: 0; }
 
+/* The page label is a scope/provenance marker, so it uses the ice
+   provenance tokens (Pearl & Platinum, 14-Sep-2026). Gold stays reserved
+   for actions such as the active sidebar item. */
 .topbar-page-label {
     font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.18em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
-    background: linear-gradient(90deg, #2563eb, #7c3aed);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+    color: var(--color-provenance);
+    background: var(--color-provenance-soft);
+    border: var(--app-border-width) solid var(--color-provenance-border);
+    border-radius: var(--r-pill);
 }
 
 .topbar-page-title {
     margin: 0;
     font-size: var(--fs-lg);
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: #101426;
-    line-height: 1.15;
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-normal);
+    color: var(--color-text);
+    line-height: var(--line-height-ui);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -338,361 +309,406 @@
 
 .topbar-fallback span {
     font-size: var(--fs-md);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    color: #101426;
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-normal);
+    color: var(--color-text);
 }
 
 .topbar-spacer { flex: 1; }
 
-/* role chip */
 .role-chip {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 7px 13px;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 999px;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-pill);
     font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
-    color: #3c4357;
+    color: var(--color-text-soft);
 }
 
-.role-chip .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
-}
-
-/* sign out */
 .topbar-signout {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 8px 14px;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 10px;
-    background: #ffffff;
-    color: #3c4357;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface);
+    color: var(--color-text-soft);
     font-family: var(--font);
     font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    transition: background var(--app-motion-fast) var(--ease-ios), color var(--app-motion-fast) var(--ease-ios), border-color var(--app-motion-fast) var(--ease-ios);
 }
 
 .topbar-signout:hover {
-    background: rgba(225, 29, 72, 0.06);
-    border-color: rgba(225, 29, 72, 0.30);
-    color: #be123c;
+    background: var(--color-danger-soft);
+    border-color: var(--color-danger);
+    color: var(--color-danger);
 }
 
-/* ---------- Drawers, modals & portal dialogs (app-wide reskin) ----------
-   FormDrawer / ConfirmDialog / BulkUploadDialog render on document.body —
-   the legacy cream/heritage surfaces lived in globals.css; this layer
-   moves every portal to the Anvatrix language. */
+.topbar-signout .app-button__label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.shell-skip-link {
+    position: fixed;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: var(--layer-toast);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--r-control);
+    color: var(--color-text);
+    background: var(--color-surface);
+    transform: translateY(-200%);
+}
+
+.shell-skip-link:focus { transform: none; }
+
+@media (max-width: 1024px) {
+    .sb-toggle, .sb-close {
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+        transform: none;
+    }
+
+    /* The navigation drawer is a touch surface: every row, including the
+       nested category sublinks and their subgroup heads, is at least one
+       touch target tall (globals.css leaves them at 42px or less). */
+    .sb-link,
+    .sb-group-head,
+    .sb-sublink,
+    .sb-subgroup-head {
+        min-height: var(--touch-target);
+    }
+}
 
 .drawer {
-    background: #ffffff;
-    border-left: 1px solid rgba(18, 28, 60, 0.08);
-    box-shadow: -32px 0 80px -40px rgba(18, 28, 60, 0.45);
+    background: var(--color-surface);
+    border-left: var(--app-border-width) solid var(--color-border);
+    box-shadow: var(--elevation-drawer);
 }
 
 .drawer-head {
     position: relative;
-    background: linear-gradient(90deg, rgba(99, 102, 241, 0.07) 0%, rgba(99, 102, 241, 0) 70%), #ffffff;
-    border-bottom: 1px solid rgba(18, 28, 60, 0.08);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: var(--space-3);
+    background: var(--color-surface);
+    border-bottom: var(--app-border-width) solid var(--color-border);
 }
 
-/* brand hairline on the drawer's top edge — same signature as the topbar */
+.drawer-head > div { min-width: 0; overflow-wrap: anywhere; }
+.drawer-head > .drawer-x { position: static; }
+
 .drawer-head::before {
     content: '';
     position: absolute;
     top: 0; left: 0; right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, #2563eb 0%, #6366f1 34%, #8b5cf6 62%, #d946ef 100%);
+    height: var(--app-border-width);
+    background: var(--color-border);
 }
 
-.drawer-head h3 { font-family: var(--font); color: #101426; }
-.drawer-head p  { color: #7a8398; }
+.drawer-head h3 { font-family: var(--font); color: var(--color-text); }
+.drawer-head p  { color: var(--color-text-muted); }
 
 .drawer-x,
 .modal-x,
 .pwd-eye {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 9px;
-    color: #3c4357;
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    color: var(--color-text-soft);
 }
 
 .drawer-x:hover,
 .modal-x:hover,
 .pwd-eye:hover {
-    color: #4f46e5;
-    border-color: rgba(99, 102, 241, 0.35);
-    background: rgba(99, 102, 241, 0.06);
+    color: var(--color-accent-hover);
+    border-color: var(--color-accent-border);
+    background: var(--color-accent-soft);
 }
 
 .drawer-foot {
-    background: #fbfcfe;
-    border-top: 1px solid rgba(18, 28, 60, 0.08);
+    background: var(--color-surface-muted);
+    border-top: var(--app-border-width) solid var(--color-border);
 }
 
 .drawer-scrim.is-open {
-    background: rgba(10, 8, 30, 0.50);
-    backdrop-filter: blur(2px);
+    background: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
+    backdrop-filter: blur(calc(var(--space-1) / 2));
 }
 
-/* Oswald everywhere inside drawers — kills stray mono placeholders */
 .drawer input,
 .drawer textarea,
 .drawer select {
     font-family: var(--font) !important;
-    letter-spacing: 0.02em;
+    letter-spacing: var(--ls-normal);
 }
 
-/* ── Drawer FORM rhythm — professional, tight, one scale ── */
-.drawer-head { padding: 16px 20px 13px; }
-.drawer-head h3 { font-size: var(--fs-lg); font-weight: 600; letter-spacing: 0.03em; }
-.drawer-head p  { font-size: var(--fs-xs); font-weight: 300; margin-top: 2px; }
+.drawer-head { padding: var(--space-4) var(--space-5) var(--space-3); }
+.drawer-head h3 { font-size: var(--fs-lg); font-weight: var(--font-weight-heading); letter-spacing: var(--ls-normal); }
+.drawer-head p  { font-size: var(--fs-xs); font-weight: var(--font-weight-body); margin-top: calc(var(--space-1) / 2); }
 
-.drawer-body { padding: 16px 20px 20px; }
-.drawer-foot { padding: 12px 20px; }
+.drawer-body { padding: var(--space-4) var(--space-5) var(--space-5); }
+.drawer-foot { padding: var(--space-3) var(--space-5); }
 
-.drawer .app-field { margin-bottom: 14px; }
+.drawer .app-field { margin-bottom: var(--space-4); }
 .drawer .app-field:last-child { margin-bottom: 0; }
 
 .drawer .app-field__label {
     font-size: var(--fs-2xs);
-    font-weight: 600;
-    letter-spacing: 0.12em;
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
-    color: #3c4357;
-    margin-bottom: 6px;
+    color: var(--color-text-soft);
+    margin-bottom: var(--space-1-5);
 }
 
 .drawer .app-input-shell {
-    min-height: 44px;
-    background: #fbfcfe;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 11px;
+    min-height: var(--touch-target);
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
     box-shadow: none;
 }
 
 .drawer .app-input-shell:focus-within {
-    background: #ffffff;
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    background: var(--color-surface);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 var(--space-1) var(--color-focus-ring);
 }
 
 .drawer .app-input {
-    min-height: 42px;
-    padding: 0 13px;
+    min-height: calc(var(--control-height-md) - var(--app-border-width) * 2);
+    padding: 0 var(--space-3);
     font-size: var(--fs-md);
-    color: #101426;
+    color: var(--color-text);
 }
 
-.drawer textarea.app-input { min-height: 88px; padding-top: 10px; line-height: 1.5; }
+.drawer textarea.app-input { min-height: var(--space-24); padding-top: var(--space-3); line-height: var(--line-height-ui); }
 
-.drawer .app-input::placeholder { color: #9aa3b5; font-weight: 300; }
+.drawer .app-input::placeholder { color: var(--color-text-muted); font-weight: var(--font-weight-body); }
 
 .drawer .app-field__hint {
     font-size: var(--fs-2xs);
-    font-weight: 300;
-    color: #8a93a8;
-    margin-top: 5px;
+    font-weight: var(--font-weight-body);
+    color: var(--color-text-muted);
+    margin-top: var(--space-1);
 }
 
-.drawer .app-field__error { font-size: var(--fs-2xs); color: #be123c; margin-top: 5px; }
+.drawer .app-field__error { font-size: var(--fs-2xs); color: var(--color-danger); margin-top: var(--space-1); }
 
-/* selects inside forms match inputs (44px / r11) */
-.drawer .ss-trigger { min-height: 44px; border-radius: 11px; padding: 0 13px; font-size: var(--fs-md); }
+.drawer .ss-trigger { min-height: var(--touch-target); border-radius: var(--r-control); padding: 0 var(--space-3); font-size: var(--fs-md); }
 
-.modal-scrim {
-    /* Scrim styles inherited and enhanced in globals.css */
-}
 
-/* Legacy .btn tones → Anvatrix (colors only; geometry stays legacy) */
+
 .btn-primary, .btn.btn-primary {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    background: var(--color-accent-hover);
     border-color: transparent;
-    color: #ffffff;
-    box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.55);
+    color: var(--color-text-inverse);
+    box-shadow: var(--shadow-card);
 }
-.btn-primary:hover, .btn.btn-primary:hover { filter: brightness(1.06); color: #ffffff; }
+.btn-primary:hover, .btn.btn-primary:hover { filter: brightness(1.06); color: var(--color-text-inverse); }
 
 .btn-danger, .btn.btn-danger {
-    background: linear-gradient(135deg, #e11d48, #f43f5e);
+    background: var(--color-danger);
     border-color: transparent;
-    color: #ffffff;
+    color: var(--color-text-inverse);
 }
 
 .btn-ghost, .btn.btn-ghost {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    color: #3c4357;
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    color: var(--color-text-soft);
 }
 .btn-ghost:hover, .btn.btn-ghost:hover {
-    border-color: rgba(99, 102, 241, 0.40);
-    color: #4f46e5;
+    border-color: var(--color-accent-border);
+    color: var(--color-accent-hover);
 }
-
-/* ---------- AppSearchBar — lock the 36px toolbar rhythm everywhere ---- */
 
 .app-searchbar input {
-    height: 36px !important;
-    min-height: 36px !important;
+    height: var(--control-height-md) !important;
+    min-height: var(--control-height-md) !important;
 }
 
-/* ---------- Skeletons — cool neutral shimmer (legacy was warm cream) -- */
-
+/* One platinum shimmer for every skeleton shape, header cells included
+   (AppDataTable's loading header and the route fallback table). */
 .sk-cell,
+.table-skeleton .sk-th,
 .content-skeleton-block {
     background: linear-gradient(
         90deg,
-        rgba(18, 28, 60, 0.05) 0%,
-        rgba(18, 28, 60, 0.09) 50%,
-        rgba(18, 28, 60, 0.05) 100%
+        var(--color-surface-inset) 0%,
+        var(--color-border) 50%,
+        var(--color-surface-inset) 100%
     ) !important;
-    background-size: 200px 100% !important;
-    border-radius: 7px;
+    background-size: var(--container-form) 100% !important;
+    border-radius: var(--r-control);
+}
+
+/* The route fallback (AppShell RouteContentSkeleton) wears the Pearl table
+   skin via TableSkeleton's app-data-table__table class, but has no scroll
+   wrapper, so it fits the page instead of the wide-table minimum. */
+.page > .table-skeleton.app-data-table__table {
+    min-width: 0;
 }
 
 .sk-card,
 .sales-daily-card.sk-card {
-    background: #ffffff !important;
-    border: 1px solid rgba(18, 28, 60, 0.07) !important;
-    box-shadow: 0 1px 2px rgba(18, 28, 60, 0.04) !important;
+    background: var(--color-surface) !important;
+    border: var(--app-border-width) solid var(--color-border) !important;
+    box-shadow: var(--shadow-card) !important;
 }
-
-/* ---------- SearchableSelect (.ss) — app-wide dropdown reskin ----------
-   The select panel was still on the legacy cream surface. One look now:
-   white panel, indigo highlight/selection, Oswald, no heritage tints. */
 
 .ss-trigger {
-    background: #fbfcfe;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 12px;
+    background: var(--color-surface-muted);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
     font-family: var(--font);
-    color: #101426;
+    color: var(--color-text);
     box-shadow: none;
-    transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+    transition: border-color var(--app-motion-fast) var(--ease-ios), box-shadow var(--app-motion-fast) var(--ease-ios), background var(--app-motion-fast) var(--ease-ios);
 }
 
-.ss-trigger:hover { border-color: rgba(18, 28, 60, 0.22); }
+.ss-trigger:hover { border-color: var(--color-border-strong); }
 
 .ss.is-open .ss-trigger,
 .ss-trigger:focus-visible {
-    background: #ffffff;
-    border-color: #6366f1 !important;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13) !important;
+    background: var(--color-surface);
+    border-color: var(--color-focus) !important;
+    box-shadow: 0 0 0 var(--space-1) var(--color-focus-ring) !important;
     outline: none;
 }
 
-.ss-placeholder { color: #9aa3b5; font-weight: 300; }
+.ss-placeholder { color: var(--color-text-muted); font-weight: var(--font-weight-body); }
 
 .ss-panel {
-    background: #ffffff !important;
-    border: 1px solid rgba(18, 28, 60, 0.08) !important;
-    border-radius: 14px;
-    box-shadow: 0 24px 64px -24px rgba(18, 28, 60, 0.40) !important;
+    left: var(--ss-popup-left, 0px) !important;
+    right: auto !important;
+    width: var(--ss-popup-width, 100%) !important;
+    max-width: 100vw !important;
+    min-width: min(var(--cols-card-min), 100vw) !important;
+    background: var(--color-surface) !important;
+    border: var(--app-border-width) solid var(--color-border) !important;
+    border-radius: var(--r-control);
+    box-shadow: var(--elevation-dropdown) !important;
     overflow: hidden;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
 }
 
+.ss-panel[popover] {
+    margin: 0;
+    padding: 0;
+}
+
+/* Authored listbox behavior; the native top layer only owns clipping escape. */
+.ss .ss-panel[data-ss-floating] {
+    position: fixed !important;
+    top: var(--ss-popup-top) !important;
+    bottom: auto !important;
+    left: var(--ss-popup-left) !important;
+    right: auto !important;
+    width: var(--ss-popup-width) !important;
+    min-width: min(var(--cols-card-min), var(--ss-popup-width)) !important;
+    max-height: min(calc(var(--control-height-lg) * 8), var(--ss-popup-available)) !important;
+    transform: none !important;
+    animation: none;
+    overflow: auto;
+}
+
+.ss-panel[data-ss-floating] .ss-list {
+    max-height: none;
+}
+
 .ss-search {
-    background: #fbfcfe;
-    border-bottom: 1px solid rgba(18, 28, 60, 0.07);
+    background: var(--color-surface-muted);
+    border-bottom: var(--app-border-width) solid var(--color-border);
 }
 
 .ss-search input {
     font-family: var(--font) !important;
     font-size: var(--fs-sm);
-    color: #101426;
+    color: var(--color-text);
     background: transparent;
 }
 
-.ss-search input::placeholder { color: #9aa3b5; font-weight: 300; }
+.ss-search input::placeholder { color: var(--color-text-muted); font-weight: var(--font-weight-body); }
 
-.ss-search svg { color: #8a93a8; }
+.ss-search svg { color: var(--color-text-muted); }
 
 .ss-opt {
-    border-radius: 9px;
+    border-radius: var(--r-control);
     font-family: var(--font);
-    color: #1b2030;
-    transition: background 0.12s ease;
+    color: var(--color-text);
+    transition: background var(--app-motion-fast) var(--ease-ios);
 }
 
 .ss-opt-label { color: inherit; }
-.ss-opt-hint  { color: #7a8398; font-weight: 300; }
+.ss-opt-hint  { color: var(--color-text-muted); font-weight: var(--font-weight-body); }
 
-/* keyboard / hover highlight — indigo tint, never cream */
 .ss-opt.is-hl,
 .ss-opt:hover {
-    background: rgba(99, 102, 241, 0.08) !important;
-    color: #101426;
+    background: var(--color-accent-soft) !important;
+    color: var(--color-text);
 }
 
 .ss-opt.is-sel {
-    color: #4f46e5 !important;
-    font-weight: 600;
+    color: var(--color-accent-hover) !important;
+    font-weight: var(--font-weight-heading);
 }
 
-.ss-opt.is-sel.is-hl { background: rgba(99, 102, 241, 0.12) !important; }
+.ss-opt.is-sel.is-hl { background: var(--color-accent-soft) !important; }
 
-.ss-opt.is-sel .ss-opt-hint { color: rgba(79, 70, 229, 0.65); }
+.ss-opt.is-sel .ss-opt-hint { color: var(--color-text-muted); }
 
-.ss-tick, .ss-opt svg { color: #4f46e5 !important; }
+.ss-tick, .ss-opt svg { color: var(--color-accent-hover) !important; }
 
-.ss-empty { color: #7a8398; font-family: var(--font); }
+.ss-empty { color: var(--color-text-muted); font-family: var(--font); }
 
 .ss-clear,
 .ss-search-clear {
     background: transparent;
     border: 0;
-    border-radius: 7px;
-    color: #8a93a8;
+    border-radius: var(--r-control);
+    color: var(--color-text-muted);
 }
 
 .ss-clear:hover,
-.ss-search-clear:hover { background: rgba(18, 28, 60, 0.06); color: #3c4357; }
+.ss-search-clear:hover { background: var(--color-surface-inset); color: var(--color-text-soft); }
 
 .ss-multi-foot {
-    background: #fbfcfe;
-    border-top: 1px solid rgba(18, 28, 60, 0.07);
+    background: var(--color-surface-muted);
+    border-top: var(--app-border-width) solid var(--color-border);
 }
 
-.ss-multi-count { color: #7a8398; font-size: var(--fs-2xs); letter-spacing: 0.08em; text-transform: uppercase; }
+.ss-multi-count { color: var(--color-text-muted); font-size: var(--fs-2xs); letter-spacing: var(--ls-normal); text-transform: uppercase; }
 
 .ss-clear-all {
     background: transparent;
     border: 0;
     font-family: var(--font);
     font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
-    color: #7a8398;
+    color: var(--color-text-muted);
     cursor: pointer;
 }
 
-.ss-clear-all:hover { color: #be123c; }
+.ss-clear-all:hover { color: var(--color-danger); }
 
-/* ---------- Filter popovers (entity-filter + branches-filter) ----------
-   One look for every filter panel in the app: white card, brand hairline,
-   uppercase section labels, pill options (selected = indigo gradient). */
-
-/* trigger button (Sort/Filters) — white + indigo, every page, every
-   modifier (legacy gave it cream via --bg-soft and gold borders; the
-   .sales-page/.stock-report-toolbar compounds are matched for specificity) */
 .entity-filter__trigger,
 .branches-filter-trigger,
 .sales-sort-filter .entity-filter__trigger,
@@ -703,19 +719,19 @@
 .entity-toolbar .entity-filter__trigger {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    height: 36px !important;
-    min-height: 36px !important;
-    padding: 0 13px !important;
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 9px;
-    color: #3c4357;
+    gap: var(--space-2);
+    height: var(--control-height-md) !important;
+    min-height: var(--control-height-md) !important;
+    padding: 0 var(--space-3) !important;
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    color: var(--color-text-soft);
     font-family: var(--font);
     font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
+    transition: border-color var(--app-motion-fast) var(--ease-ios), color var(--app-motion-fast) var(--ease-ios), background var(--app-motion-fast) var(--ease-ios);
 }
 
 .entity-filter__trigger:hover,
@@ -726,38 +742,38 @@
 .sales-page .sales-sort-filter .entity-filter__trigger:focus-visible,
 .sales-page .sales-sort-filter .entity-filter__trigger.is-active,
 .entity-filter__trigger.is-active {
-    background: #ffffff;
-    border-color: rgba(99, 102, 241, 0.45);
-    color: #4f46e5;
+    background: var(--color-surface);
+    border-color: var(--color-accent-border);
+    color: var(--color-accent-hover);
 }
 
 .entity-filter__trigger:focus-visible,
 .branches-filter-trigger:focus-visible {
-    outline: 2px solid #6366f1;
-    outline-offset: 2px;
+    outline: calc(var(--space-1) / 2) solid var(--color-focus);
+    outline-offset: calc(var(--space-1) / 2);
 }
 
 .entity-filter__popover,
 .branches-filter-popover {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.08);
-    border-radius: 16px;
-    box-shadow: 0 24px 64px -24px rgba(18, 28, 60, 0.40);
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    box-shadow: var(--elevation-dropdown);
     overflow: hidden;
 }
 
 .entity-filter__head,
 .branches-filter-head {
     position: relative;
-    padding: 13px 16px 11px;
-    background: linear-gradient(90deg, rgba(99, 102, 241, 0.06) 0%, rgba(99, 102, 241, 0) 70%), #ffffff;
-    border-bottom: 1px solid rgba(18, 28, 60, 0.07);
+    padding: var(--space-3) var(--space-4) var(--space-3);
+    background: var(--color-surface);
+    border-bottom: var(--app-border-width) solid var(--color-border);
     font-family: var(--font);
     font-size: var(--fs-xs);
-    font-weight: 600;
-    letter-spacing: 0.14em;
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
-    color: #101426;
+    color: var(--color-text);
 }
 
 .entity-filter__head::before,
@@ -765,149 +781,138 @@
     content: '';
     position: absolute;
     top: 0; left: 0; right: 0;
-    height: 3px;
-    background: linear-gradient(90deg, #2563eb 0%, #6366f1 34%, #8b5cf6 62%, #d946ef 100%);
+    height: var(--app-border-width);
+    background: var(--color-border);
 }
 
 .entity-filter__close,
 .branches-filter-close {
-    background: #ffffff;
-    border: 1px solid rgba(18, 28, 60, 0.10);
-    border-radius: 8px;
-    color: #3c4357;
+    background: var(--color-surface);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    color: var(--color-text-soft);
 }
 
 .entity-filter__close:hover,
 .branches-filter-close:hover {
-    color: #4f46e5;
-    border-color: rgba(99, 102, 241, 0.35);
-    background: rgba(99, 102, 241, 0.06);
+    color: var(--color-accent-hover);
+    border-color: var(--color-accent-border);
+    background: var(--color-accent-soft);
 }
 
-/* search inside the popover — AppSearchBar look */
 .entity-filter__search input,
 .branches-filter-search input {
-    height: 36px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 10px;
-    background: #fbfcfe;
+    height: var(--control-height-md);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-control);
+    background: var(--color-surface-muted);
     font-family: var(--font);
     font-size: var(--fs-sm);
-    color: #101426;
+    color: var(--color-text);
     outline: none;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: border-color var(--app-motion-fast) var(--ease-ios), box-shadow var(--app-motion-fast) var(--ease-ios);
 }
 
 .entity-filter__search input:focus,
 .branches-filter-search input:focus {
-    background: #ffffff;
-    border-color: #6366f1;
-    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13);
+    background: var(--color-surface);
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 var(--space-1) var(--color-focus-ring);
 }
 
 .entity-filter__search input::placeholder,
-.branches-filter-search input::placeholder { color: #9aa3b5; font-weight: 300; }
+.branches-filter-search input::placeholder { color: var(--color-text-muted); font-weight: var(--font-weight-body); }
 
-/* section labels + counts */
 .entity-filter-section__label,
 .branches-filter-section-label {
     font-family: var(--font);
     font-size: var(--fs-2xs);
-    font-weight: 500;
-    letter-spacing: 0.14em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
-    color: #8a93a8;
+    color: var(--color-text-muted);
 }
 
 .entity-filter-section__count,
 .branches-filter-section-count {
     font-size: var(--fs-2xs);
-    font-weight: 500;
-    color: #9aa3b5;
+    font-weight: var(--font-weight-label);
+    color: var(--color-text-muted);
     font-variant-numeric: tabular-nums;
 }
 
-/* option pills — white at rest, indigo gradient when selected */
 .entity-filter-chip,
 .branches-filter-chip {
-    padding: 7px 13px;
-    border: 1px solid rgba(18, 28, 60, 0.12);
-    border-radius: 999px;
-    background: #ffffff;
+    padding: var(--space-2) var(--space-3);
+    border: var(--app-border-width) solid var(--color-border);
+    border-radius: var(--r-pill);
+    background: var(--color-surface);
     font-family: var(--font);
     font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.03em;
-    color: #3c4357;
-    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
+    color: var(--color-text-soft);
+    transition: border-color var(--app-motion-fast) var(--ease-ios), color var(--app-motion-fast) var(--ease-ios), background var(--app-motion-fast) var(--ease-ios), box-shadow var(--app-motion-fast) var(--ease-ios);
 }
 
 .entity-filter-chip:hover,
 .branches-filter-chip:hover {
-    border-color: rgba(99, 102, 241, 0.45);
-    color: #4f46e5;
+    border-color: var(--color-accent-border);
+    color: var(--color-accent-hover);
 }
 
 .entity-filter-chip.is-active,
 .branches-filter-chip.is-active,
 .entity-filter-chip.is-active:hover,
 .branches-filter-chip.is-active:hover {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed) !important;
-    border-color: transparent !important;
-    color: #ffffff !important;
-    box-shadow: 0 4px 12px -4px rgba(99, 102, 241, 0.55);
+    background: var(--color-accent-soft) !important;
+    border-color: var(--color-accent-border) !important;
+    color: var(--color-text) !important;
+    box-shadow: none;
 }
 
-/* footer — Clear all (ghost) + Done (gradient) */
 .entity-filter__foot,
 .branches-filter-foot {
-    background: #fbfcfe;
-    border-top: 1px solid rgba(18, 28, 60, 0.07);
+    background: var(--color-surface-muted);
+    border-top: var(--app-border-width) solid var(--color-border);
 }
 
 .entity-filter__clear,
 .branches-filter-foot-clear {
     font-family: var(--font);
     font-size: var(--fs-xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
     text-transform: uppercase;
-    color: #7a8398;
+    color: var(--color-text-muted);
     background: transparent;
     border: 0;
 }
 
 .entity-filter__clear:hover,
-.branches-filter-foot-clear:hover { color: #be123c; }
+.branches-filter-foot-clear:hover { color: var(--color-danger); }
 
-/* active-filter count badge on the trigger */
 .entity-filter__badge,
 .branches-filter-badge {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    color: #ffffff;
-    font-weight: 600;
+    background: var(--color-accent-hover);
+    color: var(--color-text-inverse);
+    font-weight: var(--font-weight-heading);
 }
 
-/* scrim behind mobile bottom-sheet mode */
 .entity-filter__scrim,
 .branches-filter-scrim {
-    background: rgba(10, 8, 30, 0.45);
-    backdrop-filter: blur(2px);
+    background: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
+    backdrop-filter: blur(calc(var(--space-1) / 2));
 }
 
-/* hide the menu button on desktop while the rail is already shown */
 @media (min-width: 1025px) {
     .shell.sb-shown .topbar-menu { display: none; }
 }
 
-/* ---------- Collapsed ICON RAIL (desktop, 76px) ----------
-   Owned fully here — the legacy rail rules live inside media blocks that
-   don't match every width, which left the rail mangled (visible chevrons,
-   stretched tiles, inner scrollbar). This block is the single truth. */
 @media (min-width: 1025px) {
     .shell.sb-hidden .sb-head {
         justify-content: center !important;
-        padding: 0 8px !important;
+        padding: 0 var(--space-2) !important;
     }
 
     .shell.sb-hidden .sb-brand { display: none !important; }
@@ -916,147 +921,157 @@
         display: flex !important;
         flex-direction: column;
         align-items: center;
-        gap: 6px;
-        padding: 12px 8px !important;
+        gap: var(--space-1-5);
+        padding: var(--space-3) var(--space-2) !important;
         overflow-y: auto;
         overflow-x: hidden;
-        scrollbar-width: none;
+        scrollbar-width: thin;
     }
 
-    .shell.sb-hidden .sb-nav::-webkit-scrollbar { display: none; }
 
-    .shell.sb-hidden .sb-group {
-        width: 48px;
+    /* Rail rules reach only the rail's own icons (direct children of
+       .sb-nav). The flyout renders nested groups, chevrons, children and
+       badges inside the same .sb-nav; they keep their full-width layout so
+       a category subgroup such as Gold Plain can open there. */
+    .shell.sb-hidden .sb-nav > .sb-group {
+        width: var(--control-height-lg);
         margin: 0 !important;
     }
 
-    .shell.sb-hidden .sb-link,
-    .shell.sb-hidden .sb-group-head {
-        width: 48px !important;
-        min-width: 48px;
-        height: 44px;
-        min-height: 44px !important;
+    .shell.sb-hidden .sb-nav > .sb-link,
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-group-head {
+        width: var(--control-height-lg) !important;
+        min-width: var(--control-height-lg);
+        height: var(--touch-target);
+        min-height: var(--touch-target) !important;
         justify-content: center !important;
         align-items: center !important;
         padding: 0 !important;
         gap: 0 !important;
     }
 
-    /* icon-only: labels, chevrons, children, badges and the user chip go */
-    .shell.sb-hidden .sb-link > span:not(.sb-chev),
-    .shell.sb-hidden .sb-group-head > span:not(.sb-chev),
-    .shell.sb-hidden .sb-chev,
-    .shell.sb-hidden .sb-children,
-    .shell.sb-hidden .sidebar-nav-badge,
+    .shell.sb-hidden .sb-nav > .sb-link > span:not(.sb-chev),
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-group-head > span,
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-children,
     .shell.sb-hidden .sb-foot {
         display: none !important;
     }
 
-    .shell.sb-hidden .sb-link svg,
-    .shell.sb-hidden .sb-group-head svg {
+    .shell.sb-hidden .sb-nav > .sb-link svg,
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-group-head svg {
         flex: 0 0 auto;
-        width: 17px;
-        height: 17px;
+        width: var(--space-4);
+        height: var(--space-4);
+    }
+
+    /* The rail scrolls (.sb-nav overflow), so a flyout anchored to its own
+       group was clipped out of sight. Anchor it to the rail instead (.sb is
+       sticky, so it is the containing block and does not clip) and let
+       Sidebar.jsx set --sb-flyout-top beside the icon that opened it. */
+    .shell.sb-hidden .sb-group {
+        position: static;
+    }
+
+    .shell.sb-hidden .sb-flyout {
+        top: var(--sb-flyout-top, 0px);
+        left: calc(100% + var(--space-2));
+        max-height: calc(100% - var(--space-4));
+        overflow-y: auto;
     }
 }
 
-/* When the sidebar is closed on mobile/tablet, the menu button is the only
-   way back in. On desktop the collapsed state is a 76px rail whose own
-   toggle re-expands it, so the menu button stays hidden there. */
 @media (max-width: 1024px) {
     .shell.sb-hidden .topbar-menu {
         display: inline-flex !important;
     }
 }
 
-
-/* ---------- Mobile product/branch picker (norms pages) ----------
-   The ≤720 globals block still dressed this picker in the legacy gold/
-   cream theme (gold-gradient buttons, cream panel, 900-weight type) —
-   the owner flagged it (13-Jun-2026). Overlay it with the same Anvatrix
-   .ss language the form drawers use: white surfaces, indigo accents,
-   calm weights. Specificity matches the globals rules; this file loads
-   later, and !important settles the few contested properties. */
 @media (max-width: 720px) {
+    /* Icon-only Sign out (label hidden): at least 44 × 44 in the thumb zone. */
+    .topbar-signout {
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+        justify-content: center;
+    }
+
     .mobile-picker-head span {
-        color: #7a8398;
-        font-weight: 600;
-        letter-spacing: 0.12em;
+        color: var(--color-text-muted);
+        font-weight: var(--font-weight-heading);
+        letter-spacing: var(--ls-normal);
     }
 
     .mobile-picker-head button {
-        border: 1px solid rgba(18, 28, 60, 0.10) !important;
-        background: #ffffff !important;
-        color: #3c4357 !important;
-        box-shadow: 0 1px 2px rgba(18, 28, 60, 0.05) !important;
+        border: var(--app-border-width) solid var(--color-border) !important;
+        background: var(--color-surface) !important;
+        color: var(--color-text-soft) !important;
+        box-shadow: var(--shadow-card) !important;
     }
 
     .mobile-product-picker .ss-trigger,
     .mobile-branch-switch .ss-trigger {
-        border: 1px solid rgba(18, 28, 60, 0.12) !important;
-        border-radius: 12px !important;
-        background: #fbfcfe !important;
-        color: #101426 !important;
+        border: var(--app-border-width) solid var(--color-border) !important;
+        border-radius: var(--r-control) !important;
+        background: var(--color-surface-muted) !important;
+        color: var(--color-text) !important;
         font-size: var(--fs-md) !important;
-        font-weight: 500 !important;
+        font-weight: var(--font-weight-label) !important;
         box-shadow: none !important;
     }
 
     .mobile-product-picker .ss.is-open .ss-trigger,
     .mobile-branch-switch .ss.is-open .ss-trigger {
-        background: #ffffff !important;
-        border-color: #6366f1 !important;
-        box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.13) !important;
+        background: var(--color-surface) !important;
+        border-color: var(--color-focus) !important;
+        box-shadow: 0 0 0 var(--space-1) var(--color-focus-ring) !important;
     }
 
     .mobile-product-picker .ss-panel,
     .mobile-branch-switch .ss-panel {
-        border: 1px solid rgba(18, 28, 60, 0.08) !important;
-        border-radius: 14px !important;
-        background: #ffffff !important;
-        box-shadow: 0 24px 64px -24px rgba(18, 28, 60, 0.40) !important;
+        border: var(--app-border-width) solid var(--color-border) !important;
+        border-radius: var(--r-control) !important;
+        background: var(--color-surface) !important;
+        box-shadow: var(--elevation-dropdown) !important;
     }
 
     .mobile-product-picker .ss-search,
     .mobile-branch-switch .ss-search {
-        background: #fbfcfe !important;
-        border-bottom: 1px solid rgba(18, 28, 60, 0.07) !important;
+        background: var(--color-surface-muted) !important;
+        border-bottom: var(--app-border-width) solid var(--color-border) !important;
     }
 
     .mobile-product-picker .ss-search input,
     .mobile-branch-switch .ss-search input {
-        border: 1px solid rgba(18, 28, 60, 0.12) !important;
-        border-radius: 9px !important;
-        background: #ffffff !important;
-        color: #101426 !important;
+        border: var(--app-border-width) solid var(--color-border) !important;
+        border-radius: var(--r-control) !important;
+        background: var(--color-surface) !important;
+        color: var(--color-text) !important;
         font-size: var(--fs-sm) !important;
-        font-weight: 400 !important;
+        font-weight: var(--font-weight-body) !important;
     }
 
     .mobile-product-picker .ss-opt,
     .mobile-branch-switch .ss-opt {
-        color: #1b2030 !important;
+        color: var(--color-text) !important;
         font-size: var(--fs-sm) !important;
-        font-weight: 500 !important;
+        font-weight: var(--font-weight-label) !important;
     }
 
     .mobile-product-picker .ss-opt.is-hl,
     .mobile-branch-switch .ss-opt.is-hl {
-        background: rgba(99, 102, 241, 0.08) !important;
-        color: #101426 !important;
+        background: var(--color-accent-soft) !important;
+        color: var(--color-text) !important;
     }
 
-    /* Subtle indigo selection — content selection is never a gradient fill */
     .mobile-product-picker .ss-opt.is-sel,
     .mobile-branch-switch .ss-opt.is-sel {
-        background: rgba(99, 102, 241, 0.07) !important;
-        color: #4f46e5 !important;
-        font-weight: 600 !important;
+        background: var(--color-accent-soft) !important;
+        color: var(--color-accent-hover) !important;
+        font-weight: var(--font-weight-heading) !important;
     }
 
     .mobile-product-picker .ss-opt-hint,
     .mobile-branch-switch .ss-opt-hint {
-        color: #7a8398 !important;
-        font-weight: 300 !important;
+        color: var(--color-text-muted) !important;
+        font-weight: var(--font-weight-body) !important;
     }
 }

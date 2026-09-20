@@ -1,530 +1,241 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-
+import { useSearchParams } from 'react-router-dom';
 import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import { FormDrawer }       from '../../components/ui/FormDrawer.jsx';
-import { ConfirmDialog }    from '../../components/ui/ConfirmDialog.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
-import {
-    AppButton,
-    AppDropdown,
-    AppInput,
-    BrandLoader,
-    EntityActiveFilters,
-    EntityEmptyState,
-    EntityFilterPopover,
-    EntityToolbar,
-    AppPagination,
-    SectionCard,
-    AppSearchBar,
-} from '../../components/shared/index.js';
-import {
-    IconPlus, IconUpload, IconDownload, IconCheck, IconX,
-    IconEdit, IconTrash, IconRefresh, IconUserX,
-} from '../../components/ui/Icons.jsx';
+import { AppButton, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
+import { IconPlus, IconUpload, IconDownload, IconCheck, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { fullN } from '../../utils/numberFormat.js';
-
+import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
+import { businessToday } from '../../utils/salesReporting.js';
+import { orgCount, orgFullCount } from './orgReportModel.js';
+import { STAFF_ROLE_OPTIONS, STAFF_STATUS_OPTIONS, staffRole, staffStatus, staffBranch, staffForm, staffFingerprint, staffRecordFingerprint, staffPayload, validateStaffForm, staffFilters, staffFilterParams, emptyStaffDraft, sanitizeStaffDraft } from './staffModel.js';
+import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import '../../styles/org-pages.css';
 
-/* Floor Managers moved to Users in 2026-09 — they log in now. Only
-   Other Staff remains a non-login roster row. floor_manager is still a
-   legal staff_role in the DB and still renders (see ROLE_TONE) so any
-   row that predates the move is visible rather than silently blank. */
-const ROLE_OPTIONS = [
-    { value: 'other_staff',   label: 'Other Staff'   },
-    /* Kept even though Floor Managers are Users now: rows still exist here
-       until migrate-floor-managers.mjs runs, and without this option editing
-       one shows an empty required Role whose only choice re-classes them onto
-       the Other Staff incentive ladder. staff_role is payout math. */
-    { value: 'floor_manager', label: 'Floor Manager (legacy)' },
-];
 
-const STATUS_OPTIONS = [
-    { value: 'true',  label: 'Active'   },
-    { value: 'false', label: 'Inactive' },
-];
-
-/* Soft tints, never loud (owner mandate). */
-const ROLE_TONE = { floor_manager: 'violet', other_staff: 'slate' };
-
-const initialsOf = (name) => {
-    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-    const chars = parts.slice(0, 2).map((part) => part[0]).join('');
-    return chars.toUpperCase() || 'S';
-};
-
-const EMPTY = {
-    emp_code: '',
-    full_name: '',
-    staff_role: 'other_staff',
-    branch_id: '',
-    is_active: true,
-};
-
-const validate = (s) => {
-    const errors = {};
-    if (!s.full_name?.trim()) errors.full_name = 'Name is required.';
-    if (!s.emp_code?.trim())  errors.emp_code = 'Employee code is required.';
-    if (!s.staff_role)        errors.staff_role = 'Role is required.';
-    if (!s.branch_id)         errors.branch_id = 'Showroom is required.';
-    return errors;
-};
-
-const roleLabel   = (value) => ROLE_OPTIONS.find((r) => r.value === value)?.label || value || '-';
-const branchTextOf = (row) => row.branch_code ? `${row.branch_code} - ${row.branch_name || ''}`.trim() : '—';
-
-/* ─── Single staff row (grid) with expandable detail ────────────────── */
-const StaffRow = ({ row, isOpen, onToggle, onEdit, onDelete, onToggleActive, toggleBusy }) => {
-    const detailId = `staff-${row.id}-detail`;
-    const tone = ROLE_TONE[row.staff_role] || 'slate';
-    return (
-        <div className={`orgx-rg${isOpen ? ' is-open' : ''}`}>
-            <div
-                className="orgx-gr orgx-gr--row"
-                role="row"
-                tabIndex={0}
-                aria-expanded={isOpen}
-                aria-controls={detailId}
-                onClick={onToggle}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}
-            >
-                <span role="cell" className="orgx-who">
-                    <span className="orgx-ava" aria-hidden>{initialsOf(row.full_name)}</span>
-                    <span className="orgx-cellmain">
-                        <strong title={row.full_name}>{row.full_name || '—'}</strong>
-                        {row.emp_code && <span title="Employee code">{row.emp_code}</span>}
-                    </span>
-                </span>
-                <span role="cell" className="hide-sm">
-                    <span className={`orgx-chip orgx-chip--${tone}`}>{row.role_display || roleLabel(row.staff_role)}</span>
-                </span>
-                <span role="cell" className="hide-md">
-                    {row.branch_code
-                        ? <span className="orgx-codes" title={branchTextOf(row)}><span className="sov-code sov-code--soft">{row.branch_code}</span></span>
-                        : <span className="orgx-muted">—</span>}
-                </span>
-                <span role="cell">
-                    <span className={`orgx-state ${row.is_active ? 'orgx-state--on' : 'orgx-state--off'}`}>
-                        <span className="orgx-state__dot" aria-hidden />
-                        {row.is_active ? 'Active' : 'Inactive'}
-                    </span>
-                </span>
-                <span role="cell" className="orgx-acts" onClick={(e) => e.stopPropagation()}>
-                    <button
-                        type="button"
-                        className="orgx-act"
-                        disabled={toggleBusy}
-                        title={row.is_active ? 'Mark inactive (drops from incentive & scoring)' : 'Mark active'}
-                        aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name}`}
-                        onClick={() => onToggleActive(row)}
-                    >
-                        {row.is_active ? <IconUserX size={13} /> : <IconCheck size={13} />}
-                    </button>
-                    <button type="button" className="orgx-act" title="Edit staff" aria-label={`Edit ${row.full_name}`} onClick={() => onEdit(row)}>
-                        <IconEdit size={13} />
-                    </button>
-                    <button type="button" className="orgx-act orgx-act--danger" title="Delete staff" aria-label={`Delete ${row.full_name}`} onClick={() => onDelete(row)}>
-                        <IconTrash size={13} />
-                    </button>
-                </span>
-            </div>
-            <AnimatePresence initial={false}>
-                {isOpen && (
-                    <motion.div
-                        key="xp"
-                        id={detailId}
-                        className="orgx-xp"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                    >
-                        <div className="orgx-xp__inner">
-                            <dl className="orgx-xp__grid">
-                                <div><dt>Employee code</dt><dd>{row.emp_code || '—'}</dd></div>
-                                <div><dt>Role</dt><dd><span className={`orgx-chip orgx-chip--${tone}`}>{row.role_display || roleLabel(row.staff_role)}</span></dd></div>
-                                <div><dt>Showroom</dt><dd>{branchTextOf(row)}</dd></div>
-                                <div><dt>Status</dt><dd>{row.is_active ? 'Active' : 'Inactive'}</dd></div>
-                            </dl>
-                        </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </div>
-    );
-};
-
+const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
+const signature = (value) => JSON.stringify(value);
 export const StaffList = () => {
-    usePageHeaderSet({
-        label: 'Organisation',
-        title: 'Staff',
-        tag: 'Other Staff (no login) — for incentive & scoring. Floor Managers are under Users.',
-    });
-
-    const [q, setQ]               = useState('');
-    const [statusFilter, setStatusF] = useState([]);
-    const [roleFilter, setRoleF]  = useState([]);
-    const [branchFilter, setBrF]  = useState([]);
-    const [page, setPage]         = useState(1);
-    const [branches, setBranches] = useState([]);
-    const [drawer, setDrawer]     = useState({ open: false, editing: null });
-    const [form, setForm]         = useState(EMPTY);
-    const [touched, setTouched]   = useState({});
-    const [submitAttempted, setSubmitAttempted] = useState(false);
-    const [saving, setSaving]     = useState(false);
-    const [confirm, setConfirm]   = useState({ open: false, row: null });
-    const [delBusy, setDelBusy]   = useState(false);
-    const [toggleKey, setToggleKey] = useState(null);   // row currently being (de)activated
-    const [bulkOpen, setBulkOpen] = useState(false);
-    const [openIds, setOpenIds]   = useState(() => new Set());
-
-    const errors = useMemo(() => validate(form), [form]);
-    const showErr = (key) => (touched[key] || submitAttempted) ? errors[key] : undefined;
-    const isValid = Object.keys(errors).length === 0;
-
-    useEffect(() => { orgApi.branchesLookup().then(setBranches).catch(() => {}); }, []);
-    useEffect(() => { if (!drawer.open) { setTouched({}); setSubmitAttempted(false); } }, [drawer.open]);
-
-    const branchOptions = useMemo(
-        () => branches.map((b) => ({ value: b.id, label: `${b.code} - ${b.name || b.city || ''}`.trim() })),
-        [branches],
-    );
-    const branchLabel = (value) => branchOptions.find((b) => String(b.value) === String(value))?.label || value;
-
-    const listQ = useApiQuery(
-        ['org', 'staff', { q, statusFilter, roleFilter, branchFilter, page, perPage: PAGINATION_PAGE_SIZE }],
-        () => orgApi.staffList({
-            q,
-            is_active: statusFilter,
-            role: roleFilter,
-            branch_id: branchFilter,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-        }),
-        { placeholderData: (prev) => prev },   // keep current page visible while the next loads
-    );
-    const data = listQ.data ?? { data: [], pagination: { page: 1, pages: 1, total: 0, perPage: PAGINATION_PAGE_SIZE } };
-    const busy = listQ.isFetching;
-    const loadError = listQ.error || '';
-    const load = listQ.refetch;
-
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
-
-    useEffect(() => {
-        if (!listQ.data || listQ.isFetching) return;
-        const responsePage = Math.max(1, Number.parseInt(data.pagination.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(data.pagination.pages, 10) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) {
-            setPage(validPage);
-            setOpenIds(new Set());
-        }
-    }, [data.pagination.page, data.pagination.pages, listQ.data, listQ.isFetching, page]);
-
-    const setStatusFilter = (next) => { setPage(1); setStatusF(next); };
-    const setRoleFilter   = (next) => { setPage(1); setRoleF(next); };
-    const setBranchFilter = (next) => { setPage(1); setBrF(next); };
-
-    const toggleOpen = (id) => setOpenIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id); else next.add(id);
-        return next;
-    });
-
-    const updateField = (key) => (value) => {
-        const nextValue = key === 'emp_code' ? String(value || '').toUpperCase() : value;
-        setForm((current) => ({ ...current, [key]: nextValue }));
-    };
-    const touchField = (key) => () => setTouched((current) => (current[key] ? current : { ...current, [key]: true }));
-
-    const openAdd = () => { setDrawer({ open: true, editing: null }); setForm(EMPTY); setTouched({}); setSubmitAttempted(false); };
-    const openEdit = (row) => {
-        setDrawer({ open: true, editing: row });
-        setForm({
-            emp_code: row.emp_code || '',
-            full_name: row.full_name || '',
-            staff_role: row.staff_role || 'other_staff',
-            branch_id: row.branch_id || '',
-            is_active: row.is_active !== false,
-        });
-        setTouched({}); setSubmitAttempted(false);
-    };
-    const close = () => { if (!saving) setDrawer({ open: false, editing: null }); };
-
-    const onSubmit = async (event) => {
-        event?.preventDefault?.();
-        setSubmitAttempted(true);
-        if (Object.keys(validate(form)).length) return;
-        const body = {
-            emp_code: form.emp_code.trim(),
-            full_name: form.full_name.trim(),
-            staff_role: form.staff_role,
-            branch_id: Number(form.branch_id),
-            is_active: !!form.is_active,
-        };
-        setSaving(true);
-        try {
-            if (drawer.editing) { await orgApi.staffUpdate(drawer.editing.id, body); toast.success('Staff updated.'); }
-            else                { await orgApi.staffCreate(body); toast.success('Staff added.'); }
-            setDrawer({ open: false, editing: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
-        } catch (err) { toast.error(getApiErrorMessage(err, 'Save failed.')); }
-        finally { setSaving(false); }
-    };
-
-    /* One-click Activate/Deactivate from the row (reversible — no confirm).
-       Full-row PUT (no PATCH); inactive staff drop out of the incentive &
-       scoring rosters (computeStaffPayout filters is_active). */
-    const onToggleActive = async (row) => {
-        if (toggleKey) return;
-        setToggleKey(row.id);
-        try {
-            await orgApi.staffUpdate(row.id, {
-                emp_code: row.emp_code,
-                full_name: row.full_name,
-                staff_role: row.staff_role,
-                branch_id: Number(row.branch_id),
-                is_active: !row.is_active,
-            });
-            toast.success(row.is_active
-                ? `${row.full_name} marked inactive — dropped from incentive & scoring.`
-                : `${row.full_name} marked active.`);
-            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Status change failed.'));
-        } finally {
-            setToggleKey(null);
-        }
-    };
-
-    const onDelete = async () => {
-        if (!confirm.row) return;
-        setDelBusy(true);
-        try {
-            await orgApi.staffDelete(confirm.row.id);
-            toast.success('Staff deleted.');
-            setConfirm({ open: false, row: null });
-            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
-        } catch (err) { toast.error(getApiErrorMessage(err, 'Delete failed.')); }
-        finally { setDelBusy(false); }
-    };
-
-    const onBulkUpload = async (file) => {
-        try {
-            const result = await orgApi.staffBulk(file);
-            const errs = result.errors || [];
-            if (result.inserted > 0) toast.success(`Inserted ${result.inserted} staff member(s).`);
-            if (errs.length) {
-                const preview = errs.slice(0, 5).map((e) => `Row ${e.row}: ${e.message}`).join('\n');
-                toast.error(
-                    <span style={{ whiteSpace: 'pre-line' }}>
-                        {`${errs.length} row(s) not added:\n${preview}${errs.length > 5 ? '\n…' : ''}`}
-                    </span>,
-                    { duration: 10000 },
-                );
-            }
-            if (result.inserted > 0) setBulkOpen(false);
-            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
-        } catch (err) { toast.error(getApiErrorMessage(err, 'Upload failed.')); }
-    };
-
-    const rows = data.data || [];
-    const hasQuery = !!q.trim();
-    const hasFilters = statusFilter.length > 0 || roleFilter.length > 0 || branchFilter.length > 0;
-    const showSkeleton = busy && rows.length === 0 && !loadError;
-    const showError = !!loadError && rows.length === 0;
-    const showEmpty = !busy && !showError && rows.length === 0;
-
-    const filterGroups = [
-        { key: 'status', label: 'Status', shortLabel: 'Status', options: STATUS_OPTIONS, selected: statusFilter, onChange: setStatusFilter, formatValue: (v) => (v === 'true' ? 'Active' : 'Inactive') },
-        { key: 'role',   label: 'Role',   shortLabel: 'Role',   options: ROLE_OPTIONS,   selected: roleFilter,   onChange: setRoleFilter,   formatValue: roleLabel },
-        { key: 'branch', label: 'Showroom', shortLabel: 'Showroom', options: branchOptions, selected: branchFilter, onChange: setBranchFilter, formatValue: branchLabel },
-    ];
-
-    return (
-        <div className="page orgx">
-            <EntityToolbar
-                search={(
-                    <AppSearchBar
-                        placeholder="Search name or employee code…"
-                        value={q}
-                        onChange={(value) => { setPage(1); setQ(value); }}
-                        width="100%"
-                    />
-                )}
-                actions={(
-                    <>
-                        <EntityFilterPopover title="Filter staff" triggerLabel="Filters" sections={filterGroups} />
-                        <AppButton variant="secondary" size="sm" icon={<IconUpload size={13} />} onClick={() => setBulkOpen(true)}>Bulk</AppButton>
-                        <AppButton variant="secondary" size="sm" icon={<IconDownload size={13} />}
-                            onClick={() => orgApi.staffExport().catch((err) => toast.error(getApiErrorMessage(err, 'Export failed.')))}>Export</AppButton>
-                        <AppButton variant="primary" size="sm" icon={<IconPlus size={13} />} onClick={openAdd}>Add Staff</AppButton>
-                    </>
-                )}
-            />
-
-            <EntityActiveFilters groups={filterGroups} />
-
-            <SectionCard
-                id="orgx-staff-list"
-                title="Staff"
-                sub={showSkeleton ? 'loading…' : `${fullN(data.pagination.total)} staff`}
-                footer={(
-                    <AppPagination
-                        page={listQ.data ? data.pagination.page : page}
-                        pageCount={listQ.data ? data.pagination.pages : 0}
-                        totalRecords={listQ.data ? data.pagination.total : 0}
-                        onChange={(nextPage) => {
-                            setOpenIds(new Set());
-                            setPage(nextPage);
-                        }}
-                        loading={busy}
-                        ariaControls="orgx-staff-list"
-                        ariaLabel="Staff list pagination"
-                    />
-                )}
-            >
-                {showSkeleton && <BrandLoader label="Loading staff…" className="orgx-loader" />}
-                {showError && (
-                    <EntityEmptyState
-                        title="Could not load staff"
-                        hint={loadError}
-                        action={<AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load}>Retry</AppButton>}
-                    />
-                )}
-                {showEmpty && (
-                    <EntityEmptyState
-                        title={hasQuery || hasFilters ? 'No staff match your filters' : 'No staff added yet'}
-                        hint={hasQuery || hasFilters
-                            ? 'Try a shorter search term or clear one of the filters above.'
-                            : 'Add Other Staff here. RSO, Manager and Floor Manager are login accounts — add them under Users.'}
-                        action={!hasQuery && !hasFilters ? (
-                            <AppButton variant="primary" size="sm" icon={<IconPlus size={13} />} onClick={openAdd}>Add Staff</AppButton>
-                        ) : null}
-                    />
-                )}
-                {rows.length > 0 && (
-                    <div className={`orgx-list orgx-list--users${busy ? ' is-busy' : ''}`} role="table" aria-label="Staff" aria-busy={busy || undefined}>
-                        <div className="orgx-gr orgx-gr--head" role="row">
-                            <span role="columnheader">Staff</span>
-                            <span role="columnheader" className="hide-sm">Role</span>
-                            <span role="columnheader" className="hide-md">Showroom</span>
-                            <span role="columnheader">Status</span>
-                            <span role="columnheader" className="col-end">Actions</span>
-                        </div>
-                        {rows.map((row) => (
-                            <StaffRow
-                                key={row.id}
-                                row={row}
-                                isOpen={openIds.has(row.id)}
-                                onToggle={() => toggleOpen(row.id)}
-                                onEdit={openEdit}
-                                onDelete={(r) => setConfirm({ open: true, row: r })}
-                                onToggleActive={onToggleActive}
-                                toggleBusy={toggleKey === row.id}
-                            />
-                        ))}
-                    </div>
-                )}
-            </SectionCard>
-
-            <FormDrawer
-                open={drawer.open}
-                title={drawer.editing ? 'Edit staff' : 'Add staff'}
-                sub={drawer.editing ? `Editing ${drawer.editing.full_name}` : 'Other Staff (no login account).'}
-                onClose={close}
-                width={500}
-                footer={(
-                    <div className="entity-form-foot">
-                        {submitAttempted && !isValid && (
-                            <span className="entity-form-foot__hint" role="status">Fix the highlighted fields to save.</span>
-                        )}
-                        <div className="entity-form-foot__actions">
-                            <AppButton variant="ghost" size="md" onClick={close} disabled={saving} icon={<IconX size={13} />}>Cancel</AppButton>
-                            <AppButton variant="primary" size="md" onClick={onSubmit} loading={saving} icon={<IconCheck size={13} />} type="submit">
-                                {saving ? 'Saving...' : drawer.editing ? 'Save changes' : 'Add staff'}
-                            </AppButton>
-                        </div>
-                    </div>
-                )}
-            >
-                <form onSubmit={onSubmit} className="drawer-form" noValidate>
-                    <AppDropdown
-                        label="Role"
-                        required
-                        value={form.staff_role}
-                        onChange={(v) => { setForm((c) => ({ ...c, staff_role: v })); setTouched((c) => ({ ...c, staff_role: true })); }}
-                        options={ROLE_OPTIONS}
-                        allowClear={false}
-                        error={showErr('staff_role')}
-                    />
-                    <AppInput
-                        label="Employee code"
-                        required
-                        value={form.emp_code}
-                        onChange={updateField('emp_code')}
-                        onBlur={touchField('emp_code')}
-                        error={showErr('emp_code')}
-                        placeholder="e.g. FM01"
-                        autoComplete="off"
-                    />
-                    <AppDropdown
-                        label="Showroom"
-                        required
-                        value={form.branch_id || ''}
-                        onChange={(v) => { setForm((c) => ({ ...c, branch_id: v })); setTouched((c) => ({ ...c, branch_id: true })); }}
-                        options={branchOptions}
-                        placeholder="Select showroom..."
-                        error={showErr('branch_id')}
-                    />
-                    <AppInput
-                        label="Name"
-                        required
-                        value={form.full_name}
-                        onChange={updateField('full_name')}
-                        onBlur={touchField('full_name')}
-                        error={showErr('full_name')}
-                        placeholder="Full name"
-                        autoComplete="name"
-                    />
-                    <AppDropdown
-                        label="Status"
-                        value={form.is_active ? 'true' : 'false'}
-                        onChange={(v) => setForm((c) => ({ ...c, is_active: v === 'true' }))}
-                        options={STATUS_OPTIONS}
-                        allowClear={false}
-                    />
-                </form>
-            </FormDrawer>
-
-            <BulkUploadDialog
-                open={bulkOpen}
-                title="Bulk Upload - Staff"
-                templateNote="4 columns. Branch Code must match an existing showroom (e.g. CHK, MMK). Role is 'Other Staff' (blank → Other Staff). Imported staff are Active."
-                acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Role']}
-                onClose={() => setBulkOpen(false)}
-                onDownloadTemplate={() => orgApi.staffTemplate()}
-                onUpload={onBulkUpload}
-            />
-
-            <ConfirmDialog
-                open={confirm.open}
-                busy={delBusy}
-                title="Delete staff?"
-                message={confirm.row ? `"${confirm.row.full_name}" (${confirm.row.emp_code}) will be permanently deleted.` : ''}
-                confirmLabel="Delete"
-                onCancel={() => !delBusy && setConfirm({ open: false, row: null })}
-                onConfirm={onDelete}
-            />
-        </div>
-    );
+    const { user } = useAuth();
+    const actorKey = `${user?.account_type}:${user?.id}:${user?.role}`;
+    return <StaffDirectory key={actorKey} actorKey={actorKey} />;
 };
-
+function StaffDirectory({ actorKey }) {
+    usePageHeaderSet({ label: 'Organisation', title: 'Staff', tag: 'Non-login staff roster. Login accounts and Floor Managers are managed under Users.' });
+    const [params, setParams] = useSearchParams();
+    const filters = useMemo(() => staffFilters(params), [params]);
+    const [filterDraft, setFilterDraft] = useState(filters);
+    const clearDraftRef = useRef(null);
+    const page = positivePage(params.get('page'));
+    const pending = useRef(false);
+    const [operation, setOperation] = useState('');
+    const busy = Boolean(operation);
+    const draft = useOrgDirectoryDraft(actorKey, 'staff', emptyStaffDraft, sanitizeStaffDraft);
+    const { drawer, form, baseline } = draft.state;
+    const draftRef = useRef(draft);
+    draftRef.current = draft;
+    const [touched, setTouched] = useState({});
+    const [attempted, setAttempted] = useState(false);
+    const [formFailure, setFormFailure] = useState('');
+    const [listFailure, setListFailure] = useState('');
+    const [loadLatestConfirm, setLoadLatestConfirm] = useState(null);
+    const [rowAction, setRowAction] = useState(null);
+    const [actionFailure, setActionFailure] = useState('');
+    const [bulkOpen, setBulkOpen] = useState(false);
+    const nameRef = useRef(null);
+    const addRef = useRef(null);
+    const failureRef = useRef(null);
+    const exportFailureRef = useRef(null);
+    const rosterFailureRef = useRef(null);
+    const rosterQ = useApiQuery(['org', 'branches', 'staff-lookup', actorKey], orgApi.branchesLookup, { refetchOnMount: 'always' });
+    const branches = rosterQ.data || [];
+    const rosterReady = Boolean(rosterQ.data) && !rosterQ.refreshError;
+    const listQ = useApiQuery(['org', 'staff', { ...filters, page, perPage: PAGINATION_PAGE_SIZE }],
+        async () => ({ ...(await orgApi.staffList({ ...filters, page, perPage: PAGINATION_PAGE_SIZE })), applied: filters }), { placeholderData: (previous) => previous });
+    const data = listQ.data;
+    const rows = data?.data || [];
+    const pagination = data?.pagination;
+    const showingPrevious = data?.applied && signature(data.applied) !== signature(filters);
+    const dirty = drawer.open && staffFingerprint(form) !== staffFingerprint(baseline);
+    const observed = drawer.editing && rows.find((row) => row.id === drawer.editing.id);
+    const serverUnavailable = Boolean(drawer.editing && data && !listQ.isFetching && !showingPrevious && !observed);
+    const serverChanged = Boolean(observed && staffRecordFingerprint(observed) !== staffRecordFingerprint(drawer.editing));
+    const actionObserved = rowAction && rows.find((row) => row.id === rowAction.row.id);
+    const actionUnavailable = Boolean(rowAction && data && !listQ.isFetching && !showingPrevious && !actionObserved);
+    const actionChanged = Boolean(actionObserved && staffRecordFingerprint(actionObserved) !== staffRecordFingerprint(rowAction.row));
+    const validationContext = { branches, rosterReady, currentBranchId: drawer.editing?.branch_id };
+    const errors = validateStaffForm(form, validationContext);
+    const branchOptions = branches.map((branch) => ({ value: String(branch.id), label: [branch.code, branch.name || branch.city].filter(Boolean).join(' · ') }));
+    const currentOutsideRoster = drawer.editing?.branch_id && !branches.some((branch) => String(branch.id) === String(drawer.editing.branch_id));
+    const assignmentOptions = currentOutsideRoster ? [{ value: String(drawer.editing.branch_id), label: `${staffBranch(drawer.editing)} · current assignment`, disabled: true }, ...branchOptions] : branchOptions;
+    const branchLabel = (id) => branchOptions.find((branch) => branch.value === id)?.label || `Showroom ${id} · outside current roster`;
+    const statusOptions = form.is_active === '' ? [{ value: '', label: 'Not recorded · unchanged', disabled: true }, ...STAFF_STATUS_OPTIONS] : STAFF_STATUS_OPTIONS;
+    const setPage = useCallback((next) => { if (!pending.current) setParams(staffFilterParams(params, filters, positivePage(next)), { replace: true }); }, [params, filters, setParams]);
+    useEffect(() => { setFilterDraft(clearDraftRef.current || filters); clearDraftRef.current = null; }, [filters]);
+    /* Only unsaved changes are retained; a form left open without edits closes when the page is left. */
+    useEffect(() => () => { if (!draftRef.current.read().dirty) draftRef.current.reset(); }, []);
+    useEffect(() => { if (formFailure && !busy) failureRef.current?.focus(); }, [formFailure, busy]);
+    useEffect(() => { if (listFailure && !busy) exportFailureRef.current?.focus(); }, [listFailure, busy]);
+    useEffect(() => { if (data && !listQ.isFetching && !showingPrevious && page > positivePage(pagination?.pages)) setPage(positivePage(pagination?.pages)); }, [data, listQ.isFetching, showingPrevious, page, pagination?.pages, setPage]);
+    useEffect(() => {
+        const unload = (event) => { if (dirty || pending.current) { event.preventDefault(); event.returnValue = ''; } };
+        window.addEventListener('beforeunload', unload); return () => window.removeEventListener('beforeunload', unload);
+    }, [dirty]);
+    const begin = (name) => { if (pending.current) return false; pending.current = true; setOperation(name); return true; };
+    const finish = () => { pending.current = false; setOperation(''); };
+    const applyFilters = (next) => { if (!pending.current) setParams(staffFilterParams(params, next), { replace: true }); };
+    const apply = () => { if (pending.current) return false; applyFilters(filterDraft); return true; };
+    const discard = () => { draft.reset(); setTouched({}); setAttempted(false); setFormFailure(''); };
+    /* The close path (Cancel, Escape, scrim, close button) is FormDrawer's own isDirty guard.
+       Only "Load latest" keeps a page-level prompt: it discards and then reopens the form on
+       the latest record, a follow-up action FormDrawer's guard cannot express. */
+    const requestLoadLatest = (row) => { if (pending.current) return; if (dirty) setLoadLatestConfirm({ action: () => openForm(row) }); else openForm(row); };
+    const openForm = (row = null) => { if (pending.current) return; const value = staffForm(row); draft.update({ drawer: { open: true, editing: row }, form: value, baseline: value }); setTouched({}); setAttempted(false); setFormFailure(''); };
+    const updateField = (key, value) => { draft.update((current) => ({ form: { ...current.form, [key]: key === 'emp_code' ? String(value || '').toUpperCase() : value } })); };
+    const fieldError = (key) => attempted || touched[key] ? errors[key] : undefined;
+    const touch = (key) => setTouched((current) => ({ ...current, [key]: true }));
+    const onSubmit = async (event) => {
+        event?.preventDefault();
+        if (pending.current || serverChanged || serverUnavailable || (drawer.editing && listQ.loading)) return;
+        setAttempted(true);
+        const invalid = Object.keys(validateStaffForm(form, validationContext));
+        if (invalid.length) { requestAnimationFrame(() => { if (invalid[0] === 'branch_id' && !rosterReady) rosterFailureRef.current?.focus(); else document.getElementById(`org-staff-${invalid[0]}`)?.focus(); }); return; }
+        if (!begin('save')) return;
+        setFormFailure('');
+        try {
+            if (drawer.editing) await orgApi.staffUpdate(drawer.editing.id, staffPayload(form));
+            else await orgApi.staffCreate(staffPayload(form));
+            toast.success(drawer.editing ? 'Staff updated.' : 'Staff added.'); discard();
+            queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
+        } catch (error) { setFormFailure(getApiErrorMessage(error, 'Save failed. Your changes are retained.')); }
+        finally { finish(); }
+    };
+    const openAction = (type, row) => { if (!pending.current) { setRowAction({ type, row }); setActionFailure(''); } };
+    const onRowAction = async () => {
+        if (!rowAction || pending.current) return;
+        if (actionUnavailable) { setRowAction(null); return; }
+        if (actionChanged) { setRowAction(null); openForm(actionObserved); return; }
+        if (!begin(rowAction.type)) return;
+        setActionFailure('');
+        try {
+            if (rowAction.type === 'delete') await orgApi.staffDelete(rowAction.row.id);
+            else await orgApi.staffUpdate(rowAction.row.id, { ...staffPayload(staffForm(rowAction.row)), is_active: !rowAction.row.is_active });
+            toast.success(rowAction.type === 'delete' ? 'Staff deleted.' : rowAction.row.is_active ? 'Staff marked inactive.' : 'Staff marked active.');
+            setRowAction(null); queryClient.invalidateQueries({ queryKey: ['org', 'staff'] });
+        } catch (error) { setActionFailure(getApiErrorMessage(error, 'The change could not be saved. Try again.')); }
+        finally { finish(); }
+    };
+    const onBulkUpload = async (file) => { const result = await orgApi.staffBulk(file); queryClient.invalidateQueries({ queryKey: ['org', 'staff'] }); return result; };
+    const onExport = async () => {
+        if (!begin('export')) return;
+        setListFailure('');
+        try {
+            const result = await fetchAllPages(async (args) => { const response = await orgApi.staffList(args); return { rows: response.data, pagination: response.pagination }; }, filters, { perPage: PAGINATION_PAGE_SIZE });
+            /* SEC-19: the file states what it is and which filters made it;
+               employee and showroom codes stay text (leading zeros kept). */
+            const meta = {
+                report: 'Staff',
+                scope: 'All staff records',
+                filters: [
+                    ['Search', filters.q?.trim() || 'None'],
+                    ['Role', filters.role.length ? filters.role.map(staffRole).join(', ') : 'All roles'],
+                    ['Status', filters.is_active.length ? filters.is_active.map((value) => staffStatus(value === 'true')).join(', ') : 'All statuses'],
+                    ['Showroom', filters.branch_id.length ? filters.branch_id.map(branchLabel).join(', ') : 'All showrooms'],
+                ],
+                dateBasis: 'Not date-filtered; created time as recorded',
+                coverage: 'Every record matching the filters, all pages, when the file was made',
+            };
+            downloadCsv(`staff-${businessToday()}.csv`, toReportCsv(meta, result.rows, [
+                { key: 'emp_code', label: 'Employee Code', text: true }, { key: 'full_name', label: 'Name' }, { key: 'role_display', label: 'Role', format: (value, row) => value || row.staff_role || '' },
+                { key: 'branch_code', label: 'Branch', text: true }, { key: 'is_active', label: 'Active', format: (value) => value === true ? true : value === false ? false : '' }, { key: 'created_at', label: 'Created', format: (value) => value || '' },
+            ]));
+            toast.success(`Exported ${orgFullCount(result.total)} staff records.`);
+        } catch (error) { setListFailure(getApiErrorMessage(error, 'Export failed. No partial file was downloaded.')); }
+        finally { finish(); }
+    };
+    const activeFilters = [
+        ...(filters.q ? [{ key: 'q', label: 'Staff search applied', onRemove: () => applyFilters({ ...filters, q: '' }) }] : []),
+        ...['role', 'is_active', 'branch_id'].flatMap((key) => filters[key].map((value) => ({ key: `${key}:${value}`, label: key === 'role' ? staffRole(value) : key === 'is_active' ? staffStatus(value === 'true') : branchLabel(value), onRemove: () => applyFilters({ ...filters, [key]: filters[key].filter((item) => item !== value) }) }))),
+    ];
+    const actions = (row) => {
+        const statusKnown = row.is_active === true || row.is_active === false;
+        const hasRequiredContext = !Object.keys(validateStaffForm(staffForm(row), { branches, rosterReady, currentBranchId: row.branch_id })).length;
+        return <><AppButton variant="secondary" size="sm" icon={<IconEdit size={13} />} disabled={busy || showingPrevious} onClick={() => openForm(row)} aria-label={`Edit ${row.full_name || 'staff'}`}>Edit</AppButton>
+            <AppButton variant="secondary" size="sm" disabled={busy || showingPrevious || !statusKnown || !hasRequiredContext} onClick={() => openAction('status', row)} aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name || 'staff'}`} title={!statusKnown || !hasRequiredContext ? 'Edit this record to review its missing status or required fields first.' : undefined}>{row.is_active ? 'Deactivate' : 'Activate'}</AppButton>
+            <AppButton variant="danger" size="sm" icon={<IconTrash size={13} />} disabled={busy || showingPrevious} onClick={() => openAction('delete', row)} aria-label={`Delete ${row.full_name || 'staff'}`}>Delete</AppButton></>;
+    };
+    const rosterNotice = <div className="org-report-notice" role="status" ref={rosterFailureRef} tabIndex={-1}>
+        {rosterQ.loading ? 'Loading the active showroom roster.' : rosterQ.refreshError ? 'Showroom roster could not be refreshed. Existing assignments remain visible; refresh before choosing another showroom.' : 'No active showrooms are available. Existing assignments remain visible.'}
+        {!rosterQ.loading && <AppButton variant="secondary" loading={rosterQ.isFetching} disabled={busy} onClick={rosterQ.refetch}>Refresh showrooms</AppButton>}
+    </div>;
+    return <PageContainer className="org-report-page org-staff-page">
+        <AppFilterBar className="org-staff-filters" onApply={apply} onReset={() => applyFilters({ q: '', role: [], is_active: [], branch_id: [] })} applyLabel="Apply staff filters" activeFilters={activeFilters}
+            actions={<><AppButton className="org-staff-apply" variant="secondary" onClick={apply} disabled={busy}>Apply staff filters</AppButton>
+                <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching} disabled={busy} onClick={listQ.refetch}>Refresh</AppButton>
+                <AppButton variant="secondary" icon={<IconUpload size={13} />} disabled={busy} onClick={() => setBulkOpen(true)}>Bulk upload</AppButton>
+                <AppButton variant="secondary" icon={<IconDownload size={13} />} loading={operation === 'export'} disabled={busy} onClick={onExport}>Export filtered</AppButton>
+                <AppButton ref={addRef} variant="primary" icon={<IconPlus size={13} />} disabled={busy} onClick={() => openForm()}>Add staff</AppButton></>}>
+            <AppSearchBar label="Search staff" value={filterDraft.q} disabled={busy} onChange={(q) => { if (pending.current) return; setFilterDraft((current) => ({ ...current, q })); if (!q && (filters.q || page !== 1)) { clearDraftRef.current = { ...filterDraft, q: '' }; applyFilters({ ...filters, q: '' }); } }} placeholder="Name or employee code" onSubmit={apply} />
+            <AppDropdown label="Role filter" multiple value={filterDraft.role} options={STAFF_ROLE_OPTIONS} disabled={busy} onChange={(role) => setFilterDraft((current) => ({ ...current, role }))} placeholder="All staff roles" />
+            <AppDropdown label="Status filter" multiple value={filterDraft.is_active} options={STAFF_STATUS_OPTIONS} disabled={busy} onChange={(is_active) => setFilterDraft((current) => ({ ...current, is_active }))} placeholder="All statuses" />
+            <AppDropdown label="Showroom filter" multiple value={filterDraft.branch_id} options={branchOptions} disabled={busy || !rosterReady} onChange={(branch_id) => setFilterDraft((current) => ({ ...current, branch_id }))} placeholder="All showrooms" />
+        </AppFilterBar>
+        {signature(filterDraft) !== signature(filters) && <p className="org-report-note" role="status">Filters changed. Apply staff filters to update the list.</p>}
+        {showingPrevious && <p className="org-report-notice" role="status">Loading the requested filters. Previously loaded staff remain visible.</p>}
+        {listQ.backgroundError && <p className="org-report-notice" role="status">Refresh failed. Previously loaded staff remain visible; use Refresh to retry.</p>}
+        {!rosterQ.loading && (!rosterReady || !branches.length) && !drawer.open && rosterNotice}
+        {listFailure && <p className="org-report-error" ref={exportFailureRef} tabIndex={-1} role="alert">{listFailure}</p>}
+        <SectionCard id="org-staff-list" title="Staff" sub={data ? `${orgCount(pagination?.total)} matching staff records` : 'Non-login staff register'}>
+            <AppDataTable caption="Staff directory" rows={rows} loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(data)} error={listQ.error} onRetry={listQ.refetch}
+                columns={[{ key: 'full_name', label: 'Staff', render: (row) => <span className="org-staff-identity"><strong title={row.full_name}>{row.full_name || 'Not recorded'}</strong><span>{row.emp_code || 'Code not recorded'}</span></span> },
+                    { key: 'staff_role', label: 'Role', render: (row) => staffRole(row.staff_role) }, { key: 'branch_code', label: 'Showroom', render: (row) => staffBranch(row) },
+                    { key: 'is_active', label: 'Status', render: (row) => staffStatus(row.is_active) }]}
+                actions={actions} getRowId={(row) => row.id} mobileCard={(row) => <MobileDataCard title={row.full_name || 'Not recorded'} meta={row.emp_code || 'Code not recorded'} fields={[
+                    { label: 'Role', value: staffRole(row.staff_role) }, { label: 'Showroom', value: staffBranch(row) }, { label: 'Status', value: staffStatus(row.is_active) },
+                ]} />}
+                emptyTitle={activeFilters.length ? 'No Staff Match These Filters' : 'No Staff Yet'} emptyMessage="Change the filters or add non-login staff. Login accounts are managed under Users."
+                pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
+        </SectionCard>
+        <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit staff' : 'Add staff'} sub="Legacy roles remain available for existing records. Status controls staff roster inclusion."
+            onClose={discard} isDirty={dirty} busy={busy} initialFocusRef={nameRef} fallbackFocusRef={addRef}
+            discardTitle="Discard staff changes?" discardMessage="Your unsaved staff changes will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
+            footer={({ requestClose }) => <div className="org-staff-form-actions"><AppButton variant="secondary" disabled={busy} onClick={requestClose}>Cancel</AppButton>
+                <AppButton variant="primary" onClick={onSubmit} loading={operation === 'save'} disabled={busy || serverChanged || serverUnavailable || (drawer.editing && listQ.loading)} icon={<IconCheck size={13} />}>{drawer.editing ? 'Save changes' : 'Add staff'}</AppButton></div>}>
+            <form onSubmit={onSubmit} className="org-staff-form" noValidate>
+                {dirty && <p className="org-report-note">Unsaved draft retained while you navigate in this session.</p>}
+                {serverUnavailable && <p className="org-report-notice" role="status">This staff record is no longer in the current results. Close this form and locate its latest record before saving.</p>}
+                {serverChanged && <div className="org-report-notice" role="status"><p>This staff record changed after editing began. Review the latest record before saving.</p><AppButton variant="secondary" disabled={busy} onClick={() => requestLoadLatest(observed)}>Load latest staff record</AppButton></div>}
+                <AppInput ref={nameRef} id="org-staff-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} onBlur={() => touch('full_name')} error={fieldError('full_name')} autoComplete="name" />
+                <AppInput id="org-staff-emp_code" label="Employee code" required value={form.emp_code} disabled={busy} onChange={(value) => updateField('emp_code', value)} onBlur={() => touch('emp_code')} error={fieldError('emp_code')} autoComplete="off" />
+                <AppDropdown id="org-staff-staff_role" label="Role" required value={form.staff_role} disabled={busy} options={STAFF_ROLE_OPTIONS} allowClear={false} onChange={(value) => { updateField('staff_role', value); touch('staff_role'); }} error={fieldError('staff_role')} />
+                {(!rosterReady || !branches.length) && rosterNotice}
+                {currentOutsideRoster && rosterReady && <p className="org-report-note">The current showroom is outside the active roster. You can keep it unchanged or choose an active showroom.</p>}
+                <AppDropdown id="org-staff-branch_id" label="Showroom" required value={form.branch_id} disabled={busy || !rosterReady} options={assignmentOptions} onChange={(value) => { updateField('branch_id', value); touch('branch_id'); }} error={fieldError('branch_id')} />
+                <AppDropdown id="org-staff-is_active" label="Status" value={form.is_active} disabled={busy} options={statusOptions} allowClear={false} placeholder={form.is_active === '' ? 'Not recorded · unchanged' : 'Choose status'} onChange={(value) => updateField('is_active', value)} />
+                <p className="org-report-note">Inactive staff are excluded from the staff incentive roster. Existing Floor Manager role values are retained.</p>
+                {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
+            </form>
+        </FormDrawer>
+        <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard staff changes?" message="Your unsaved staff changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
+            onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
+        <ConfirmDialog open={Boolean(rowAction)} busy={busy} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'}
+            title={rowAction?.type === 'delete' ? 'Delete staff?' : rowAction?.row.is_active ? 'Deactivate staff?' : 'Activate staff?'}
+            confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'} fallbackFocusRef={addRef}
+            message={<>{rowAction && `“${rowAction.row.full_name}” (${rowAction.row.emp_code}) ${rowAction.type === 'delete' ? 'will be permanently deleted.' : rowAction.row.is_active ? 'will become inactive and be excluded from the staff incentive roster.' : 'will become active in the staff roster.'}`}
+                {actionUnavailable && <span className="org-staff-action-error" role="status">This staff record is no longer in the current results. Return to the list and locate its latest record before continuing.</span>}
+                {actionChanged && <span className="org-staff-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
+                {actionFailure && <span className="org-staff-action-error" role="alert">{actionFailure}</span>}</>}
+            onCancel={() => { if (!pending.current) setRowAction(null); }} onConfirm={onRowAction} />
+        <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Staff" templateNote="Branch Code must match the active showroom roster. Role accepts Other Staff or legacy Floor Manager; blank uses Other Staff. Imported staff are Active. Login account employee codes cannot be added here."
+            acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Role']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.staffTemplate} onUpload={onBulkUpload} />
+    </PageContainer>;
+}
 export default StaffList;

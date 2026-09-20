@@ -1,0 +1,153 @@
+[
+  {
+    "width": 360,
+    "mobileActionHeights": [
+      {
+        "height": 44,
+        "label": "Edit FX02"
+      },
+      {
+        "height": 44,
+        "label": "Activate FX02"
+      },
+      {
+        "height": 44,
+        "label": "Delete FX02"
+      },
+      {
+        "height": 44,
+        "label": "Show FX02 details"
+      }
+    ]
+  },
+  {
+    "width": 360,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 390,
+    "mobileActionHeights": [
+      {
+        "height": 44,
+        "label": "Edit FX02"
+      },
+      {
+        "height": 44,
+        "label": "Activate FX02"
+      },
+      {
+        "height": 44,
+        "label": "Delete FX02"
+      },
+      {
+        "height": 44,
+        "label": "Show FX02 details"
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 430,
+    "mobileActionHeights": [
+      {
+        "height": 44,
+        "label": "Edit FX02"
+      },
+      {
+        "height": 44,
+        "label": "Activate FX02"
+      },
+      {
+        "height": 44,
+        "label": "Delete FX02"
+      },
+      {
+        "height": 44,
+        "label": "Show FX02 details"
+      }
+    ]
+  },
+  {
+    "width": 430,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 768,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1024,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1280,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1440,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  },
+  {
+    "width": 1920,
+    "fixed15": "pass",
+    "allRegistryStatuses": "pass",
+    "safeExpandedMap": "pass",
+    "popupViewport": "pass",
+    "appliedFilters": "pass",
+    "firstInvalidFocusAndDraftDiscard": "pass",
+    "editDisplayName": "pass",
+    "overflow": "none"
+  }
+]

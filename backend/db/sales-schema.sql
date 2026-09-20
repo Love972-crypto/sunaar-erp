@@ -252,9 +252,9 @@ COMMENT ON TABLE sales.branch_heal_queue IS
     'Auto-heal queue. Populated by detection cron, drained by heal cron. Exponential backoff per cell; 7+ attempts → stuck.';
 
 /* ─── RSO change audit ─────────────────────────────────────────────────
-   Captures every time the RSO on a (sale_date, invno, tagid) row
-   differs from the previous sync.  Used by CEO to spot mid-month
-   reassignments and credit-grab manipulation. */
+   New events capture the full source row key and before/after evidence.
+   Old events lack source code and quantity and remain legacy_unresolved;
+   current transaction rows cannot safely restore their historical identity. */
 CREATE TABLE IF NOT EXISTS sales.rso_changes (
     id           BIGSERIAL    PRIMARY KEY,
     sale_date    DATE         NOT NULL,
@@ -262,6 +262,16 @@ CREATE TABLE IF NOT EXISTS sales.rso_changes (
     tagid        TEXT         NOT NULL,
     old_rso      TEXT,
     new_rso      TEXT,
+    source_code  TEXT,
+    source_qty   INTEGER,
+    source_row_id TEXT,
+    branch_id    INTEGER,
+    previous_branch_id INTEGER,
+    unique_bill_id TEXT,
+    sync_log_id  BIGINT,
+    identity_state TEXT NOT NULL DEFAULT 'legacy_unresolved',
+    before_snapshot JSONB,
+    after_snapshot JSONB,
     detected_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_rso_changes_sale   ON sales.rso_changes (sale_date);
@@ -271,14 +281,10 @@ CREATE INDEX IF NOT EXISTS idx_rso_changes_old    ON sales.rso_changes (old_rso)
 CREATE INDEX IF NOT EXISTS idx_rso_changes_detect ON sales.rso_changes (detected_at);
 
 COMMENT ON TABLE sales.rso_changes IS
-    'Every (sale_date, invno, tagid) row that flipped RSO between syncs. Auto-populated by replaceMonth().';
+    'Append-only RSO field changes from day/month replacement. New events use full source identity; historical unidentified events remain unresolved.';
 
-/* ─── RSO change reviews ───────────────────────────────────────────────
-   Admin-marked "reviewed" status for a (sale_date, invno, tagid).  One
-   row per affected bill/tag — covers ALL change rows for that key.
-   When MSSQL fixes itself (auto-revert), the audit summary's first_old
-   == last_new and status is 'resolved' automatically; this table only
-   matters for genuine changes that an admin has consciously OK'd. */
+/* Append-only review history. Legacy tuple notes cannot identify a source
+   row and never cover a new verified change. See coordinated migration. */
 CREATE TABLE IF NOT EXISTS sales.rso_change_reviews (
     id            BIGSERIAL    PRIMARY KEY,
     sale_date     DATE         NOT NULL,
@@ -288,11 +294,14 @@ CREATE TABLE IF NOT EXISTS sales.rso_change_reviews (
     reviewed_by   INTEGER,                    -- users.id (soft FK)
     reviewer_name TEXT,                       -- denormalised for display
     note          TEXT,
-    UNIQUE (sale_date, invno, tagid)
+    source_row_id TEXT,
+    through_change_id BIGINT,
+    action        TEXT NOT NULL DEFAULT 'legacy_review',
+    referenced_review_id BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_rso_change_reviews_sale ON sales.rso_change_reviews (sale_date);
 COMMENT ON TABLE sales.rso_change_reviews IS
-    'Manual review log: admin marks a (sale_date, invno, tagid) as reviewed/OK.';
+    'Append-only source-anchored review/revoke events; legacy notes retain unresolved identity.';
 
 /* ─── What Is Sold: next-day replenishment action history ────────────
    The source sales table is refreshed with DELETE + INSERT, therefore

@@ -1,624 +1,233 @@
-/* RSO Change Audit (net-status view).
- *
- * Anvatrix language (.sdx): compact sov-toolbar (presets · dates ·
- * search · refresh · export), status-filter sov-chips, shared KpiCard
- * strip, audit table inside the shared SectionCard. The table keeps
- * its <table> + colSpan expander markup (note form + change timeline)
- * — restyled via .sdx in styles/sales-drill.css. All loaders,
- * mark/unmark-reviewed admin actions and CSV export unchanged.
- */
-import { useEffect, useState, Fragment } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-
 import { salesApi } from '../../api/sales.js';
-import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
-import {
-    IconRefresh, IconDownload, IconCheck, IconX,
-    IconShield, IconReports, IconClock,
-} from '../../components/ui/Icons.jsx';
-import {
-    AppButton, AppPagination, BrandLoader, KpiCard, SectionCard as Section,
-} from '../../components/shared/index.js';
-import { BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
-import { getApiErrorMessage } from '../../utils/errorText.js';
-import { parseRsoLabel } from '../../utils/rso.js';
+import { useApiQuery } from '../../hooks/useApiQuery.js';
+import { useOwnedDraft } from '../../hooks/useOwnedDraft.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
-import { canExportStock } from '../../utils/permissions.js';
-import { toCsv, downloadCsv, fetchAllPages } from '../../utils/csv.js';
-import { prettyDate } from '../../utils/numberFormat.js';
-import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
-import '../../styles/sales-drill.css';
+import { SalesReportingFilters } from '../../components/sales/SalesReportingFilters.jsx';
+import { AppButton, AppDataTable, AppDropdown, AppInput, AppSearchBar, KpiCard, MobileDataCard, PageContainer, ResponsiveGrid, SectionCard as Section } from '../../components/shared/index.js';
+import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
+import { IconDownload, IconRefresh } from '../../components/ui/Icons.jsx';
+import { businessToday, reportingFilterError, reportingRange } from '../../utils/salesReporting.js';
+import { compactRs, prettyDate } from '../../utils/numberFormat.js';
+import { parseRsoLabel } from '../../utils/rso.js';
+import { getApiErrorMessage } from '../../utils/errorText.js';
+import { downloadCsv, toReportCsv } from '../../utils/csv.js';
+import { rawSalesMoneyTitle } from './salesCategoryModel.js';
+import { AUDIT_STATUSES, AUDIT_EXPORT_COLUMNS, auditStatusLabel, auditBranchLabel, auditItemLabel, auditFilters, writeAuditFilters,
+    validateAuditReport, auditReviewBody, validateAuditReview, auditReviewSaveError, auditExportRows, auditExportMeta, auditDraftKey, emptyAuditDraft, sanitizeAuditDraft } from './salesAuditModel.js';
+import './SalesAudit.css';
 
-const todayYMD = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-const firstOfMonth = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-};
-const lastMonthRange = () => {
-    const d = new Date(); d.setDate(1); d.setDate(0);
-    const to = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    d.setDate(1);
-    const from = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return { from, to };
-};
-const fyStart = () => {
-    const d = new Date();
-    const fy = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
-    return `${fy}-04-01`;
-};
-const PRESETS = [
-    { key: 'today', label: 'Today',      range: () => ({ from: todayYMD(), to: todayYMD() }) },
-    { key: 'mtd',   label: 'This Month', range: () => ({ from: firstOfMonth(), to: todayYMD() }) },
-    { key: 'lm',    label: 'Last Month', range: lastMonthRange },
-    { key: 'fy',    label: 'This FY',    range: () => ({ from: fyStart(), to: todayYMD() }) },
-];
-const presetFor = (from, to) =>
-    PRESETS.find((p) => { const r = p.range(); return r.from === from && r.to === to; })?.key || 'custom';
-
-const fmtN = (n) => Number(n || 0).toLocaleString('en-IN');
-const fmtTime = (s) => {
-    if (!s) return '-';
-    const d = new Date(s);
-    return d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-};
-
-const isAdmin = (user) => ['super_admin', 'admin'].includes(user?.role);
-
-/* Owner-locked RSO standard: emp-code chip + clean name — never "Name-259".
- * Audit rows carry raw composite labels; format for display only. */
-const RsoCell = ({ raw, tone }) => {
-    if (!raw) return <span className={tone}>(unset)</span>;
+const fmtTime = value => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23',
+}).format(new Date(value)) : 'Not recorded';
+const count = value => value == null ? '—' : new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 }).format(value);
+const fullCount = value => value == null ? 'No data' : new Intl.NumberFormat('en-IN').format(value);
+const money = value => value == null ? 'No data' : <span title={rawSalesMoneyTitle(value)}>{compactRs(value)}</span>;
+const RsoCell = ({ raw }) => {
+    if (!raw) return <span className="sales-audit__muted">Not set</span>;
     const { name, empCode } = parseRsoLabel(raw);
-    return (
-        <span className={`${tone} sdx-rso`}>
-            {empCode && <span className="sdx-rso__emp">{empCode}</span>}
-            {name}
-        </span>
-    );
+    return <span className="sales-audit__rso" title={raw}>{empCode && <strong>{empCode}</strong>} {name}</span>;
 };
+const Status = ({ item }) => <span className={`sales-audit__status is-${item.net_status}`}>{auditStatusLabel(item.net_status)}</span>;
+const Identity = ({ item }) => <div className="sales-audit__identity"><strong title={item.invno}>{item.invno}</strong>
+    <span title={item.tagid}>{item.tagid} · {prettyDate(item.sale_date)}</span>
+    <small>{item.item_kind === 'legacy_review' ? 'Historical review note' : item.item_kind === 'legacy_event' ? 'Historical change' : `Qty ${item.source_qty} · ${item.source_code}`}</small></div>;
+const Showroom = ({ item }) => <div className="sales-audit__identity"><span title={item.branch_name || undefined}>{item.branch_code || 'Unresolved'}</span>
+    <small>{auditBranchLabel(item)}</small></div>;
+const eventLabel = event => ({ change: 'RSO field changed', review: 'Review recorded', revoke: 'Review reopened', legacy_review: 'Historical review note' }[event.event_kind] || 'Historical event');
+const EventContent = ({ event }) => event.event_kind === 'change'
+    ? <div className="sales-audit__event"><div><RsoCell raw={event.old_rso} /> <span aria-label="changed to">→</span> <RsoCell raw={event.new_rso} /></div>
+        {event.identity_state === 'source_verified' ? <small>Captured sales value: {money(event.before_snapshot?.sales_value)} → {money(event.after_snapshot?.sales_value)}</small>
+            : <small>Exact showroom and signed quantity were not captured.</small>}</div>
+    : <div className="sales-audit__event"><strong>{event.reviewer_name || 'Reviewer not recorded'}</strong>
+        <span>{event.note || 'No note recorded'}</span>{event.through_change_id && <small>Reviewed through change {event.through_change_id}</small>}</div>;
 
-/* Status pill — colour-coded chip for net_status. */
-const StatusPill = ({ status }) => {
-    const map = {
-        active:   { label: 'Active',   tone: 'is-active' },
-        resolved: { label: 'Resolved', tone: 'is-resolved' },
-        reviewed: { label: 'Reviewed', tone: 'is-reviewed' },
+function AuditHistory({ item, actor, page, onPage }) {
+    const query = useApiQuery(['sales','rso-audit','history',actor,item.group_id,page],()=>salesApi.rsoAudit({
+        from:item.sale_date,to:item.sale_date,group_id:item.group_id,page,perPage:15,
+    }),{retry:false});
+    const report=query.data;
+    const error=query.error || query.backgroundError;
+    const rows=report?.rows || [];
+    const columns=[
+        {key:'detected_at',label:'Recorded · IST',render:event=><span title={event.detected_at}>{fmtTime(event.detected_at)}</span>},
+        {key:'event_kind',label:'Event',render:event=><div className="sales-audit__identity"><strong>{eventLabel(event)}</strong><small>{event.event_id}</small></div>},
+        {key:'details',label:'Captured Evidence',render:event=><EventContent event={event} />},
+    ];
+    return <div className="sales-audit__history">
+        <div className="sales-audit__history-head"><strong>Change And Review History</strong><AppButton variant="secondary" onClick={()=>query.refetch()} loading={query.isFetching}>Refresh history</AppButton></div>
+        <p className="sales-audit__muted">Newest recorded event first · IST. RSO text changes are observations; an assignment or its reason is not inferred.</p>
+        {item.identity_state === 'source_verified'
+            ? <dl className="sales-audit__evidence"><div><dt>Source row</dt><dd>{item.source_row_id}</dd></div><div><dt>Showroom / FY / invoice</dt><dd>{item.unique_bill_id || 'Canonical showroom identity unavailable'}</dd></div></dl>
+            : <p className="sales-audit__notice">This historical item has incomplete source identity. It remains separate from verified source rows and cannot mark them reviewed.</p>}
+        <AppDataTable caption={`History for ${auditItemLabel(item)}`} columns={columns} rows={rows} density="compact" minRows={3}
+            getRowId={event=>event.event_id} loading={!report&&query.loading} refreshing={query.isFetching&&Boolean(report)}
+            error={error?'History could not be refreshed. Try again.':null} onRetry={()=>query.refetch()}
+            emptyTitle="No History In This View" emptyMessage="Refresh the audit item to check the latest recorded evidence."
+            mobileCard={event=><MobileDataCard title={eventLabel(event)} meta={fmtTime(event.detected_at)} fields={[
+                {label:'Evidence',value:<EventContent event={event}/>},{label:'Event ID',value:event.event_id},
+            ]}/>}
+            pagination={{page:report?.page||page,pageCount:report?.pages,totalRecords:report?.total,onChange:onPage,loading:query.isFetching,ariaLabel:'Audit history pagination'}} />
+    </div>;
+}
+
+function AuditWorkspace({ actor }) {
+    const [params,setParams]=useSearchParams();
+    const filters=auditFilters(params,businessToday());
+    const scope=JSON.stringify(filters);
+    const dateError=reportingFilterError(filters);
+    const page=Math.max(1,Number.parseInt(params.get('page'),10)||1);
+    const [expanded,setExpanded]=useState(new Set());
+    const [historyPages,setHistoryPages]=useState({});
+    const draft=useOwnedDraft(auditDraftKey(actor),emptyAuditDraft,sanitizeAuditDraft);
+    const form=draft.state.form;
+    const setForm=draft.setter('form');
+    const [discard,setDiscard]=useState(false);
+    const [busyExport,setBusyExport]=useState(false);
+    const [exportError,setExportError]=useState('');
+    const live=useRef(true), exportVersion=useRef(0), ownerScope=useRef(scope), refreshButton=useRef(null);
+    ownerScope.current=scope;
+    useEffect(()=>{live.current=true;return()=>{live.current=false;exportVersion.current++;};},[]);
+    useEffect(()=>{setExpanded(new Set());setHistoryPages({});exportVersion.current++;setBusyExport(false);setExportError('');},[scope,page]);
+    const query=useApiQuery(['sales','rso-audit','summary',actor,filters,page],async()=>validateAuditReport(await salesApi.rsoAuditSummary({...filters,page,perPage:15})),{enabled:!dateError,retry:false});
+    const data=query.data;
+    const invalid=data?.selection?.valid===false;
+    const blocked=Boolean(dateError||invalid||query.error||query.backgroundError);
+    const setPage=next=>setParams(previous=>{const value=new URLSearchParams(previous);if(next>1)value.set('page',String(next));else value.delete('page');return value;});
+    useEffect(()=>{if(data&&!query.isFetching&&!blocked&&page>data.pages)setPage(Math.max(1,data.pages));},[data,query.isFetching,page,blocked]); // eslint-disable-line react-hooks/exhaustive-deps
+    const apply=next=>{if(reportingFilterError(next))return false;setParams(previous=>writeAuditFilters(previous,next));return true;};
+    const reset=()=>apply({...reportingRange(),branchCodes:[],q:'',status:'all'});
+    const closeForm=()=>{if(form?.busy)return;if(form?.note){setDiscard(true);return;}setForm(null);};
+    const openForm=(item,action)=>setForm({item,action,note:'',busy:false,error:'',conflict:false});
+    const invalidate=()=>draft.current()&&queryClient.invalidateQueries({queryKey:['sales','rso-audit']});
+    const saveReview=async event=>{
+        event?.preventDefault();
+        const captured=draft.read().form;
+        if(!captured||captured.conflict)return;
+        const ticket=draft.begin('review');if(!ticket)return;
+        draft.update({form:{...captured,error:''}},ticket);
+        try {
+            const method=captured.action==='revoke'?salesApi.rsoAuditUnmarkReviewed:salesApi.rsoAuditMarkReviewed;
+            const response=await method(auditReviewBody(captured.item,captured.note));
+            validateAuditReview(response,captured.item,captured.action);
+            if(!draft.current(ticket))return;
+            const visible=draft.visible();draft.reset(ticket);invalidate();
+            if(visible&&draft.visible())toast.success(captured.action==='revoke'?'Review reopened. Earlier notes remain in history.':'Review recorded.');
+        } catch(error) {
+            draft.update({form:{...captured,...auditReviewSaveError(error)}},ticket);
+        } finally {draft.finish(ticket);}
     };
-    const m = map[status] || map.active;
-    return (
-        <span className={`sales-status-pill ${m.tone}`}>
-            <span className={`sales-status-dot ${m.tone}`} />
-            {m.label}
-        </span>
-    );
-};
-
-const STATUS_FILTERS = [
-    { key: 'active',   label: 'Active',   countKey: 'active_count' },
-    { key: 'resolved', label: 'Resolved', countKey: 'resolved_count' },
-    { key: 'reviewed', label: 'Reviewed', countKey: 'reviewed_count' },
-    { key: 'all',      label: 'All',      countKey: 'total_groups' },
-];
+    const refreshItem=async()=>{
+        const captured=draft.read().form;if(!captured)return;
+        const ticket=draft.begin('refresh');if(!ticket)return;
+        try {
+            const report=await salesApi.rsoAudit({from:captured.item.sale_date,to:captured.item.sale_date,group_id:captured.item.group_id,page:1,perPage:15});
+            if(!report.item||report.item.group_id!==captured.item.group_id||report.item.identity_state!=='source_verified')throw new Error('The exact audit item could not be refreshed.');
+            if(!draft.current(ticket))return;
+            const canUndo=captured.action!=='revoke'||report.item.net_status==='reviewed';
+            draft.update({form:{...captured,item:report.item,conflict:!canUndo,error:canUndo?'': 'This item no longer has a current review to undo.'}},ticket);
+            invalidate();
+        } catch{draft.update({form:{...captured,error:'Could not refresh this audit item. Try again.'}},ticket);}
+        finally{draft.finish(ticket);}
+    };
+    const exportCsv=async()=>{
+        if(busyExport||blocked||query.isFetching)return;
+        const version=++exportVersion.current,capturedScope=scope;
+        const current=()=>live.current&&draft.current()&&version===exportVersion.current&&ownerScope.current===capturedScope;
+        setBusyExport(true);setExportError('');
+        try {
+            const report=await salesApi.rsoAuditExport(filters);
+            const rows=auditExportRows(report,filters);
+            if(!current())return;
+            if(!rows.length){setExportError('No audit items match the applied filters.');return;}
+            downloadCsv(`sales-rso-audit-${filters.from}-to-${filters.to}.csv`,toReportCsv(auditExportMeta(filters),rows,AUDIT_EXPORT_COLUMNS));
+            toast.success(`${rows.length} audit items downloaded.`);
+        } catch(error){if(current())setExportError(getApiErrorMessage(error,'Audit export could not be completed. Try again.'));}
+        finally{if(current())setBusyExport(false);}
+    };
+    const head=blocked?null:data?.head;
+    const columns=[
+        {key:'invno',label:'Invoice / Tag',render:item=><Identity item={item}/>},
+        {key:'branch_code',label:'Captured Showroom',render:item=><Showroom item={item}/>},
+        {key:'first_old_rso',label:'First Observed RSO',render:item=>item.item_kind==='legacy_review'?'Not recorded':<RsoCell raw={item.first_old_rso}/>},
+        {key:'last_new_rso',label:'Latest Observed RSO',render:item=>item.item_kind==='legacy_review'?'Not recorded':<RsoCell raw={item.last_new_rso}/>},
+        {key:'flips',label:'Changes',align:'right',render:item=><span title={fullCount(item.flips)}>{count(item.flips)}</span>},
+        {key:'net_status',label:'Review Status',render:item=><div className="sales-audit__identity"><Status item={item}/>{item.review_expired&&<small>Later change after review</small>}</div>},
+    ];
+    const actions=item=>item.identity_state==='source_verified'
+        ? <AppButton variant="secondary" disabled={query.isFetching||blocked} onClick={()=>openForm(item,item.net_status==='reviewed'?'revoke':'review')}>
+            {item.net_status==='reviewed'?'Undo review':'Review item'}</AppButton> : <span className="sales-audit__muted">Identity unresolved</span>;
+    const tableError=dateError?.message||(invalid?'This showroom selection is unavailable. Reset the filters or choose active showrooms.':null)
+        ||(query.error||query.backgroundError?'Audit items could not be refreshed. Try again.':null);
+    return <PageContainer className="sales-audit">
+        <SalesReportingFilters value={filters} onApply={apply} onReset={reset} showrooms={data?.showrooms||[]}
+            loading={!data&&query.loading&&!dateError} error={query.error||query.backgroundError} onRetry={()=>query.refetch()}
+            mobileTitle="Audit filters" emptyShowroomsLabel="All historical showrooms"
+            showroomHint="Choices are active showrooms. No selection includes inactive and unmapped history."
+            additionalActiveCount={Number(Boolean(filters.q))+Number(filters.status!=='all')}
+            renderFields={({draft,setDraft,apply:applyDraft,commitPatch})=><>
+                <AppDropdown label="Review status" value={draft.status||'all'} options={AUDIT_STATUSES} searchable={false} allowClear={false}
+                    onChange={status=>setDraft(current=>({...current,status}))}/>
+                <AppSearchBar label="Search audit" value={draft.q||''} onChange={q=>{
+                    if(!q&&(filters.q||page>1))commitPatch({q:''});
+                    else setDraft(current=>({...current,q}));
+                }} onSubmit={applyDraft}
+                    placeholder="Invoice, tag or RSO" maxLength={200}/>
+            </>}
+            actions={<><AppButton ref={refreshButton} variant="secondary" icon={<IconRefresh size={16}/>} loading={query.isFetching} disabled={Boolean(dateError)} onClick={()=>query.refetch()}>Reload</AppButton>
+                <AppButton variant="secondary" icon={<IconDownload size={16}/>} loading={busyExport} disabled={blocked||query.isFetching||!data} onClick={exportCsv}>Export CSV</AppButton></>}/>
+        <p className="sales-audit__applied">Status: {auditStatusLabel(filters.status)}{filters.q&&` · Search: ${filters.q}`} · Dates refer to source sale dates. Counts include all review statuses.</p>
+        {exportError&&<p role="alert" className="sales-audit__error">{exportError}</p>}
+        <ResponsiveGrid mobile={2} tablet={4} desktop={4}>
+            <KpiCard label="Audit Items" value={count(head?.total_groups)} sub="Exact source groups and separate history" title={fullCount(head?.total_groups)}/>
+            <KpiCard label="Identified Bills" value={count(head?.identified_bills)} sub="Latest captured showroom / FY / invoice" title={fullCount(head?.identified_bills)}/>
+            <KpiCard label="Unreviewed Changes" value={count(head?.active_count)} sub="Latest field differs from first observation" title={fullCount(head?.active_count)}/>
+            <KpiCard label="Unresolved History" value={count(head?.unresolved_count)} sub="Source identity was not captured" title={fullCount(head?.unresolved_count)}/>
+        </ResponsiveGrid>
+        <Section id="sales-audit-items" title="Audit Items" sub="Source field observations and retained review history">
+            <p className="sales-audit__notice">Reviews cover the displayed latest change. Later changes reopen the item. Historical notes remain separate when the exact source row is unknown.</p>
+            <AppDataTable caption="Sales audit items" columns={columns} rows={data?.rows||[]} density="compact" minRows={5} getRowId={item=>item.group_id}
+                loading={!data&&query.loading&&!dateError} refreshing={Boolean(data)&&query.isFetching} error={tableError}
+                onRetry={invalid||dateError?reset:()=>query.refetch()} retryLabel={invalid||dateError?'Reset filters':'Try again'}
+                emptyTitle="No Audit Items Match" emptyMessage="Try another sale-date range, clear the search, or include all historical showrooms."
+                actions={actions} expanded={expanded} onExpandedChange={setExpanded} expandLabel={item=>`History for ${auditItemLabel(item)}`}
+                renderExpandedRow={item=><AuditHistory item={item} actor={actor} page={historyPages[item.group_id]||1}
+                    onPage={next=>setHistoryPages(current=>({...current,[item.group_id]:next}))}/>}
+                mobileCard={item=><MobileDataCard title={<Identity item={item}/>} meta={<Status item={item}/>} fields={[
+                    {label:'Showroom',value:<Showroom item={item}/>},{label:'First RSO',value:item.item_kind==='legacy_review'?'Not recorded':<RsoCell raw={item.first_old_rso}/>},
+                    {label:'Latest RSO',value:item.item_kind==='legacy_review'?'Not recorded':<RsoCell raw={item.last_new_rso}/>},
+                    {label:'Changes',value:count(item.flips)},
+                ]}/>}
+                pagination={{page,pageCount:data?.pages,totalRecords:data?.total,onChange:setPage,loading:query.isFetching||Boolean(tableError),ariaLabel:'Audit items pagination'}}/>
+        </Section>
+        <FormDrawer open={Boolean(form)} title={form?.action==='revoke'?'Undo Review':'Review Audit Item'}
+            sub={form?auditItemLabel(form.item):undefined} width="var(--drawer-w-responsive)" onClose={closeForm} fallbackFocusRef={refreshButton}
+            footer={<><AppButton variant="secondary" disabled={form?.busy} onClick={closeForm}>Cancel</AppButton>
+                <AppButton form="sales-audit-review-form" type="submit" loading={form?.busy} disabled={form?.conflict}>{form?.action==='revoke'?'Undo review':'Save review'}</AppButton></>}>
+            {form&&<form id="sales-audit-review-form" noValidate onSubmit={saveReview} className="sales-audit__review-form">
+                <Showroom item={form.item}/><Status item={form.item}/>
+                <p>First observed: <RsoCell raw={form.item.first_old_rso}/></p><p>Latest observed: <RsoCell raw={form.item.last_new_rso}/></p>
+                <p className="sales-audit__muted">{form.action==='revoke'?'This adds a reopen event. Earlier reviews and notes remain in history.':`This review covers change ${form.item.latest_change_id}. A later source change will need another review.`}</p>
+                <AppInput label="Review note (optional)" value={form.note} onChange={note=>setForm(current=>({...current,note}))} maxLength={1000} disabled={form.busy} helper="Describe what you verified."/>
+                {form.error&&<p role="alert" className="sales-audit__error">{form.error}</p>}
+                {form.conflict&&<AppButton variant="secondary" loading={form.busy} onClick={refreshItem}>Refresh item</AppButton>}
+            </form>}
+        </FormDrawer>
+        <ConfirmDialog open={discard} title="Discard Review Note?" message="Your unsaved note will be cleared. Recorded audit history stays available."
+            confirmLabel="Discard note" onCancel={()=>setDiscard(false)} onConfirm={()=>{setDiscard(false);setForm(null);}} fallbackFocusRef={refreshButton}/>
+    </PageContainer>;
+}
 
 export const SalesAudit = () => {
-    usePageHeaderSet({
-        label: 'Sales',
-        title: 'Audit Log',
-        tag: 'Review RSO changes with status, notes and drill-down timelines.',
-    });
-
-    const { user } = useAuth();
-    const allowExport = canExportStock(user);
-    const admin = isAdmin(user);
-
-    const [from, setFrom]               = useState(firstOfMonth());
-    const [to, setTo]                   = useState(todayYMD());
-    const [q, setQ]                     = useState('');
-    const [dQ, setDQ]                   = useState('');
-    const [statusFilter, setStatusFilter] = useState('active');
-    const [page, setPage]               = useState(1);
-    const [busyExport, setBusyExport]   = useState(false);
-    const [busyRow, setBusyRow]         = useState(null);
-    const [noteFor, setNoteFor]         = useState(null);   // { key, note } when open
-    const [expanded, setExpanded]       = useState({});
-    const [detailRows, setDetailRows]   = useState({});
-    const [detailBusy, setDetailBusy]   = useState({});
-    const [detailError, setDetailError] = useState({});
-
-    const preset = presetFor(from, to);
-    const applyPreset = (p) => { const r = p.range(); setFrom(r.from); setTo(r.to); };
-
-    const rowKey = (r) =>
-        `${String(r.sale_date).slice(0, 10)}::${r.invno}::${r.tagid}`;
-
-    /* Audit summary — keyed by range/page/search/status so each variant
-       caches independently; cached 60s, instant on revisit. Keep the
-       current page visible while the next loads. */
-    const auditQuery = useApiQuery(
-        ['sales', 'rso-audit', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: dQ, status: statusFilter }],
-        () => salesApi.rsoAuditSummary({
-            from,
-            to,
-            page,
-            perPage: PAGINATION_PAGE_SIZE,
-            q: dQ,
-            status: statusFilter,
-        }),
-        { placeholderData: (prev) => prev },
-    );
-    const data = auditQuery.data;
-    const busy = auditQuery.isFetching;
-    const load = auditQuery.refetch;
-
-    /* Surface load failures the way the old loader did (toast on error). */
-    useEffect(() => { if (auditQuery.error) toast.error(auditQuery.error); }, [auditQuery.error]);
-
-    /* When the list view changes (page/filter/range), collapse open rows and
-       drop their cached per-row timelines — same reset the old loader did on
-       every fetch. */
-    useEffect(() => {
-        setExpanded({});
-        setDetailRows({});
-        setDetailBusy({});
-        setDetailError({});
-    }, [from, to, page, dQ, statusFilter]);
-
-    const handlePage = (nextPage) => {
-        setPage(nextPage);
-    };
-
-    /* Reconcile a stale controlled page only after the server response has
-       settled, so placeholder data cannot move the user backwards mid-fetch. */
-    useEffect(() => {
-        if (!auditQuery.data || auditQuery.isFetching) return;
-        const responsePage = Math.max(1, Number.parseInt(data.page, 10) || 1);
-        const lastPage = Math.max(1, Number.parseInt(data.pages, 10) || 1);
-        const validPage = Math.min(responsePage, lastPage);
-        if (page !== validPage) setPage(validPage);
-    }, [auditQuery.data, auditQuery.isFetching, data?.page, data?.pages, page]);
-
-    const loadDetail = async (r, key = rowKey(r)) => {
-        if (detailRows[key] || detailBusy[key]) return;
-        const saleDate = String(r.sale_date).slice(0, 10);
-        setDetailBusy((s) => ({ ...s, [key]: true }));
-        setDetailError((s) => ({ ...s, [key]: '' }));
-        try {
-            const detail = await salesApi.rsoAudit({
-                from: saleDate,
-                to: saleDate,
-                page: 1,
-                perPage: 200,
-                sale_date: saleDate,
-                invno: r.invno,
-                tagid: r.tagid,
-            });
-            setDetailRows((s) => ({ ...s, [key]: detail.rows || [] }));
-        } catch (err) {
-            const message = getApiErrorMessage(err, 'Could not load change timeline.');
-            setDetailError((s) => ({ ...s, [key]: message }));
-            toast.error(message);
-        } finally {
-            setDetailBusy((s) => ({ ...s, [key]: false }));
-        }
-    };
-
-    const toggleDetail = (r) => {
-        const key = rowKey(r);
-        const willOpen = !expanded[key];
-        setExpanded((s) => ({ ...s, [key]: willOpen }));
-        if (willOpen) loadDetail(r, key);
-    };
-
-    useEffect(() => { const t = setTimeout(() => setDQ(q.trim()), 250); return () => clearTimeout(t); }, [q]);
-    /* New range/filter → snap back to page 1 (the query key carries page, so
-       React Query refetches on change automatically). */
-    useEffect(() => { setPage(1); }, [from, to, dQ, statusFilter]);
-
-    const exportCsv = async () => {
-        if (!allowExport) return;
-        setBusyExport(true);
-        try {
-            const all = await fetchAllPages(
-                (args) => salesApi.rsoAuditSummary(args),
-                { from, to, q: dQ, status: statusFilter },
-                { perPage: PAGINATION_PAGE_SIZE },
-            );
-            if (!all.rows.length) { toast.error('Nothing to export.'); return; }
-            const cols = [
-                { key: 'sale_date',    label: 'Sale date',  format: (v) => String(v).slice(0, 10) },
-                { key: 'invno',        label: 'Bill (INVNO)' },
-                { key: 'tagid',        label: 'Tag ID' },
-                { key: 'branch_code',  label: 'Showroom' },
-                { key: 'first_old_rso', label: 'First / Original RSO' },
-                { key: 'last_new_rso', label: 'Latest / Current RSO' },
-                { key: 'flips',        label: 'Flip count' },
-                { key: 'net_status',   label: 'Status' },
-                { key: 'first_detected', label: 'First detected', format: (v) => fmtTime(v) },
-                { key: 'last_detected',  label: 'Last detected',  format: (v) => fmtTime(v) },
-                { key: 'reviewer_name',  label: 'Reviewed by' },
-                { key: 'reviewed_at',    label: 'Reviewed at',    format: (v) => fmtTime(v) },
-                { key: 'review_note',    label: 'Review note' },
-            ];
-            downloadCsv(`sales-rso-audit-summary-${from}-to-${to}.csv`, toCsv(all.rows, cols));
-            toast.success(`${all.rows.length} rows downloaded.`);
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Export failed.'));
-        } finally { setBusyExport(false); }
-    };
-
-    const markReviewed = async (r, note = null) => {
-        if (!admin) return;
-        const key = rowKey(r);
-        setBusyRow(key);
-        try {
-            await salesApi.rsoAuditMarkReviewed({
-                sale_date: String(r.sale_date).slice(0, 10),
-                invno: r.invno, tagid: r.tagid, note,
-            });
-            toast.success('Marked reviewed.');
-            setNoteFor(null);
-            queryClient.invalidateQueries({ queryKey: ['sales', 'rso-audit'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not mark reviewed.'));
-        } finally { setBusyRow(null); }
-    };
-
-    const unmarkReviewed = async (r) => {
-        if (!admin) return;
-        const key = rowKey(r);
-        setBusyRow(key);
-        try {
-            await salesApi.rsoAuditUnmarkReviewed({
-                sale_date: String(r.sale_date).slice(0, 10),
-                invno: r.invno, tagid: r.tagid,
-            });
-            toast.success('Review removed.');
-            queryClient.invalidateQueries({ queryKey: ['sales', 'rso-audit'] });
-        } catch (err) {
-            toast.error(getApiErrorMessage(err, 'Could not undo review.'));
-        } finally { setBusyRow(null); }
-    };
-
-    const head = data?.head || {};
-
-    const tableTitle =
-        statusFilter === 'active'   ? 'Active changes' :
-        statusFilter === 'resolved' ? 'Auto-resolved'  :
-        statusFilter === 'reviewed' ? 'Reviewed by admin' :
-                                      'All changes';
-    const tableSub =
-        statusFilter === 'active'   ? 'needs review · one row per (bill, tag)' :
-        statusFilter === 'resolved' ? 'no net change · one row per (bill, tag)' :
-        statusFilter === 'reviewed' ? 'manually OK’d · one row per (bill, tag)' :
-                                      'one row per (bill, tag)';
-
-    return (
-        <div className="page sales-page sales-audit-page sdx">
-
-            {/* ── Toolbar: presets · dates · search · refresh · export ── */}
-            <div className="sov-toolbar" role="group" aria-label="Audit filters">
-                <div className="sov-toolbar__presets">
-                    {PRESETS.map((p) => (
-                        <button
-                            key={p.key}
-                            type="button"
-                            className={`sov-chip ${preset === p.key ? 'is-on' : ''}`}
-                            onClick={() => applyPreset(p)}
-                        >
-                            {p.label}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="sov-toolbar__dates">
-                    <input
-                        type="date" className="sov-date" value={from} max={to}
-                        onChange={(e) => e.target.value && setFrom(e.target.value)}
-                        aria-label="From date"
-                    />
-                    <span className="sov-toolbar__arrow" aria-hidden>→</span>
-                    <input
-                        type="date" className="sov-date" value={to} min={from}
-                        onChange={(e) => e.target.value && setTo(e.target.value)}
-                        aria-label="To date"
-                    />
-                </div>
-
-                <div className="sov-toolbar__end">
-                    <span className="sov-search">
-                        <input
-                            value={q}
-                            onChange={(e) => setQ(e.target.value)}
-                            placeholder="Bill #, tag ID or RSO…"
-                            aria-label="Search bill, tag or RSO"
-                        />
-                        {q && (
-                            <button type="button" className="sov-search__clear" onClick={() => setQ('')} aria-label="Clear search">
-                                <IconX size={12} />
-                            </button>
-                        )}
-                    </span>
-                    <button
-                        type="button"
-                        className={`sov-iconbtn ${busy ? 'is-busy' : ''}`}
-                        onClick={() => load(page)}
-                        disabled={busy}
-                        aria-label="Reload"
-                        title="Reload"
-                    >
-                        <IconRefresh size={15} />
-                    </button>
-                    {allowExport && (
-                        <button
-                            type="button"
-                            className={`sov-iconbtn ${busyExport ? 'is-busy' : ''}`}
-                            onClick={exportCsv}
-                            disabled={busyExport}
-                            aria-label="Download CSV"
-                            title="Download CSV"
-                        >
-                            <IconDownload size={15} />
-                        </button>
-                    )}
-                </div>
-            </div>
-
-            {/* Summary controls stay hidden until real data exists so counts
-               never flash fake zeros during the first request. */}
-            {data && (
-            <>
-            {/* ── Status filter chips ── */}
-            <div className="sdx-chiprow" role="group" aria-label="Status filter">
-                {STATUS_FILTERS.map((f) => (
-                    <button
-                        key={f.key}
-                        type="button"
-                        className={`sov-chip ${statusFilter === f.key ? 'is-on' : ''}`}
-                        onClick={() => setStatusFilter(f.key)}
-                    >
-                        {f.label}
-                        <span className="sdx-chipcount">{fmtN(head[f.countKey])}</span>
-                    </button>
-                ))}
-            </div>
-
-            {/* ── Headline KPI strip ── */}
-            <div className="sov-kpis">
-                <KpiCard
-                    accent="indigo"
-                    icon={<IconReports size={16} />}
-                    label="Bills With Changes"
-                    value={fmtN(head.total_groups)}
-                    sub="Unique (bill, tag) groups in range"
-                />
-                <KpiCard
-                    accent="rose"
-                    icon={<IconShield size={16} />}
-                    label="Active · Needs Attention"
-                    value={fmtN(head.active_count)}
-                    sub="RSO actually changed, not yet reviewed"
-                />
-                <KpiCard
-                    accent="emerald"
-                    icon={<IconCheck size={16} />}
-                    label="Resolved · Auto"
-                    value={fmtN(head.resolved_count)}
-                    sub="Flip got reverted — net change zero"
-                />
-                <KpiCard
-                    accent="blue"
-                    icon={<IconClock size={16} />}
-                    label="Reviewed By Admin"
-                    value={fmtN(head.reviewed_count)}
-                    sub="Manually checked and noted"
-                />
-            </div>
-            </>
-            )}
-
-            {/* ── Audit table ── */}
-            <Section
-                id="sa-table"
-                title={tableTitle}
-                sub={tableSub}
-                footer={(
-                    <AppPagination
-                        page={data ? data.page : page}
-                        pageCount={data ? data.pages : 0}
-                        totalRecords={data ? data.total : 0}
-                        onChange={handlePage}
-                        loading={busy}
-                        ariaControls="sa-table-region"
-                        ariaLabel="Sales audit pagination"
-                    />
-                )}
-            >
-                <div id="sa-table-region" className="sdx-stack" aria-busy={busy || undefined}>
-                    {!data && busy && (
-                        <BrandLoader label="Loading audit log…" className="sov-pageloader" />
-                    )}
-                    {!data && auditQuery.error && (
-                        <div className="sov-empty" role="alert">
-                            <p>{getApiErrorMessage(auditQuery.error, 'Could not load the audit log.')}</p>
-                            <AppButton variant="secondary" size="sm" loading={busy} onClick={load}>
-                                Try again
-                            </AppButton>
-                        </div>
-                    )}
-                    {data && (
-                    <>
-                        <div className="sdx-meta">
-                            <span><strong>{fmtN(data.total)}</strong> groups</span>
-                            {dQ && <span>matching "{dQ}"</span>}
-                            <span>showing {data.rows?.length || 0} on this page</span>
-                        </div>
-                        <div className={`sdx-tablewrap ${busy ? 'is-busy' : ''}`}>
-                            <table className="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>Sale date</th>
-                                        <th>Bill</th>
-                                        <th className="hide-md">Tag</th>
-                                        <th>Showroom</th>
-                                        <th>Original RSO</th>
-                                        <th aria-hidden></th>
-                                        <th>Current RSO</th>
-                                        <th className="num hide-md">Flips</th>
-                                        <th>Status</th>
-                                        <th>Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(data.rows || []).map((r) => {
-                                        const key = rowKey(r);
-                                        const isExpanded = !!expanded[key];
-                                        const showNoteInput = noteFor?.key === key;
-                                        return (
-                                            <Fragment key={key}>
-                                                <tr className="sdx-mainrow">
-                                                    <td>{prettyDate(String(r.sale_date).slice(0, 10))}</td>
-                                                    <td><strong>{r.invno}</strong></td>
-                                                    <td className="hide-md">{r.tagid}</td>
-                                                    <td><span className="sov-code">{r.branch_code || '—'}</span></td>
-                                                    <td><RsoCell raw={r.first_old_rso} tone="sdx-old" /></td>
-                                                    <td className="sdx-arrow" aria-hidden>→</td>
-                                                    <td><RsoCell raw={r.last_new_rso} tone="sdx-new" /></td>
-                                                    <td className="num hide-md">{r.flips}</td>
-                                                    <td><StatusPill status={r.net_status} /></td>
-                                                    <td>
-                                                        <div className="sdx-btnrow">
-                                                            <button
-                                                                type="button"
-                                                                className="sdx-btn"
-                                                                onClick={() => toggleDetail(r)}
-                                                            >
-                                                                {isExpanded ? 'Hide' : 'Detail'}
-                                                            </button>
-                                                            {admin && r.net_status !== 'reviewed' && (
-                                                                <button
-                                                                    type="button"
-                                                                    className="sdx-btn sdx-btn--ok"
-                                                                    disabled={busyRow === key}
-                                                                    onClick={() => setNoteFor({ key, note: '' })}
-                                                                >
-                                                                    <IconCheck size={11} /> Mark Reviewed
-                                                                </button>
-                                                            )}
-                                                            {admin && r.net_status === 'reviewed' && (
-                                                                <button
-                                                                    type="button"
-                                                                    className="sdx-btn"
-                                                                    disabled={busyRow === key}
-                                                                    onClick={() => unmarkReviewed(r)}
-                                                                >
-                                                                    <IconX size={11} /> Undo review
-                                                                </button>
-                                                            )}
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                                {showNoteInput && (
-                                                    <tr className="sdx-noterow">
-                                                        <td colSpan={10}>
-                                                            <div className="sdx-noteform">
-                                                                <span>Reason / note (optional):</span>
-                                                                <input
-                                                                    type="text"
-                                                                    value={noteFor.note}
-                                                                    onChange={(e) => setNoteFor({ ...noteFor, note: e.target.value })}
-                                                                    placeholder="e.g. Manager approved transfer to Avinash"
-                                                                    autoFocus
-                                                                />
-                                                                <button
-                                                                    type="button"
-                                                                    className="sdx-btn sdx-btn--ok"
-                                                                    disabled={busyRow === key}
-                                                                    onClick={() => markReviewed(r, noteFor.note || null)}
-                                                                >
-                                                                    {busyRow === key ? 'Saving…' : 'Save review'}
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="sdx-btn"
-                                                                    onClick={() => setNoteFor(null)}
-                                                                >
-                                                                    Cancel
-                                                                </button>
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                )}
-                                                {isExpanded && (
-                                                    <tr className="sdx-detailrow">
-                                                        <td colSpan={10}>
-                                                            <div className="sdx-detail">
-                                                                <div><strong>First detected:</strong> {fmtTime(r.first_detected)}</div>
-                                                                <div><strong>Last detected:</strong> {fmtTime(r.last_detected)}</div>
-                                                                <div><strong>Total flips:</strong> {r.flips}</div>
-                                                                {/* Section-level load → skeleton (the page's single
-                                                                   Brand loader must never get a sibling). */}
-                                                                {detailBusy[key] && <BarListSkeleton rows={2} />}
-                                                                {detailError[key] && <div className="rso-audit-error">{detailError[key]}</div>}
-                                                                {!detailBusy[key] && !detailError[key] && (
-                                                                    <div className="rso-audit-timeline">
-                                                                        {(detailRows[key] || []).slice().reverse().map((d, i) => (
-                                                                            <div className="rso-audit-step" key={d.id || `${key}-${i}`}>
-                                                                                <div className="rso-audit-step-index">{i + 1}</div>
-                                                                                <div className="rso-audit-step-body">
-                                                                                    <div className="rso-audit-step-top">
-                                                                                        <strong>{fmtTime(d.detected_at)}</strong>
-                                                                                        <span>{prettyDate(String(d.sale_date).slice(0, 10))}</span>
-                                                                                    </div>
-                                                                                    <div className="rso-audit-change">
-                                                                                        <RsoCell raw={d.old_rso} tone="is-old" />
-                                                                                        <span>to</span>
-                                                                                        <RsoCell raw={d.new_rso} tone="is-new" />
-                                                                                        <small>{d.branch_code || r.branch_code || '-'}</small>
-                                                                                    </div>
-                                                                                </div>
-                                                                            </div>
-                                                                        ))}
-                                                                        {!(detailRows[key] || []).length && (
-                                                                            <div className="rso-audit-loading">No timeline rows found for this bill/tag.</div>
-                                                                        )}
-                                                                    </div>
-                                                                )}
-                                                                {r.reviewed_at && (
-                                                                    <>
-                                                                        <div>
-                                                                            <strong>Reviewed by:</strong> {r.reviewer_name || '—'} at {fmtTime(r.reviewed_at)}
-                                                                        </div>
-                                                                        {r.review_note && <div><strong>Note:</strong> {r.review_note}</div>}
-                                                                    </>
-                                                                )}
-                                                            </div>
-                                                        </td>
-                                                    </tr>
-                                                )}
-                                            </Fragment>
-                                        );
-                                    })}
-                                    {(!data.rows || data.rows.length === 0) && (
-                                        <tr><td colSpan={10} className="sov-empty">
-                                            {statusFilter === 'active'
-                                                ? 'No active RSO changes in this range.'
-                                                : 'No rows in this view.'}
-                                        </td></tr>
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </>
-                    )}
-                </div>
-            </Section>
-        </div>
-    );
+    const {user}=useAuth();
+    usePageHeaderSet({label:'Sales',title:'Audit Log',tag:'Inspect RSO field changes and preserve review history.'});
+    if(!['admin','super_admin'].includes(user?.role))return <PageContainer><p role="alert">Sales Audit is available to administrators.</p></PageContainer>;
+    const actor=JSON.stringify([user.account_type,user.sub??user.id,user.role]);
+    return <AuditWorkspace key={actor} actor={actor}/>;
 };
-
 export default SalesAudit;

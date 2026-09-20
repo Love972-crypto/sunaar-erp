@@ -190,6 +190,73 @@ When a request fails, show:
 - ✗ "Error" with no context.
 - ✗ Auto-retry loops that don't tell the user.
 - ✗ A redirect to a "Sorry" page that loses the user's context.
+- ✗ A machine code (`EXPORT_TOO_LARGE`, `LEGACY_BRANCH_CLOSED_HISTORY_ONLY`),
+  a snake_case field name, or axios's own "Request failed with status code
+  500". A user-facing message is a plain sentence.
+
+### One origin for the inline message (GAP-11)
+
+`hooks/useApiQuery.js` is where an error becomes the words on the screen.
+Every one of `error`, `backgroundError` and `refreshError` — in both
+`useApiQuery` and `useApiQueries` — runs through
+`utils/errorText.js` `getApiErrorMessage()` before it is returned, so the
+roughly forty pages that hand the value straight to `SectionCard` or
+`AppDataTable` cannot print a raw rejection.
+
+- A page-level `errorMessage` / `errorTitle` override still wins; it is
+  applied at the component, not in the hook.
+- A page that already cleans its own error inside the fetcher (the
+  `loadFailure` helpers) is unaffected: `getApiErrorMessage` is idempotent
+  on a sentence that is already plain.
+- **Do not** re-add `error.message` anywhere in that hook.
+
+### A refused download says what was refused
+
+A blob request (`responseType: 'blob'`) carries its JSON error body as a
+Blob, so `getApiErrorMessage` alone sees only the status and prints the
+wrong reason — a 422 row-limit refusal reads as "Some fields need fixing".
+Decode it first:
+
+```jsx
+} catch (err) {
+    toast.error(getApiErrorMessage(await readBlobError(err), 'Download failed.'));
+}
+```
+
+`readBlobError` lives in `utils/workbookDownload.js` and returns anything
+that is not a Blob unchanged. The reader must be told the real reason —
+"The export is limited to N orders. Narrow the filters and export again."
+— not to check the fields.
+
+---
+
+## Render and chunk failures (the fifth state)
+
+Every screen below Login is a lazy chunk. Without a boundary, a chunk that
+never arrives (normal on showroom wifi) or a screen that throws while
+drawing unmounts the whole tree: no menu, no message, no way back.
+
+`components/RouteErrorBoundary.jsx` is the app's only error boundary. It is
+mounted twice: inside `AppShell`'s `<main>` (so the sidebar, the topbar and
+Sign out survive a failed screen) and around `<App />` in `main.jsx` (Login,
+Forgot password, Unauthorized, and anything that throws before the shell).
+
+Rules it keeps, and any replacement must keep:
+
+- **It never swallows the error.** `componentDidCatch` logs the real error
+  and the component stack to the console. The screen shows only plain
+  copy — never the message, never the stack.
+- **The way back is a full-page reload.** React caches a failed lazy import
+  for the life of the tab, so returning to the same menu item throws again.
+  The block leads with "Reload the page" and never offers navigation as the
+  cure.
+- It resets on a route change, so a render error on one screen does not
+  poison the next.
+- **It is not a PageContainer.** Browser checks read `.app-page-container`
+  inside `#main-content` as "the page has rendered" — the same reason
+  `AppShell`'s `RouteContentSkeleton` avoids one. The recovery block uses the
+  neutral `.page` wrapper, so a screen that failed to open never satisfies
+  that signal.
 
 ---
 
@@ -260,8 +327,8 @@ If data may be stale (e.g., dashboard auto-refreshing every minute):
 | Submitting | Save button loading + disabled, fields disabled |
 | Success | Toast + drawer closes / page navigates |
 | Validation error | Inline `error` props on each field, form scrolls to first error |
-| API error | Toast + form stays open, user can retry |
-| Dirty + closing | Confirm dialog: "Discard changes?" |
+| API error | A focused inline `role="alert"` block inside the form, next to the action that failed, says why the submit failed; the form stays open with every value kept, and the user can retry. No error toast. Precedent: WhatsAppBusiness (`wab-failure` blocks, focused on failure); GoogleReviews keeps a refused Assign RSO reason on its field with the drawer open. Toasts are for success only |
+| Dirty + closing | `FormDrawer`'s own `isDirty` guard: Escape, the scrim, the header close button **and the footer Cancel** all go through `requestClose`, which opens the nested `ConfirmDialog` ("Discard changes" / "Keep editing"). `window.confirm` is forbidden. Compute dirty by comparing the current form against the values the drawer was seeded with, password fields included; count an unsaved attachment (a picked photo) as dirty, and an attachment already stored on the server as not |
 
 ---
 
@@ -288,6 +355,9 @@ If data may be stale (e.g., dashboard auto-refreshing every minute):
 [ ] All 4 states tested for each data-fetching component
 [ ] aria-busy / aria-live on async containers
 [ ] Toasts used sparingly, never for obvious visual changes
-[ ] Forms handle dirty-close confirmation
+[ ] Forms handle dirty-close confirmation via FormDrawer isDirty (never window.confirm)
+[ ] Inline error copy comes from useApiQuery, so it is a sentence and not a code
+[ ] Blob downloads decode the body (readBlobError) before the toast
+[ ] A failed screen leaves the shell standing and offers a page reload
 [ ] Destructive actions confirm with entity name in the prompt
 ```

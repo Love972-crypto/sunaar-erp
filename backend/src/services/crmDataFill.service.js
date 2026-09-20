@@ -140,12 +140,17 @@ export const overview = async ({
           FROM crm.customers c
          WHERE ${where}`;
 
+    /* HISTORICAL (W2-10): every core.branches join below only labels
+       customers already filtered by period and scope (scoringPopulation), so
+       a past period keeps a closed showroom's rows under its own name, as the
+       Customer MIS rule requires. None of them is a roster read. */
     const byShowroomCountSql = `
         SELECT COUNT(DISTINCT b.id)::int AS total
           FROM crm.customers c
           JOIN core.branches b ON b.id = c.branch_id
          WHERE ${where}`;
 
+    // HISTORICAL (W2-10): label join for the scoped, period-filtered customers.
     const byShowroomSql = `
         SELECT b.id AS branch_id, b.code AS showroom_code,
                COALESCE(b.name, b.location) AS showroom_name,
@@ -158,6 +163,7 @@ export const overview = async ({
          ORDER BY total DESC, showroom_code, b.id
          LIMIT $${pageParamIdx} OFFSET $${pageParamIdx + 1}`;
 
+    // HISTORICAL (W2-10): label join for the scoped, period-filtered customers.
     const byRsoCountSql = `
         SELECT COUNT(*)::int AS total
           FROM (
@@ -168,6 +174,7 @@ export const overview = async ({
                  GROUP BY c.rso_emp_code, b.code
           ) grouped`;
 
+    // HISTORICAL (W2-10): label join for the scoped, period-filtered customers.
     const byRsoSql = `
         SELECT c.rso_emp_code, MAX(c.rso_name) AS rso_name, b.code AS showroom_code,
                COUNT(*)::int AS total,
@@ -225,6 +232,9 @@ export const overview = async ({
 export const scoringActuals = async ({ user, from, to } = {}) => {
     const { f, t, where, params } = scoringPopulation({ user, from, to });
 
+    /* HISTORICAL (W2-10): label join for customers already filtered by period
+       and scope. Scoring a past month must still credit a showroom that has
+       since closed, so no is_active predicate. */
     const byShowroomSql = `
         SELECT b.id AS branch_id, b.code AS showroom_code,
                COALESCE(b.name, b.location) AS showroom_name,

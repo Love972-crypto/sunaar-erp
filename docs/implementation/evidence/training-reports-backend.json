@@ -1,0 +1,27 @@
+{
+  "date": "2026-09-14",
+  "status": "passed",
+  "database": "sunaar_training_report_test_20260914",
+  "host": "127.0.0.1:55432",
+  "environment": "DOTENV_CONFIG_PATH=NUL; explicit owned DB variables; no project environment",
+  "suites": [
+    { "file": "backend/test/trainingReports.postgres.test.js", "passed": 9, "failed": 0, "skipped": 0, "actualDatabaseCases": 8, "inputValidationCases": 1 },
+    { "files": ["backend/test/training.service.test.js", "backend/test/trainingPagination.test.js", "backend/test/pagination.test.js"], "passed": 48, "failed": 0, "skipped": 0 }
+  ],
+  "combined": { "passed": 57, "failed": 0, "skipped": 0, "toolCheckpoint": "7316a8" },
+  "verified": [
+    "Strict report-specific scalar filters and safe IDs; historical role text retained",
+    "Historical archived-resource sessions and saved showroom labels retained",
+    "Deterministic latest session ties by started_at and id",
+    "IST inclusive-day bounds and matching resource/type/role/search/showroom scope",
+    "Fixed15 service paging and real last-page clamping",
+    "Actual independent writer commits between report reads; one repeatable-read read-only snapshot observed",
+    "Legacy summary, session list, combined snapshot and complete XLSX each internally consistent",
+    "Read failure rolls back and releases without partial success",
+    "Admin-only combined route, unchanged legacy response shapes and unpaged export",
+    "XLSX includes applied scope metadata"
+  ],
+  "productionChanged": false,
+  "migrationAdded": false,
+  "uiPairing": "in progress; separate browser matrix required"
+}

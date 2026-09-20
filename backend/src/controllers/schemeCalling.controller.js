@@ -9,7 +9,17 @@ const fail = (res, error) => {
     const body = {
         message: 'Scheme calling request failed.',
     };
-    if (status < 500) body.detail = error.message;
+    if (status < 500) {
+        body.detail = error.message;
+        /* Machine-readable conflict data for the calling screen: `code`
+           separates a stale account from a reused request key, `field` ties a
+           validation message to its control, and `latest_event` lets the UI
+           show what the other agent saved. Only service-authored 4xx errors
+           reach this branch. */
+        if (error.errorCode) body.code = error.errorCode;
+        if (error.field) body.field = error.field;
+        if (error.latestEvent !== undefined) body.latest_event = error.latestEvent;
+    }
     return res.status(status).json(body);
 };
 
@@ -23,7 +33,11 @@ export const list = async (req, res) => {
             rso: req.query.rso,
             callStatus: req.query.callStatus,
             dueStatus: req.query.dueStatus,
+            /* Promised callbacks ('due_today' | 'overdue', current month only);
+               the service refuses anything else with field 'callbackStatus'. */
+            callbackStatus: req.query.callbackStatus,
             q: req.query.q,
+            customerId: req.query.customerId,
             page,
         }));
     } catch (error) { fail(res, error); }
@@ -49,12 +63,26 @@ export const detail = async (req, res) => {
 
 export const appendCall = async (req, res) => {
     try {
-        res.status(201).json(await schemeCalling.appendCall({
+        const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+        const result = await schemeCalling.appendCall({
             user: req.user,
             taskId: req.params.taskId,
-            status: req.body?.status,
-            remark: req.body?.remark,
-            followUpDate: req.body?.followUpDate,
-        }));
+            /* The call as one `status` code, as the split pair, or both; the
+               service's parseCallSplit validates the pair and refuses a status
+               that disagrees with it (400, field 'status'). */
+            status: body.status,
+            callResult: body.callResult,
+            customerOutcome: body.customerOutcome,
+            remark: body.remark,
+            followUpDate: body.followUpDate,
+            requestKey: body.requestKey,
+            /* Absent and null differ: null means "no call recorded yet",
+               absent is refused so a client cannot skip stale-agent detection. */
+            expectedLatestEventId: Object.hasOwn(body, 'expectedLatestEventId')
+                ? body.expectedLatestEventId
+                : undefined,
+        });
+        /* A replay of an already-stored request creates nothing new. */
+        res.status(result.replayed ? 200 : 201).json(result);
     } catch (error) { fail(res, error); }
 };

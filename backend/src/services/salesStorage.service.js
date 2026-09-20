@@ -5,10 +5,17 @@
    Public API:
      - ensureSchema()            idempotent: creates `sales` schema + tables
      - ensurePartition(yyyyMM)   creates the month partition if missing
-     - replaceMonth(yyyyMM, rows, source)
+     - replaceMonth(yyyyMM, rows, { source, throughDate, logId })
                                  DELETE all rows for month → INSERT fresh.
                                  Used by daily cron (current month re-sync)
                                  and backfill (single-pass per month).
+     - replaceDay(date, rows, { source, logId })
+                                 Same for one business date.
+     - openSalesSyncLog({ monthKey, targetDate, kind, source })
+                                 'running' sync_log row opened BEFORE the
+                                 SP call; its id is the replace* logId.
+     - failSalesSyncLog(logId, err)
+                                 closes a still-running row as failed.
      - listPartitions()          partition names + row counts
      - listSyncLog(limit)        recent sync log entries
    ─────────────────────────────────────────────────────────────────── */
@@ -20,6 +27,8 @@ import { pool } from '../config/db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'sales-schema.sql');
+const AUDIT_IDENTITY_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'migrations', '2026_09_14_sales_audit_identity.sql');
+const AUDIT_REVIEWS_SQL_PATH = path.join(__dirname, '..', '..', 'db', 'migrations', '2026_09_14_sales_audit_reviews.sql');
 
 let schemaReady = false;
 
@@ -28,6 +37,8 @@ export const ensureSchema = async () => {
     if (schemaReady) return;
     const sql = await fs.readFile(SCHEMA_SQL_PATH, 'utf8');
     await pool.query(sql);
+    await pool.query(await fs.readFile(AUDIT_IDENTITY_SQL_PATH, 'utf8'));
+    await pool.query(await fs.readFile(AUDIT_REVIEWS_SQL_PATH, 'utf8'));
 
     /* system_flags is shared infra for one-shot migrations. */
     await pool.query(`
@@ -98,8 +109,11 @@ const MASTERCAT_MAP = {
 
 const loadHelpers = async (force = false) => {
     if (!force && helpersLoadedAt && (Date.now() - helpersLoadedAt) < HELPER_TTL_MS) return;
+    /* HISTORICAL (W2-10): code-to-id resolution for ingested sale rows. A
+       closed showroom's late rows must still resolve to it, so this cache
+       carries every registered showroom and no is_active predicate. */
     const [br, cat] = await Promise.all([
-        pool.query(`SELECT id, code FROM branches`),
+        pool.query(`SELECT id, code FROM core.branches`),
         pool.query(`SELECT category_name, main_category FROM categories`),
     ]);
     const bm = new Map();
@@ -353,6 +367,59 @@ const buildValuesSql = (rowCount, startParam = 1) => {
 
 const BATCH_ROWS = 500;
 
+const normalisedForWindow = (spRows, keep) => {
+    const normalised = [];
+    for (const r of spRows) {
+        const n = normaliseRow(r);
+        if (n && keep(n)) normalised.push(n);
+    }
+    return normalised;
+};
+
+// Every day/month replacement for an overlapping month takes this gate before
+// reading the previous assignments. Reviews reuse it when anchoring an event.
+export const lockSalesAuditMonth = (client, yyyyMM) => client.query(
+    'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`sales:replacement:${yyyyMM}`]);
+
+// Hostinger may kill a long replacement for statement/idle timeouts. SET LOCAL
+// lasts only for this transaction, so the pooled connection is not left open-ended.
+const beginSalesReplacementTx = async (client, yyyyMM) => {
+    await client.query('BEGIN');
+    await client.query('SET LOCAL statement_timeout = 0');
+    await client.query('SET LOCAL idle_in_transaction_session_timeout = 0');
+    await lockSalesAuditMonth(client, yyyyMM);
+};
+
+const snapshotRsoAssignments = async (client, fromDate, toDate) => {
+    await client.query(`CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
+        SELECT s.sale_date, s.source_code AS code, s.invno, s.tagid, s.qty,
+               s.rsoname, s.finalsalepricewithtax, s.branch_id, s.branch_code,
+               s.branch_name, s.unique_bill_id, s.source_row_id, s.synced_at
+          FROM sales.v_transactions s WHERE s.sale_date >= $1 AND s.sale_date < $2`, [fromDate, toDate]);
+};
+
+const auditSnapshotSql = (alias) => `jsonb_build_object(
+    'version', 1, 'source_row_id', ${alias}.source_row_id,
+    'sale_date', to_char(${alias}.sale_date, 'YYYY-MM-DD'),
+    'source_code', ${alias === 'pre' ? 'pre.code' : 'post.source_code'},
+    'invoice_no', ${alias}.invno, 'tag_id', ${alias}.tagid, 'qty', ${alias}.qty,
+    'branch_id', ${alias}.branch_id, 'branch_code', ${alias}.branch_code, 'branch_name', ${alias}.branch_name,
+    'unique_bill_id', ${alias}.unique_bill_id, 'rso_raw', ${alias}.rsoname,
+    'sales_value', ${alias}.finalsalepricewithtax::text, 'synced_at', ${alias}.synced_at)`;
+
+const recordRsoChanges = (client, logId) => client.query(`
+    INSERT INTO sales.rso_changes(sale_date,invno,tagid,old_rso,new_rso,
+        source_code,source_qty,source_row_id,branch_id,previous_branch_id,
+        unique_bill_id,sync_log_id,identity_state,before_snapshot,after_snapshot,detected_at)
+    SELECT pre.sale_date,pre.invno,pre.tagid,pre.rsoname,post.rsoname,
+        post.source_code,post.qty,post.source_row_id,post.branch_id,pre.branch_id,
+        CASE WHEN post.branch_id IS NOT NULL THEN post.unique_bill_id END,
+        $1,'source_verified',${auditSnapshotSql('pre')},${auditSnapshotSql('post')},clock_timestamp()
+      FROM _rso_pre pre JOIN sales.v_transactions post
+        ON post.sale_date=pre.sale_date AND post.source_code=pre.code
+       AND post.invno=pre.invno AND post.tagid=pre.tagid AND post.qty=pre.qty
+     WHERE COALESCE(pre.rsoname,'') <> COALESCE(post.rsoname,'')`, [logId]);
+
 /** Refresh sales.branch_day_sync for a date range. Wipes existing snapshot
  *  rows in [fromDate, toDate) and replaces with fresh per-(date, branch)
  *  aggregates computed from the just-written transactions rows. MUST be
@@ -381,9 +448,87 @@ const refreshBranchDaySync = async (client, { fromDate, toDate, source }) => {
     `, [fromDate, toDate, source]);
 };
 
+/* ─── sync_log lifecycle (W9-05 / W2-03) ───────────────────────────────
+ * A sync's started_at must be when the MSSQL pull BEGAN, not when the SP
+ * returned (~70 s later). crmThankYou's "month sync started after the month
+ * had closed" rule and salesDaily's midnightAlreadySynced read started_at,
+ * and a second backend instance can only see an in-flight sync through its
+ * 'running' row. sales.service.js therefore opens the row before runSP and
+ * hands its id to replaceMonth / replaceDay ({ logId }). */
+const SYNC_KINDS = new Set(['month', 'day']);
+
+/** Error text safe to keep in sales.sync_log (admins read it): no
+ *  credentials, no server addresses, one line, bounded. */
+const safeSyncError = (err) => {
+    const code = err?.code || err?.originalError?.code || null;
+    const text = String(err?.message || err || 'Sales sync failed.')
+        .replace(/\b(pass(?:word)?|pwd|token|secret)\s*[=:]\s*\S+/gi, '$1=[redacted]')
+        .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, '[server]')
+        .replace(/\s+/g, ' ')
+        .trim() || 'Sales sync failed.';
+    return (code && !text.includes(code) ? `${code}: ${text}` : text).slice(0, 500);
+};
+
+/** Open the 'running' sales.sync_log row for a sync that is about to call
+ *  the SP. Returns its id; pass it to replaceMonth / replaceDay as logId. */
+export const openSalesSyncLog = async ({ monthKey, targetDate = null, kind, source } = {}) => {
+    if (!/^\d{4}-\d{2}$/.test(String(monthKey || ''))) throw new Error(`Invalid sync month "${monthKey}" - expected YYYY-MM.`);
+    if (!SYNC_KINDS.has(kind)) throw new Error(`Invalid sync kind "${kind}" - expected month or day.`);
+    if (targetDate != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(targetDate))) {
+        throw new Error(`Invalid sync target date "${targetDate}" - expected YYYY-MM-DD.`);
+    }
+    await ensureSchema();
+    const { rows } = await pool.query(
+        `INSERT INTO sales.sync_log (month_key, target_date, sync_kind, source, status)
+         VALUES ($1, $2, $3, $4, 'running')
+         RETURNING id`,
+        [monthKey, targetDate, kind, source],
+    );
+    return rows[0].id;
+};
+
+/** Close a sync that never reached (or failed before) its replacement.
+ *  Only a row still 'running' changes, so a failure replaceMonth /
+ *  replaceDay already recorded is kept as written. */
+export const failSalesSyncLog = async (logId, err) => {
+    if (logId == null) return false;
+    const { rowCount } = await pool.query(
+        `UPDATE sales.sync_log
+            SET finished_at = NOW(), status = 'failed', error = $2
+          WHERE id = $1 AND status = 'running'`,
+        [logId, safeSyncError(err)],
+    );
+    return rowCount > 0;
+};
+
+/** The sync_log row a replacement reports on: the caller's pre-opened row
+ *  (logId) gets its SP row count, otherwise a new 'running' row is opened
+ *  here, as before (direct callers and tests). */
+const attachSyncLog = async ({ logId, monthKey, targetDate, kind, source, spRows }) => {
+    if (logId == null) {
+        const startRes = await pool.query(
+            `INSERT INTO sales.sync_log (month_key, target_date, sync_kind, source, sp_rows, status)
+             VALUES ($1, $2, $3, $4, $5, 'running')
+             RETURNING id`,
+            [monthKey, targetDate, kind, source, spRows],
+        );
+        return startRes.rows[0].id;
+    }
+    const { rows } = await pool.query(
+        `UPDATE sales.sync_log
+            SET sp_rows = $2
+          WHERE id = $1 AND status = 'running'
+        RETURNING id`,
+        [logId, spRows],
+    );
+    if (!rows.length) throw new Error(`sales.sync_log ${logId} is not an open sync; nothing was replaced.`);
+    return rows[0].id;
+};
+
 /** Replace one full month of rows: DELETE existing → INSERT fresh.
- *  Logs to sales.sync_log. Idempotent — safe to re-run. */
-export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', throughDate = null } = {}) => {
+ *  Logs to sales.sync_log (the caller's pre-opened row when logId is given).
+ *  Idempotent — safe to re-run. */
+export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', throughDate = null, logId: openedLogId = null } = {}) => {
     await ensureSchema();
     await ensurePartition(yyyyMM);
     /* Refresh branch + category lookup caches before mapping rows so
@@ -391,29 +536,20 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
     await loadHelpers();
     const { fromDate, toDate, partitionName } = partitionInfo(yyyyMM);
     const deleteToDate = throughDate ? nextDayYMD(throughDate) : toDate;
+    // Map SP rows before the month lock so a large JS pass cannot sit idle-in-transaction
+    // while Sales Audit reviews wait on the same gate.
+    const normalised = normalisedForWindow(spRows, (row) => row.sale_date >= fromDate && row.sale_date < deleteToDate);
 
-    /* Open sync_log row. */
-    const startRes = await pool.query(
-        `INSERT INTO sales.sync_log (month_key, target_date, sync_kind, source, sp_rows, status)
-         VALUES ($1, $2, 'month', $3, $4, 'running')
-         RETURNING id`,
-        [yyyyMM, throughDate || null, source, spRows.length],
-    );
-    const logId = startRes.rows[0].id;
+    /* The sync_log row: pre-opened by the caller before the SP, or opened now. */
+    const logId = await attachSyncLog({
+        logId: openedLogId, monthKey: yyyyMM, targetDate: throughDate || null,
+        kind: 'month', source, spRows: spRows.length,
+    });
 
     const client = await pool.connect();
     try {
-        await client.query('BEGIN');
-
-        /* ─── 1. Snapshot existing RSO assignments BEFORE delete.
-         *    Key includes qty so sale (qty=1) and return (qty=-1) rows
-         *    with the same (invno, tagid) don't collapse together. */
-        await client.query(`
-            CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
-            SELECT sale_date, code, invno, tagid, qty, rsoname, finalsalepricewithtax
-             FROM sales.transactions
-             WHERE sale_date >= $1 AND sale_date < $2
-        `, [fromDate, deleteToDate]);
+        await beginSalesReplacementTx(client, yyyyMM);
+        await snapshotRsoAssignments(client, fromDate, deleteToDate);
 
         /* DELETE existing rows for this month. */
         const delRes = await client.query(
@@ -421,13 +557,6 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
               WHERE sale_date >= $1 AND sale_date < $2`,
             [fromDate, deleteToDate],
         );
-
-        /* Normalize + filter. */
-        const normalised = [];
-        for (const r of spRows) {
-            const n = normaliseRow(r);
-            if (n && n.sale_date >= fromDate && n.sale_date < deleteToDate) normalised.push(n);
-        }
 
         /* INSERT in batches. */
         let inserted = 0;
@@ -448,21 +577,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
             inserted += res.rowCount;
         }
 
-        /* ─── 3. Detect RSO reassignments by comparing pre vs post.
-         *    Insert ONE audit row for each (sale_date, invno, tagid)
-         *    whose RSO differs from the snapshot we took before delete.
-         *    NULL ↔ value transitions are also captured. */
-        const rsoAudit = await client.query(`
-            INSERT INTO sales.rso_changes (sale_date, invno, tagid, old_rso, new_rso)
-            SELECT pre.sale_date, pre.invno, pre.tagid, pre.rsoname, post.rsoname
-              FROM _rso_pre AS pre
-              JOIN sales.transactions AS post
-                ON post.sale_date = pre.sale_date
-               AND post.invno     = pre.invno
-               AND post.tagid     = pre.tagid
-               AND post.qty       = pre.qty
-             WHERE COALESCE(pre.rsoname, '') <> COALESCE(post.rsoname, '')
-        `);
+        const rsoAudit = await recordRsoChanges(client, logId);
 
         /* Per-branch per-day completeness snapshot. Inside the same tx so it
          * cannot diverge from the transactions table even if COMMIT fails. */
@@ -499,7 +614,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
                     status      = 'failed',
                     error       = $2
               WHERE id = $1`,
-            [logId, err.message],
+            [logId, safeSyncError(err)],
         );
         throw err;
     } finally {
@@ -510,7 +625,7 @@ export const replaceMonth = async (yyyyMM, spRows = [], { source = 'manual', thr
 /** Replace a SINGLE day of rows: DELETE today's rows → INSERT fresh.
  *  Used by the intraday 10-minute cron — touches one day, leaves the rest
  *  of the month untouched. Same RSO-change-detect logic as replaceMonth. */
-export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-cron' } = {}) => {
+export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-cron', logId: openedLogId = null } = {}) => {
     await ensureSchema();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(yyyy_mm_dd)) {
         throw new Error(`Invalid date "${yyyy_mm_dd}" — expected YYYY-MM-DD.`);
@@ -519,39 +634,23 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
     const yyyyMM = `${y}-${String(m).padStart(2,'0')}`;
     await ensurePartition(yyyyMM);
     await loadHelpers();
+    const normalised = normalisedForWindow(spRows, (row) => row.sale_date === yyyy_mm_dd);
 
-    /* Open sync_log row for this intraday refresh. */
-    const startRes = await pool.query(
-        `INSERT INTO sales.sync_log (month_key, target_date, sync_kind, source, sp_rows, status)
-         VALUES ($1, $2, 'day', $3, $4, 'running')
-         RETURNING id`,
-        [yyyyMM, yyyy_mm_dd, source, spRows.length],
-    );
-    const logId = startRes.rows[0].id;
+    /* The sync_log row: pre-opened by the caller before the SP, or opened now. */
+    const logId = await attachSyncLog({
+        logId: openedLogId, monthKey: yyyyMM, targetDate: yyyy_mm_dd,
+        kind: 'day', source, spRows: spRows.length,
+    });
 
     const client = await pool.connect();
     try {
-        await client.query('BEGIN');
-
-        /* RSO snapshot for this day only. */
-        await client.query(`
-            CREATE TEMP TABLE _rso_pre ON COMMIT DROP AS
-            SELECT sale_date, code, invno, tagid, qty, rsoname, finalsalepricewithtax
-              FROM sales.transactions
-             WHERE sale_date = $1
-        `, [yyyy_mm_dd]);
+        await beginSalesReplacementTx(client, yyyyMM);
+        await snapshotRsoAssignments(client, yyyy_mm_dd, nextDayYMD(yyyy_mm_dd));
 
         const delRes = await client.query(
             `DELETE FROM sales.transactions WHERE sale_date = $1`,
             [yyyy_mm_dd],
         );
-
-        /* Normalize + filter to this date only (SP may return more). */
-        const normalised = [];
-        for (const r of spRows) {
-            const n = normaliseRow(r);
-            if (n && n.sale_date === yyyy_mm_dd) normalised.push(n);
-        }
 
         let inserted = 0;
         for (let i = 0; i < normalised.length; i += BATCH_ROWS) {
@@ -571,17 +670,7 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
             inserted += res.rowCount;
         }
 
-        const rsoAudit = await client.query(`
-            INSERT INTO sales.rso_changes (sale_date, invno, tagid, old_rso, new_rso)
-            SELECT pre.sale_date, pre.invno, pre.tagid, pre.rsoname, post.rsoname
-              FROM _rso_pre AS pre
-              JOIN sales.transactions AS post
-                ON post.sale_date = pre.sale_date
-               AND post.invno     = pre.invno
-               AND post.tagid     = pre.tagid
-               AND post.qty       = pre.qty
-             WHERE COALESCE(pre.rsoname, '') <> COALESCE(post.rsoname, '')
-        `);
+        const rsoAudit = await recordRsoChanges(client, logId);
 
         /* Per-branch per-day completeness snapshot — single-day window. */
         await refreshBranchDaySync(client, {
@@ -612,7 +701,7 @@ export const replaceDay = async (yyyy_mm_dd, spRows = [], { source = 'intraday-c
             `UPDATE sales.sync_log
                 SET finished_at = NOW(), status = 'failed', error = $2
               WHERE id = $1`,
-            [logId, err.message],
+            [logId, safeSyncError(err)],
         );
         throw err;
     } finally {

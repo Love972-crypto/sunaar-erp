@@ -47,8 +47,13 @@
     --fs-label: 0.76rem;
     --fs-button: 0.92rem;
     --fs-table: 0.9rem;
-    --fs-table-cell-compact: 0.72rem;
-    --fs-table-header-compact: 0.608rem;
+    /* AppDataTable type (Pearl & Platinum, owner decision 14-Sep-2026; OQ-18,
+       U044): cells 13px and uppercase headers 11px tracked +0.05em at every
+       width. The tablet and phone blocks below do not lower them
+       (D-tokens-17). */
+    --fs-table-cell-compact: 0.8125rem;
+    --fs-table-header-compact: 0.6875rem;
+    --ls-table-header: 0.05em;
     --fs-helper: 0.82rem;
     --fs-error: 0.82rem;
     --fs-kpi: 2.45rem;
@@ -82,6 +87,14 @@
     --cols-card-min: 17rem;
     --cols-kpi-min: 13.5rem;
     --z-header: var(--layer-sticky);
+    /* App shell geometry. The fixed topbar is 60px tall at every width
+       and stacks at 50: globals.css reads these two tokens for the topbar
+       height, the .shell-content offset, the .sb-head height and the
+       topbar z-index (U126). Page-level sticky bars pin just below it with
+       --shell-topbar-h and stay beneath it with --z-page-sticky. */
+    --shell-topbar-h: 60px;
+    --z-shell-topbar: 50;
+    --z-page-sticky: 25;
     --z-dropdown: var(--layer-dropdown);
     --z-scrim: var(--layer-scrim);
     --z-drawer: var(--layer-drawer);
@@ -100,8 +113,6 @@
         --fs-label: 0.76rem;
         --fs-button: 0.9rem;
         --fs-table: 0.86rem;
-        --fs-table-cell-compact: 0.688rem;
-        --fs-table-header-compact: 0.608rem;
         --fs-kpi: 2.05rem;
 
         --page-pad-x: var(--space-5);
@@ -132,8 +143,10 @@
         --fs-label: 0.72rem;
         --fs-button: 0.88rem;
         --fs-table: 0.82rem;
-        --fs-table-cell-compact: 0.656rem;
-        --fs-table-header-compact: 0.576rem;
+        /* Phones keep the owner's 13px table text (D-Main-Dashboard-mobile-39-10):
+           mobile record cards read this size for their field rows. It restates
+           the :root value; headers keep the :root 11px (D-tokens-17). */
+        --fs-table-cell-compact: 0.8125rem;
         --fs-helper: 0.78rem;
         --fs-error: 0.78rem;
         --fs-kpi: clamp(1.9rem, 9vw, 2.35rem);
@@ -238,6 +251,10 @@ textarea {
         animation-iteration-count: 1 !important;
         scroll-behavior: auto !important;
         transition-duration: 1ms !important;
+        /* U127: no property transitions at all, so a 1ms tween can never
+           flash an intermediate frame. Nothing in web/src waits on
+           transitionend or animationend. */
+        transition-property: none !important;
     }
 }
 
@@ -336,9 +353,8 @@ textarea {
 .dt-row-btn,
 .seg-btn,
 .tab,
-.pg-btn,
 .pager-size-control select,
-.ss-trigger {
+.ss-trigger{
     font-size: var(--fs-button);
     font-weight: var(--fw-button);
     line-height: var(--lh-ui);
@@ -453,9 +469,8 @@ textarea {
 .topbar-menu,
 .drawer-x,
 .modal-x,
-.pg-btn,
 .np-icon,
-.norm-icon-action {
+.norm-icon-action{
     min-height: var(--control-h);
     min-width: var(--touch-target);
     border-radius: var(--r-control);
@@ -565,6 +580,7 @@ textarea {
 }
 
 .date-display-input-wrap {
+    min-width: 0;
     width: 100%;
     display: flex;
     align-items: center;
@@ -578,6 +594,10 @@ textarea {
     overflow-wrap: anywhere;
     font-size: var(--fs-body);
     line-height: var(--lh-ui);
+}
+
+.date-display-field.is-error .date-display-input-wrap {
+    border-color: var(--color-danger);
 }
 
 .ss-panel {
@@ -847,11 +867,12 @@ textarea {
     }
 
     .shell-content {
-        /* MUST equal the fixed topbar height (60px geometry contract).
-           Was 3.4rem (54.4px) from the pre-reskin era when the mobile
-           topbar shrank — the reskin pins the topbar at 60px everywhere,
-           so a smaller pad slides the first 6px of content under it. */
-        padding-top: 60px !important;
+        /* MUST equal the fixed topbar height (--shell-topbar-h geometry
+           contract). Was 3.4rem (54.4px) from the pre-reskin era when the
+           mobile topbar shrank — the reskin pins the topbar at 60px
+           everywhere, so a smaller pad slides the first 6px of content
+           under it. */
+        padding-top: var(--shell-topbar-h) !important;
     }
 
     .shell-topbar,
@@ -860,7 +881,7 @@ textarea {
         left: 0 !important;
         right: 0 !important;
         min-width: 0;
-        height: 60px;
+        height: var(--shell-topbar-h);
         padding: 0.5rem var(--page-pad-x) !important;
         gap: 0.5rem;
         z-index: var(--z-header);
@@ -1037,11 +1058,37 @@ textarea {
     }
 
     .dt-card-actions,
-    .modal-actions,
-    .drawer-foot {
+    .modal-actions {
         display: grid;
         grid-template-columns: 1fr;
         gap: var(--control-gap);
+    }
+
+    /* Drawer footers wrap instead of squeezing: each direct child takes a
+       full row, direct buttons are full width, and every footer button —
+       including ones a page nests in its own action group — keeps the
+       touch target (globals.css pins .drawer-foot .btn to 42px). */
+    .drawer-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: var(--control-gap);
+    }
+
+    .drawer-foot > * {
+        flex: 1 1 100%;
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .drawer-foot > .app-button,
+    .drawer-foot > .btn {
+        width: 100%;
+    }
+
+    .drawer-foot .app-button,
+    .drawer-foot .btn {
+        min-height: var(--touch-target);
     }
 
     .table-wrap {
@@ -1102,11 +1149,6 @@ textarea {
     .pager-mobile-nav {
         width: 100%;
     }
-
-    .pg-btn.pg-mobile-arrow {
-        flex: 1 1 0;
-    }
-
     .pg-mobile-count {
         flex: 1.15 1 0;
     }
@@ -1132,10 +1174,6 @@ textarea {
     .pg-mobile-count {
         min-width: 4.25rem;
         padding-inline: 0.45rem;
-    }
-
-    .pg-btn.pg-mobile-arrow {
-        min-width: 2.25rem;
     }
 }
 

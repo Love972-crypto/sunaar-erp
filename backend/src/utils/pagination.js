@@ -38,6 +38,29 @@ export const operationalPagination = (query = {}) => pagination(query, {
     fixedPerPage: PAGINATION_PAGE_SIZE,
 });
 
+/**
+ * Bounded pagination for a file a page builds in the browser (GAP-07).
+ *
+ * An export must never loop the operational fixed-15 page. A report whose page
+ * read rebuilds an all-history aggregate (the Customer MIS) would then repeat
+ * that aggregate once per fifteen customers: thousands of sequential requests
+ * on a real customer base, so the file can never actually be produced. An
+ * export request gets up to EXPORT_PAGE_SIZE rows in one read; the screen path
+ * keeps operationalPagination, so the user-visible list contract is untouched.
+ */
+export const EXPORT_PAGE_SIZE = 1000;
+
+export const exportPagination = (query = {}) => pagination(query, {
+    defaultPerPage: EXPORT_PAGE_SIZE,
+    max: EXPORT_PAGE_SIZE,
+});
+
+/** True when a request asked for the export page size (?export=1). A query
+ *  string carries text, so the flag is read as text and never as truthiness:
+ *  'false' and '0' are not an export. */
+export const exportRequested = (value) => value === true
+    || ['1', 'true', 'yes'].includes(String(value ?? '').trim().toLowerCase());
+
 /** Build a `{ data, pagination: {...} }` envelope. */
 export const paged = (rows, totalCount, { page, perPage }) => {
     const sanitizedTotal = Number.isFinite(Number(totalCount)) ? Number(totalCount) : 0;

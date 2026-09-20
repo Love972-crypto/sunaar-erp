@@ -16,12 +16,13 @@ import {
     AppFilterBar,
     AppInput,
     PageContainer,
+    SectionCard,
 } from '../../components/shared/index.js';
 import {
     IconClock,
     IconDownload,
     IconEye,
-    IconGem,
+    IconImage,
     IconRefresh,
 } from '../../components/ui/Icons.jsx';
 import { AdvanceOrderDrawer, StagePill } from './AdvanceOrderDrawer.jsx';
@@ -30,6 +31,9 @@ import '../../styles/advance-orders.css';
 
 const INVENTORY_ROLES = ['super_admin', 'admin', 'inventory'];
 const ADMIN_ROLES = ['super_admin', 'admin'];
+/* Who may read the ageing of orders with vendors (advanceOrders.routes.js
+   allowBM). A plain 'user' never sees it. */
+const AGEING_ROLES = [...INVENTORY_ROLES, 'branch_manager', 'manager', 'floor_manager'];
 
 const QUEUE_VIEWS = [
     { value: 'needs_send', countKey: 'needs_send', label: 'Pending Send' },
@@ -89,12 +93,34 @@ const CATEGORY_LABELS = {
     diamond: 'Diamond',
 };
 
-const safeCount = (value) => Number(value) || 0;
+const IST_CLOCK = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata' });
+const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
+
 const hasValue = (value) => value !== undefined && value !== null && value !== '';
 const rowKey = (row) => `${row.fy_year ?? 'fy'}-${row.branch_code}-${row.order_id ?? row.order_no}`;
 const effectiveProduct = (row) => row.product_name || row.product || row.source_product_name || 'Unnamed product';
 const categoryLabel = (value) => CATEGORY_LABELS[value] || value || 'Not specified';
 const orderNumber = (row) => row.order_no || row.order_id || '—';
+const rsoName = (row) => row.rso_name || row.rso_name_raw;
+const slug = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/* A count is known only when the API returned a finite number for it. Missing
+   is never zero: an unknown count renders as '—'. */
+const knownCount = (value) => {
+    if (!hasValue(value)) return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+};
+
+/* HH:MM IST for today, with the date for an older time. Null when unknown. */
+const istStamp = (value, now) => {
+    if (!hasValue(value)) return null;
+    const date = value instanceof Date ? value : new Date(value);
+    if (!Number.isFinite(date.getTime())) return null;
+    const day = IST_DAY.format(date);
+    const clock = `${IST_CLOCK.format(date)} IST`;
+    return day === IST_DAY.format(new Date(now)) ? clock : `${prettyDate(day)} ${clock}`;
+};
 
 const sourceOrderMeta = (row) => [
     hasValue(row.total_order_wt) ? `${fullN(row.total_order_wt, 3)} g` : null,
@@ -108,36 +134,53 @@ const sourceVendorLabel = (row) => {
 };
 
 const queueCount = (summary, key) => {
-    const counts = summary?.queue_counts || summary?.queues || {};
-    if (counts[key] != null) return safeCount(counts[key]);
+    if (!summary) return null;
+    const counts = summary.queue_counts || summary.queues || {};
     const camel = {
         needs_send: 'needsSend',
         awaiting_vendor: 'awaitingVendor',
         in_transit: 'inTransit',
     }[key] || key;
-    if (counts[camel] != null) return safeCount(counts[camel]);
-    const legacy = {
-        needs_send: summary?.pending_send_count,
-        awaiting_vendor: summary?.sent_to_vendor_count,
-        confirmed: summary?.confirmed_by_vendor_count,
-        completed: summary?.delivered_count ?? summary?.closed_count,
-        all: summary?.total_count != null
-            ? summary.total_count
-            : safeCount(summary?.open_count) + safeCount(summary?.closed_count),
-    }[key];
-    return safeCount(legacy);
+    const direct = knownCount(counts[key]) ?? knownCount(counts[camel]);
+    if (direct != null) return direct;
+    if (key === 'all') {
+        const total = knownCount(summary.total_count);
+        if (total != null) return total;
+        const open = knownCount(summary.open_count);
+        const closed = knownCount(summary.closed_count);
+        return open != null && closed != null ? open + closed : null;
+    }
+    return knownCount({
+        needs_send: summary.pending_send_count,
+        awaiting_vendor: summary.sent_to_vendor_count,
+        confirmed: summary.confirmed_by_vendor_count,
+        completed: summary.delivered_count ?? summary.closed_count,
+    }[key]);
 };
 
 const attentionCount = (summary, key) => {
-    const counts = summary?.attention_counts || summary?.attention || {};
-    if (counts[key] != null) return safeCount(counts[key]);
+    if (!summary) return null;
+    const counts = summary.attention_counts || summary.attention || {};
     const camel = {
         rejected: 'vendorRejected',
         email_failed: 'emailFailed',
     }[key] || key;
-    const alias = key === 'rejected' ? counts.vendor_rejected : undefined;
-    return safeCount(counts[camel] ?? alias ?? summary?.[`${key}_count`]);
+    return knownCount(counts[key])
+        ?? knownCount(counts[camel])
+        ?? (key === 'rejected' ? knownCount(counts.vendor_rejected) : null)
+        ?? knownCount(summary[`${key}_count`]);
 };
+
+/* '—' while the summary is loading, when it failed, or when it lacks the key. */
+const CountBadge = ({ className, count, loading, failed }) => (
+    <span
+        className={className}
+        aria-busy={loading || undefined}
+        title={count == null && failed ? 'Count unavailable' : undefined}
+    >
+        {count == null ? '—' : fullN(count)}
+    </span>
+);
 
 const stageFor = (row) => row.stage || (row.status === 'closed' ? 'delivered' : 'pending_send');
 
@@ -274,12 +317,13 @@ const useRowPhotos = (rows) => {
     return (row) => urls[photoToken(photoDescriptor(row))] || null;
 };
 
+/* Neutral image placeholder (AGENTS rule 3: no gem or diamond icons). */
 const OrderThumb = ({ row, url }) => (
     <span className="aox-order-thumb">
         {url ? (
             <img src={url} alt={`Reference for order ${orderNumber(row)}`} loading="lazy" />
         ) : (
-            <span className="aox-order-thumb__empty" aria-label="No reference photo"><IconGem size={16} /></span>
+            <span className="aox-order-thumb__empty" role="img" aria-label="No reference photo"><IconImage size={16} /></span>
         )}
     </span>
 );
@@ -294,19 +338,23 @@ const ProductCell = ({ row }) => (
 
 const VendorCell = ({ row }) => (
     <div className="aox-stack-cell">
-        <strong title={row.assigned_vendor}>{row.assigned_vendor || 'Not assigned'}</strong>
+        <strong title={row.assigned_vendor || 'Not assigned'}>{row.assigned_vendor || 'Not assigned'}</strong>
         {row.notification_status === 'failed' && <span className="aox-email-state is-failed">Email failed</span>}
         {row.notification_status === 'sent' && <span className="aox-email-state">Email sent</span>}
+        {row.notification_status === 'pending' && <span className="aox-email-state is-pending">Email pending</span>}
         <small title={sourceVendorLabel(row)}>{sourceVendorLabel(row)}</small>
     </div>
 );
 
-const OwnerCell = ({ row }) => (
-    <div className="aox-stack-cell">
-        <strong>{row.branch_code || '—'}</strong>
-        <span title={row.rso_name}>{row.rso_name || 'No RSO'}{row.emp_code ? ` · #${row.emp_code}` : ''}</span>
-    </div>
-);
+const OwnerCell = ({ row }) => {
+    const owner = `${rsoName(row) || 'No RSO'}${row.emp_code ? ` · #${row.emp_code}` : ''}`;
+    return (
+        <div className="aox-stack-cell">
+            <strong>{row.branch_code || '—'}</strong>
+            <span title={owner}>{owner}</span>
+        </div>
+    );
+};
 
 const IdentityCell = ({ row, photoUrl }) => (
     <div className="aox-order-cell">
@@ -318,23 +366,112 @@ const IdentityCell = ({ row, photoUrl }) => (
     </div>
 );
 
-const TableValue = ({ value, className = '' }) => {
-    const displayValue = hasValue(value) ? String(value) : '—';
-    return (
-        <span
-            className={['aox-table-value', className].filter(Boolean).join(' ')}
-            title={displayValue}
-        >
-            {displayValue}
-        </span>
-    );
+/* Ageing of advance orders already with a vendor (RCPT-06, U252): the
+   server's totals per stage and age bucket (whole IST days), and how many are
+   past the owner SLAs (OQ-17: confirm within 2 days of sending, supply within
+   15 days of confirmation). The card owns its loading, error, empty and stale
+   state (OQ-18); a figure the server did not send reads 'No data', never 0. */
+const NO_DATA = 'No data';
+const ageingBucketLabel = (bucket) => {
+    if (bucket.key === 'undated') return 'No date';
+    if (bucket.max == null) return `${fullN(bucket.min)}+ days`;
+    return `${fullN(bucket.min)}–${fullN(bucket.max)} days`;
 };
+const countText = (value) => (value == null ? NO_DATA : fullN(value));
 
-const emailStatusLabel = (status) => {
-    if (status === 'failed') return 'Email failed';
-    if (status === 'sent') return 'Email sent';
-    if (status === 'pending') return 'Email pending';
-    return 'Not sent';
+const AdvanceAgeingSummary = () => {
+    const ageingQ = useApiQuery(
+        ['adv-orders', 'ageing', 'vendor'],
+        () => advanceOrdersApi.ageing({ group_by: 'vendor' }),
+        { staleTime: 60_000, refetchInterval: 60_000, placeholderData: (previous) => previous },
+    );
+    const data = ageingQ.data;
+    const buckets = data?.buckets || [];
+    const totals = data?.totals?.stages || {};
+    const slaDays = data?.sla_days || {};
+    const rows = (data?.stages || []).map((stage) => {
+        const figures = totals[stage.key];
+        const slaDaysKnown = knownCount(stage.sla_days);
+        return {
+            key: stage.key,
+            label: stage.label || stage.key,
+            slaDays: slaDaysKnown,
+            total: knownCount(figures?.total?.orders),
+            overdue: slaDaysKnown == null ? null : knownCount(figures?.total?.overdue),
+            buckets: Object.fromEntries(buckets.map((bucket) => [bucket.key, knownCount(figures?.buckets?.[bucket.key]?.orders)])),
+        };
+    });
+    const empty = Boolean(data) && rows.length > 0 && rows.every((row) => row.total === 0);
+    const overdueRows = rows.filter((row) => row.slaDays != null);
+    const overdueTotal = overdueRows.length && overdueRows.every((row) => row.overdue != null)
+        ? overdueRows.reduce((sum, row) => sum + row.overdue, 0)
+        : null;
+    const confirmDays = knownCount(slaDays.confirm_after_send);
+    const supplyDays = knownCount(slaDays.deliver_after_confirm);
+    const slaText = `Owner SLAs: confirm within ${confirmDays == null ? NO_DATA : `${fullN(confirmDays)} days`} of sending, `
+        + `supply within ${supplyDays == null ? NO_DATA : `${fullN(supplyDays)} days`} of confirmation.`;
+
+    const pastSla = (row) => {
+        if (row.slaDays == null) return <span className="aox-ageing-muted">No SLA</span>;
+        if (row.overdue == null) return NO_DATA;
+        return <strong className={row.overdue > 0 ? 'aox-ageing-overdue' : undefined}>{fullN(row.overdue)}</strong>;
+    };
+    const columns = [
+        { key: 'stage', header: 'STAGE', render: (row) => <strong>{row.label}</strong> },
+        ...buckets.map((bucket) => ({
+            key: `bucket-${bucket.key}`,
+            header: ageingBucketLabel(bucket).toUpperCase(),
+            render: (row) => countText(row.buckets[bucket.key]),
+        })),
+        { key: 'total', header: 'TOTAL', render: (row) => <strong>{countText(row.total)}</strong> },
+        { key: 'past-sla', header: 'PAST SLA', render: pastSla },
+    ];
+    const mobileCard = (row) => ({
+        title: <strong>{row.label}</strong>,
+        meta: <span>{`${countText(row.total)} total`}</span>,
+        fields: [
+            ...buckets.map((bucket) => ({
+                key: `bucket-${bucket.key}`,
+                label: ageingBucketLabel(bucket).toUpperCase(),
+                value: countText(row.buckets[bucket.key]),
+            })),
+            { key: 'past-sla', label: 'PAST SLA', value: pastSla(row) },
+        ],
+    });
+
+    return (
+        <SectionCard
+            id="aox-ageing"
+            title="Ageing With Vendors"
+            sub={data
+                ? `${data.scope || 'Your scope'} · past SLA ${countText(overdueTotal)}`
+                : 'Orders already sent to a vendor'}
+            loading={ageingQ.loading}
+            skeletonRows={6}
+            error={ageingQ.error}
+            errorTitle="Ageing could not load"
+            onRetry={() => ageingQ.refetch()}
+            retrying={ageingQ.isFetching}
+            backgroundError={ageingQ.backgroundError}
+            updatedAt={ageingQ.updatedAt}
+            empty={empty}
+            emptyTitle="No advance orders are with a vendor"
+            emptyMessage="Orders appear here once they are sent to a vendor, until they are delivered, rejected or cancelled."
+        >
+            <p className="aox-ageing-note" role="note" data-testid="aox-ageing-sla">
+                {slaText} Ages are whole IST days in the current stage.
+            </p>
+            <AppDataTable
+                className="aox-ageing-table"
+                caption="Ageing of advance orders with vendors, by stage"
+                columns={columns}
+                rows={rows}
+                getRowId={(row) => row.key}
+                mobileCard={mobileCard}
+                emptyTitle="No ageing stages"
+            />
+        </SectionCard>
+    );
 };
 
 export const AdvanceOrdersList = () => {
@@ -346,6 +483,7 @@ export const AdvanceOrdersList = () => {
 
     const { user } = useAuth();
     const searchRef = useRef(null);
+    const tabRefs = useRef(new Map());
     const [queue, setQueue] = useState('needs_send');
     const [attention, setAttention] = useState('');
     const [sourceStatus, setSourceStatus] = useState('all');
@@ -398,9 +536,12 @@ export const AdvanceOrdersList = () => {
         () => advanceOrdersApi.list(listParams),
         { staleTime: 0, refetchInterval: 60_000, placeholderData: (previous) => previous },
     );
+    /* Month counts follow the list's source status and search (the list
+       defaults to open orders), so a label never counts closed or
+       non-matching orders the list does not show. */
     const byMonthQ = useApiQuery(
-        ['adv-orders', 'command-months', { branch }],
-        () => advanceOrdersApi.byMonth({ branch }),
+        ['adv-orders', 'command-months', { branch, sourceStatus, q: debouncedSearch }],
+        () => advanceOrdersApi.byMonth({ branch, sourceStatus, q: debouncedSearch }),
         { staleTime: 60_000, placeholderData: (previous) => previous },
     );
 
@@ -413,9 +554,11 @@ export const AdvanceOrdersList = () => {
 
     const data = listQ.data;
     const rows = data?.rows || [];
-    const summary = summaryQ.data || {};
+    const summary = summaryQ.data;
+    const countsLoading = summaryQ.loading;
+    const countsFailed = Boolean(summaryQ.error);
     const getPhotoUrl = useRowPhotos(rows);
-    const branches = summary.branches || [];
+    const branches = summary?.branches || [];
     const branchOptions = [
         { value: '', label: 'All showrooms' },
         ...branches.map((item) => ({
@@ -425,10 +568,13 @@ export const AdvanceOrdersList = () => {
     ];
     const monthOptions = [
         { value: '', label: 'All order dates' },
-        ...[...(byMonthQ.data || [])].reverse().map((item) => ({
-            value: item.month,
-            label: `${prettyMonth(item.month)} · ${fullN(item.orders || 0)}`,
-        })),
+        ...[...(byMonthQ.data || [])].reverse().map((item) => {
+            const orders = knownCount(item.orders);
+            return {
+                value: item.month,
+                label: orders == null ? prettyMonth(item.month) : `${prettyMonth(item.month)} · ${fullN(orders)}`,
+            };
+        }),
     ];
     const sortOptions = queue === 'needs_send'
         ? SORT_OPTIONS.map((item) => item.value === 'queue_default' ? { ...item, label: 'Queue priority' } : item)
@@ -436,54 +582,40 @@ export const AdvanceOrdersList = () => {
             { value: 'queue_default', label: 'Newest order first' },
             ...SORT_OPTIONS.filter((item) => !['queue_default', 'date_desc'].includes(item.value)),
         ];
+    const queueLabel = QUEUE_VIEWS.find((item) => item.value === queue)?.label || 'All';
+    const attentionLabel = ATTENTION_VIEWS.find((item) => item.value === attention)?.label || '';
+
+    const activateQueue = useCallback((value, { focus = false } = {}) => {
+        setQueue(value);
+        setSortBy('queue_default');
+        if (focus) requestAnimationFrame(() => tabRefs.current.get(value)?.focus());
+    }, []);
+
+    const onQueueKeyDown = useCallback((event, index) => {
+        let nextIndex = null;
+        if (event.key === 'ArrowRight') nextIndex = (index + 1) % QUEUE_VIEWS.length;
+        if (event.key === 'ArrowLeft') nextIndex = (index - 1 + QUEUE_VIEWS.length) % QUEUE_VIEWS.length;
+        if (event.key === 'Home') nextIndex = 0;
+        if (event.key === 'End') nextIndex = QUEUE_VIEWS.length - 1;
+        if (nextIndex == null) return;
+        event.preventDefault();
+        activateQueue(QUEUE_VIEWS[nextIndex].value, { focus: true });
+    }, [activateQueue]);
 
     const openOrder = useCallback((row) => setDrawerOrder(row), []);
+    /* Eight prioritised desktop columns (seven stacks plus the row action), so
+       the Open action stays in view at 1280 and 1440. */
     const columns = useMemo(() => [
         {
-            key: 'photo',
-            header: 'PHOTO',
-            render: (row) => <OrderThumb row={row} url={getPhotoUrl(row)} />,
+            key: 'order',
+            header: 'ORDER',
+            render: (row) => <IdentityCell row={row} photoUrl={getPhotoUrl(row)} />,
         },
-        { key: 'order', header: 'ORDER', render: (row) => <TableValue value={`#${orderNumber(row)}`} /> },
-        {
-            key: 'orderDate',
-            header: 'ORDER DATE',
-            render: (row) => <TableValue value={row.order_date ? prettyDate(String(row.order_date).slice(0, 10)) : null} />,
-        },
-        { key: 'product', header: 'PRODUCT', render: (row) => <TableValue value={effectiveProduct(row)} /> },
-        { key: 'category', header: 'CATEGORY', render: (row) => <TableValue value={categoryLabel(row.category)} /> },
-        {
-            key: 'weight',
-            header: 'WEIGHT',
-            align: 'right',
-            render: (row) => <TableValue value={hasValue(row.total_order_wt) ? `${fullN(row.total_order_wt, 3)} g` : null} />,
-        },
-        { key: 'size', header: 'SIZE', render: (row) => <TableValue value={row.size} /> },
-        {
-            key: 'making',
-            header: 'MAKING %',
-            align: 'right',
-            render: (row) => <TableValue value={hasValue(row.making_per) ? `${fullN(row.making_per, 3)}%` : null} />,
-        },
-        { key: 'showroom', header: 'SHOWROOM', render: (row) => <TableValue value={row.branch_code} /> },
-        { key: 'rso', header: 'RSO', render: (row) => <TableValue value={row.rso_name || row.rso_name_raw} /> },
-        { key: 'employeeCode', header: 'EMP CODE', render: (row) => <TableValue value={row.emp_code ? `#${row.emp_code}` : null} /> },
-        { key: 'vendor', header: 'ASSIGNED VENDOR', render: (row) => <TableValue value={row.assigned_vendor || 'Not assigned'} /> },
-        {
-            key: 'emailStatus',
-            header: 'EMAIL STATUS',
-            render: (row) => (
-                <TableValue
-                    value={emailStatusLabel(row.notification_status)}
-                    className={`aox-email-state is-${row.notification_status || 'unsent'}`}
-                />
-            ),
-        },
-        { key: 'sourceVendor', header: 'SOURCE VENDOR', render: (row) => <TableValue value={row.src_vendor_name} /> },
-        { key: 'vendorTag', header: 'VENDOR TAG', render: (row) => <TableValue value={row.src_vendor_tag} /> },
+        { key: 'product', header: 'PRODUCT', render: (row) => <ProductCell row={row} /> },
+        { key: 'owner', header: 'SHOWROOM / RSO', render: (row) => <OwnerCell row={row} /> },
+        { key: 'vendor', header: 'VENDOR', render: (row) => <VendorCell row={row} /> },
         { key: 'stage', header: 'STAGE', render: (row) => <StagePill stage={stageFor(row)} /> },
-        { key: 'sla', header: 'SLA', render: (row) => <SendSlaCell row={row} now={now} /> },
-        { key: 'delivery', header: 'DELIVERY', render: (row) => <TableValue value={deliveryLabel(row)} /> },
+        { key: 'sla', header: 'SLA / DELIVERY', render: (row) => <SlaCell row={row} now={now} /> },
         {
             key: 'next',
             header: 'NEXT ACTION',
@@ -503,10 +635,12 @@ export const AdvanceOrdersList = () => {
         ],
     }), [getPhotoUrl, now, user]);
 
+    /* Filters narrow the result. Sort only orders it, so it is not counted
+       here and stays visible in its own dropdown. */
     const activeFilters = [
         attention ? {
             key: 'attention',
-            label: ATTENTION_VIEWS.find((item) => item.value === attention)?.label,
+            label: attentionLabel,
             onRemove: () => setAttention(''),
         } : null,
         branch ? { key: 'branch', label: branch, onRemove: () => setBranch('') } : null,
@@ -516,20 +650,15 @@ export const AdvanceOrdersList = () => {
             label: SOURCE_OPTIONS.find((item) => item.value === sourceStatus)?.label,
             onRemove: () => setSourceStatus('all'),
         } : null,
-        sortBy !== 'queue_default' ? {
-            key: 'sort',
-            label: sortOptions.find((item) => item.value === sortBy)?.label,
-            onRemove: () => setSortBy('queue_default'),
-        } : null,
         search ? { key: 'search', label: `Search: ${search}`, onRemove: () => setSearch('') } : null,
     ].filter(Boolean);
+    const filtersActive = activeFilters.length > 0;
 
     const resetFilters = () => {
         setAttention('');
         setBranch('');
         setMonth('');
         setSourceStatus('all');
-        setSortBy('queue_default');
         setSearch('');
     };
 
@@ -537,7 +666,11 @@ export const AdvanceOrdersList = () => {
         setSyncing(true);
         try {
             const result = await advanceOrdersApi.syncNow();
-            toast.success(`Orders synced · ${fullN(result.opened || 0)} new · ${fullN(result.updated || 0)} updated`);
+            const counts = [
+                hasValue(result?.opened) ? `${fullN(result.opened)} new` : null,
+                hasValue(result?.updated) ? `${fullN(result.updated)} updated` : null,
+            ].filter(Boolean);
+            toast.success(['Orders synced', ...counts].join(' · '));
             refresh();
         } catch (error) {
             toast.error(getApiErrorMessage(error, 'Could not sync orders. Try again.'));
@@ -546,19 +679,22 @@ export const AdvanceOrdersList = () => {
         }
     };
 
+    /* The export sends the queue, attention and every filter; the server
+       applies the list's own predicates and scope. */
     const exportReport = async () => {
         setExporting(true);
+        const viewName = [queueLabel, attentionLabel].filter(Boolean).join(' · ');
         try {
             const blob = await advanceOrdersApi.exportReport(listParams);
             const url = URL.createObjectURL(blob);
             const anchor = document.createElement('a');
             anchor.href = url;
-            anchor.download = `advance-orders-${new Date().toISOString().slice(0, 10)}.xlsx`;
+            anchor.download = `advance-orders-${[slug(queueLabel), slug(attentionLabel)].filter(Boolean).join('-')}-${IST_DAY.format(new Date())}.xlsx`;
             document.body.appendChild(anchor);
             anchor.click();
             anchor.remove();
             URL.revokeObjectURL(url);
-            toast.success('Advance order report downloaded');
+            toast.success(`${viewName} report downloaded`);
         } catch (error) {
             toast.error(getApiErrorMessage(error, 'Could not export orders. Try again.'));
         } finally {
@@ -566,46 +702,69 @@ export const AdvanceOrdersList = () => {
         }
     };
 
+    const updatedLabel = data ? istStamp(listQ.updatedAt, now) : null;
+    const sourceSyncedLabel = istStamp(summary?.source_synced_at, now);
+    const refreshFailed = Boolean(listQ.backgroundError || summaryQ.backgroundError);
+    const staleFrom = listQ.backgroundError ? updatedLabel : istStamp(summaryQ.updatedAt, now);
+
     return (
         <PageContainer className="aox aox-command-page">
             <div className="aox-command-strip">
-                <nav className="aox-queue-tabs" aria-label="Advance order queues">
-                    {QUEUE_VIEWS.map((item) => (
-                        <AppButton
-                            key={item.value}
-                            variant="secondary"
-                            size="sm"
-                            className={queue === item.value ? 'is-active' : ''}
-                            aria-pressed={queue === item.value}
-                            onClick={() => {
-                                setQueue(item.value);
-                                setSortBy('queue_default');
-                            }}
-                        >
-                            <span>{item.label}</span>
-                            <span className="aox-queue-count">{fullN(queueCount(summary, item.countKey))}</span>
-                        </AppButton>
-                    ))}
-                </nav>
-
-                <div className="aox-attention-row" role="group" aria-label="Attention filters">
-                    <span className="aox-attention-label">NEEDS ATTENTION</span>
-                    {ATTENTION_VIEWS.map((item) => {
-                        const count = attentionCount(summary, item.countKey);
+                <div className="aox-queue-tabs" role="tablist" aria-label="Advance order queues">
+                    {QUEUE_VIEWS.map((item, index) => {
+                        const selected = queue === item.value;
                         return (
                             <AppButton
                                 key={item.value}
-                                variant="ghost"
+                                ref={(node) => {
+                                    if (node) tabRefs.current.set(item.value, node);
+                                    else tabRefs.current.delete(item.value);
+                                }}
+                                id={`aox-queue-tab-${item.value}`}
+                                variant="secondary"
                                 size="sm"
-                                className={attention === item.value ? 'is-active' : ''}
-                                aria-pressed={attention === item.value}
-                                onClick={() => setAttention((current) => current === item.value ? '' : item.value)}
+                                className={selected ? 'is-active' : ''}
+                                role="tab"
+                                aria-selected={selected}
+                                aria-controls="aox-results"
+                                tabIndex={selected ? 0 : -1}
+                                onKeyDown={(event) => onQueueKeyDown(event, index)}
+                                onClick={() => activateQueue(item.value)}
                             >
-                                {item.label} <span className="aox-attention-count">{fullN(count)}</span>
+                                <span>{item.label}</span>
+                                <CountBadge
+                                    className="aox-queue-count"
+                                    count={queueCount(summary, item.countKey)}
+                                    loading={countsLoading}
+                                    failed={countsFailed}
+                                />
                             </AppButton>
                         );
                     })}
-                    {summaryQ.error && <span className="aox-count-error" role="status">Counts unavailable</span>}
+                </div>
+
+                <div className="aox-attention-row" role="group" aria-label="Attention filters">
+                    <span className="aox-attention-label">NEEDS ATTENTION</span>
+                    {ATTENTION_VIEWS.map((item) => (
+                        <AppButton
+                            key={item.value}
+                            variant="ghost"
+                            size="sm"
+                            className={attention === item.value ? 'is-active' : ''}
+                            aria-pressed={attention === item.value}
+                            onClick={() => setAttention((current) => current === item.value ? '' : item.value)}
+                        >
+                            {item.label}
+                            {' '}
+                            <CountBadge
+                                className="aox-attention-count"
+                                count={attentionCount(summary, item.countKey)}
+                                loading={countsLoading}
+                                failed={countsFailed}
+                            />
+                        </AppButton>
+                    ))}
+                    {countsFailed && <span className="aox-count-error" role="status">Counts unavailable</span>}
                 </div>
             </div>
 
@@ -712,17 +871,52 @@ export const AdvanceOrdersList = () => {
                 />
             </AppFilterBar>
 
-            <section className="aox-command-region" aria-labelledby="aox-results-title">
-                <h2 id="aox-results-title" className="sr-only">
-                    {QUEUE_VIEWS.find((item) => item.value === queue)?.label} advance orders
-                </h2>
+            <section
+                id="aox-results"
+                className="aox-command-region"
+                role="tabpanel"
+                aria-labelledby={`aox-queue-tab-${queue}`}
+            >
+                <h2 className="sr-only">{queueLabel} advance orders</h2>
                 <div className="aox-result-row">
-                    <span>{data ? `${fullN(data.total)} order${data.total === 1 ? '' : 's'}` : 'Loading orders'}</span>
-                    {listQ.isFetching && data && <span className="aox-refresh-state" role="status">Refreshing</span>}
+                    <span className="aox-result-count">
+                        {data
+                            ? `${fullN(data.total)} order${data.total === 1 ? '' : 's'}`
+                            : listQ.error ? 'Orders unavailable' : 'Loading orders'}
+                    </span>
+                    <span className="aox-freshness" aria-live="polite">
+                        {listQ.isFetching && data && <span className="aox-refresh-state">Refreshing</span>}
+                        {updatedLabel && <span className="aox-freshness__item">Updated {updatedLabel}</span>}
+                        {sourceSyncedLabel && (
+                            <span
+                                className="aox-freshness__item"
+                                title="Latest time the source sync covered the orders in this view"
+                            >
+                                Source synced {sourceSyncedLabel}
+                            </span>
+                        )}
+                    </span>
                 </div>
+                {refreshFailed && (
+                    <div className="aox-refresh-notice" role="status">
+                        <span>
+                            Latest refresh failed. Showing the last loaded {listQ.backgroundError ? 'queue' : 'counts'}
+                            {staleFrom ? ` from ${staleFrom}` : ''}.
+                        </span>
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconRefresh size={13} />}
+                            loading={listQ.isFetching || summaryQ.isFetching}
+                            onClick={refresh}
+                        >
+                            Try again
+                        </AppButton>
+                    </div>
+                )}
 
                 <AppDataTable
-                    className="aox-command-table"
+                    className="aox-command-table aox-queue-table"
                     caption="Advance order operational queue"
                     columns={columns}
                     rows={rows}
@@ -732,10 +926,10 @@ export const AdvanceOrdersList = () => {
                     onRetry={() => listQ.refetch()}
                     getRowId={rowKey}
                     emptyTitle={attention ? 'No orders need this attention' : 'No orders in this queue'}
-                    emptyMessage={activeFilters.length
+                    emptyMessage={filtersActive
                         ? 'Clear one or more filters to widen the result.'
                         : 'Orders will appear here when they reach this stage.'}
-                    emptyAction={activeFilters.length ? (
+                    emptyAction={filtersActive ? (
                         <AppButton variant="secondary" size="sm" onClick={resetFilters}>Clear filters</AppButton>
                     ) : null}
                     mobileCard={mobileCard}
@@ -747,6 +941,7 @@ export const AdvanceOrdersList = () => {
                         loading: listQ.isFetching,
                         ariaLabel: 'Advance orders pagination',
                     } : null}
+                    stickyActions
                     actions={(row) => (
                         <AppButton
                             variant="secondary"
@@ -760,6 +955,8 @@ export const AdvanceOrdersList = () => {
                     )}
                 />
             </section>
+
+            {AGEING_ROLES.includes(user?.role) && <AdvanceAgeingSummary />}
 
             {drawerOrder && (
                 <AdvanceOrderDrawer

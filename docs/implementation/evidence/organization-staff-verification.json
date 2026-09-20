@@ -1,0 +1,186 @@
+{
+  "fixtureOnly": true,
+  "status": "passed",
+  "viewportSource": "staff-viewport-checkpoint.json",
+  "finalCasesSource": "staff-final-browser.json",
+  "sharedSearchSource": "org-search-browser.json",
+  "searchIntegrationSource": "org-search-integration-browser.json",
+  "staffWidths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "staffViewportChecks": [
+    {
+      "width": 360,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "fixed15AndAppliedRoleFilters": "pass",
+      "popupViewport": "pass",
+      "unknownStatusAndMissingMetadataVisible": "pass",
+      "firstInvalidFocusAndDraftDiscard": "pass",
+      "legacyRoleAndHistoricalAssignment": "pass",
+      "overflow": "none"
+    }
+  ],
+  "staffFinalChecks": [
+    {
+      "retainedRefreshRetry": "pass",
+      "synchronousSaveAndStatusGuards": "pass",
+      "pendingEscapeAndFields": "pass",
+      "failedSaveStatusDeleteRetry": "pass",
+      "unknownStatusOmittedFromPUT": "pass",
+      "successClearsDraft": "pass"
+    },
+    {
+      "changedDraftRequiresReview": "pass",
+      "staleStatusReviewsWithoutPUT": "pass",
+      "vanishedRecordBlocksSave": "pass",
+      "branchLookupFailureRetainsRowsAndRetries": "pass"
+    },
+    {
+      "partialBulkResultRetained": "pass",
+      "missingUpdatedCountAndSkippedHonest": "pass",
+      "full16FilteredExportAndEscaping": "pass",
+      "failedExportNoPartialFile": "pass",
+      "navigationDraftRestored": "pass",
+      "registeredShowroomRefreshesOnReturn": "pass"
+    },
+    {
+      "width": 360,
+      "stableStates": {
+        "loading": {
+          "x": 30,
+          "y": 289,
+          "width": 300,
+          "height": 308
+        },
+        "error": {
+          "x": 30,
+          "y": 289,
+          "width": 300,
+          "height": 308
+        },
+        "empty": {
+          "x": 30,
+          "y": 289,
+          "width": 300,
+          "height": 308
+        }
+      }
+    },
+    {
+      "width": 1440,
+      "stableStates": {
+        "loading": {
+          "x": 276,
+          "y": 290,
+          "width": 1120,
+          "height": 336
+        },
+        "error": {
+          "x": 276,
+          "y": 290,
+          "width": 1120,
+          "height": 336
+        },
+        "empty": {
+          "x": 276,
+          "y": 290,
+          "width": 1120,
+          "height": 336
+        }
+      }
+    }
+  ],
+  "sharedSearchWidths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "categoryActivitySearchWidths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "pageErrors": [],
+  "realMutations": 0,
+  "syntheticFinalMutationAttempts": 9,
+  "resolvedHarnessIssue": "The earlier exact-text roster notice locator could not match a container with a child button, then matched an intentionally hidden drawer copy. The final fixture uses the accessible status role. Historical partial evidence is retained; the final cases passed with no product rollback."
+}

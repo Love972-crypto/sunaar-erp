@@ -1,0 +1,345 @@
+/* CRM export verification fixture (W7-05). Synthetic data only: every /api call
+ * is answered here, every other origin is blocked, and the only write allowed is
+ * the realtime POST /api/events/ticket.
+ *   - Customer follow-ups: full filtered export over 3 mocked pages
+ *   - Scheme calling: full filtered export over 3 mocked pages, the callback
+ *     filter on the one register route, coverage and source refresh in the metadata
+ *   - Follow-up MIS agents export uses the shared preamble
+ *   - Celebrations: metadata rows and the 366-day picker limit
+ * Asserts: CSV rows equal total, metadata header present, '0012' stays text,
+ * '=cmd' is neutralised, no page errors, no overflow at 360 and 1440.
+ *
+ *   SUNAAR_QA_BASE=http://127.0.0.1:5174 node web/test/crm-exports.browser.mjs
+ * Optional SUNAAR_QA_EVIDENCE_DIR writes crm-exports-browser.json. */
+import { createRequire } from 'node:module';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { answerLiveEvents, liveEventsStats } from './helpers/liveEvents.mjs';
+import { clearStaleFailure } from './helpers/evidenceDir.mjs';
+import { assertFixtureServer } from './helpers/qaGuard.mjs';
+
+const require = createRequire(import.meta.url);
+const moduleRoot = process.env.SUNAAR_QA_NODE_MODULES;
+const { chromium } = require(moduleRoot ? path.join(moduleRoot, 'playwright') : 'playwright');
+const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
+const evidence = process.env.SUNAAR_QA_EVIDENCE_DIR || '';
+clearStaleFailure(evidence, 'crm-exports-failure.png');
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], requests: [] };
+
+const user = { id: 999996, role: 'super_admin', account_type: 'admin', full_name: 'W7-05 QA Fixture', branch_ids: [] };
+const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 15, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
+
+/* RFC 4180 reader: quoted cells may hold commas, doubled quotes and newlines. */
+const parseCsv = (text) => {
+    const records = []; let record = []; let cell = ''; let quoted = false;
+    for (let i = 0; i < text.length; i += 1) {
+        const c = text[i];
+        if (quoted) {
+            if (c === '"' && text[i + 1] === '"') { cell += '"'; i += 1; } else if (c === '"') quoted = false; else cell += c;
+        } else if (c === '"') quoted = true;
+        else if (c === ',') { record.push(cell); cell = ''; } else if (c === '\n') { record.push(cell); records.push(record); record = []; cell = ''; } else cell += c;
+    }
+    record.push(cell); records.push(record);
+    return records;
+};
+const splitReport = (csv) => {
+    const records = parseCsv(csv.replace(/^\uFEFF/, ''));
+    const blank = records.findIndex((r) => r.length === 1 && r[0] === '');
+    assert.ok(blank > 0, 'a blank line ends the metadata');
+    const meta = Object.fromEntries(records.slice(0, blank).map((r) => { assert.ok(r[0].startsWith('# '), `preamble row ${r[0]}`); return [r[0].slice(2), r[1]]; }));
+    const header = records[blank + 1];
+    let body = records.slice(blank + 2);
+    if (body.length && body.at(-1).length === 1 && body.at(-1)[0] === '') body = body.slice(0, -1);
+    return { meta, header, body };
+};
+
+/* ── Follow-ups: 35 tasks over 3 fixed-15 pages ── */
+const TASKS = 35;
+const task = (n) => ({
+    id: String(100 + n), unique_customer_id: `999/${String(n).padStart(5, '0')}`, customer_id: String(n),
+    customer_code: n === 1 ? '0012' : String(n).padStart(5, '0'), customer_name: `Synthetic Customer ${n}`,
+    branch_id: 999, branch_code: 'QA', mobile: '0000000000',
+    reason: n === 2 ? "=cmd|' /C calc'!A0" : n === 3 ? 'Asked for "gold" rates, call after 5' : 'Synthetic follow-up',
+    workflow: n % 2 ? 'manual_follow_up' : 'thank_you_purchase', source_type: n === 4 ? 'kitty_account' : 'manual', source_ref: n === 4 ? '999/00004/G1/A1' : null,
+    due_at: '2026-09-20T04:30:00Z', task_state: 'assigned', assigned_employee_id: 8, assignee_name: n === 5 ? null : 'Synthetic Agent', version: 1,
+    attempt_count: n === 6 ? 0 : 2, last_outcome: n === 6 ? null : 'busy', last_attempt_at: n === 6 ? null : '2026-09-18T06:00:00Z',
+    other_active_tasks: 1, claim_active: false, overdue: n === 7,
+});
+const followUps = (params) => {
+    const page = Number(params.get('page')) || 1;
+    const rows = Array.from({ length: Math.max(0, Math.min(15, TASKS - (page - 1) * 15)) }, (_, i) => task((page - 1) * 15 + i + 1));
+    return { rows, total: TASKS, page, perPage: 15, pages: Math.ceil(TASKS / 15), timezone: 'Asia/Kolkata' };
+};
+
+/* ── Scheme calling: 33 accounts over 3 pages ── */
+const ACCOUNTS = 33;
+const account = (n) => ({
+    task_id: 500 + n, cycle_month: '2026-09', branch_id: 999, showroom_code: 'QA', customer_id: n === 1 ? '0012' : String(n).padStart(5, '0'),
+    customer_name: `Synthetic Scheme Customer ${n}`, mobile: '0987654321', scheme_group_id: 'G01', account_number: String(n).padStart(6, '0'),
+    scheme_type: 'Monthly', scheme_amount: 1000, enrollment_date: '2026-01-05', maturity_date: '2026-12-05', rso_name: 'Synthetic RSO', rso_emp_code: 7,
+    installment_amount: 1000, total_installments: 11, paid_installments: 8, maturity_amount: n === 3 ? null : 8000, last_payment_date: '2026-08-05',
+    draw_no: 9, draw_date: '2026-09-25', pending_installments: 1, has_pending: true, call_status: n === 2 ? 'follow_up' : 'pending', latest_event_id: null,
+    remark: n === 2 ? '=HYPERLINK("http://example.invalid")' : null, follow_up_date: n === 2 ? '2026-09-19' : null, last_called_by: n === 2 ? 'Scheme Agent' : null,
+    last_called_at: n === 2 ? '2026-09-18T05:00:00Z' : null,
+});
+const schemeList = (params) => {
+    const page = Number(params.get('page')) || 1;
+    const rows = Array.from({ length: Math.max(0, Math.min(15, ACCOUNTS - (page - 1) * 15)) }, (_, i) => account((page - 1) * 15 + i + 1));
+    return {
+        rows, total: ACCOUNTS, page, perPage: 15, pages: Math.ceil(ACCOUNTS / 15), cycleMonth: params.get('cycleMonth') || '2026-09', editable: true,
+        kpis: { total: ACCOUNTS, accounts_with_pending: ACCOUNTS, pending_installments: ACCOUNTS, overdue: 0, due_soon: ACCOUNTS, contacted: 1, untouched: ACCOUNTS - 1 },
+        callbacks: { callbacks_due_today: 1, callbacks_overdue: 0 },
+        coverage: { eligibleShowrooms: 2, coveredShowrooms: 1, missingShowrooms: [{ id: 998, code: 'QB' }], complete: false },
+        sync: { status: 'success', finished_at: '2026-09-18T03:30:00.000Z' },
+    };
+};
+
+/* ── Celebrations ── */
+const celebrationRows = [1, 2].map((n) => ({
+    branch_id: 999, customer_id: n === 1 ? '0012' : '00002', customer_name: `Synthetic Celebrant ${n}`, mobile: '0900000000', showroom_code: 'QA',
+    rso_emp_code: 7, rso_name: 'Synthetic RSO', celebration_date: '2026-09-18', celebration_md: '18 Sep', occasions: [{ type: 'birthday', turning: 30 }],
+    birthday: '1996-09-18', anniversary: null, call_status: 'pending', celebrated: false, has_photo: false, notes: n === 2 ? '=cmd' : null,
+}));
+
+const listRequests = (endpoint) => report.requests.filter((r) => r.endpoint === endpoint);
+
+await assertFixtureServer(base);
+const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+let page;
+try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addInitScript((fixtureUser) => {
+        localStorage.setItem('sunaar.token', 'isolated-w7-05-fixture');
+        localStorage.setItem('sunaar.user', JSON.stringify(fixtureUser));
+        window.__confirmCalls = 0;
+        window.confirm = () => { window.__confirmCalls += 1; return false; };
+        window.__downloads = [];
+        const createObjectURL = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = (blob) => {
+            try { blob.text().then((text) => window.__downloads.push(text)); } catch { /* not a Blob */ }
+            return createObjectURL(blob);
+        };
+    }, user);
+    await context.route('**/*', async (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (!url.pathname.startsWith('/api')) {
+            if (url.origin === new URL(base).origin) return route.continue();
+            report.blockedExternal.push(url.origin); return route.abort();
+        }
+        const live = answerLiveEvents(route); if (live) return live;
+        const endpoint = url.pathname.slice(4);
+        const method = request.method();
+        if (method !== 'GET') {
+            report.writes.push({ method, endpoint });
+            return route.fulfill({ status: 405, json: { message: 'Fixture is read-only.' } });
+        }
+        report.requests.push({ endpoint, ...Object.fromEntries(url.searchParams) });
+        let data = empty;
+        if (endpoint === '/auth/me') data = { user };
+        else if (endpoint === '/crm/follow-ups/filter-options') {
+            data = { showrooms: [{ branch_id: 999, code: 'QA', name: 'Synthetic showroom' }], assignees: [{ id: 8, full_name: 'Synthetic Agent', emp_code: '0008' }],
+                assignee_filter: true, bill_references: true, workflows: ['manual_follow_up', 'thank_you_purchase'], outcomes: ['busy', 'no_answer'], claim_lease_minutes: 30 };
+        } else if (endpoint === '/crm/follow-ups') data = followUps(url.searchParams);
+        else if (endpoint === '/crm/follow-ups/mis') {
+            data = { tasks_created: 3, tasks_assigned: 3, tasks_completed: 1, open_active: 2, active_overdue_now: 0, attempts: 4, unique_customers_contacted: 2,
+                connected_calls: null, connected_calls_basis: 'manual_logging_only', outcomes: { busy: 4 }, callbacks_scheduled: 0, callbacks_completed_on_time: 0, completed_in_period: 1,
+                thank_you_sla: null, scheme_calls: { events: 1, distinct_tasks: 1 },
+                agents: [{ key: 'e8', name: '=Agent', actor_type: 'employee', open_active: 2, overdue: 0, completed: 1, attempts: 4, unique_customers: 2 }], workflows: [] };
+        } else if (endpoint === '/crm/scheme-calling/filter-options') {
+            data = { showrooms: [{ branch_id: 999, showroom_code: 'QA', name: 'Synthetic showroom', coverage_state: 'covered' }], rsos: [], cycles: ['2026-09'] };
+        } else if (endpoint === '/crm/scheme-calling' || endpoint === '/crm/scheme-calling/callbacks') data = schemeList(url.searchParams);
+        else if (endpoint === '/crm/celebrations') data = { rows: celebrationRows, total: 2, page: 1, perPage: 15, year: 2026, kpis: { total: 2, wished: 0, celebrated: 0, pending: 2 } };
+        else if (endpoint === '/crm/celebrations/filter-options') data = { showrooms: [{ branch_id: 999, showroom_code: 'QA' }], rsos: [], hasUnassigned: false };
+        else if (endpoint === '/crm/celebrations/report') data = { total: 0, byShowroom: [], byRso: [], from: url.searchParams.get('from'), to: url.searchParams.get('to') };
+        else if (endpoint === '/crm/celebrations/issues') data = { rows: [], total: 0, page: 1, perPage: 15, pages: 0, byShowroom: [], byRso: [], totals: { affected: 0 } };
+        return route.fulfill({ status: 200, json: data });
+    });
+    page = await context.newPage();
+    page.setDefaultTimeout(20000);
+    page.setDefaultNavigationTimeout(60000);
+    page.on('pageerror', (error) => report.pageErrors.push(error.message));
+    const noOverflow = async (label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${label}: page overflow`);
+    const nextDownload = async () => {
+        const before = await page.evaluate(() => window.__downloads.length);
+        return async () => {
+            await page.waitForFunction((count) => window.__downloads.length > count, before, { timeout: 30000 });
+            return page.evaluate((index) => window.__downloads[index], before);
+        };
+    };
+    const choose = async (label, option) => {
+        await page.getByRole('combobox', { name: label, exact: true }).click();
+        await page.getByRole('option', { name: option, exact: true }).click();
+    };
+
+    /* 1. Customer follow-ups: applied filters, 3 pages, 35 rows. */
+    await page.goto(`${base}/crm/follow-ups`);
+    await page.getByText('Synthetic Customer 1', { exact: true }).first().waitFor();
+    /* Since the calling-workspace redesign the queue filters live behind the
+       toolbar's More filters button; only the search and the queue tabs are
+       on the bar itself. */
+    await page.getByRole('button', { name: 'More filters', exact: true }).click();
+    await choose('Task state', 'All states');
+    await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
+    await page.waitForFunction(() => true);
+    await page.getByText('Records: 35', { exact: false }).first().waitFor().catch(() => {});
+    const beforeExport = listRequests('/crm/follow-ups').length;
+    let take = await nextDownload();
+    await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
+    let csv = await take();
+    await page.getByText('35 follow-ups downloaded.', { exact: true }).waitFor();
+    let parsed = splitReport(csv);
+    assert.equal(parsed.meta.Report, 'Customer follow-up tasks');
+    assert.equal(parsed.meta['Filter: Task state'], 'All states', 'metadata names the APPLIED task state');
+    assert.equal(parsed.meta['Filter: Showrooms'], 'All your showrooms');
+    assert.equal(parsed.meta.Timezone, 'Asia/Kolkata');
+    assert.match(parsed.meta['Generated at'], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} IST$/);
+    assert.ok(parsed.meta['Date basis']);
+    assert.ok(parsed.meta.Coverage);
+    assert.equal(parsed.meta.Rows, String(TASKS));
+    assert.deepEqual(parsed.header.slice(0, 5), ['Task ID', 'Workflow', 'Customer Code', 'Customer', 'Showroom']);
+    assert.equal(parsed.body.length, TASKS, 'follow-up CSV rows equal the total');
+    assert.ok(parsed.body.every((r) => r.length === parsed.header.length), 'every follow-up row keeps its cells');
+    const col = (name) => parsed.header.indexOf(name);
+    assert.equal(parsed.body[0][col('Customer Code')], '="0012"', "'0012' stays text");
+    assert.equal(parsed.body[0][col('Task ID')], '="101"');
+    assert.equal(parsed.body[1][col('Reason')], "'=cmd|' /C calc'!A0", "'=cmd' is neutralised");
+    assert.equal(parsed.body[2][col('Reason')], 'Asked for "gold" rates, call after 5');
+    assert.equal(parsed.body[0][col('Due · IST')], '2026-09-20 10:00 IST');
+    assert.equal(parsed.body[4][col('Assigned To')], 'Unassigned');
+    assert.equal(parsed.body[5][col('Last Outcome')], 'Not attempted');
+    assert.equal(parsed.body[3][col('Source')], 'Kitty account · 999/00004/G1/A1');
+    const exportCalls = listRequests('/crm/follow-ups').slice(beforeExport);
+    assert.deepEqual(exportCalls.map((r) => r.page), ['1', '2', '3'], `export walks 3 pages, got ${JSON.stringify(exportCalls.map((r) => r.page))}`);
+    assert.ok(exportCalls.every((r) => r.state === 'all' && r.perPage === undefined), 'every export page uses the applied filters and the server page size');
+    report.checks.push({ step: 'follow-ups export: 3 pages, 35 rows, metadata, text code, neutralised remark', status: 'pass' });
+
+    /* 1b. Follow-up MIS agents export uses the shared preamble. */
+    await page.getByRole('tab', { name: 'Follow-up MIS', exact: true }).click();
+    await page.getByRole('button', { name: 'Export agents CSV', exact: true }).waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Export agents CSV') && !b.disabled));
+    take = await nextDownload();
+    await page.getByRole('button', { name: 'Export agents CSV', exact: true }).click();
+    csv = await take();
+    parsed = splitReport(csv);
+    assert.equal(parsed.meta.Report, 'CRM follow-up operations MIS — agents');
+    assert.equal(parsed.meta.Rows, '1');
+    assert.equal(parsed.meta['Connected calls'], 'Unavailable — calls are logged by hand');
+    assert.equal(parsed.body[0][0], "'=Agent", 'agent names pass the formula guard');
+    report.checks.push({ step: 'follow-up MIS agents export uses toReportCsv', status: 'pass' });
+
+    for (const width of [360, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`${base}/crm/follow-ups`);
+        await page.getByText('Synthetic Customer 1', { exact: true }).first().waitFor();
+        await page.getByRole('button', { name: 'Export CSV', exact: true }).waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        await noOverflow(`follow-ups ${width}`);
+        report.checks.push({ page: 'follow-ups', width, overflow: 'pass' });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    /* 2. Scheme calling: register export over 3 pages. */
+    await page.goto(`${base}/crm/scheme-calling`);
+    await page.getByText('Synthetic Scheme Customer 1', { exact: true }).first().waitFor();
+    let before = listRequests('/crm/scheme-calling').length;
+    const exportButton = () => page.getByRole('button', { name: 'Export CSV', exact: true });
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Export CSV' && !b.disabled && b.offsetParent));
+    take = await nextDownload();
+    await exportButton().click();
+    csv = await take();
+    await page.getByText('33 accounts downloaded.', { exact: true }).waitFor();
+    parsed = splitReport(csv);
+    assert.equal(parsed.meta.Report, 'Scheme calling queue');
+    assert.equal(parsed.meta['Filter: Installment status'], 'Pending installments');
+    assert.equal(parsed.meta['Filter: Callbacks'], 'All accounts');
+    assert.equal(parsed.meta['As of'], '2026-09-18 09:00:00 IST', 'as-of is the source refresh in IST');
+    assert.equal(parsed.meta.Coverage, '1 of 2 eligible showrooms · no source data: QB · missing showrooms are not counted as zero');
+    assert.equal(parsed.meta.Rows, String(ACCOUNTS));
+    assert.equal(parsed.body.length, ACCOUNTS, 'scheme CSV rows equal the total');
+    const scol = (name) => parsed.header.indexOf(name);
+    assert.equal(parsed.body[0][scol('Customer ID')], '="0012"', "'0012' stays text");
+    assert.equal(parsed.body[0][scol('Mobile')], '="0987654321"', 'mobile keeps its leading zero');
+    assert.equal(parsed.body[0][scol('Account Number')], '="000001"');
+    assert.equal(parsed.body[0][scol('Calling Month')], '="2026-09"');
+    assert.equal(parsed.body[1][scol('Latest Remark')], '\'=HYPERLINK("http://example.invalid")', 'remark formula neutralised');
+    /* The third synthetic account has no maturity amount; a missing figure stays
+       blank in the CSV, never 0 (SchemeCalling csvNumber). */
+    assert.ok(scol('Maturity Amount as recorded in JewelDB (INR)') >= 0, 'the maturity amount column is exported');
+    assert.equal(parsed.body[2][scol('Maturity Amount as recorded in JewelDB (INR)')], '', 'a missing figure stays blank, never 0');
+    assert.equal(parsed.body[1][scol('Last Called · IST')], '2026-09-18 10:30 IST');
+    let calls = listRequests('/crm/scheme-calling').slice(before);
+    assert.deepEqual(calls.map((r) => r.page), ['1', '2', '3']);
+    assert.ok(calls.every((r) => r.dueStatus === 'pending' && r.cycleMonth === '2026-09'), 'scheme export pages use the applied filters');
+
+    /* 2b. The callback filter narrows the ONE register route (the separate
+           /crm/scheme-calling/callbacks sub-route was removed): every export
+           page carries callbackStatus, and the metadata names the filter. */
+    await choose('Callbacks', 'Callback due today');
+    await page.waitForFunction(() => true);
+    await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Export CSV' && !b.disabled && b.offsetParent));
+    await page.waitForTimeout(500);
+    before = listRequests('/crm/scheme-calling').length;
+    take = await nextDownload();
+    await exportButton().click();
+    csv = await take();
+    parsed = splitReport(csv);
+    assert.equal(parsed.meta['Filter: Callbacks'], 'Callback due today');
+    assert.equal(parsed.body.length, ACCOUNTS);
+    calls = listRequests('/crm/scheme-calling').slice(before);
+    assert.deepEqual(calls.map((r) => r.page), ['1', '2', '3']);
+    assert.ok(calls.every((r) => r.callbackStatus === 'due_today'), 'every export page keeps the callback filter');
+    assert.equal(listRequests('/crm/scheme-calling/callbacks').length, 0, 'the callback sub-route is gone');
+    report.checks.push({ step: 'scheme calling export: register route with the callback filter, 3 pages, coverage and as-of', status: 'pass' });
+
+    for (const width of [360, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(`${base}/crm/scheme-calling`);
+        await page.getByText('Synthetic Scheme Customer 1', { exact: true }).first().waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        await noOverflow(`scheme calling ${width}`);
+        report.checks.push({ page: 'scheme-calling', width, overflow: 'pass' });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    /* 3. Celebrations: metadata rows and the 366-day picker limit. */
+    await page.goto(`${base}/crm/celebrations?from=2026-09-01&to=2026-09-30`);
+    await page.getByText('Synthetic Celebrant 1', { exact: true }).first().waitFor();
+    const limits = await page.evaluate(() => [...document.querySelectorAll('.crx-date-toolbar input[type="date"]')].map((input) => ({ min: input.min, max: input.max })));
+    assert.deepEqual(limits, [{ min: '2025-09-30', max: '2026-09-30' }, { min: '2026-09-01', max: '2027-09-01' }], `picker limits ${JSON.stringify(limits)}`);
+    take = await nextDownload();
+    await page.locator('.crx-date-toolbar').getByRole('button', { name: 'Export CSV', exact: true }).click();
+    csv = await take();
+    parsed = splitReport(csv);
+    assert.equal(parsed.meta.Report, 'Celebrations register — birthdays and anniversaries');
+    assert.equal(parsed.meta['Filter: From'], '2026-09-01');
+    assert.equal(parsed.meta['Filter: To'], '2026-09-30');
+    assert.equal(parsed.meta.Rows, '2');
+    assert.equal(parsed.body.length, 2);
+    assert.equal(parsed.body[0][parsed.header.indexOf('Cust ID')], '="0012"');
+    report.checks.push({ step: 'celebrations export metadata and 366-day picker limits', status: 'pass' });
+
+    assert.deepEqual(report.pageErrors, [], 'no page errors');
+    assert.deepEqual(report.writes, [], 'no writes other than the realtime ticket');
+    assert.equal(await page.evaluate(() => window.__confirmCalls), 0, 'window.confirm never used');
+    report.liveEvents = { ...liveEventsStats };
+    report.ok = true;
+    console.log(JSON.stringify({ ok: true, ...report, requests: report.requests.length }, null, 1));
+} catch (error) {
+    report.ok = false;
+    report.failure = error.stack || String(error);
+    if (evidence && page) {
+        await fs.mkdir(evidence, { recursive: true });
+        await page.screenshot({ path: path.join(evidence, 'crm-exports-failure.png'), fullPage: true }).catch(() => {});
+    }
+    console.log(JSON.stringify({ ok: false, error: error.stack || String(error), pageErrors: report.pageErrors, writes: report.writes, checks: report.checks }, null, 1));
+    process.exitCode = 1;
+} finally {
+    if (evidence) {
+        await fs.mkdir(evidence, { recursive: true });
+        await fs.writeFile(path.join(evidence, 'crm-exports-browser.json'),
+            JSON.stringify({ ...report, requests: report.requests.length }, null, 2));
+    }
+    await browser.close();
+}

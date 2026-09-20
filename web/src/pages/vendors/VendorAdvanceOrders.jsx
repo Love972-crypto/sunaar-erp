@@ -6,12 +6,15 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
-import { fullN } from '../../utils/numberFormat.js';
+import { fullN, prettyMonth } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
     AppButton,
     AppDataTable,
+    AppDropdown,
+    AppFilterBar,
+    AppSearchBar,
     PageContainer,
 } from '../../components/shared/index.js';
 import {
@@ -30,6 +33,8 @@ const TABS = [
     { value: 'history', label: 'History' },
 ];
 
+/* reassigned_away reaches the vendor that LOST the order (W1-03); without it
+   this list keeps showing an order that now belongs to someone else. */
 const LIVE_EVENTS = [
     'fulfilment.sent_to_vendor',
     'fulfilment.confirmed_by_vendor',
@@ -37,6 +42,7 @@ const LIVE_EVENTS = [
     'fulfilment.dispatched',
     'fulfilment.cancelled',
     'fulfilment.reassigned',
+    'fulfilment.reassigned_away',
 ];
 
 const CATEGORY_LABELS = {
@@ -46,7 +52,8 @@ const CATEGORY_LABELS = {
     diamond: 'Diamond',
 };
 
-const DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+/* Business dates are IST and read in the Indian format on every page. */
+const DATE_FORMATTER = new Intl.DateTimeFormat('en-IN', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -68,6 +75,11 @@ const EVENT_LABEL = {
     dispatch: 'CONFIRMED',
     history: 'LAST UPDATE',
 };
+
+/* The vendor manufactures to these numbers: a 12.345 g floor rounded to 12 g
+   is a different brief. Weights and carats keep three decimals here, as they
+   do on the staff list. */
+const WEIGHT_DECIMALS = 3;
 
 const orderNumber = (row) => row.order_no || row.order_id || '—';
 const rowKey = (row) => row.id || `${row.fy_year}-${row.branch_code}-${row.order_id || row.order_no}`;
@@ -128,7 +140,7 @@ const fileDateStamp = () => {
     return `${parts.year}-${parts.month}-${parts.day}`;
 };
 
-const specificationSummary = (row) => {
+export const specificationSummary = (row) => {
     const specs = row.specifications || {};
     const category = row.category || specs.category;
     if (category === 'diamond') {
@@ -136,15 +148,31 @@ const specificationSummary = (row) => {
     }
     if (category === 'pjws' || category === 'antique') {
         return specs.grossWeightMin != null && specs.grossWeightMax != null
-            ? `Gross ${fullN(specs.grossWeightMin)}–${fullN(specs.grossWeightMax)} g`
+            ? `Gross ${fullN(specs.grossWeightMin, WEIGHT_DECIMALS)}–${fullN(specs.grossWeightMax, WEIGHT_DECIMALS)} g`
             : 'PJWS brief';
     }
     if (category === 'gold_plain') {
         return specs.netWeightMin != null && specs.netWeightMax != null
-            ? `Net ${fullN(specs.netWeightMin)}–${fullN(specs.netWeightMax)} g`
+            ? `Net ${fullN(specs.netWeightMin, WEIGHT_DECIMALS)}–${fullN(specs.netWeightMax, WEIGHT_DECIMALS)} g`
             : 'Gold Plain brief';
     }
-    return row.total_order_wt ? `${fullN(row.total_order_wt)} g` : 'Specifications in order';
+    return row.total_order_wt ? `${fullN(row.total_order_wt, WEIGHT_DECIMALS)} g` : 'Specifications in order';
+};
+
+/* Search (q: order number, product or showroom) and the month sent (YYYY-MM,
+   IST) run on the server over the vendor's whole register, for the list and
+   the export alike (fulfilment.controller.js vendorList / vendorExport). */
+const MONTH_CHOICES = 24;
+const istMonthKey = (date) => new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit',
+}).format(date).slice(0, 7);
+/* The current IST month and the 23 before it, newest first. */
+const recentSentMonths = (now = new Date()) => {
+    const [year, month] = istMonthKey(now).split('-').map(Number);
+    return Array.from({ length: MONTH_CHOICES }, (_, index) => {
+        const total = year * 12 + (month - 1) - index;
+        return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
+    });
 };
 
 const useReferencePhotos = (rows) => {
@@ -196,7 +224,7 @@ const VendorOrderIdentity = ({ row, photoUrl }) => (
         <span className="aox-order-thumb">
             {photoUrl
                 ? <img src={photoUrl} alt={`Reference for order ${orderNumber(row)}`} loading="lazy" />
-                : <span className="aox-order-thumb__empty" aria-label="No reference photo"><IconImage size={16} /></span>}
+                : <span className="aox-order-thumb__empty" role="img" aria-label="No reference photo"><IconImage size={16} /></span>}
         </span>
         <span>
             <strong>#{orderNumber(row)}</strong>
@@ -205,10 +233,14 @@ const VendorOrderIdentity = ({ row, photoUrl }) => (
     </div>
 );
 
-const VendorProductCell = ({ row }) => (
+/* withSpecs folds the brief's specification summary into the product stack
+   (desktop table), so the row keeps its Review action in view without a
+   separate SPECIFICATIONS column. The mobile card lists it as its own field. */
+const VendorProductCell = ({ row, withSpecs = false }) => (
     <div className="aox-product-cell">
         <strong title={productName(row)}>{productName(row)}</strong>
         <span>{categoryLabel(row.category || row.specifications?.category)}</span>
+        {withSpecs && <small title={specificationSummary(row)}>{specificationSummary(row)}</small>}
     </div>
 );
 
@@ -222,18 +254,57 @@ export const VendorAdvanceOrders = () => {
     const { user } = useAuth();
     const [tab, setTab] = useState('confirm');
     const [page, setPage] = useState(1);
+    const [searchInput, setSearchInput] = useState('');
+    const [search, setSearch] = useState('');
+    const [month, setMonth] = useState('');
     const [drawerOrder, setDrawerOrder] = useState(null);
     const [exporting, setExporting] = useState(false);
     const tabRefs = useRef(new Map());
 
+    /* 300ms debounce: the server searches the whole register once typing
+       pauses, not on every keystroke. A new search or month starts again
+       from page 1 in the SAME update, so no request ever goes out for the
+       new filter on the old page. */
+    useEffect(() => {
+        const timer = setTimeout(() => {
+            const next = searchInput.trim();
+            if (next === search) return;
+            setSearch(next);
+            setPage(1);
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [searchInput, search]);
+    const changeMonth = useCallback((value) => {
+        const next = value || '';
+        if (next === month) return;
+        setMonth(next);
+        setPage(1);
+    }, [month]);
+
+    const monthOptions = useMemo(() => [
+        { value: '', label: 'All months' },
+        ...recentSentMonths().map((value) => ({ value, label: prettyMonth(value) })),
+    ], []);
+
     const listQ = useApiQuery(
-        ['vendor-advance-orders', tab, { page, perPage: PAGINATION_PAGE_SIZE }],
+        ['vendor-advance-orders', tab, { page, perPage: PAGINATION_PAGE_SIZE, q: search, month }],
         () => advanceOrdersApi.vendorList({
             status: tab,
             page,
             perPage: PAGINATION_PAGE_SIZE,
+            q: search || undefined,
+            month: month || undefined,
         }),
-        { staleTime: 0, refetchInterval: 60_000 },
+        {
+            staleTime: 0,
+            refetchInterval: 60_000,
+            /* Keep the current page's rows on screen while the NEXT page loads,
+               so paging never swaps the table for a skeleton. Scoped to the
+               same queue: another tab's rows are never shown under its head. */
+            placeholderData: (previous, previousQuery) => (
+                previousQuery?.queryKey?.[1] === tab ? previous : undefined
+            ),
+        },
     );
     const countsQ = useApiQuery(
         ['vendor-advance-orders', 'counts'],
@@ -269,8 +340,7 @@ export const VendorAdvanceOrders = () => {
             header: 'ORDER',
             render: (row) => <VendorOrderIdentity row={row} photoUrl={getPhotoUrl(row)} />,
         },
-        { key: 'product', header: 'PRODUCT / CATEGORY', render: (row) => <VendorProductCell row={row} /> },
-        { key: 'specifications', header: 'SPECIFICATIONS', render: (row) => <span title={specificationSummary(row)}>{specificationSummary(row)}</span> },
+        { key: 'product', header: 'PRODUCT / SPECIFICATIONS', render: (row) => <VendorProductCell row={row} withSpecs /> },
         {
             key: 'event',
             header: EVENT_HEADER[tab],
@@ -305,7 +375,7 @@ export const VendorAdvanceOrders = () => {
                         </div>
                     ),
                 },
-                { key: 'photos', label: 'PHOTOS', value: fullN(row.photo_count || 0) },
+                { key: 'photos', label: 'PHOTOS', value: row.photo_count == null ? '—' : fullN(row.photo_count) },
             ],
         };
     }, [getPhotoUrl, tab]);
@@ -313,6 +383,24 @@ export const VendorAdvanceOrders = () => {
     const counts = countsQ.data || {};
     const currentTabLabel = TABS.find((item) => item.value === tab)?.label;
 
+    const clearSearch = useCallback(() => {
+        setSearchInput('');
+        setSearch('');
+        setPage(1);
+    }, []);
+    const clearFilters = useCallback(() => {
+        clearSearch();
+        setMonth('');
+    }, [clearSearch]);
+    const monthLabel = month ? prettyMonth(month) : '';
+    const filtered = Boolean(search || month);
+    const activeFilters = [
+        ...(search ? [{ key: 'q', label: `Search: ${search}`, onRemove: clearSearch }] : []),
+        ...(month ? [{ key: 'month', label: `Sent in ${monthLabel}`, onRemove: () => changeMonth('') }] : []),
+    ];
+
+    /* The search and month cover the whole register, so they stay applied
+       when the queue changes. */
     const activateTab = useCallback((value, { focus = false } = {}) => {
         setTab(value);
         setPage(1);
@@ -335,7 +423,11 @@ export const VendorAdvanceOrders = () => {
     const exportOrders = async () => {
         setExporting(true);
         try {
-            const blob = await advanceOrdersApi.vendorExport({ status: tab });
+            const blob = await advanceOrdersApi.vendorExport({
+                status: tab,
+                q: search || undefined,
+                month: month || undefined,
+            });
             saveBlob(
                 blob,
                 `vendor-advance-orders-${tab}-${fileDateStamp()}.xlsx`,
@@ -347,6 +439,13 @@ export const VendorAdvanceOrders = () => {
             setExporting(false);
         }
     };
+
+    const matchLabel = [search ? `matching “${search}”` : '', month ? `sent in ${monthLabel}` : ''].filter(Boolean).join(' · ');
+    const headingCount = !listQ.data
+        ? 'Loading orders'
+        : filtered
+            ? `${fullN(data.total)} order${data.total === 1 ? '' : 's'} in ${currentTabLabel} ${matchLabel}`
+            : `${fullN(data.total)} order${data.total === 1 ? '' : 's'}`;
 
     return (
         <PageContainer className="aox aox-command-page aox-vendor-page">
@@ -397,6 +496,9 @@ export const VendorAdvanceOrders = () => {
                         loading={exporting}
                         disabled={!listQ.data || data.total === 0}
                         onClick={exportOrders}
+                        title={filtered
+                            ? `Exports every order in ${currentTabLabel} that matches the search and month, not only this page`
+                            : `Exports every order in ${currentTabLabel}, not only this page`}
                     >
                         Export Excel
                     </AppButton>
@@ -412,6 +514,33 @@ export const VendorAdvanceOrders = () => {
                 </div>
             </div>
 
+            <AppFilterBar
+                className="aox-filter-bar"
+                mobileTitle="Search and month"
+                activeFilters={activeFilters}
+                onReset={filtered ? clearFilters : undefined}
+                resetLabel="Clear filters"
+                applyLabel="Done"
+            >
+                <AppSearchBar
+                    className="aox-filter-search"
+                    label={`Search every order in ${currentTabLabel}`}
+                    value={searchInput}
+                    onChange={setSearchInput}
+                    placeholder="Order no, product or showroom"
+                    maxLength={80}
+                />
+                <AppDropdown
+                    className="aox-filter-control"
+                    label="Month Sent (IST)"
+                    value={month}
+                    onChange={changeMonth}
+                    options={monthOptions}
+                    allowClear={false}
+                    searchable={false}
+                />
+            </AppFilterBar>
+
             <section
                 id="vendor-advance-panel"
                 className="aox-command-region"
@@ -421,7 +550,7 @@ export const VendorAdvanceOrders = () => {
                 <div className="aox-region-heading">
                     <div>
                         <h2>{currentTabLabel}</h2>
-                        <p>{listQ.data ? `${fullN(data.total)} order${data.total === 1 ? '' : 's'}` : 'Loading orders'}</p>
+                        <p>{headingCount}</p>
                     </div>
                     <div className="aox-region-status">
                         {listQ.backgroundError && (
@@ -430,23 +559,32 @@ export const VendorAdvanceOrders = () => {
                         {listQ.isFetching && listQ.data && <span className="aox-refresh-state" role="status">Refreshing</span>}
                     </div>
                 </div>
+                {/* The staff queue's prioritised-stack layout (aox-queue-table):
+                    stacks clamp to two lines inside the page width, and
+                    stickyActions keeps Review order in view if a narrow
+                    desktop still scrolls. */}
                 <AppDataTable
-                    className="aox-command-table aox-vendor-table"
+                    className="aox-command-table aox-vendor-table aox-queue-table"
                     caption="Vendor advance orders"
                     columns={columns}
                     rows={rows}
                     loading={listQ.loading}
                     refreshing={listQ.isFetching && Boolean(listQ.data)}
-                    error={Boolean(listQ.error)}
+                    error={listQ.error}
                     onRetry={() => listQ.refetch()}
                     getRowId={rowKey}
-                    emptyTitle={tab === 'history' ? 'No order history yet' : 'No orders need this action'}
-                    emptyMessage={tab === 'history'
-                        ? 'Rejected and dispatched orders will appear here.'
-                        : 'New assignments will appear here as soon as they are sent.'}
+                    emptyTitle={filtered
+                        ? 'No matching orders'
+                        : tab === 'history' ? 'No order history yet' : 'No orders need this action'}
+                    emptyMessage={filtered
+                        ? `No order in ${currentTabLabel} matches the search or month. Clear the filters to see every order.`
+                        : tab === 'history'
+                            ? 'Rejected and dispatched orders will appear here.'
+                            : 'New assignments will appear here as soon as they are sent.'}
                     mobileCard={mobileCard}
+                    stickyActions
                     pagination={{
-                        page: listQ.data ? data.page : page,
+                        page,
                         pageCount: listQ.data && data.total ? data.pages : 0,
                         totalRecords: listQ.data ? data.total : 0,
                         onChange: setPage,

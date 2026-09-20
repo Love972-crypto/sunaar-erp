@@ -1,0 +1,821 @@
+{
+  "fixtureOnly": true,
+  "widths": [
+    360,
+    390,
+    430,
+    768,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "checks": [
+    {
+      "width": 360,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        407.640625,
+        407.640625,
+        407.640625
+      ],
+      "kpiHeight": 314.28125
+    },
+    {
+      "width": 390,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        407.640625,
+        407.640625,
+        407.640625
+      ],
+      "kpiHeight": 314.6875
+    },
+    {
+      "width": 430,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        407.640625,
+        407.640625,
+        407.640625
+      ],
+      "kpiHeight": 282.625
+    },
+    {
+      "width": 768,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        371,
+        371,
+        371
+      ],
+      "kpiHeight": 164.171875
+    },
+    {
+      "width": 1024,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        371,
+        371,
+        371
+      ],
+      "kpiHeight": 137.109375
+    },
+    {
+      "width": 1280,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        399,
+        399,
+        399
+      ],
+      "kpiHeight": 144.015625
+    },
+    {
+      "width": 1440,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        399,
+        399,
+        399
+      ],
+      "kpiHeight": 144.015625
+    },
+    {
+      "width": 1920,
+      "localSummaryPaging": true,
+      "serverSessionPaging": true,
+      "applyClearBack": true,
+      "frames": [
+        399,
+        399,
+        399
+      ],
+      "kpiHeight": 144.015625
+    },
+    {
+      "recoveredExistingCss": "/training",
+      "width": 360,
+      "loading": 352,
+      "failed": 352,
+      "empty": 352,
+      "previousVerifiedFrameMatches": true
+    },
+    {
+      "recoveredExistingCss": "/training/manage",
+      "width": 360,
+      "loading": 231.640625,
+      "failed": 231.640625,
+      "empty": 231.640625,
+      "previousVerifiedFrameMatches": true
+    },
+    {
+      "recoveredExistingCss": "/training",
+      "width": 1440,
+      "loading": 384,
+      "failed": 384,
+      "empty": 384,
+      "previousVerifiedFrameMatches": true
+    },
+    {
+      "recoveredExistingCss": "/training/manage",
+      "width": 1440,
+      "loading": 207,
+      "failed": 207,
+      "empty": 207,
+      "previousVerifiedFrameMatches": true
+    },
+    "actual logout suppresses late download and clears export owner",
+    "malformed and wrong-scope fail explicitly",
+    "lookup failure/retry keeps saved historical filters",
+    "date validation first focus/no request",
+    "late read cannot change applied scope",
+    "full17 workbook from immutable applied filters",
+    "duplicate export blocked",
+    "pending export remount",
+    "cache clear suppresses late download",
+    "export failure and retry"
+  ],
+  "requests": [
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-360",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-360",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-360",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-360",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-390",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-390",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-390",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-390",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-430",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-430",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-430",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-430",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-768",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-768",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-768",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-768",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1024",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1024",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1024",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1024",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1280",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1280",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1280",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1280",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1440",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1440",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1440",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1440",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "video",
+      "page": "2",
+      "perPage": "15"
+    },
+    {
+      "q": "Current",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "type": "pdf",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1920",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "states-1920",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1920",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "error-1920",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "malformed",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "wrong-scope",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Applied",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Held",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "Latest",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "After export",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role",
+      "page": "1",
+      "perPage": "15"
+    },
+    {
+      "q": "After export",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role",
+      "page": "1",
+      "perPage": "15"
+    }
+  ],
+  "exports": [
+    {
+      "q": "Latest",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role"
+    },
+    {
+      "q": "After export",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role"
+    },
+    {
+      "q": "After export",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role"
+    },
+    {
+      "q": "After export",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role"
+    },
+    {
+      "q": "After export",
+      "from": "2026-09-01",
+      "to": "2026-09-14",
+      "resourceId": "999",
+      "type": "video",
+      "branchId": "999",
+      "role": "historic_role"
+    }
+  ],
+  "pageErrors": [],
+  "blockedExternal": [],
+  "writes": []
+}

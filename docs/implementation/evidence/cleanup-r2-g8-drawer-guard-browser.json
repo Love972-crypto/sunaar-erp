@@ -1,0 +1,89 @@
+{
+  "generatedBy": "cleanup CLEANUP-R2-G8 (U059 FormDrawer close guard, U054 model sanitizers)",
+  "date": "2026-09-19",
+  "fixtureOnly": true,
+  "environment": {
+    "vite": "fixture mode (SUNAAR_QA_FIXTURE=1, SUNAAR_QA_NO_HMR=1) on 127.0.0.1:5441, stopped afterwards",
+    "playwright": "1.62.1 (bundled SUNAAR_QA_NODE_MODULES)",
+    "widths": "each fixture runs 360, 390, 430, 768, 1024, 1280, 1440 and 1920. The dirty Cancel -> FormDrawer discard prompt runs at every width; the page-level Load latest prompt runs once in the admins, branches, staff and users stale-record steps.",
+    "repoEvidenceUntouched": "the fixtures ran from a scratch working directory, so the existing evidence files in this folder were not overwritten"
+  },
+  "results": {
+    "admins": {
+      "exit": 0,
+      "failure": null,
+      "checks": 18,
+      "pageErrors": 0,
+      "unexpectedWrites": null,
+      "blockedExternal": 0
+    },
+    "branches": {
+      "exit": 0,
+      "failure": null,
+      "checks": 16,
+      "pageErrors": 0,
+      "unexpectedWrites": null,
+      "blockedExternal": 0
+    },
+    "categories": {
+      "exit": 0,
+      "failure": null,
+      "checks": 15,
+      "pageErrors": 0,
+      "unexpectedWrites": null,
+      "blockedExternal": 0
+    },
+    "staff": {
+      "exit": 0,
+      "failure": null,
+      "checks": 14,
+      "pageErrors": 0,
+      "unexpectedWrites": 0,
+      "blockedExternal": 0
+    },
+    "users": {
+      "exit": 0,
+      "failure": null,
+      "checks": 18,
+      "pageErrors": 0,
+      "unexpectedWrites": null,
+      "blockedExternal": 0,
+      "note": "First run stopped at width 430 on a click-stability timeout of the mobile Filters button, before any drawer step; the immediate re-run passed every width."
+    },
+    "users-pending": {
+      "exit": 0,
+      "failure": null,
+      "checks": 12,
+      "pageErrors": 0,
+      "unexpectedWrites": null,
+      "blockedExternal": 0
+    },
+    "org-dialog": {
+      "exit": 0,
+      "failure": null,
+      "checks": 9,
+      "pageErrors": 0,
+      "unexpectedWrites": null,
+      "blockedExternal": null
+    },
+    "training-manage": {
+      "exit": 0,
+      "failure": null,
+      "checks": 21,
+      "pageErrors": 0,
+      "unexpectedWrites": null,
+      "blockedExternal": null,
+      "widths": [
+        360,
+        390,
+        430,
+        768,
+        1024,
+        1280,
+        1440,
+        1920
+      ],
+      "note": "The FormDrawer prompt keeps the page copy: Discard Changes? / Your unsaved resource details will be lost. / Discard changes / Cancel (the fixture presses Cancel in the prompt)."
+    }
+  }
+}

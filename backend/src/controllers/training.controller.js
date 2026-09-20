@@ -11,6 +11,7 @@ import {
     heartbeatTrainingSession,
     endTrainingSession,
     getTrainingReportSummary,
+    getTrainingReportSnapshot,
     listTrainingReportSessions,
     exportTrainingReport,
 } from '../services/training.service.js';
@@ -173,7 +174,7 @@ export const streamDocument = async (req, res) => {
 };
 
 export const startSession = async (req, res) => {
-    try { return res.status(201).json({ data: await startTrainingSession(req.params.id, req.user) }); }
+    try { return res.status(201).json({ data: await startTrainingSession(req.params.id, req.user, req.body) }); }
     catch (error) { return fail(res, error, 'Could not start the training session.'); }
 };
 
@@ -191,6 +192,12 @@ export const reportSummary = async (req, res) => {
     try {
         const { kpis, byResource, byUser } = await getTrainingReportSummary(req.query);
         return res.json({ data: { kpis, byResource, byUser } });
+    } catch (error) { return fail(res, error, 'Could not load the training report.'); }
+};
+
+export const reportSnapshot = async (req, res) => {
+    try {
+        return res.json({ data: await getTrainingReportSnapshot(req.query) });
     } catch (error) { return fail(res, error, 'Could not load the training report.'); }
 };
 
