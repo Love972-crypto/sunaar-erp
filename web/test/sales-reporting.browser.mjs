@@ -23,12 +23,15 @@ import path from 'node:path';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+/* The compact breakpoint and the width ladder come from the shared
+   viewport helper, which derives them from the app's own hook
+   (web/src/components/shared/useCompactView.js). OB-10 / CLEANUP-R4-G2-FU2. */
+import { COMPACT_BREAKPOINT, WIDTHS } from './helpers/viewport.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const output = evidenceDir();
 clearStaleFailure(output, 'sales-reporting-failure.png');
-const WIDTHS = [360, 390, 430, 768, 1024, 1280, 1440, 1920];
 const LONG_LABEL = 'Synthetic Four Carrying An Exceptionally Lengthy Display Title For Closed Control Tooltips · QA4';
 const report = { fixtureOnly: true, viewports: [], dashboardViewports: [], checks: [], requests: [], errors: [] };
 await assertFixtureServer(base);
@@ -235,7 +238,7 @@ try {
         await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true');
         assert.match(await invalidDate.evaluate(field => document.getElementById(field.getAttribute('aria-describedby'))?.textContent || ''), /Choose a valid start date/);
         assert.equal(await dateFrom.getAttribute('aria-describedby'), await invalidDate.getAttribute('aria-describedby'));
-        if (width < 768) assert.equal(await page.getByRole('dialog', { name: 'Report filters' }).isVisible(), true, 'Invalid range keeps drawer open');
+        if (width < COMPACT_BREAKPOINT) assert.equal(await page.getByRole('dialog', { name: 'Report filters' }).isVisible(), true, 'Invalid range keeps drawer open');
         assert.equal((await applied()).from, '2026-08-01');
         await dateFrom.fill('2026-08-02');
         await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
@@ -328,13 +331,31 @@ try {
     const targetRequest = report.requests.findLast((request) => request.endpoint === '/targets/dashboard');
     assert.equal(targetRequest.query.month, '2026-08');
     assert.equal(targetRequest.query.branchCodes, 'QA1,QA2');
-    const saleHead = page.locator('[data-target-head="sale"]');
-    await saleHead.locator('.kpi__value').filter({ hasText: '₹350' }).waitFor();
-    assert.match(await saleHead.innerText(), /87\.5% achievement · ₹350 of ₹400 base-tier target/i, 'Σ actual ÷ Σ base target, not an average');
-    assert.match(await page.locator('[data-target-head="diamond"]').innerText(), /Target not set/i);
-    const antique = await page.locator('[data-target-head="antique"]').innerText();
-    assert.match(antique, /Not available · no showroom has both a positive target and actual records/i);
+    /* OB-26 (owner batch 13, DESIGN-R2-G1-FU10): the TargetHeadKpi strip is now
+       the SAME Sales-by-head grid the Main Dashboard shows, so a head's amount
+       is the observed sale value and its target rides under it as the shared
+       HeadTarget line. The rules pinned here are unchanged: the achievement is
+       total actual over total base-tier target (never an average), and "Target
+       not set" (no saved target) stays distinct from "Not available" (a saved
+       target with nothing to divide). */
+    const totalHead = page.locator('#sov-targets [data-head-col="total"]');
+    const totalTarget = totalHead.locator('.dbx-headcol__target');
+    await totalTarget.locator('.dbx-pct').waitFor();
+    assert.match(await totalTarget.innerText(), /87\.5% of ₹400/i, 'total actual / total base target, not an average');
+    assert.match(await totalTarget.getAttribute('title'), /₹350 ÷ ₹400 base-tier target/i,
+        'and the rupees behind the percentage');
+    assert.match(await page.locator('#sov-targets [data-head-col="diamond-jewellery"] .dbx-headcol__target').innerText(),
+        /Target not set/i);
+    const antiqueTarget = page.locator('#sov-targets [data-head-col="pjws"] .dbx-headcol__target');
+    const antique = await antiqueTarget.innerText();
+    assert.match(antique, /Not available/i);
+    assert.equal(await antiqueTarget.getAttribute('title'), 'No showroom has both a positive target and actual records');
     assert.doesNotMatch(antique, /Target not set/i, 'A saved zero target is not "Target not set"');
+    /* Gold plain and Others have no target head at all: no invented targets. */
+    for (const slug of ['gold-plain', 'others']) {
+        assert.match(await page.locator(`#sov-targets [data-head-col="${slug}"] .dbx-headcol__target`).innerText(),
+            /Target not set/i, `${slug} has no target head`);
+    }
     await page.getByRole('button', { name: 'Show QA1 target and Kitty breakdown' }).click();
     const qa1 = page.getByRole('region', { name: 'QA1 target and Kitty breakdown details' });
     await qa1.waitFor();
@@ -345,33 +366,48 @@ try {
     report.checks.push('targets request carries month 2026-08 and branchCodes QA1,QA2; Target not set and Not available stay distinct');
 
     /* Kitty: gross new value headline, detail, never part of sales or Today. */
-    const kittyCard = page.locator('[data-target-head="kitty"]');
+    const kittySection = page.locator('section.sov-card', { has: page.locator('#sov-kitty') });
+    const kittyCard = page.locator('#sov-kitty [data-kitty="gross"]');
+    await kittyCard.waitFor();
     assert.equal(await kittyCard.locator('.kpi__value').innerText(), '₹40');
-    assert.match(await kittyCard.innerText(), /Kitty · gross new · Aug 2026/i);
-    assert.match(await kittyCard.innerText(), /75\.0% achievement · ₹30 of ₹40 base-tier target/i);
-    assert.match(await kittyCard.innerText(), /not included in Total Sales/i);
-    const kittySection = await page.locator('#sov-kitty').innerText();
-    for (const expected of [/Monthly source — not included in Total Sales; not available for Today or custom day ranges/i,
-        /Kitty synced 14-Sep-2026 06:30 IST/i, /Gross new value\s*₹40/i, /75\.0% of ₹40 base-tier target/i, /New accounts\s*4/i,
-        /Pre-matured accounts · pre_acc_total\s*1/i, /Pre-matured · pre_value_total\s*₹12/i, /Net · net_value_total\s*₹28/i,
-        /Collection · collection_value\s*₹55/i, /Linked invoice sales\s*Source not configured/i,
-        /Kitty amounts\s*Amounts as recorded in JewelDB · meaning not yet confirmed/i])
-        assert.match(kittySection, expected);
+    assert.match(await kittyCard.innerText(), /Gross new Kitty value/i);
+    assert.match(await kittyCard.innerText(), /75\.0% of ₹40 target/i);
+    assert.match(await kittyCard.locator('.dbx-headcol__target').getAttribute('title'),
+        /₹30 ÷ ₹40 base-tier target/i, 'the rupees behind the Kitty achievement');
+    const sectionText = await kittySection.innerText();
+    assert.match(sectionText, /Kitty · Aug 2026/i, 'the section names the month it covers');
+    assert.match(sectionText, /Not added to Total Sales/i);
+    assert.match(sectionText, /reported beside invoice sales, never inside them/i);
+    const kittyBody = await page.locator('#sov-kitty').innerText();
+    for (const expected of [/Kitty synced 14-Sep-2026 06:30 IST/i, /New accounts opened\s*4/i,
+        /Collection · collection_value\s*₹55/i, /Linked invoice sales\s*Source not configured/i])
+        assert.match(kittyBody, expected);
+    /* Pre-matured and net keep their JewelDB source names, behind the ONE
+       disclosure the shared card uses at every width (OB-26). */
+    const deskDisclosure = page.locator('#sov-kitty .dbx-disclosure');
+    assert.equal((await deskDisclosure.innerText()).trim(), 'Show Kitty source fields');
+    assert.equal(await page.locator('#sov-kitty #dbx-kitty-source').isVisible(), false);
+    await deskDisclosure.click();
+    await page.locator('#sov-kitty #dbx-kitty-source').waitFor();
+    const deskSource = await page.locator('#sov-kitty #dbx-kitty-source').innerText();
+    for (const expected of [/Pre-matured accounts · pre_acc_total\s*1/i, /Pre-matured · pre_value_total\s*₹12/i,
+        /Net · net_value_total\s*₹28/i, /Amounts as recorded in JewelDB · meaning not yet confirmed/i])
+        assert.match(deskSource, expected);
     /* U216: the unconfirmed amount fields read as the JewelDB source values. */
-    for (const field of ['pre_value_total', 'net_value_total', 'collection_value']) {
+    for (const field of ['pre_value_total', 'net_value_total']) {
         const title = await page.locator('#sov-kitty .mobile-data-card__row').filter({ hasText: field }).locator('dd span').first().getAttribute('title');
         assert.match(title, new RegExp(`${field} as recorded in JewelDB`), `${field}: value title names the JewelDB source`);
     }
+    assert.match(await page.locator('#sov-kitty [data-kitty="collections"] .kpi__value span').getAttribute('title'),
+        /collection_value as recorded in JewelDB/, 'collection_value: value title names the JewelDB source');
     assert.doesNotMatch(await kpi('Today · IST').innerText(), /kitty/i, 'Today carries no Kitty value');
     report.checks.push('Kitty card and detail: gross new value, target, fields under source names, not in Total Sales, sync time');
 
-    /* DESIGN-R2-G1-FU11 / D-Main-Dashboard-mobile-39-6: on a phone the Sales
-       Dashboard shows the SAME single Kitty card the Main Dashboard does — the
-       gross new headline with its achievement and four fields — with the
-       JewelDB source fields behind a disclosure, instead of four stacked cards.
-       The desktop shape above is untouched. */
+    /* DESIGN-R2-G1-FU11 / D-Main-Dashboard-mobile-39-6 / OB-26: at 1440 the four
+       shared Kitty cards; on a phone the SAME single .dbx-kitty-card the Main
+       Dashboard shows, the source fields behind the same disclosure. */
     const kittyCards = page.locator('#sov-kitty .mobile-data-card:visible');
-    assert.equal(await kittyCards.count(), 4, 'four Kitty cards at 1440');
+    assert.equal(await page.locator('#sov-kitty .dbx-kitty-kpi').count(), 4, 'four Kitty cards at 1440');
     assert.equal(await page.locator('#sov-kitty .dbx-kitty-card').count(), 0, 'and no phone Kitty card on the desktop shape');
 
     await page.setViewportSize({ width: 390, height: 900 });
@@ -386,9 +422,11 @@ try {
     /* The payload reports no showroom counts, so the card says so — never 0. */
     assert.doesNotMatch(phoneKitty, /₹\s*0\b|\b0 of \d+\b|Redeemed into bills/,
         'no zero stands in for missing data and no unconfirmed meaning is stated');
-    /* The intro note and the provenance chip read the same at both widths. */
+    /* The provenance chip reads the same at both widths; since OB-26 the "not
+       added to Total Sales" statement is the section's own chip, so it is read
+       from the section rather than from a paragraph inside the card. */
     const phoneSection = await page.locator('#sov-kitty').innerText();
-    assert.match(phoneSection, /Monthly source — not included in Total Sales/i);
+    assert.match(await kittySection.innerText(), /Not added to Total Sales/i);
     assert.match(phoneSection, /Kitty synced 14-Sep-2026 06:30 IST/i);
     /* The source fields are behind the disclosure, closed, and open on click. */
     assert.equal(await page.locator('#sov-kitty #dbx-kitty-source').isVisible(), false,

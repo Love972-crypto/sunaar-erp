@@ -126,7 +126,13 @@ test('N18 missing from the source blocks only N18; CHK orders; cross-branch 403;
                 status TEXT NOT NULL, submitted_at TIMESTAMPTZ);
             CREATE TABLE vendors.order_items (id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES vendors.orders(id), product_id INTEGER,
                 quantity INTEGER NOT NULL, snapshot_net_weight NUMERIC(12,3), snapshot_diamond_carat NUMERIC(12,3),
-                snapshot_master_category TEXT, snapshot_vendor_tag_id TEXT);`);
+                snapshot_master_category TEXT, snapshot_vendor_tag_id TEXT,
+                /* Real schema: vendors-schema.sql:462 adds cancelled_qty to this table, and
+                   openOrderPcsSql (vendorAvailability.js) subtracts it when it counts held
+                   pieces. Without the column the norm-vendor route raised 42703, which
+                   schemaError() maps to a 409 ORDER_CAPACITY_NOT_CONFIGURED. Last, like the
+                   ALTER that adds it, so the positional INSERTs below keep their order. */
+                cancelled_qty INTEGER NOT NULL DEFAULT 0);`);
         await db.query(await fs.readFile(new URL('../db/migrations/2026_09_13_order_capacity.sql', import.meta.url), 'utf8'));
         await db.query(await fs.readFile(new URL('../db/migrations/2026_09_13_stock_receipts.sql', import.meta.url), 'utf8'));
 

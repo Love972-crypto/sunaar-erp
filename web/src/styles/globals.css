@@ -2058,14 +2058,20 @@ body::before, body::after { content: none; }
 /* The first pill generation keeps its ink only: every surface, border and
    accent literal it declared is re-declared by the second generation below
    (D-tokens-15). .pill-danger and .pill-info have no second generation, so
-   theirs stay until a token is chosen for them. */
+   this is where they are painted — on the semantic pairs, not literals.
+   OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R3-G2-FU6): both pills move
+   onto the tokens. What they replace were four hand-mixed literals — a red
+   tint with a darker red ink, and a blue tint and ink that belonged to no
+   Pearl ramp and never followed the dark theme. The border follows
+   currentColor, the recipe vendors-pages.css already uses for
+   .drawer .pill-info and .drawer .pill-danger. */
 .pill-deep    { color: var(--text-inv); }
 .pill-mid     { color: var(--text); }
 .pill-soft    { color: var(--text-soft); }
 .pill-light   { color: var(--text-muted); }
 .pill-muted   { color: var(--text-muted); }
-.pill-danger  { background: rgba(164, 48, 42, 0.10); color: #8b2820;           border: 1px solid rgba(164, 48, 42, 0.28); }
-.pill-info    { background: rgba(37, 99, 235, 0.10); color: #1f4cb5;           border: 1px solid rgba(37, 99, 235, 0.28); }
+.pill-danger  { background: var(--color-danger-soft); color: var(--color-danger); border: var(--app-border-width) solid color-mix(in srgb, currentColor 28%, transparent); }
+.pill-info    { background: var(--color-info-soft);   color: var(--color-info);   border: var(--app-border-width) solid color-mix(in srgb, currentColor 28%, transparent); }
 
 /* ═══════════════════════════════════════════════════════════════════════
    Stock Norms — master/detail layout + editable grid
@@ -4166,6 +4172,24 @@ textarea {
     letter-spacing: 0.02em !important;
     box-shadow: var(--elevation-dropdown) !important;
     padding: var(--space-3) var(--space-4) !important;
+}
+
+/* A toast announces; it never blocks. react-hot-toast's own container is
+   pointer-events: none and its visible toast re-enables them on the bar
+   itself (`> * { pointer-events: auto }`). At compact widths main.jsx places
+   the toaster bottom-center, so that bar landed on top of the AppDataTable
+   pagination bar: the covered "Next page" button could not be pressed, and a
+   pointer resting on the toast fired the toaster's own mouseenter pause, so
+   the 4s dismiss never ran and the block never cleared. A text-only toast
+   therefore lets pointer events through to the page beneath. A toast that
+   carries something to press keeps them, so GlobalEventNotifier's
+   "View queue" button (.app-event-toast__action) is still clickable. */
+.t-toast {
+    pointer-events: none !important;
+}
+
+.t-toast:has(button, a[href], input, select, textarea, [role="button"], [tabindex]) {
+    pointer-events: auto !important;
 }
 
 .app-event-toast {
@@ -10145,11 +10169,21 @@ h3[style*="0.32em"][style*="uppercase"] {
         z-index: 60 !important;
         animation: ss-in .14s var(--ease-ios) !important;
     }
-    /* No scrim — page stays visible behind. This is the rule that makes the
-     * earlier bottom-sheet scrim in this file, and the shared.css picker scrim,
-     * unreachable below 721px; whether the .stock-matrix-page pickers should be
-     * exempt is DESIGN-R4-G4-FU1, an open owner/design call. */
+    /* No scrim — the page stays visible behind an ordinary dropdown. This is
+     * the rule that made the earlier bottom-sheet scrim in this file, and the
+     * shared.css picker scrim, unreachable below 721px.
+     * OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R4-G4-FU1): 'the phone
+     * picker gets a scrim'. The suppression is therefore SCOPED — the
+     * /stock/norms product and branch pickers are exempt below, so the shared
+     * scrim in components/shared/shared.css paints at every phone width and
+     * not only in the 721-767px band its own media query reaches. Every other
+     * .ss dropdown still has no scrim. */
     .ss.is-open::before { content: none !important; }
+
+    .stock-matrix-page .mobile-product-picker .ss.is-open::before,
+    .stock-matrix-page .mobile-branch-switch .ss.is-open::before {
+        content: "" !important;
+    }
 }
 
 /* When the trigger is near the bottom of viewport, render the panel
@@ -11499,7 +11533,15 @@ table td.empty {
    Confidence tint (Pearl tokens, D-tokens-1):
      • high (sales / stock real data)  → ink
      • low (thin data)                  → soft ink
-     • fallback (geometry estimate)     → warning pair */
+     • fallback (geometry estimate)     → warning pair
+
+   OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R2-G2-FU1) records an
+   approved deviation from the design canvas. The canvas puts norm
+   coverage `is-high` in the warning tone; the owner kept it INK, because
+   a high-confidence average is the trustworthy figure and nothing on the
+   screen should ask staff to re-check it. Only `is-fallback`, the
+   geometry estimate, carries the warning pair. Do not "correct" is-high
+   to the canvas tone. */
 .ng-stack .ng-norm-weight {
     display: block;
     text-align: center;

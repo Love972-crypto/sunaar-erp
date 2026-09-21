@@ -17,6 +17,7 @@ import { orgCount, orgFullCount } from './orgReportModel.js';
 import { ADMIN_ROLE_OPTIONS, USER_STATUS_OPTIONS, userRole, userStatus, userKey, userBranchIds, userDraftForm, userDraftContext, userRecordFingerprint, sanitizeUserDirectoryDraft, safeAccountFailure } from './userModel.js';
 import { adminForm, emptyAdminDirectoryDraft, validateAdminForm, adminPayload, adminDate, adminFilters, adminFilterParams } from './adminModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
+import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
 import '../../styles/org-pages.css';
 
 const positivePage = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
@@ -192,7 +193,7 @@ function AdminDirectory({ actor, actorKey }) {
                     { label: 'Email', value: row.email || 'Not recorded' }, { label: 'Role', value: userRole(row.role) }, { label: 'Last sign-in', value: adminDate(row.last_login_at) }, { label: 'Status', value: userStatus(row.is_active) },
                 ]} />}
                 expanded={expanded} onExpandedChange={setExpanded} expandLabel={row => `${row.full_name || 'admin'} details`} renderExpandedRow={row => <dl className="org-admins-details"><div><dt>Created</dt><dd>{adminDate(row.created_at)}</dd></div><div><dt>Last sign-in</dt><dd>{adminDate(row.last_login_at)}</dd></div><div><dt>Account access</dt><dd>{userRole(row.role)} · No showroom assignment</dd></div></dl>}
-                emptyTitle={activeFilters.length ? 'No Admins Match These Filters' : 'No Admins Yet'} emptyMessage="Change the filters or add an Admin account. Employee accounts appear in Users."
+                emptyTitle={activeFilters.length ? 'No admins match these filters' : 'No admins yet'} emptyMessage="Change the filters or add an Admin account. Employee accounts appear in Users."
                 pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
         </SectionCard>
         <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit admin' : 'Add admin'} sub="Admin accounts have no showroom assignment. Passwords are never kept in navigation drafts."
@@ -219,6 +220,10 @@ function AdminDirectory({ actor, actorKey }) {
                 {drawer.editing && <p className="org-report-note">Inactive accounts cannot sign in. Unrecorded status stays unchanged unless you select a status. At least one active Super Admin must remain.</p>}
                 {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
             </form>
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this record and when, from audit.entity_change_events. The panel
+                repeats this screen's admin scope itself, so it can only ever narrow it. */}
+            {drawer.editing && <EntityHistoryPanel entityType="admin" entityId={drawer.editing.id} recordLabel="this admin account" />}
         </FormDrawer>
         <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard admin changes?" message="Your unsaved account changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
             onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />

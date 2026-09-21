@@ -185,7 +185,7 @@ try {
     assert.doesNotMatch(await zeroDetails.innerText(), /100\.0%/);
     await section.getByRole('button', { name: 'Hide QA11 category breakdown', exact: true }).filter({ visible: true }).click();
     await section.getByRole('textbox', { name: 'Search showrooms' }).fill('unmatched');
-    await section.getByText('No Matching Showrooms', { exact: true }).filter({ visible: true }).waitFor();
+    await section.getByText('No matching showrooms', { exact: true }).filter({ visible: true }).waitFor();
     await section.getByRole('button', { name: 'Clear search', exact: true }).click();
     await section.getByText('Registered · not yet trading', { exact: true }).filter({ visible: true }).waitFor();
     mode = 'partial'; await page.reload();
@@ -201,7 +201,7 @@ try {
         assert.match(await section.locator('.sov-card__sub').first().innerText(), /Loading showrooms/i, 'No zero showroom count while loading');
         const loading = (await section.locator('.app-data-table').boundingBox()).height;
         mode = 'empty'; releaseSlow();
-        await section.getByText('No Matching Showrooms', { exact: true }).filter({ visible: true }).waitFor();
+        await section.getByText('No matching showrooms', { exact: true }).filter({ visible: true }).waitFor();
         const emptyHeight = (await section.locator('.app-data-table').boundingBox()).height;
         mode = 'error'; await page.reload();
         await section.getByRole('button', { name: 'Try again', exact: true }).waitFor({ timeout: 20000 });

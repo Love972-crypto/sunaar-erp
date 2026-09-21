@@ -118,7 +118,17 @@
     background: var(--color-surface-inset);
 }
 
-.ledger-flow__label {
+/* Day-movement label. The span is `sov-entity ledger-flow__label`, and
+   sales-overview.css gives .sov-entity a wider one-off gap
+   (calc(var(--space-1) * 2.25)) meant for a name beside an avatar. This
+   row wraps a dot, a label, a value and sometimes a flag, so it needs the
+   tighter row/column pair --space-1 / --space-2.
+   OWNER_DECISIONS batch 10 (20-Sep-2026, CLEANUP-R1-G1-FU5): the Daily
+   Ledger keeps THIS file's own spacing, not the .sov-entity value. The
+   selector is page-scoped on purpose so it out-specifies .sov-entity
+   whatever order the two sheets load in (sales-overview.css comes from
+   main.jsx, daily-ledger.css from the route chunk). */
+.daily-ledger-page .ledger-flow__label {
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);
 }

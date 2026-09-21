@@ -2,6 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { AppFilterBar, AppInput } from '../../components/shared/index.js';
 import { prettyMonth } from '../../utils/numberFormat.js';
 
+/* OWNER DECISION, 20-Sep-2026 (OWNER_DECISIONS_2026-09-14.md, thirteenth
+   batch, ref CLEANUP-R4-G3-FU7): this control STAYS exactly as U225 built
+   it on all eight target pages — no revert to a plain inline 44px Month
+   field, no behaviour change. The reviewer's revert option is closed; a
+   later sweep must not re-raise it. web/test/helpers/targetMonthFilter.mjs
+   and its callers (target-editors.browser.mjs, rso-incentive.browser.mjs)
+   stay as they are for the same reason. */
+
 /* The Month control of every target page, inside the shared AppFilterBar
    (U225; the W6-06 plan line "Filters in AppFilterBar").
 

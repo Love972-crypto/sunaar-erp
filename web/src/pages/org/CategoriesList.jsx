@@ -8,7 +8,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
-import { AppButton, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
+import { AppButton, AppCheckbox, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
 import { IconPlus, IconUpload, IconDownload, IconCheck, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
@@ -18,6 +18,7 @@ import { businessToday } from '../../utils/salesReporting.js';
 import { orgCount, orgFullCount, orgDate } from './orgReportModel.js';
 import { CATEGORY_MAIN_OPTIONS, categoryMainLabel, categoryStatus, categoryForm, categoryFingerprint, validateCategory, categoryFilters, categoryFilterParams, emptyCategoryDraft, sanitizeCategoryDraft } from './categoryModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
+import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
 import '../../styles/org-pages.css';
 
 const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
@@ -101,8 +102,12 @@ function CategoryDirectory({ actorKey }) {
         if (!begin('save')) return;
         setFormFailure('');
         try {
+            /* GAP-06 part (3): an edit carries the Active status, so a wrong
+               category can be switched OFF instead of deleted; the backend
+               applies it through COALESCE($3, is_active). A NEW category is
+               active by default, so the create payload is unchanged. */
             const payload = { main_category: form.main_category, category_name: form.category_name.trim() };
-            if (drawer.editing) await orgApi.categoryUpdate(drawer.editing.id, payload);
+            if (drawer.editing) await orgApi.categoryUpdate(drawer.editing.id, { ...payload, is_active: form.is_active !== false });
             else await orgApi.categoryCreate(payload);
             toast.success(drawer.editing ? 'Category updated.' : 'Category added.'); discard();
             queryClient.invalidateQueries({ queryKey: ['org', 'categories'] });
@@ -171,7 +176,7 @@ function CategoryDirectory({ actorKey }) {
                 actions={actions} getRowId={(row) => row.id} mobileCard={(row) => <MobileDataCard title={row.category_name || 'Not recorded'} fields={[
                     { label: 'Main category', value: categoryMainLabel(row.main_category) }, { label: 'Status', value: categoryStatus(row.is_active) }, { label: 'Created · IST', value: orgDate(row.created_at) },
                 ]} />}
-                emptyTitle={filters.q || filters.main.length ? 'No Categories Match These Filters' : 'No Categories Yet'} emptyMessage="Change the filters or add a category under a main category."
+                emptyTitle={filters.q || filters.main.length ? 'No categories match these filters' : 'No categories yet'} emptyMessage="Change the filters or add a category under a main category."
                 pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
         </SectionCard>
         <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit category' : 'Add category'} className="org-category-drawer"
@@ -187,13 +192,29 @@ function CategoryDirectory({ actorKey }) {
                     onChange={(main_category) => { setForm((current) => ({ ...current, main_category })); setTouched((current) => ({ ...current, main_category: true })); }} error={fieldError('main_category')} />
                 <AppInput ref={nameRef} id="org-category-category_name" label="Category name" required value={form.category_name} disabled={busy} onChange={(category_name) => setForm((current) => ({ ...current, category_name }))}
                     onBlur={() => setTouched((current) => ({ ...current, category_name: true }))} error={fieldError('category_name')} placeholder="e.g. 22K Bangle" autoComplete="off" />
+                {/* GAP-06 part (3). Switching a category off is the SAFE correction:
+                    the stock re-link never reads is_active, so every past figure
+                    keeps its category. Deleting or renaming is what re-labels
+                    history, and the server now refuses that with a 409 telling
+                    the admin to deactivate — this is the control that answer
+                    points at. Editing only: a new category is active already. */}
+                {drawer.editing && <div className="org-category-status-field">
+                    <AppCheckbox id="org-category-is_active" label="Active" checked={form.is_active !== false} disabled={busy}
+                        onChange={(is_active) => { setForm((current) => ({ ...current, is_active })); setTouched((current) => ({ ...current, is_active: true })); }} />
+                    <p className="app-field__hint">Switch this off to retire a wrong category. Every past stock figure keeps the category it was recorded under.</p>
+                    {fieldError('is_active') && <p role="alert" className="org-report-error">{fieldError('is_active')}</p>}
+                </div>}
                 {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
             </form>
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this record and when, from audit.entity_change_events. The panel
+                repeats this screen's admin scope itself, so it can only ever narrow it. */}
+            {drawer.editing && <EntityHistoryPanel entityType="category" entityId={drawer.editing.id} recordLabel="this category" />}
         </FormDrawer>
         <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard category changes?" message="Your unsaved category name and main category will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
             onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
         <ConfirmDialog open={Boolean(deleteRow)} busy={operation === 'delete'} title="Delete category?" confirmLabel="Delete" fallbackFocusRef={addRef}
-            message={<>{deleteRow ? `“${deleteRow.category_name}” will be permanently deleted.` : ''}{deleteFailure && <span className="org-category-delete-error" role="alert">{deleteFailure}</span>}</>}
+            message={<>{deleteRow ? `Deleting “${deleteRow.category_name}” re-labels every past stock figure recorded under that name as “Others”, value included, on every past date. Switch it off instead to keep that history.` : ''}{deleteFailure && <span className="org-category-delete-error" role="alert">{deleteFailure}</span>}</>}
             onCancel={() => { if (!pending.current) setDeleteRow(null); }} onConfirm={onDelete} />
         <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Categories" acceptedColumns={['Main Category', 'Category Name']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.categoriesTemplate} onUpload={onBulkUpload} />
     </PageContainer>;

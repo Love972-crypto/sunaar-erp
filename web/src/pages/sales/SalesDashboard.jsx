@@ -53,12 +53,12 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { compactRs, fullRs, fullN, formatPct, formatPctKnown, prettyDate, prettyMonth } from '../../utils/numberFormat.js';
 import { withoutAdminRso } from '../../utils/rso.js';
 import {
-    AppPagination, KpiCard, SectionCard as Section, AppSearchBar, AppButton, PageContainer, useCompactView,
+    AppPagination, AppDataTable, KpiCard, SectionCard as Section, AppSearchBar, AppButton, PageContainer, useCompactView,
 } from '../../components/shared/index.js';
 import { SalesCategoryMixValues, SalesTrendLineChart } from '../../components/sales/SalesCadenceParts.jsx';
-import { ShowroomTargetTable, TARGET_HEADS } from '../../components/sales/ShowroomTargetTable.jsx';
+import { ShowroomTargetTable } from '../../components/sales/ShowroomTargetTable.jsx';
 import {
-    DashboardCategoryGrid, FtdKpiCard, KittyOverview, TargetHeadKpi, ftdPulseParams, useFtdFilter,
+    DashboardCategoryGrid, FtdKpiCard, KittyMtd, SalesHeadGrid, ftdPulseParams, useFtdFilter,
 } from '../../components/sales/DashboardParts.jsx';
 import { BarListSkeleton } from '../../components/ui/AsyncContentRegion.jsx';
 import {
@@ -180,8 +180,33 @@ const returnsCard = (totals) => {
 };
 
 /* ─── Target heads (DASH-02) — the shared strip, same as Main ────────── */
-const HEAD_ICONS = { sale: IconRupee, diamond: IconLayers, antique: IconBox, kitty: IconCard };
-const headLabel = head => (head.slug === 'kitty' ? 'Kitty · gross new' : head.label);
+
+/* ─── New vs existing customers (OB-22, owner batch 11) ─────── */
+/* The owner's three buckets, in the owner's order. "History unknown" is never
+   new: it is the customers whose earlier bills could fall before the sales
+   history this report can see. */
+const NVE_BUCKETS = [
+    { key: 'new', label: 'New' },
+    { key: 'existing', label: 'Existing' },
+    { key: 'history_unknown', label: 'History unknown' },
+];
+const NVE_BASES = [
+    { value: 'sunaar', label: 'New to Sunaar', hint: 'First purchase anywhere, following linked customer IDs' },
+    { value: 'showroom', label: 'New to this showroom', hint: 'First purchase at that showroom' },
+];
+/* The history window every "new" claim is made inside, as an ice-blue
+   provenance line. Without a configured start nothing can be called new with
+   certainty, and the card says so instead of implying it can. */
+const nveHistoryLine = (history) => {
+    if (!history) return 'History window not reported';
+    if (history.state === 'configured' && history.configuredStart) {
+        return `History covers ${prettyDate(history.configuredStart)} – ${prettyDate(history.asOf)} · IST`;
+    }
+    return 'Sales history start is not configured, so every first purchase reads History unknown';
+};
+/* Why the showroom and RSO rows do not add up to the company customer count. */
+const NVE_ADDITIVE_WARNING = 'Showroom and RSO rows count a person in each showroom they were new at, '
+    + 'so the customer counts do not add up to the company total. Bill counts and bill values do.';
 
 /* ─── Tiny shared pieces (page-local) ───────────────────────────────── */
 
@@ -233,7 +258,7 @@ export const SalesDashboard = () => {
     /* Debounce the RSO search into rsDQ (part of the query key below). */
     useEffect(() => { const t = setTimeout(() => setRsDQ(rsQ.trim()), 250); return () => clearTimeout(t); }, [rsQ]);
     /* New date range or showrooms → every paginated list snaps back to page 1. */
-    useEffect(() => { setShowroomPage(1); setVendPage(1); setRsPage(1); }, [from, to, branchKey]);
+    useEffect(() => { setShowroomPage(1); setVendPage(1); setRsPage(1); setNvePage(1); }, [from, to, branchKey]);
     useEffect(() => { setRsPage(1); }, [rsDQ]);
     useEffect(() => {
         if (!showroomQ.trim()) { setShowroomDQ(''); return undefined; }
@@ -267,6 +292,38 @@ export const SalesDashboard = () => {
         () => salesApi.overview({ from, to, branchCodes }), live);
     const targetsQ = useApiQuery(['targets', 'dashboard', { month: targetMonth, branchCodes }],
         () => targetsApi.dashboard(targetMonth, branchCodes), { ...live, retry: 0 });
+
+    /* New vs existing customers (OB-22): its own read, its own states, so a
+       slow customer-history scan never holds up the sales figures (OQ-18). */
+    const [nveBasis, setNveBasis] = useState('sunaar');
+    /* The bucket KPIs above the table are company-wide, so the table under them
+       must be able to reach every showroom: it is the canonical fixed 15 with a
+       real server-side page, never the first 15 of an unseen remainder. */
+    const [nvePage, setNvePage] = useState(1);
+    /* A different basis is a different answer, so its table starts again at 1. */
+    useEffect(() => { setNvePage(1); }, [nveBasis]);
+    const nveScope = { from, to, branchCodes, basis: nveBasis, groupBy: 'branch', sortBy: 'new_value_desc', page: nvePage };
+    const nveQ = useApiQuery(['sales', 'new-vs-existing', nveScope], () => salesApi.newVsExisting(nveScope),
+        { enabled, staleTime: 5 * 60_000, retry: 0 });
+    const nve = nveQ.data;
+    /* OB-22 item (3): the showroom table's own column needs a row for EVERY
+       showroom it can page to, not the card's fifteen, so it reads the same
+       endpoint with `all` (one row per authorized showroom). It is a separate
+       query with its own states: if it fails, the column is simply absent and
+       the card above carries the error. */
+    const nveAllScope = { from, to, branchCodes, basis: nveBasis, groupBy: 'branch', sortBy: 'label_asc', all: true };
+    const nveAllQ = useApiQuery(['sales', 'new-vs-existing', nveAllScope], () => salesApi.newVsExisting(nveAllScope),
+        { enabled, staleTime: 5 * 60_000, retry: 0 });
+    const nveByBranch = useMemo(() => {
+        if (nveAllQ.error) return null;
+        const byCode = new Map((nveAllQ.data?.rows || []).map((row) => [String(row.label || '').toUpperCase(), row]));
+        return {
+            byCode,
+            basisLabel: nveAllQ.data?.basisLabel || NVE_BASES.find((item) => item.value === nveBasis)?.label || 'New to Sunaar',
+            basisNote: nveAllQ.data?.basisNote || null,
+            loading: nveAllQ.loading,
+        };
+    }, [nveAllQ.data, nveAllQ.error, nveAllQ.loading, nveBasis]);
 
     const showroomsQ = useApiQuery(
         ['sales', 'showrooms', { from, to, branchCodes, q: showroomDQ, sortBy: showroomSort, page: showroomPage, perPage: PAGINATION_PAGE_SIZE }],
@@ -311,6 +368,16 @@ export const SalesDashboard = () => {
         );
         if (showroomPage !== validPage) setShowroomPage(validPage);
     }, [busyShowrooms, showroomPage, showrooms]);
+    /* The server clamps a page past the end and returns the page it served;
+       follow it, or the key would keep asking for a page that is not there. */
+    useEffect(() => {
+        if (!nve || nveQ.loading) return;
+        const validPage = Math.min(
+            Math.max(1, Number.parseInt(nve.page, 10) || 1),
+            Math.max(1, Number.parseInt(nve.pages, 10) || 1),
+        );
+        if (nvePage !== validPage) setNvePage(validPage);
+    }, [nve, nvePage, nveQ.loading]);
     useEffect(() => {
         if (!vend || busyVend) return;
         const validPage = Math.min(
@@ -376,7 +443,6 @@ export const SalesDashboard = () => {
     const returns = returnsCard(totals);
 
     const stores = useMemo(() => (Array.isArray(targets?.stores) ? targets.stores : []), [targets]);
-    const heads = useMemo(() => TARGET_HEADS.map(head => ({ ...head, label: headLabel(head) })), []);
     const kittyHead = useMemo(() => summarizeTargetHead(stores, null, 'kitty'), [stores]);
     const actualWindow = targets?.actualWindow ?? targetMonthWindow(targetMonth, reporting.today);
     const targetWindowLabel = actualWindow?.available === false
@@ -501,8 +567,9 @@ export const SalesDashboard = () => {
                     sub={pulseQ.error ? 'Could not load' : returns.sub} />
             </div>
 
-            {/* ── Target vs Achievement head strip (DASH-02): /targets/dashboard,
-               the same service, heads and basis as the Main Dashboard ── */}
+            {/* ── Target vs Achievement (DASH-02): /targets/dashboard, the same
+               service, heads and basis as the Main Dashboard, shown in the SAME
+               Sales-by-head grid (owner batch 13, OB-26) ── */}
             <Section
                 id="sov-targets"
                 title="Target vs Achievement"
@@ -510,7 +577,7 @@ export const SalesDashboard = () => {
                 right={<AppButton variant="secondary" size="sm" icon={<IconTarget size={14} />}
                     onClick={() => navigate(`/sales/achievement?month=${encodeURIComponent(targetMonth)}`)}>Open achievement</AppButton>}
                 loading={targetsQ.loading}
-                skeleton={<div className="sov-kpis">{TARGET_HEADS.map(head => <KpiCard key={head.slug} loading label={headLabel(head)} />)}</div>}
+                skeletonRows={5}
                 error={targetsQ.error} errorTitle="Targets could not load" errorMessage={targetsErrorMessage}
                 onRetry={targetsQ.refetch} retryLabel="Retry targets" retrying={targetsQ.isFetching}
                 backgroundError={targetsQ.backgroundError} updatedAt={targetsQ.updatedAt}
@@ -530,28 +597,141 @@ export const SalesDashboard = () => {
                 <p className="showroom-performance__context">
                     Achievement = total actual ÷ total base-tier target over showrooms with a positive target and actual records, never an average of percentages. Complete source coverage is unverified.
                 </p>
-                <div className="sov-kpis" role="group" aria-label={`Head targets · ${prettyMonth(targetMonth)}`}>
-                    {heads.map(({ slug, label }) => {
-                        const Icon = HEAD_ICONS[slug] || IconTarget;
-                        return (
-                            <TargetHeadKpi key={slug} stores={stores} slug={slug} label={label} month={targetMonth}
-                                icon={<Icon size={16} />} data-target-head={slug} />
-                        );
-                    })}
-                </div>
+                {/* Owner batch 13 (DESIGN-R2-G1-FU10 / OB-26): the Main Dashboard's
+                    Sales-by-head grid, the SAME shared component, in place of the
+                    TargetHeadKpi strip — one figure shown two ways confused staff.
+                    Sales come from this page's own pulse, targets from the same
+                    /targets/dashboard payload the Main Dashboard reads. */}
+                <SalesHeadGrid report={pulse?.thisMtd} hasReport={Boolean(pulse)} totals={totals}
+                    observed={rangeObserved} stores={stores}
+                    targetState={targetsQ.loading ? 'loading' : targetsQ.error ? 'error' : 'ready'}
+                    targetScope={ownSalesViewer ? ' showroom target' : ''}
+                    ownSalesLabel={ownSales ? ' · My sales' : ''} mixRange={rangeLabel}
+                    notes={comparisonNotes} deltas={headlineDeltas} />
             </Section>
 
             {/* ── Kitty (DASH-05): beside sales, never inside them ── */}
             <Section
                 id="sov-kitty"
-                title="Kitty"
-                sub={`Gross new value · ${prettyMonth(targetMonth)} · monthly source · not added to Total Sales`}
+                title={targetMonth === reporting.today.slice(0, 7) ? 'Kitty · MTD' : `Kitty · ${prettyMonth(targetMonth)}`}
+                sub="Scheme business · reported beside invoice sales, never inside them"
+                right={<span className="dbx-chip">Not added to Total Sales</span>}
                 loading={targetsQ.loading} skeletonRows={4}
                 error={targetsQ.error} errorTitle="Kitty figures could not load" errorMessage={targetsErrorMessage}
                 onRetry={targetsQ.refetch} retryLabel="Retry Kitty" retrying={targetsQ.isFetching}
                 backgroundError={targetsQ.backgroundError} updatedAt={targetsQ.updatedAt}
             >
-                <KittyOverview targets={targets} kittyHead={kittyHead} month={targetMonth} compact={compact} />
+                {/* The SAME Kitty cards the Main Dashboard mounts (OB-26): the
+                    headline is the gross new Kitty value (OQ-13). */}
+                <KittyMtd targets={targets} kittyHead={kittyHead} compact={compact} />
+            </Section>
+
+            {/* ── New vs existing customers (owner decision 20-Sep, batch 11):
+                  how much of the period came from NEW customers and how much
+                  from EXISTING ones, as count AND value, with Kitty reported
+                  BESIDE sales and never inside them. The card names the basis
+                  it is showing and warns that the rows do not add up. ── */}
+            <Section
+                id="sov-new-vs-existing"
+                title="New vs existing customers"
+                sub={nveHistoryLine(nve?.history)} subTone="provenance"
+                /* Two shared buttons in the section header's own flex row
+                   (.sov-card__right): no new class, no invented spacing. */
+                right={(
+                    <span role="group" aria-label="New-customer basis">
+                        {NVE_BASES.map((option) => (
+                            <AppButton key={option.value} size="sm"
+                                variant={nveBasis === option.value ? 'secondary' : 'ghost'}
+                                aria-pressed={nveBasis === option.value} title={option.hint}
+                                data-nve-basis={option.value}
+                                onClick={() => setNveBasis(option.value)}>{option.label}</AppButton>
+                        ))}
+                    </span>
+                )}
+                loading={nveQ.loading} skeletonRows={5}
+                error={nveQ.error} errorTitle="New vs existing customers could not load"
+                errorMessage="Every other figure on this page is unaffected."
+                onRetry={nveQ.refetch} retryLabel="Retry new vs existing" retrying={nveQ.isFetching}
+                backgroundError={nveQ.backgroundError} updatedAt={nveQ.updatedAt}
+                empty={Boolean(nve) && !nve.totals?.bills && !nve.totals?.kittyAccounts}
+                emptyTitle="No observed customer business"
+                emptyMessage="No linked sale bill and no Kitty enrolment was observed for this selection and range."
+            >
+                {nve && (
+                    <>
+                        {/* .showroom-performance__context is a grid, so each element child
+                            would land on its own row; the whole sentence is ONE child so it
+                            reads as one sentence. basisNote is set for any viewer whose C360
+                            scope is not the whole business: their history stopped at their
+                            own showrooms, so "New to Sunaar" is never printed bare. */}
+                        <p className="showroom-performance__context" data-nve-basis-note>
+                            <span>
+                                {'Basis: '}<strong>{nve.basisLabel}</strong>
+                                {nve.basisNote ? <>{' ('}<span data-nve-scope-note>{nve.basisNote}</span>{')'}</> : null}
+                                {`. ${NVE_ADDITIVE_WARNING}`}
+                            </span>
+                        </p>
+                        <div className="sov-kpis" role="group" aria-label="New vs existing customers, sales">
+                            {NVE_BUCKETS.map(({ key, label }) => {
+                                const bucket = nve.buckets?.[key];
+                                return (
+                                    <KpiCard key={key} icon={<IconStore size={16} />} data-nve-sales={key}
+                                        label={`${label} · sales`}
+                                        value={money(bucket?.value)}
+                                        title={moneyTitle(bucket?.value)}
+                                        missing={!hasNumber(bucket?.value)}
+                                        sub={`${count(bucket?.customers)} customers · ${count(bucket?.bills)} bills`} />
+                                );
+                            })}
+                        </div>
+                        {/* Kitty sits BESIDE sales and is never added to them. */}
+                        <p className="showroom-performance__context">
+                            Kitty, reported beside sales and never inside them. The value is the per-account
+                            <strong> scheme_amount</strong> as recorded in JewelDB: the company gross new Kitty value
+                            carries no customer, so it cannot be split by customer.
+                        </p>
+                        <div className="sov-kpis" role="group" aria-label="New vs existing customers, Kitty">
+                            {NVE_BUCKETS.map(({ key, label }) => {
+                                const bucket = nve.buckets?.[key];
+                                return (
+                                    <KpiCard key={key} icon={<IconCard size={16} />} data-nve-kitty={key}
+                                        label={`${label} · Kitty`}
+                                        value={money(bucket?.kittyValue)}
+                                        title={moneyTitle(bucket?.kittyValue)}
+                                        missing={!hasNumber(bucket?.kittyValue)}
+                                        sub={`${count(bucket?.kittyAccounts)} accounts · scheme_amount`} />
+                                );
+                            })}
+                        </div>
+                        {/* Showroom-wise, the same buckets. The Customer MIS tab
+                            carries the full showroom and RSO table with its own
+                            filters, sort and export. */}
+                        <AppDataTable rows={nve.rows || []} caption="New vs existing customers by showroom"
+                            density="compact" getRowId={(row) => row.key}
+                            refreshing={nveQ.isFetching}
+                            columns={[
+                                { key: 'label', label: 'Showroom', render: (row) => `${row.label}${row.name ? ` · ${row.name}` : ''}` },
+                                { key: 'new', label: 'New', align: 'right',
+                                    render: (row) => `${count(row.buckets?.new?.customers)} · ${money(row.buckets?.new?.value)}` },
+                                { key: 'existing', label: 'Existing', align: 'right',
+                                    render: (row) => `${count(row.buckets?.existing?.customers)} · ${money(row.buckets?.existing?.value)}` },
+                                { key: 'unknown', label: 'History unknown', align: 'right',
+                                    render: (row) => `${count(row.buckets?.history_unknown?.customers)} · ${money(row.buckets?.history_unknown?.value)}` },
+                                { key: 'total', label: 'Sales', align: 'right', render: (row) => money(row.totals?.value) },
+                            ]}
+                            emptyTitle="No showroom rows" emptyMessage="No showroom in this selection had observed customer business."
+                            pagination={{
+                                page: nve.page || nvePage, pageCount: nve.pages, totalRecords: nve.total,
+                                onChange: setNvePage, loading: nveQ.isFetching,
+                                ariaLabel: 'New vs existing showroom pagination',
+                            }} />
+                        <p className="showroom-performance__context">
+                            {`Bills without a customer: ${count(nve.totals?.unlinkedBills)} · ${money(nve.totals?.unlinkedValue)}. `}
+                            They belong to no bucket and are shown here so the buckets and the bill list reconcile.
+                            Only real sale bills count.
+                        </p>
+                    </>
+                )}
             </Section>
 
             {/* ── Showroom targets: the shared expandable table ── */}
@@ -590,7 +770,7 @@ export const SalesDashboard = () => {
                 page={showroomPage} onPage={setShowroomPage} onRetry={showroomsQ.refetch}
                 onOpenBranch={openBranch} query={showroomQ} onQuery={setShowroomQ}
                 appliedQuery={showroomDQ} backgroundError={showroomsQ.backgroundError}
-                sortBy={showroomSort} onSort={setShowroomSort} />
+                sortBy={showroomSort} onSort={setShowroomSort} newVsExisting={nveByBranch} />
 
             {/* ── Vendor contribution ── */}
             <Section

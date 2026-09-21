@@ -2510,6 +2510,30 @@ const founderFlows = async ({ user, range, selection, client }) => {
             failure: 'status_error_per_figure_savepoint_trend_unaffected' } };
 };
 
+/** The founder figures on their OWN read (owner decision 20-Sep-2026, batch
+ *  10, OB-21): "Give them their own API endpoint, separate from the dashboard's
+ *  main call." Same admin-and-above scope and the same two figures as before;
+ *  each one still fails on its own savepoint (OQ-18), and the Main Dashboard
+ *  now loads them independently, so a slow founder read never blocks the
+ *  13-month trend or any other section of the page. */
+export const founderInsights = async ({ user, from, to, branchCode = null, branchCodes = null } = {}) =>
+    withReportingSnapshot(async (client) => {
+        const range = dateRangeBounds(from, to);
+        const selection = await reportingSelection(user, branchCode, branchCodes, { client });
+        const flows = await founderFlows({ user, range, selection, client });
+        return {
+            ...flows,
+            range,
+            selection: selection.public,
+            metadata: {
+                ...(flows.metadata || {}),
+                endpoint: 'sales_founder_insights',
+                readConsistency: 'repeatable_read_request',
+                movedFrom: 'sales_branches_trend_founderFlows',
+            },
+        };
+    });
+
 /* ═══════════════════════════════════════════════════════════════════════
    RSO DETAIL — full performance profile for a single RSO across the
    selected range + 13-month trend (with main-category mix per month).
@@ -2600,11 +2624,13 @@ const scopedSalesDetail = async ({ user, name, code, from, to, branchCode = null
                             buckets:reportBuckets(cats,base.coverage,base.value)};
                     })};
             }).sort((a,b)=>a.total.value==null?(b.total.value==null?a.code.localeCompare(b.code):1):b.total.value==null?-1:b.total.value-a.total.value||a.code.localeCompare(b.code));
-            /* The all-category grid feeds the Main Dashboard's Business insights,
-               so it also carries the founder flows (admin and above; W8-06). */
-            const flows=cat==null?await founderFlows({user,range,selection,client}):null;
+            /* OWNER DECISION 20-Sep-2026 (batch 10, OB-21): the founder figures
+               have their OWN endpoint now (founderInsights below,
+               GET /api/sales/founder-insights). They used to ride on this grid,
+               so a slow or failed founder read held up the 13-month trend and
+               the whole Business Insights section with it. The trend no longer
+               waits for them and they no longer wait for the trend. */
             return {months:periods.map(period=>period.month),rows,monthlyTotals:periods.map(period=>({month:period.month,...cell(find(1,0,null,period.month))})),
-                founderFlows:flows,
                 grandTotal:cell(find(1,1)),range,trendRange,selection:selection.public,
                 showrooms:selection.roster.map(branch=>({...branch,activeSince:dateOnly(branch.active_since),active_since:dateOnly(branch.active_since)})),
                 coverage:reportCoverage(selection,trendRange.to,rows.filter(row=>row.coverage).map(row=>row.branchId)),
@@ -3350,3 +3376,220 @@ export const showroomsByRangeExportXlsx = async ({
         contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     };
 };
+
+/* ═══════════════════════════════════════════════════════════════════════
+   SHOWROOM BILLS — the BILLS section of the Showroom detail page (owner
+   decision 20-Sep, batch 10: "Add a bills section to the existing Showroom
+   detail page — server-side filters, fixed 15 rows, export = view").
+
+   One row per BILL, never per source line: sales.v_transactions is grouped
+   by `unique_bill_id` (financial year / branch / invoice number), so a bill
+   with six lines is ONE row carrying the whole bill. Only real sale bills
+   count (OQ-14): a source row without an invoice number is not a bill and
+   is excluded here, exactly as billCount() excludes it everywhere else —
+   advance and booking payments belong to Payments, not to this list.
+
+   Every filter and the sort run in SQL, never in the browser:
+     - the date window, the showroom and the page's category drill scope the
+       source rows (the same reportingWhere every other report uses, so the
+       roster rule and the opening-date rule apply here too);
+     - `q` matches a bill when ANY of its lines matches the invoice number,
+       the RSO name or employee code, the vendor, the tag or the
+       sub-category — evaluated as BOOL_OR inside the SAME grouped scan, so
+       the row still reports the WHOLE bill and no per-row LATERAL is used;
+     - `bucket` keeps the bills that contain that reporting bucket, again as
+       a BOOL_OR flag, so the amount shown stays the whole bill's;
+     - `sortBy` orders the bills themselves, so page 2 of "highest value" is
+       the real page 2.
+   Pagination is the canonical fixed 15 (PAGINATION_PAGE_SIZE); the caller
+   cannot widen it.
+
+   Nothing here carries customer identity, so there is nothing to mask: the
+   row is the invoice, its date, its RSO, its category mix and its money.
+   Export rights equal view rights because the export reads THIS endpoint
+   (`all: true` lifts the page window to BILLS_EXPORT_MAX rows) under the
+   very same guard and the very same server-side scope.
+
+   Missing data is never zero. An amount is NULL when any source row in the
+   bill has a NULL amount (strictSum), and `matchedTotals` sums every
+   matching bill — not just the visible page — so the section can state what
+   the filter selected without a second round trip.
+   ═══════════════════════════════════════════════════════════════════════ */
+/* The bill orders offered on screen, and the same orders in words for the
+   export preamble. `bill_asc` sorts by invoice number, which is text. */
+const BILL_SORTS = Object.freeze({
+    date_desc: 'sale_date DESC, invno DESC',
+    date_asc: 'sale_date ASC, invno ASC',
+    value_desc: 'value DESC NULLS LAST, sale_date DESC, invno DESC',
+    value_asc: 'value ASC NULLS LAST, sale_date DESC, invno DESC',
+    lines_desc: 'lines DESC, value DESC NULLS LAST, invno DESC',
+    bill_asc: 'invno ASC, sale_date ASC',
+});
+export const BILL_SORT_LABELS = Object.freeze({
+    date_desc: 'Bill date, newest first', date_asc: 'Bill date, oldest first',
+    value_desc: 'Bill value, high to low', value_asc: 'Bill value, low to high',
+    lines_desc: 'Source lines, high to low', bill_asc: 'Invoice number, A to Z',
+});
+/* An export of a window this large is a report, not a page; beyond it the
+   caller is told the list was cut instead of being handed a silent subset. */
+export const BILLS_EXPORT_MAX = 5000;
+
+export const branchBills = async ({
+    user, code, from, to, cat = null, bucket = null,
+    page = 1, q = '', sortBy = 'date_desc', all = false,
+} = {}) => withReportingSnapshot(async (client) => {
+    const perPage = PAGINATION_PAGE_SIZE;
+    const wanted = Math.max(1, Number.parseInt(page, 10) || 1);
+    const range = dateRangeBounds(from, to);
+    const category = normalizeReportingCategory(cat);
+    const order = BILL_SORTS[sortBy] ? sortBy : 'date_desc';
+    /* The route's showroom IS the scope: one code, resolved against the
+       authorized active roster, so an unauthorized or closed showroom denies
+       the whole read rather than quietly returning nothing. */
+    const selection = await reportingSelection(user, code, null, { client });
+    const branch = selection.selected[0] || null;
+    const empty = {
+        range, code: String(code || '').trim().toUpperCase(), name: branch?.name ?? null,
+        page: 1, perPage, total: 0, pages: 1, rows: [],
+        matchedTotals: { bills: 0, value: null, lines: 0, discount: null },
+        sortBy: order, query: q ? String(q).trim() : '', bucket: bucket || null, category,
+        truncated: false, selection: selection.public,
+    };
+    if (!branch) return { ...empty, selection: selection.public };
+
+    const where = reportingWhere(user, range.from, range.to, category, selection);
+    const args = [...where.params];
+    let idx = where.nextIdx;
+    /* A bill matches the search when ANY of its lines does; the flag is built
+       in the SAME grouped scan, so the row still carries the whole bill. */
+    let matchFlag = 'TRUE';
+    const term = typeof q === 'string' ? q.trim() : '';
+    if (term) {
+        matchFlag = `BOOL_OR(
+            ss.invno ILIKE $${idx}
+            OR ss.tagid ILIKE $${idx}
+            OR UPPER(COALESCE(ss.rsoname, '')) ILIKE $${idx}
+            OR COALESCE(ss.rso_emp_code::text, '') ILIKE $${idx}
+            OR UPPER(COALESCE(ss.vendorname, '')) ILIKE $${idx}
+            OR UPPER(COALESCE(ss.cat, '')) ILIKE $${idx})`;
+        args.push(`%${term.toUpperCase()}%`);
+        idx += 1;
+    }
+    /* `bucket` keeps bills that CONTAIN that reporting bucket; the amount
+       stays the whole bill's, so a filtered list never shows part of a bill
+       as if it were the bill. */
+    const slug = REPORT_BUCKET_SLUGS.includes(bucket) ? bucket : null;
+    let bucketFlag = 'TRUE';
+    if (slug) {
+        /* 'others' is the MAPPED others bucket only; sales with no main
+           category are the separate 'unclassified' bucket (W8-06), never
+           folded into Others. */
+        bucketFlag = slug === 'unclassified'
+            ? 'BOOL_OR(ss._main_category IS NULL)'
+            : `BOOL_OR(ss._main_category = $${idx})`;
+        if (slug !== 'unclassified') { args.push(slug); idx += 1; }
+    }
+
+    const billsCte = `
+        WITH bill AS (
+            SELECT ss.unique_bill_id                                            AS bill_id,
+                   MIN(ss.sale_date)::text                                      AS sale_date,
+                   MAX(ss.sale_date)::text                                      AS last_sale_date,
+                   MIN(NULLIF(TRIM(ss.invno), ''))                              AS invno,
+                   COUNT(*)::int                                                AS lines,
+                   (${strictSum('ss.finalsalepricewithtax')})::float            AS value,
+                   (${strictSum('ss.totaldiscount')})::float                    AS discount,
+                   (${strictSum('ss.nw')})::float                               AS net_weight,
+                   (${strictSum('ss.dmdwt')})::float                            AS dmd_carat,
+                   COUNT(*) FILTER (WHERE ss.finalsalepricewithtax < 0)::int    AS return_lines,
+                   COUNT(DISTINCT COALESCE(ss._main_category, 'unclassified'))::int AS categories,
+                   mode() WITHIN GROUP (ORDER BY COALESCE(ss._main_category, 'unclassified')) AS main_category,
+                   mode() WITHIN GROUP (ORDER BY COALESCE(NULLIF(TRIM(ss.rsoname), ''), '(UNASSIGNED)')) AS rso_name,
+                   MAX(ss.rso_emp_code)                                         AS rso_emp_code,
+                   COUNT(DISTINCT NULLIF(TRIM(ss.vendorname), ''))::int         AS vendors,
+                   ${matchFlag}                                                 AS matches_query,
+                   ${bucketFlag}                                                AS matches_bucket
+              FROM sales.v_transactions ss
+              ${where.sql}
+               AND NULLIF(TRIM(ss.invno), '') IS NOT NULL
+             GROUP BY ss.unique_bill_id
+        ), matched AS (
+            SELECT * FROM bill WHERE matches_query AND matches_bucket
+        )`;
+
+    /* One read for the matched summary: the count AND the sums over every
+       matching bill, so the header never contradicts the page below it. */
+    const summary = (await client.query(`${billsCte}
+        /* No matching bill is a real zero - the filter excluded everything, and
+           nothing is unknown about it. One matching bill with an unknown
+           amount, on the other hand, makes the whole total unknown: a partial
+           sum must never read as a confident figure. */
+        SELECT COUNT(*)::int AS bills,
+               (CASE WHEN COUNT(*) = 0 THEN 0
+                     WHEN COUNT(*) FILTER (WHERE value IS NULL) > 0 THEN NULL ELSE SUM(value) END)::float    AS value,
+               (CASE WHEN COUNT(*) = 0 THEN 0
+                     WHEN COUNT(*) FILTER (WHERE discount IS NULL) > 0 THEN NULL ELSE SUM(discount) END)::float AS discount,
+               COALESCE(SUM(lines), 0)::int AS lines
+          FROM matched`, args)).rows[0] || {};
+    const total = Number(summary.bills) || 0;
+    const limit = all ? BILLS_EXPORT_MAX : perPage;
+    const pages = all ? 1 : Math.max(1, Math.ceil(total / perPage));
+    const current = all ? 1 : Math.min(wanted, pages);
+    const offset = all ? 0 : (current - 1) * perPage;
+    const rows = (await client.query(`${billsCte}
+        SELECT * FROM matched ORDER BY ${BILL_SORTS[order]} LIMIT $${idx} OFFSET $${idx + 1}`,
+        [...args, limit, offset])).rows;
+
+    return {
+        range,
+        code: branch.code,
+        name: branch.name,
+        activeSince: dateOnly(branch.active_since),
+        page: current,
+        perPage,
+        total,
+        pages,
+        sortBy: order,
+        sortLabel: BILL_SORT_LABELS[order],
+        query: term,
+        bucket: slug,
+        category,
+        truncated: all && total > BILLS_EXPORT_MAX,
+        matchedTotals: {
+            bills: total,
+            value: reportNumber(summary.value),
+            discount: reportNumber(summary.discount),
+            lines: Number(summary.lines) || 0,
+        },
+        rows: rows.map((row) => ({
+            billId: row.bill_id,
+            invno: row.invno,
+            saleDate: row.sale_date,
+            lastSaleDate: row.last_sale_date,
+            lines: Number(row.lines),
+            returnLines: Number(row.return_lines),
+            value: reportNumber(row.value),
+            discount: reportNumber(row.discount),
+            netWeight: reportNumber(row.net_weight),
+            dmdCarat: reportNumber(row.dmd_carat),
+            categories: Number(row.categories),
+            mainCategory: row.main_category === 'unclassified' ? null : row.main_category,
+            rsoName: row.rso_name === '(UNASSIGNED)' ? null : row.rso_name,
+            rsoEmpCode: row.rso_emp_code == null ? null : Number(row.rso_emp_code),
+            vendors: Number(row.vendors),
+        })),
+        selection: selection.public,
+        metadata: {
+            source: 'sales.v_transactions',
+            readConsistency: 'repeatable_read_request',
+            billIdentity: 'fy/branch_id/invoice_no',
+            billRule: 'only_real_sale_bills_oq14_blank_invoice_excluded',
+            monetaryBasis: 'signed_source_line_amount',
+            monetaryUnit: 'INR',
+            piecesBasis: 'source_lines_including_returns',
+            completeness: 'unverified',
+            containsCustomerIdentity: false,
+            exportRights: 'equal_to_view_rights',
+        },
+    };
+});

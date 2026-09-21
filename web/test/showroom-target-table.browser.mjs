@@ -284,7 +284,7 @@ try {
     await page.getByRole('button', { name: 'Retry targets' }).click();
     assert.equal(await page.getByTestId('retries').innerText(), '1');
     await page.goto(`${fixture}?state=empty`);
-    assert.match(await text(page.locator('.showroom-target-table .app-data-table')), /No Authorized Showrooms/);
+    assert.match(await text(page.locator('.showroom-target-table .app-data-table')), /No authorized showrooms/);
     assert.equal(await page.locator('.app-data-table__summary-row, .app-data-table__mobile-summary').count(), 0, 'no total row for an empty selection');
     await page.goto(`${fixture}?window=unstarted`);
     assert.match(await text(page.locator('.showroom-target-table__context')), /Targets · October 2026 \(whole month\) · actuals not available · the month has not started/);

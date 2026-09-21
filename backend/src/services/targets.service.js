@@ -2295,6 +2295,20 @@ export const computeRsoScoring = async ({ month, user }) => {
     const rsoTgtMap = new Map();
     for (const t of targets) { const m = rsoTgtMap.get(t.rso_key) || {}; m[t.head_slug] = Number(t.resolved_value || 0); rsoTgtMap.set(t.rso_key, m); }
 
+    /* OPEN HAZARD, recorded not fixed (GAP-02 follow-up, 21-Sep-2026). Every
+       AUTO parameter source below is read with `.catch(() => [])`. If one of
+       them fails, this read does NOT throw: that parameter's actual silently
+       becomes 0, TotalScore drops, a lower payout slab is picked, and everyone
+       in the class is UNDER-paid with `scoring_unavailable` never set and the
+       page showing an ordinary, finalizable payout. The right answer is either
+       to mark that parameter's actual as UNKNOWN (partial coverage) or to
+       propagate, so a partly-failed scorecard read cannot quietly move the
+       payout percentage. It is not done here because it changes the rupees
+       actually paid and needs an owner decision, and because some of these
+       sources (customer_reference.referrals, google_reviews.reviews) may be
+       absent by design in a deployment - "table not there" and "read failed"
+       must be told apart first, or every payout would be blocked. Do not read
+       the scorecard-failure hole as closed. */
     const [collAct, appRows, storeActMap, storeTargets, kittyByRso, fillRows, refRows, gRows, celRows] = await Promise.all([
         /* App Payment BASE = the RSO's actual collection — computed the SAME way
            as the Collection achievement (SUM collection_value over the month),
@@ -2381,6 +2395,10 @@ export const computeStaffScoring = async ({ month, staffClass, user }) => {
     const pm = normMonth(month);
     const su = user?.role === 'user' ? { role: 'super_admin' } : user;
 
+    /* Same OPEN HAZARD as computeRsoScoring above: every auto source here is
+       read with `.catch(() => [])`, so one failed read silently scores that
+       parameter 0 and under-pays the whole class with no signal. Recorded, not
+       fixed: it moves the rupees actually paid and needs an owner decision. */
     const [collRows, storeActMap, storeTargets, kittyBranch, fillShow, refRows, gRows, celRows, rsoCntRows] = await Promise.all([
         pool.query(`SELECT _branch_id bid, COALESCE(SUM(collection_value),0)::float total, COALESCE(SUM(COALESCE((raw_row->>'APPCOLLECTION')::numeric,0)),0)::float app
                       FROM collections.daily_performance WHERE collection_date>=$1 AND collection_date<($1::date + INTERVAL '1 month') AND _branch_id IS NOT NULL GROUP BY _branch_id`, [pm]).then((r) => r.rows).catch(() => []),

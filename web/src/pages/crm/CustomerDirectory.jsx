@@ -94,7 +94,12 @@ const CONTACT_RESTRICTION_LABELS = { do_not_contact: 'Do not contact', do_not_ca
 /* Owner decision OQ-05 (19-Sep-2026, eighth batch U207): who may link or unlink. The server
    answers link_review_available and enforces the same list. */
 const LINK_REVIEW_ROLES = ['super_admin', 'admin'];
-const LINK_TYPE_LABELS = { bill: 'Bills', kitty_account: 'Kitty accounts' };
+/* OB-23 (4), owner decision 20-Sep-2026: "an admin review list of profiles
+   auto-linked by mobile where the names differ clearly". It is the third record
+   type of this same review screen, so an administrator reaches it exactly where
+   they already correct a bill or a Kitty account. */
+const IDENTITY_TYPE = 'customer_identity';
+const LINK_TYPE_LABELS = { bill: 'Bills', kitty_account: 'Kitty accounts', [IDENTITY_TYPE]: 'Customer records' };
 const LINK_STATE_LABELS = { open: 'Needs review', resolved: 'Corrected', all: 'All listed records' };
 const LINK_REASON_LABELS = {
     bill: {
@@ -102,13 +107,22 @@ const LINK_REASON_LABELS = {
         customer_not_in_master: 'Customer ID not in the customer master', source_linked: 'Linked in source · corrected',
     },
     kitty_account: { all: 'Any reason', customer_not_in_master: 'Customer ID not in the customer master', source_linked: 'Linked in source · corrected' },
+    [IDENTITY_TYPE]: {
+        all: 'Any reason', name_differs: 'Auto-linked by mobile, names differ clearly', source_linked: 'Auto-linked by mobile · corrected',
+    },
 };
 /* Short forms for the "Needs review" summary line. */
 const LINK_SUMMARY_LABELS = {
     ambiguous: 'ambiguous', blank_customer: 'without a customer ID', customer_not_in_master: 'with an unknown customer ID',
+    name_differs: 'auto-linked by mobile with names that differ',
 };
 const LINK_METHOD_LABELS = {
     manual: 'Manual link', direct: 'Linked in source', unlinked: 'Unlinked by an administrator', none: 'Counts for no customer',
+};
+/* The same four states, said in the identity list's own words: there "direct"
+   is the automatic mobile link, not a link the source system recorded. */
+const IDENTITY_METHOD_LABELS = {
+    manual: 'Manual link', direct: 'Linked by mobile', unlinked: 'Standing on its own · unlinked by an administrator', none: 'Not linked to any other record',
 };
 const DEFAULT_REVIEW = Object.freeze({ type: 'bill', state: 'open', reason: 'all', branchIds: [], q: '', page: 1 });
 const DIRECTORY_VIEWS = ['customers', 'links'];
@@ -261,7 +275,7 @@ function DataCoverage({ branchIds }) {
             <AppDataTable caption="Link coverage by showroom" columns={columns} rows={rows.slice((page - 1) * 15, page * 15)}
                 getRowId={(row) => row.branch_id} loading={coverageQ.loading && !coverageQ.error}
                 error={coverageQ.error ? 'Link coverage could not load. Try again.' : null} onRetry={() => coverageQ.refetch()}
-                emptyTitle="No Active Showrooms" emptyMessage="Active roster showrooms appear here, including those with no records yet."
+                emptyTitle="No active showrooms" emptyMessage="Active roster showrooms appear here, including those with no records yet."
                 pagination={{ page, pageCount: Math.ceil(rows.length / 15), totalRecords: rows.length, onChange: setPage, ariaLabel: 'Link coverage pagination' }}
                 mobileCard={(row) => <MobileDataCard title={row.code} meta={row.name} fields={facts.map(([key, label]) => ({ key, label, value: count(row[key]) }))} />} />
             {data && (
@@ -316,12 +330,30 @@ function TabStrip({ label, tabs, value, onChange }) {
 
 const customerText = (customer) => (customer
     ? `${customer.customer_name || 'Customer'} · ID ${customer.customer_id || customer.unique_customer_id}` : null);
-const recordTitle = (row) => (row.entity_type === 'bill'
-    ? `Invoice ${row.invoice_no}` : `Kitty A/C ${row.scheme_account_no}`);
-const recordMeta = (row) => (row.entity_type === 'bill'
-    ? `${fyLabel(row.fy_year)} · ${row.branch_code || 'Showroom not recorded'} · ${row.bill_first_date ? customerDate(row.bill_first_date) : 'date not recorded'}`
-    : `Group ${row.scheme_group_id || 'not set'} · ${row.branch_code || 'Showroom not recorded'} · opened ${row.enrollment_date ? customerDate(row.enrollment_date) : 'date not recorded'}`);
+const recordTitle = (row) => {
+    if (row.entity_type === 'bill') return `Invoice ${row.invoice_no}`;
+    /* An identity row IS a showroom customer record, so it is named by its own
+       customer ID, never by a Kitty account number it does not have. */
+    if (row.entity_type === IDENTITY_TYPE) return `Customer ID ${row.source_customer?.customer_id || row.entity_key}`;
+    return `Kitty A/C ${row.scheme_account_no}`;
+};
+const recordMeta = (row) => {
+    if (row.entity_type === 'bill') {
+        return `${fyLabel(row.fy_year)} · ${row.branch_code || 'Showroom not recorded'} · ${row.bill_first_date ? customerDate(row.bill_first_date) : 'date not recorded'}`;
+    }
+    if (row.entity_type === IDENTITY_TYPE) {
+        return `${row.branch_code || 'Showroom not recorded'} · created ${row.source_customer?.created_date ? customerDate(row.source_customer.created_date) : 'date not recorded'}`;
+    }
+    return `Group ${row.scheme_group_id || 'not set'} · ${row.branch_code || 'Showroom not recorded'} · opened ${row.enrollment_date ? customerDate(row.enrollment_date) : 'date not recorded'}`;
+};
 const reasonText = (row) => LINK_REASON_LABELS[row.entity_type]?.[row.reason] || customerStatus(row.reason);
+const methodText = (row) => (row.entity_type === IDENTITY_TYPE
+    ? (IDENTITY_METHOD_LABELS[row.current?.link_method] || 'Not recorded')
+    : (LINK_METHOD_LABELS[row.current?.link_method] || 'Not recorded'));
+/* How many records the mobile groups. NULL means the figure does not exist for
+   this row (a corrected record has left the automatic group), never zero. */
+const groupRecordsText = (row) => (row.group_records === null || row.group_records === undefined
+    ? 'Not in an automatic group' : `${customerCount(row.group_records)} record${Number(row.group_records) === 1 ? '' : 's'} on this mobile`);
 const candidatesText = (row) => {
     if (row.candidates === null || row.candidates === undefined) return 'Unavailable';
     if (!row.candidates.length) return 'No customer ID recorded';
@@ -381,8 +413,13 @@ function LinkDrawer({ record, mode, policyLabel, onClose, onSaved }) {
         const timer = window.setTimeout(() => setQuery(search.trim()), search ? 300 : 0);
         return () => window.clearTimeout(timer);
     }, [search]);
-    const lookupQ = useApiQuery(['crm', 'link-customer-lookup', record.branch_id, query],
-        ({ signal }) => crmApi.customers({ q: query, branchIds: [String(record.branch_id)], page: 1 }, { signal }),
+    /* A bill and a Kitty account link only inside their own showroom (OQ-05);
+       an identity link is cross-showroom by definition (OB-23), so its lookup
+       must not be filtered to one branch. The server enforces the same split
+       (SAME_SHOWROOM_ENTITY_TYPES in crmLinkOverrides.service.js). */
+    const identityRecord = record.entity_type === IDENTITY_TYPE;
+    const lookupQ = useApiQuery(['crm', 'link-customer-lookup', identityRecord ? 'all' : record.branch_id, query],
+        ({ signal }) => crmApi.customers({ q: query, ...(identityRecord ? {} : { branchIds: [String(record.branch_id)] }), page: 1 }, { signal }),
         { enabled: linking && query.length >= 2 });
     const current = record.current?.customer?.unique_customer_id || null;
     const choices = useMemo(() => {
@@ -426,7 +463,7 @@ function LinkDrawer({ record, mode, policyLabel, onClose, onSaved }) {
         }
     };
 
-    const entity = record.entity_type === 'bill' ? 'bill' : 'Kitty account';
+    const entity = record.entity_type === 'bill' ? 'bill' : (identityRecord ? 'customer record' : 'Kitty account');
     return (
         <FormDrawer open title={linking ? `Link ${recordTitle(record)}` : `Unlink ${recordTitle(record)}`}
             sub={`${recordMeta(record)} · audited and reversible`} onClose={onClose}
@@ -443,16 +480,20 @@ function LinkDrawer({ record, mode, policyLabel, onClose, onSaved }) {
             <form id={formId} className="customer360-form" onSubmit={(event) => { event.preventDefault(); submit(); }} noValidate>
                 <dl className="customer360-facts">
                     <div><dt>Why listed</dt><dd>{reasonText(record)}</dd></div>
-                    <div><dt>Counts for now</dt><dd>{LINK_METHOD_LABELS[record.current?.link_method] || 'Not recorded'}{record.current?.customer ? ` · ${customerText(record.current.customer)}` : ''}</dd></div>
+                    <div><dt>Counts for now</dt><dd>{methodText(record)}{record.current?.customer && !identityRecord ? ` · ${customerText(record.current.customer)}` : ''}</dd></div>
                     {record.entity_type === 'bill'
                         ? <div><dt>Customer IDs on the documents</dt><dd>{candidatesText(record)}</dd></div>
                         : <div><dt>Source customer</dt><dd>{`ID ${record.source_customer?.customer_id || 'not recorded'} · ${record.source_customer?.customer_name || 'name not recorded'}`}</dd></div>}
+                    {identityRecord && <div><dt>Mobile group</dt><dd>{groupRecordsText(record)}</dd></div>}
                     {record.entity_type === 'bill' && <div><dt>Net amount</dt><dd>{money(record.net_amt)}</dd></div>}
                 </dl>
                 {linking && (
                     <>
-                        <AppInput label="Find a customer of this showroom" value={search} onChange={setSearch} disabled={saving}
-                            placeholder="Name, customer ID or phone" hint={`Only customers of ${record.branch_code || 'this showroom'} can be chosen. Customer IDs are per showroom.`}
+                        <AppInput label={identityRecord ? 'Find the customer record this one belongs with' : 'Find a customer of this showroom'} value={search} onChange={setSearch} disabled={saving}
+                            placeholder="Name, customer ID or phone"
+                            hint={identityRecord
+                                ? 'Any showroom: one person has one customer ID per showroom, and linking across showrooms is what this correction is for. A record cannot be linked to itself.'
+                                : `Only customers of ${record.branch_code || 'this showroom'} can be chosen. Customer IDs are per showroom.`}
                             suffix={search ? <AppButton variant="text" aria-label="Clear customer search" onClick={() => setSearch('')}>×</AppButton> : undefined} />
                         {lookupQ.error && <p role="alert" className="customer360-note">Customer search could not load. <AppButton variant="text" onClick={() => lookupQ.refetch()}>Retry search</AppButton></p>}
                         <AppDropdown label="Link to customer" value={customerId} onChange={(value) => { setCustomerId(value || ''); setFieldErrors((old) => ({ ...old, customerId: undefined })); }}
@@ -464,9 +505,13 @@ function LinkDrawer({ record, mode, policyLabel, onClose, onSaved }) {
                     maxLength={LINK_REASON_MAX} required disabled={saving} error={fieldErrors.reason}
                     hint={`Required, up to ${LINK_REASON_MAX} characters. It is kept with the change.`} />
                 <p className="customer360-note">
-                    {linking
-                        ? `The ${entity} then counts for the chosen customer, marked Manual link. `
-                        : `The ${entity} then counts for no customer until it is linked again. `}
+                    {identityRecord
+                        ? (linking
+                            ? 'This customer record then reads as the same person as the chosen record, marked Manual link, whatever the mobile numbers say. '
+                            : 'This customer record then stands on its own, whatever the mobile number says, and leaves the profile it was automatically linked into. ')
+                        : (linking
+                            ? `The ${entity} then counts for the chosen customer, marked Manual link. `
+                            : `The ${entity} then counts for no customer until it is linked again. `)}
                     Source bills, payment documents and Kitty records are not changed, and no customer record is merged. Both this change and any later reversal stay in the history.
                 </p>
                 {policyLabel && <p className="customer360-note"><strong>Link policy</strong> · {policyLabel}</p>}
@@ -503,6 +548,7 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
     const notConfigured = data?.not_configured === true;
     const reasons = LINK_REASON_LABELS[filters.type];
     const bill = filters.type === 'bill';
+    const identity = filters.type === IDENTITY_TYPE;
 
     const chips = [
         filters.type !== 'bill' && { key: 'type', label: LINK_TYPE_LABELS[filters.type], onRemove: () => update({ type: 'bill', reason: 'all' }) },
@@ -536,9 +582,9 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
             <span>
                 {row.current?.link_method === 'manual' && <StatusChip tone="is-warn">Manual link</StatusChip>}
                 {row.current?.link_method === 'unlinked' && <StatusChip tone="is-bad">Unlinked</StatusChip>}
-                {!['manual', 'unlinked'].includes(row.current?.link_method) && (LINK_METHOD_LABELS[row.current?.link_method] || 'Not recorded')}
+                {!['manual', 'unlinked'].includes(row.current?.link_method) && methodText(row)}
             </span>
-            {row.current?.customer && (
+            {row.current?.customer && !identity && (
                 <Link className="customer360-link" to={`/crm/customer/${row.current.customer.unique_customer_id}`} state={profileState}>
                     {customerText(row.current.customer)}
                 </Link>
@@ -553,7 +599,22 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
             {bill && <small>Net {money(row.net_amt)}</small>}
         </div>
     );
-    const columns = bill ? [
+    /* OB-23 (4): the auto-linked-by-mobile list. A LIST ONLY - nothing is ever
+       split automatically, because a married name, an initial or a different
+       spelling is not proof of two people. */
+    const identityColumns = [
+        { key: 'entity_key', label: 'Customer Record', render: recordCell },
+        { key: 'source_customer', label: 'Name On This Record', render: (row) => (
+            <div className="customer360-cell">
+                <span>{row.source_customer?.customer_name || 'Name not recorded'}</span>
+                <small>{row.source_customer?.mobile ? `Mobile ${row.source_customer.mobile}` : 'Mobile not recorded'}</small>
+                <small>{groupRecordsText(row)}</small>
+            </div>
+        ) },
+        { key: 'reason', label: 'Why Listed', render: (row) => reasonText(row) },
+        { key: 'current', label: 'Counts For Now', render: currentCell },
+    ];
+    const columns = identity ? identityColumns : (bill ? [
         { key: 'invoice_no', label: 'Bill', render: recordCell },
         { key: 'reason', label: 'Why Listed', render: (row) => reasonText(row) },
         { key: 'candidates', label: 'Customer IDs on Documents', render: (row) => <span className="customer360-remark">{candidatesText(row)}</span> },
@@ -568,7 +629,7 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
         ) },
         { key: 'reason', label: 'Why Listed', render: (row) => reasonText(row) },
         { key: 'current', label: 'Counts For Now', render: currentCell },
-    ];
+    ]);
     const actions = (row) => (
         <>
             <AppButton size="sm" onClick={() => setDrawer({ record: row, mode: 'link' })}
@@ -586,7 +647,7 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
             <AppFilterBar className="customer360-mis-filters" onReset={reset} activeCount={chips.length} activeFilters={chips}
                 actions={<AppButton variant="secondary" loading={reviewQ.isFetching} onClick={() => reviewQ.refetch()}>Refresh</AppButton>}>
                 <AppInput ref={searchRef} label="Find record" value={search} onChange={setSearch}
-                    placeholder={bill ? 'Exact invoice number or bill reference' : 'Exact Kitty account number'}
+                    placeholder={identity ? 'Customer ID, showroom/ID or mobile' : (bill ? 'Exact invoice number or bill reference' : 'Exact Kitty account number')}
                     onKeyDown={(event) => { if (event.key === 'Enter') update({ q: search.trim() }); }}
                     suffix={search ? <AppButton variant="text" size="sm" aria-label="Clear record search" onClick={() => { setSearch(''); update({ q: '' }); searchRef.current?.focus(); }}>×</AppButton> : undefined} />
                 <AppDropdown label="Record type" value={filters.type} searchable={false} allowClear={false}
@@ -603,8 +664,17 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
                 {summaryText && !notConfigured && <p className="customer360-note" role="status"><strong>{summaryText}</strong></p>}
                 <p className="customer360-note" role="note">
                     <strong>Link policy</strong> · {data?.policy?.label || 'Super admins and admins may link or unlink. Every change is audited and reversible; customer records are never merged.'}
-                    {' '}A record links only to a customer of its own showroom.
+                    {' '}{identity
+                        ? 'A customer record may be linked to a record of ANY showroom: one person has one customer ID per showroom, and that is what this list corrects.'
+                        : 'A record links only to a customer of its own showroom.'}
                 </p>
+                {identity && data && !notConfigured && (
+                    <p className="customer360-note">
+                        Listed only when two records share one real mobile AND their names differ clearly - neither name contains the other.
+                        {' '}Nothing is split automatically: a married name, an initial or a different spelling is not proof of two people.
+                        {' '}Placeholder numbers never group anyone. Active showrooms only.
+                    </p>
+                )}
                 {bill && data && !notConfigured && (
                     <p className="customer360-note">
                         Bills as of {data.bills_as_of ? istStamp(data.bills_as_of) : 'not recorded'}{data.stale ? ` · may be out of date: ${STALE_REASONS[data.stale_reason] || 'freshness unknown'}` : ''}.
@@ -621,13 +691,15 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
                 <p className="customer360-note" role="alert">Customer IDs on the documents could not load; they show as unavailable. <AppButton variant="text" onClick={() => reviewQ.refetch()}>Retry</AppButton></p>
             )}
             {reviewQ.backgroundError && <p role="status" className="customer360-note">Refresh failed. Previously loaded records remain visible.</p>}
-            <AppDataTable caption={bill ? 'Bills to review' : 'Kitty accounts to review'} columns={columns} rows={notConfigured ? [] : (data?.rows || [])}
+            <AppDataTable caption={identity ? 'Customer records auto-linked by mobile' : (bill ? 'Bills to review' : 'Kitty accounts to review')} columns={columns} rows={notConfigured ? [] : (data?.rows || [])}
                 getRowId={(row) => `${row.entity_type}:${row.entity_key}`} actions={notConfigured ? undefined : actions}
                 loading={reviewQ.loading && !reviewQ.error} refreshing={reviewQ.isFetching && Boolean(data)}
                 error={reviewQ.error ? 'Link review could not load. Try again.' : null} onRetry={() => reviewQ.refetch()}
-                emptyTitle={notConfigured ? 'Link Corrections Not Configured' : (chips.length ? 'No Matching Records' : 'Nothing To Review')}
+                emptyTitle={notConfigured ? 'Link corrections not configured' : (chips.length ? 'No matching records' : 'Nothing to review')}
                 emptyMessage={notConfigured ? 'Source links still apply everywhere.'
-                    : (chips.length ? 'Try other filters or clear them.' : 'Every bill and Kitty account of the active showrooms links to one customer record.')}
+                    : (chips.length ? 'Try other filters or clear them.'
+                        : (identity ? 'No two customer records of the active showrooms share a mobile under clearly different names.'
+                            : 'Every bill and Kitty account of the active showrooms links to one customer record.'))}
                 emptyAction={chips.length ? <AppButton variant="secondary" onClick={reset}>Clear filters</AppButton> : undefined}
                 pagination={{ page: data?.page || filters.page, pageCount: notConfigured ? 0 : (data?.pages || 0), totalRecords: notConfigured ? 0 : (data?.total || 0),
                     onChange: (page) => setFilters((old) => ({ ...old, page })), loading: reviewQ.isFetching, ariaLabel: 'Link review pagination' }}
@@ -635,8 +707,11 @@ function LinkReview({ showrooms, profileState, initialQuery }) {
                     <MobileDataCard title={recordTitle(row)} meta={recordMeta(row)} fields={[
                         { key: 'reason', label: 'Why listed', value: reasonText(row) },
                         ...(bill ? [{ key: 'candidates', label: 'Customer IDs', value: candidatesText(row) }]
-                            : [{ key: 'source', label: 'Source customer', value: `ID ${row.source_customer?.customer_id || 'not recorded'}` }]),
-                        { key: 'current', label: 'Counts for now', value: `${LINK_METHOD_LABELS[row.current?.link_method] || 'Not recorded'}${row.current?.customer ? ` · ${customerText(row.current.customer)}` : ''}` },
+                            : (identity
+                                ? [{ key: 'name', label: 'Name on this record', value: row.source_customer?.customer_name || 'Name not recorded' },
+                                    { key: 'group', label: 'Mobile group', value: groupRecordsText(row) }]
+                                : [{ key: 'source', label: 'Source customer', value: `ID ${row.source_customer?.customer_id || 'not recorded'}` }])),
+                        { key: 'current', label: 'Counts for now', value: `${methodText(row)}${row.current?.customer && !identity ? ` · ${customerText(row.current.customer)}` : ''}` },
                     ]} />
                 )} />
             {drawer && (
@@ -769,6 +844,22 @@ export default function CustomerDirectory() {
         : null);
     const manualBillsText = (row) => (Number(row.manual_bill_count) > 0
         ? `incl. ${customerCount(row.manual_bill_count)} manual link${Number(row.manual_bill_count) === 1 ? '' : 's'}` : null);
+    /* OB-02 (owner, 20-Sep-2026): the linked-bill COUNT is the value staff read
+       first, so it leads with its unit ("12 bills") and the amount sits under it
+       as a muted caption. A customer with no linked bill has no count: the row
+       reads "No linked bill", never "0 bills". Both figures already travel in the
+       directory page payload (bill_count, net_value from the `linked` CTE), so
+       this is a render change only — no extra query per row. */
+    const linkedBillsCount = (row) => {
+        const count = Number(row.bill_count);
+        /* The page SELECT sends COALESCE(l.bill_count, 0), so a customer with no
+           linked bill arrives as 0, not as null. Zero is NOT a count to print
+           here: "0 bills · ₹0" beside the sub-line "No linked bill" is three
+           statements of the same fact, two of them in the shape of figures.
+           Zero and absent both mean "no linked bill". */
+        if (!Number.isFinite(count) || count <= 0) return null;
+        return `${customerCount(count)} bill${count === 1 ? '' : 's'}`;
+    };
 
     const eligibleCell = (row) => {
         if (purchaseFailed) return 'Unavailable';
@@ -830,6 +921,14 @@ export default function CustomerDirectory() {
         { key: 'contact_restriction', label: 'Contact', format: (value) => (value?.restricted
             ? (CONTACT_RESTRICTION_LABELS[value.restriction] || 'Do not contact') : 'No restriction recorded') },
         { key: 'cohort', label: 'Purchase Cohort', format: (value) => (value ? (COHORT_LABELS[value] || customerStatus(value)) : 'Unavailable') },
+        /* OB-23: the cohort covers the LINKED identity while the money beside
+           it covers this showroom record, so the file says so per row - and
+           says how many linked IDs the reader's own access hid. */
+        { key: 'cohort_covers', label: 'Cohort Covers', format: (value, row) => (value === 'linked_showroom_customer_ids_in_viewer_scope'
+            ? `${customerCount(row.cohort_records)} linked showroom ID${row.cohort_records === 1 ? '' : 's'} you can open`
+            : 'This showroom customer ID only') },
+        { key: 'cohort_records_outside_scope', label: 'Linked IDs Outside Your Access', format: (value) => (value === null || value === undefined
+            ? 'Not reported' : String(value)) },
         { key: 'inactivity_bucket', label: 'Purchase Inactivity', format: (value, row) => inactivityText(row) },
         { key: 'history_start', label: 'Available History From', format: (value) => exportText(value) },
         { key: 'last_qualifying_purchase', label: 'Last Qualifying Purchase', format: (value) => exportText(value, 'No qualifying purchase observed') },
@@ -860,7 +959,9 @@ export default function CustomerDirectory() {
                 echo ??= data;
                 return data;
             }, {}, { perPage: CRM_EXPORT_PAGE_SIZE });
-            const window = echo?.inactivity || result?.inactivity;
+            /* NOT `window`: shadowing the DOM global for this whole block
+               would make any later line here that touches it throw. */
+            const historyWindow = echo?.inactivity || result?.inactivity;
             const cohortWindow = echo?.cohort_period || result?.cohort_period;
             const masked = echo?.contact_masked === true;
             const meta = {
@@ -880,21 +981,23 @@ export default function CustomerDirectory() {
                 ],
                 dateBasis: 'Purchase figures are as of the export date, India time; callback and occasion dates are India calendar days',
                 timezone: REPORT_TIME_ZONE,
-                asOf: window?.as_of || cohortWindow?.to || null,
+                asOf: historyWindow?.as_of || cohortWindow?.to || null,
                 coverage: 'Imported sale and payment records within your access; each row states where its own showroom history starts',
                 notes: [
-                    ['History window', window?.as_of
-                        ? `All available history through ${window.as_of}; inactivity thresholds ${window.thresholds?.months_3 || 'not reported'} (3 months), ${window.thresholds?.months_6 || 'not reported'} (6 months), ${window.thresholds?.months_12 || 'not reported'} (12 months)`
+                    ['History window', historyWindow?.as_of
+                        ? `All available history through ${historyWindow.as_of}; inactivity thresholds ${historyWindow.thresholds?.months_3 || 'not reported'} (3 months), ${historyWindow.thresholds?.months_6 || 'not reported'} (6 months), ${historyWindow.thresholds?.months_12 || 'not reported'} (12 months)`
                         : 'Not reported for this export'],
                     ['Purchase cohort window', cohortWindow?.from ? `First observed qualifying purchase from ${cohortWindow.from} to ${cohortWindow.to}` : 'Not reported for this export'],
-                    ['Never purchased rule', window?.history_start_config === 'configured'
+                    /* OB-23: two bases in one row, named rather than assumed. */
+                    ['Figure basis', (echo?.directory_basis || result?.directory_basis)?.note || 'Not reported for this export'],
+                    ['Never purchased rule', historyWindow?.history_start_config === 'configured'
                         ? 'Claimed only where the showroom history start is configured and its sales coverage is complete'
                         : 'Sales history start not configured, so no customer is labelled never purchased'],
                     ['Contact', masked ? 'Mobile and email are masked for your role, in the file exactly as on screen' : 'Full contact details, as on screen'],
                     ...(purchaseFailed ? [['Not available', 'Purchase history could not be read for this export; purchase columns read "Unavailable"']] : []),
                 ],
             };
-            downloadCsv(`customer-directory-${window?.as_of || cohortWindow?.to || 'export'}.csv`, toReportCsv(meta, all.rows, exportColumns));
+            downloadCsv(`customer-directory-${historyWindow?.as_of || cohortWindow?.to || 'export'}.csv`, toReportCsv(meta, all.rows, exportColumns));
             toast.success(`${customerCount(all.rows.length)} customer${all.rows.length === 1 ? '' : 's'} downloaded.`, { id: tid });
         } catch (error) {
             toast.error(getApiErrorMessage(error, 'Could not prepare the download.'), { id: tid });
@@ -923,7 +1026,8 @@ export default function CustomerDirectory() {
         {
             key: 'net_value', label: 'Linked Bills', render: (row) => (
                 <div className="customer360-cell">
-                    <span>{customerCount(row.bill_count)} · {money(row.net_value)}</span>
+                    <span>{linkedBillsCount(row) || 'No linked bill'}</span>
+                    {linkedBillsCount(row) && <small>{money(row.net_value)}</small>}
                     <small>{row.last_bill ? `Latest ${customerDate(row.last_bill)}` : 'No linked bill'}</small>
                     {manualBillsText(row) && <small>{manualBillsText(row)}</small>}
                 </div>
@@ -935,6 +1039,12 @@ export default function CustomerDirectory() {
         { key: 'last_outcome', label: 'Last Outcome', render: outcomeCell },
         { key: 'next_occasion_date', label: 'Next Occasion', render: occasionText },
     ];
+
+    /* OB-23: how many rows on this page have a linked showroom ID this viewer
+       cannot open. A COUNT only - the server never sends their ids, codes or
+       names - said out loud so the cohort is never read as the whole person
+       when it is not. */
+    const cohortHiddenRows = (result?.rows || []).filter((row) => Number(row.cohort_records_outside_scope) > 0).length;
 
     const unlinkedReviewable = linkReviewAvailable && Array.isArray(unlinked?.bills) && unlinked.bills.some((bill) => bill.reason !== 'sales_only');
 
@@ -1019,6 +1129,16 @@ export default function CustomerDirectory() {
                         Phone and email are masked for your role; the full number shows on follow-ups assigned to you. Search by the full 10-digit mobile or the exact email.
                     </p>
                 )}
+                {result?.directory_basis?.note && (
+                    <p role="note" className="customer360-note" data-directory-basis={result.directory_basis.cohort}>
+                        {result.directory_basis.note}
+                        {result.sections?.cohort_identity === 'failed'
+                            ? ' The linked identity could not be read for this page, so the cohort covers this showroom customer ID only.' : ''}
+                        {cohortHiddenRows > 0
+                            ? ` ${customerCount(cohortHiddenRows)} customer${cohortHiddenRows === 1 ? ' on this page has' : 's on this page have'}`
+                              + ' linked showroom IDs outside your access; those IDs are NOT included in the cohort.' : ''}
+                    </p>
+                )}
                 {result && (
                     <p className="customer360-note">
                         Bills as of {result.bills_as_of ? `${customerDate(result.bills_as_of, true)} IST` : 'not recorded'}
@@ -1033,7 +1153,7 @@ export default function CustomerDirectory() {
                 <AppDataTable caption="Customer directory" columns={columns} rows={result?.rows || []} getRowId={(row) => row.unique_customer_id}
                     loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(result)}
                     error={listQ.error ? 'Customer records could not load. Try again.' : null} onRetry={() => listQ.refetch()}
-                    emptyTitle={chips.length ? 'No Matching Customers' : 'No Customer Records Yet'}
+                    emptyTitle={chips.length ? 'No matching customers' : 'No customer records yet'}
                     emptyMessage={chips.length
                         ? (criteria.q ? 'Try another search or clear the filters. Bills and Kitty accounts match on the exact number.' : 'Try other filters or clear them.')
                         : 'Imported customer records will appear here after a successful sync.'}
@@ -1046,7 +1166,11 @@ export default function CustomerDirectory() {
                             { key: 'callback', label: 'Next callback', value: callbackText(row) },
                             { key: 'eligible', label: 'Eligible purchases', value: purchaseFailed ? 'Unavailable' : <>{customerCount(row.eligible_bill_count)} · {money(row.eligible_net)}</> },
                             { key: 'kitty', label: 'Kitty', value: kittyText(row) },
-                            ...(manualBillsText(row) ? [{ key: 'manual', label: 'Linked bills', value: `${customerCount(row.bill_count)} · ${manualBillsText(row)}` }] : []),
+                            /* OB-02: the phone card carries the same count-led pair. */
+                            { key: 'linked', label: 'Linked bills', value: linkedBillsCount(row)
+                                ? <div className="customer360-cell"><span>{linkedBillsCount(row)}</span><small>{money(row.net_value)}</small></div>
+                                : 'No linked bill' },
+                            ...(manualBillsText(row) ? [{ key: 'manual', label: 'Manual links', value: manualBillsText(row) }] : []),
                             ...(contactChip(row) ? [{ key: 'contact_restriction', label: 'Contact preference', value: contactChip(row) }] : []),
                             ...(sharedMobileText(row.shared_mobile_records) ? [{ key: 'shared', label: 'Shared mobile', value: sharedMobileText(row.shared_mobile_records) }] : []),
                         ]} />

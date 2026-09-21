@@ -68,7 +68,7 @@ function AuditHistory({ item, actor, page, onPage }) {
         <AppDataTable caption={`History for ${auditItemLabel(item)}`} columns={columns} rows={rows} density="compact" minRows={3}
             getRowId={event=>event.event_id} loading={!report&&query.loading} refreshing={query.isFetching&&Boolean(report)}
             error={error?'History could not be refreshed. Try again.':null} onRetry={()=>query.refetch()}
-            emptyTitle="No History In This View" emptyMessage="Refresh the audit item to check the latest recorded evidence."
+            emptyTitle="No history in this view" emptyMessage="Refresh the audit item to check the latest recorded evidence."
             mobileCard={event=><MobileDataCard title={eventLabel(event)} meta={fmtTime(event.detected_at)} fields={[
                 {label:'Evidence',value:<EventContent event={event}/>},{label:'Event ID',value:event.event_id},
             ]}/>}
@@ -194,7 +194,7 @@ function AuditWorkspace({ actor }) {
             <AppDataTable caption="Sales audit items" columns={columns} rows={data?.rows||[]} density="compact" minRows={5} getRowId={item=>item.group_id}
                 loading={!data&&query.loading&&!dateError} refreshing={Boolean(data)&&query.isFetching} error={tableError}
                 onRetry={invalid||dateError?reset:()=>query.refetch()} retryLabel={invalid||dateError?'Reset filters':'Try again'}
-                emptyTitle="No Audit Items Match" emptyMessage="Try another sale-date range, clear the search, or include all historical showrooms."
+                emptyTitle="No audit items match" emptyMessage="Try another sale-date range, clear the search, or include all historical showrooms."
                 actions={actions} expanded={expanded} onExpandedChange={setExpanded} expandLabel={item=>`History for ${auditItemLabel(item)}`}
                 renderExpandedRow={item=><AuditHistory item={item} actor={actor} page={historyPages[item.group_id]||1}
                     onPage={next=>setHistoryPages(current=>({...current,[item.group_id]:next}))}/>}

@@ -88,7 +88,16 @@ const profileBody = ({ period }) => {
                 last_bill: { unique_bill_id: '2025/999/1949', invoice_no: '1949', purchase_date: '2026-01-11', net: '200.00' } },
             kitty: state.kittyFailed
                 ? { status: 'failed', basis: 'source_account_snapshots', link_basis: null, accounts_total: null, accounts_active: null, accounts_closed: null, accounts_in_latest_snapshot: null, latest_snapshot_at: null }
-                : { status: 'ok', basis: 'source_account_snapshots', link_basis: 'source_links_then_current_manual_overrides', accounts_total: 2, accounts_active: 1, accounts_closed: 1, accounts_in_latest_snapshot: 1, latest_snapshot_at: '2026-08-14T01:00:00Z' },
+                /* OB-18 (1), owner 20-Sep-2026: "Kitty paid to date" is CALCULATED —
+                   installment amount x paid installments — over the accounts that
+                   carry both fields, never a source figure. Here 1 of 2 accounts. */
+                : { status: 'ok', basis: 'source_account_snapshots', link_basis: 'source_links_then_current_manual_overrides', accounts_total: 2, accounts_active: 1, accounts_closed: 1, accounts_in_latest_snapshot: 1, latest_snapshot_at: '2026-08-14T01:00:00Z',
+                    paid_to_date: '7000.00', paid_to_date_accounts: 1, paid_to_date_basis: 'installment_amount_times_paid_installments' },
+            /* OB-18 (3): the relationship owner is the RSO of the MOST RECENT sale
+               bill or Kitty enrolment, with that date — never permanent ownership
+               and never the RSO written on the customer master. */
+            relationship_owner: { status: 'ok', basis: 'rso_of_most_recent_sale_bill_or_kitty_enrolment', permanent: false,
+                rso_name: 'Latest Synthetic RSO', rso_emp_code: 9002, since: '2026-01-11', source: 'sale_bill' },
             bills: { status: 'ok', basis: 'sale_bills_only_payment_documents_under_payments', link_basis: 'source_links_then_current_manual_overrides', sale_bills_total: 3 },
             payments: { status: 'ok', basis: 'recorded_payment_documents_not_an_allocation_ledger', documents_total: 3 },
             follow_up: {
@@ -120,8 +129,29 @@ const profileBody = ({ period }) => {
         field_ownership: { customer_name: 'source', customer_id: 'source', mobile: 'source', email: 'source', showroom: 'source', rso_name: 'source',
             created_date: 'source', birthday: 'crm_override', anniversary: 'source', follow_up_assignee: 'crm', contact_preference: 'crm',
             bills: 'source', payments: 'source', kitty_accounts: 'source' },
+        /* OB-23 (owner 20-Sep-2026): this customer's showroom ID is linked to one
+           other showroom's ID by the mobile number alone. The oldest of the two
+           creation dates is the profile's "Customer since". */
+        linked_identity: {
+            status: 'ok', basis: 'normalised_last_10_digits_indian_mobile_not_junk',
+            rule: 'Linked automatically on a mobile number of exactly 10 digits starting 6-9 that is not a placeholder or a straight run of digits.',
+            mobile_linkable: true, not_linkable_reason: null,
+            records: [
+                { unique_customer_id: '998/00077', customer_id: '00077', customer_name: 'Synthetic Customer', branch_id: 998, branch_code: 'QB',
+                    branch_name: 'Synthetic showroom two', created_date: '2021-06-15', rso_name: 'Other RSO', rso_emp_code: 9003,
+                    link_method: 'mobile', is_self: false },
+                { unique_customer_id: KEY, customer_id: '00012', customer_name: 'Synthetic Customer', branch_id: 999, branch_code: 'QA',
+                    branch_name: 'Synthetic showroom', created_date: '2023-04-04', rso_name: 'Synthetic Owner', rso_emp_code: 9001,
+                    link_method: 'self', is_self: true },
+            ],
+            auto_linked: true, manually_linked: false, linked_records: 1, showrooms: 2,
+            customer_since: { date: '2021-06-15', unique_customer_id: '998/00077', branch_code: 'QB', branch_name: 'Synthetic showroom two',
+                basis: 'oldest_showroom_customer_id_creation_date_across_linked_ids' },
+            override: null, can_unlink: false, entity_type: 'customer_identity',
+        },
         sections: { lifetime: 'ok', purchase_history: 'ok', category_mix: 'ok', kitty: state.kittyFailed ? 'failed' : 'ok', follow_up: tasksStatus,
-            segments: state.kittyFailed ? 'failed' : 'ok', occasions: 'ok', bills: 'ok', payments: 'ok', ...(period ? { period: 'ok' } : {}) },
+            segments: state.kittyFailed ? 'failed' : 'ok', occasions: 'ok', bills: 'ok', payments: 'ok',
+            linked_identity: 'ok', relationship_owner: 'ok', ...(period ? { period: 'ok' } : {}) },
         bills_as_of: '2026-08-13T20:00:00Z', stale: true, stale_reason: 'older_than_26h',
         history_basis: 'all_available_linked_records',
         financial_coverage: { receivable: 'source_unavailable', unallocated_credit: 'source_unavailable', kitty_collection_ledger: 'source_unavailable', full_lifetime_history: 'not_verified' },
@@ -400,11 +430,26 @@ try {
             ['Log a call', 'Add follow-up', 'Refresh profile'], 'Actions in the canvas order; Refresh is icon-only with an aria-label');
         assert.equal(await headerActions.getByRole('button', { name: 'Log a call', exact: true }).isEnabled(), true);
         assert.equal((await headerActions.getByRole('button', { name: 'Refresh profile', exact: true }).innerText()).trim(), '', 'Refresh shows an icon only');
-        for (const fact of ['Mobile', 'Email', 'Showroom', 'Relationship owner', 'Contact preference', 'Customer created', 'First qualifying purchase', 'Last qualifying purchase', 'Birthday', 'Anniversary']) {
+        /* OB-18 (2), owner 20-Sep-2026: "Customer created" is now "Customer
+           since" — the date that showroom's customer ID was created, with the
+           OLDEST linked showroom's date leading. */
+        for (const fact of ['Mobile', 'Email', 'Showroom', 'Relationship owner', 'Contact preference', 'Customer since', 'First qualifying purchase', 'Last qualifying purchase', 'Birthday', 'Anniversary']) {
             assert.equal(await identityCard.locator('dt').filter({ hasText: new RegExp(`^${fact}$`, 'i') }).count(), 1, `${fact} fact`);
         }
-        assert.match(identityText, /Synthetic Owner · RSO 9001/);
-        assert.match(identityText, /04-Apr-2023\s+Not a purchase date/);
+        /* OB-18 (3): the RSO of the most recent contact, with that date and a
+           sub-line that refuses to call it permanent ownership. */
+        assert.match(identityText, /Latest Synthetic RSO · RSO 9002 · since 11-Jan-2026/);
+        assert.match(identityText, /The RSO of the most recent contact, not permanent ownership\. From the most recent sale bill\./);
+        /* OB-18 (2) + OB-23: the oldest linked showroom ID leads, and the
+           sub-line names which showroom it came from. */
+        assert.match(identityText, /15-Jun-2021\s+Oldest linked showroom ID · QB 00077/);
+        /* OB-23: the profile SAYS the IDs were linked automatically, and lists
+           every linked showroom with its own ID and its own date. */
+        assert.match(identityText, /These showroom customer IDs were linked automatically from the mobile number, not by a person\./);
+        assert.match(identityText, /QB · Synthetic showroom two · ID 00077\s+Customer since 15-Jun-2021 · Linked automatically from the mobile number/);
+        assert.match(identityText, /QA · Synthetic showroom · ID 00012\s+Customer since 04-Apr-2023 · This showroom/);
+        /* can_unlink is false for this viewer, so no unlink control is offered. */
+        assert.equal(await identityCard.getByRole('button', { name: 'Unlink this showroom ID', exact: true }).count(), 0);
         assert.match(identityText, /09-Nov-2024\s+Bill 1801 · FY 2024-25/);
         assert.match(identityText, /11-Jan-2026\s+Bill 1949 · FY 2025-26/);
         assert.match(identityText, /15-Aug-1990/);
@@ -674,7 +719,7 @@ try {
     assert.equal(await region('Customer Identity').locator('.customer360-actions').getByRole('button', { name: 'Log a call', exact: true }).isDisabled(), true);
     assert.match(await region('Customer Identity').innerText(), /Follow-up storage is not set up on this server yet\./);
     const storageCard = await openTab('Calls & follow-ups');
-    await storageCard.getByText('Follow-up Storage Not Set Up', { exact: true }).waitFor();
+    await storageCard.getByText('Follow-up storage not set up', { exact: true }).waitFor();
     await storageCard.getByText('Not shown until follow-up storage is set up: follow-up call attempts.', { exact: true }).waitFor();
     await storageCard.getByText('Synthetic Caller', { exact: true }).first().waitFor();
     assert.equal(await tabName('Calls & follow-ups'), 'Calls & follow-ups —', 'An unknown count reads — while the task list is not set up');

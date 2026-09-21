@@ -169,9 +169,9 @@ try {
  assert.equal(await drawer.getByLabel('Review note (optional)',{exact:true}).inputValue(),'Keep my note after conflict');
  await drawer.getByRole('button',{name:'Save review',exact:true}).click();await drawer.waitFor({state:'hidden'});assert.equal(mutations.at(-1).expected_change_id,'99');
  evidence.checks.push('conflict keeps note; explicit refresh adopts new anchor; save then succeeds');
- mode='error';await page.getByRole('button',{name:'Reload',exact:true}).click();await main().getByText('Could Not Load Records',{exact:true}).waitFor();
+ mode='error';await page.getByRole('button',{name:'Reload',exact:true}).click();await main().getByText('Could not load records',{exact:true}).waitFor();
  mode='success';await main().getByRole('button',{name:'Try again',exact:true}).click();await loaded();
- mode='empty';await page.getByRole('button',{name:'Reload',exact:true}).click();await main().getByText('No Audit Items Match',{exact:true}).waitFor();
+ mode='empty';await page.getByRole('button',{name:'Reload',exact:true}).click();await main().getByText('No audit items match',{exact:true}).waitFor();
  assert.equal(await main().getByRole('button',{name:'Next page',exact:true}).isDisabled(),true);
  mode='success';await goto(home+'&branches=OUTSIDE');await main().getByText('This showroom selection is unavailable.',{exact:false}).waitFor();
  assert.equal(await main().getByRole('button',{name:'Review item',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'Export CSV',exact:true}).isDisabled(),true);
@@ -179,7 +179,7 @@ try {
  await goto(home);await loaded();historyMode='error';
  await main().getByRole('button',{name:'Show History for SAME · TAG-0 · qty 1',exact:true}).click();
  const failedHistory=page.getByRole('region',{name:'History for SAME · TAG-0 · qty 1 details',exact:true});
- await failedHistory.getByText('Could Not Load Records',{exact:true}).waitFor();historyMode='success';
+ await failedHistory.getByText('Could not load records',{exact:true}).waitFor();historyMode='success';
  await failedHistory.getByRole('button',{name:'Try again',exact:true}).click();await failedHistory.getByText('change:205',{exact:true}).waitFor();
  await main().getByRole('button',{name:'Hide History for SAME · TAG-0 · qty 1',exact:true}).click();
  mode='bad-ack';await main().getByRole('button',{name:'Review item',exact:true}).first().click();

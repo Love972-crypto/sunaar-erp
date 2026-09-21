@@ -254,7 +254,10 @@ try {
         await noPageScroll(`CRM overview ${width}`);
         const overview = await moneyReachable({
             routePath: '/crm/dashboard', tableSelector: '#crx-showrooms-table',
-            moneySelector: 'button.sov-tr [role="cell"].num.strong', headerIndex: 7, headerText: 'Net',
+            /* HEADER INDEX UPDATED 21-Sep-2026, owner-approved (OB-20): the
+               CRM Overview showroom table gained a Walk-ins column at index 2,
+               so Net moved 7 -> 8. The column it names is unchanged. */
+            moneySelector: 'button.sov-tr [role="cell"].num.strong', headerIndex: 8, headerText: 'Net',
             width, label: `CRM overview Net ${width}`,
         });
         /* Net is the second-to-last column (the chevron follows it), so it is
@@ -294,6 +297,20 @@ try {
         assert.match(returnTitle, /2,84,500/,
             `CRM returns ${width}: the exact return amount is on the reachable cell (saw "${returnTitle}")`);
         await noPageScroll(`CRM returns scrolled ${width}`);
+        /* Every cell in these rows is a plain <span>, so the scroll container has no
+           focusable descendant: without its own tabindex a keyboard user cannot scroll
+           it and cannot reach the Return column at all (axe scrollable-region-focusable,
+           WCAG 2.1.1). The Showroom Pulse table needs none - its rows are buttons. */
+        const reachedByKeyboard = await page.locator('#crx-fullreturns-list').evaluate((element) => {
+            element.scrollLeft = 0;
+            element.focus();
+            const focused = document.activeElement === element;
+            element.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+            return { tabIndex: element.tabIndex, focused, scrollable: element.scrollWidth > element.clientWidth + 1 };
+        });
+        assert.equal(reachedByKeyboard.scrollable, true, `CRM returns ${width}: the container really does scroll here`);
+        assert.equal(reachedByKeyboard.tabIndex, 0, `CRM returns ${width}: the scroll container is in the tab order`);
+        assert.equal(reachedByKeyboard.focused, true, `CRM returns ${width}: a keyboard user can focus it and scroll to the Return column`);
 
         if (width === PROOF_WIDTH) {
             await page.goto(`${base}/crm/dashboard`);

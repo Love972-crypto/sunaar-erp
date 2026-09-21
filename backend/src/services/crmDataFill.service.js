@@ -19,6 +19,9 @@
 
 import { pool } from '../config/db.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+/* OB-23: the one module that owns 'a placeholder mobile' (junkPatternSql).
+   crm.valid_mobile() below stays the separate Data Fill Rate scoring rule. */
+import { junkPatternSql } from './mobileIdentity.service.js';
 
 const todayIST = () =>
     new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -109,8 +112,20 @@ const scoringPopulation = ({ user, from, to } = {}) => {
     /* Dummy/placeholder mobiles (all 10 digits the same — 9999999999,
        8888888888, 0000000000 …) are fake entries, not real customers. Owner
        rule (2026-06-13): drop them from the population entirely, so every %
-       is "of REAL customers". A real number / blank / partial is NOT a dummy. */
-    const NOT_DUMMY = `regexp_replace(COALESCE(c.mobile,''), '\\D', '', 'g') !~ '^(\\d)\\1{9}$'`;
+       is "of REAL customers". A real number / blank / partial is NOT a dummy.
+
+       OB-23 (owner decision 20-Sep-2026): this used to be a hand-written
+       back-reference regular expression, one of three divergent copies of "a
+       placeholder mobile" in this repository. The pattern now comes from the
+       one module that owns it, mobileIdentity.service.js, so "every digit the
+       same" is
+       defined in exactly one place. It is pinned to THAT ONE NAMED PATTERN
+       and not to the whole junk rule on purpose: the owner's 2026-06-13 rule
+       for this scored population names all-same-digit and nothing else, and
+       widening it here (to straight runs such as 1234567890) would change
+       every showroom's Data Fill Rate without an owner decision. That
+       question is recorded as a follow-up, not decided here. */
+    const NOT_DUMMY = `NOT ${junkPatternSql('all_same_digit', "c.mobile")}`;
     return {
         f,
         t,

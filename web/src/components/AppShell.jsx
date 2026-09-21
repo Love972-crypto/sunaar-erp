@@ -181,8 +181,12 @@ const ShellLayout = () => {
                     )}
 
                     <div className="topbar-spacer" />
-                    {/* Text only: the chip's old green dot carried no meaning. */}
-                    <span className="role-chip hide-sm">{user?.role_display}</span>
+                    {/* Text only: the chip's old green dot carried no meaning.
+                       No role to show means no chip at all: the pill has a border and
+                       padding, so rendering it empty drew a blank capsule beside SIGN OUT. */}
+                    {user?.role_display ? (
+                        <span className="role-chip hide-sm">{user.role_display}</span>
+                    ) : null}
                     <AppButton
                         variant="secondary"
                         type="button"

@@ -62,6 +62,9 @@ import {
     RsoCell, SoftChip, TONES,
     todayYMD, fmtN, fmtMaybe, formatDate, safePct, isKnownNumber,
 } from './components/CrmShared.jsx';
+/* OB-23: the one reachability rule, mirrored for the browser and proved
+   equal to the backend module by web/test/mobile-identity-parity.test.mjs. */
+import { mobileReachabilityError, normaliseMobile } from '../../utils/mobileIdentity.js';
 import '../../styles/crm-pages.css';
 
 /* References are a historical register (data spans months/years), so the
@@ -115,13 +118,28 @@ const ReferredMobile = ({ row, empty = '—' }) => {
     );
 };
 
-/* Indian mobile rule (owner 2026-06-13): 10 digits, first 6-9, and no
-   single digit repeated 6+ times (9922000000 / 9182888888 → invalid).
+/* What the form may refuse before it asks the server.
+   OB-23 (owner decision 20-Sep-2026): the "is this number reachable" half used
+   to be a hand-written Indian-mobile pattern here - one of three divergent
+   copies of that rule. It comes from web/src/utils/mobileIdentity.js, the browser
+   mirror of backend/src/services/mobileIdentity.service.js, which a parity
+   test executes against the backend module so the two cannot drift. It
+   refuses a placeholder (9999999999) and a straight run (1234567890) too:
+   nobody can be called on either.
+   The repeated-digit rule stays here and stays SEPARATE: it is the Data Fill
+   Rate rule (owner 2026-06-13, crm.valid_mobile), which the referral register
+   also applies, and it must never be folded into reachability.
+   IT COUNTS OVER THE NORMALISED NUMBER, exactly as the server does:
+   customer_reference.ingest_referral() sets v_mobile := right(digits, 10) and
+   only then calls crm.valid_mobile(v_mobile). Counting over the raw digits
+   instead made the two disagree - '+91 9999911111' has six 9s across its
+   twelve digits but only five across the ten the server judges, so the form
+   refused a number the server accepts.
    Returns '' when valid, else the reason to show under the field. */
 const mobileFormatError = (raw) => {
-    const d = String(raw || '').replace(/\D/g, '');
-    if (!d) return 'Mobile number required.';
-    if (!/^[6-9][0-9]{9}$/.test(d)) return '10-digit number starting 6–9.';
+    const reachability = mobileReachabilityError(raw);
+    if (reachability) return reachability;
+    const d = normaliseMobile(raw) ?? String(raw || '').replace(/\D/g, '');
     const counts = {};
     for (const c of d) { counts[c] = (counts[c] || 0) + 1; }
     if (Object.values(counts).some((n) => n >= 6)) return 'Same digit can’t repeat 6 times.';

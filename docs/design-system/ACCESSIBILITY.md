@@ -95,9 +95,49 @@ themes):
 }
 ```
 
-The old `var(--gold)` outline with a `var(--gold-glow)` halo is superseded.
-`--gold` and `--gold-glow` remain only as compatibility aliases for
-existing CSS; new code uses the `--color-focus` pair.
+The old `var(--gold)` outline with a `var(--gold-glow)` halo is superseded
+everywhere, not only in new code. OWNER_DECISIONS batch 13 (20-Sep-2026,
+CLEANUP-R2-G7-FU5) moved the last twelve `:focus-visible` rules in
+`web/src/components/shared/shared.css` onto the `--color-focus` /
+`--color-focus-ring` pair, so no shared-component focus ring is
+grandfathered on the aliases any more. Two of those twelve shared their
+declarations with `:hover` / `.is-active` / `:focus-within`; the
+`:focus-visible` selectors
+were lifted into rules of their own so the focus ring darkened and those
+other states kept their gold, which is what the owner asked for.
+
+`--gold` and `--gold-glow` still exist, but for FILLS, borders, gradients
+and the payment-method colours only — never for a focus ring. Three
+`:focus-visible` rules in `shared.css` still read the alias through its
+literal fallback form, `var(--gold, #c8a15a)` (`.vp-card`, `.vo-kpi`,
+`.kpi-card--clickable`), and `.payment-rank-row.is-clickable` reads
+`var(--gold-deep)`; those four were outside the owner's twelve and are
+recorded as an open follow-up, not as an exemption. So are the focus
+rings still on `var(--gold)` in other sheets — `.customer360-link`,
+`.customer360-back`, `.customer360-tab`, `.customer360-panel` and
+`.customer360-queue__item` in `Customer360.css`, `.topbar-signout` and
+`.sb-toggle` in `globals.css`, and `.vnx .vaq-checkbox input` in
+`vendors-pages.css`. Batch 13 scoped this change to `shared.css`; those
+sheets need the owner's word before they move.
+
+**Open, and a design call, not a bug fix: `--app-focus-width` is read but
+never defined.** Four declarations read `var(--app-focus-width)` —
+`shared.css:7307` (`.sales-page .sales-trend-card:focus-visible`),
+`shared.css:8451` and `shared.css:8464` (the sales breakdown / drill / RSO
+cards, hover and focus) and `training-pages.css:44` — and the token is
+defined nowhere in `web/src`. A `box-shadow` whose length is an invalid
+custom property is invalid at computed-value time, so all four compute to
+`box-shadow: none` and have never painted. Two of those are among the
+twelve rules the owner asked to darken, so that part of the decision is
+carried in the source but not yet on the screen; the cards still change
+border colour from the sibling rule, so the indicator is weakened rather
+than absent. This predates batch 13 and is not a side effect of it. The
+app's halo elsewhere is 4px (`globals.css` `0 0 0 4px var(--color-focus-ring)`,
+`shared.css:581` `calc(var(--app-border-width) * 4)`), so
+`--app-focus-width: calc(var(--app-border-width) * 4)` on `:root` in
+`theme.css` would match — but adding a halo that has never been visible
+changes four screens, and `theme.css` is the token file. It waits for the
+owner.
 
 - Use `:focus-visible` (not `:focus`) to hide ring on mouse-only
   interactions.

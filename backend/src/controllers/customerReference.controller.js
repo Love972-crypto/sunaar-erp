@@ -83,6 +83,9 @@ const friendlyError = (receipt) => {
         missing_or_short_mobile: 'Enter a valid mobile number.',
         invalid_mobile:          'Mobile must be 10 digits starting 6–9.',
         repeated_digit:          'Same digit can’t repeat 6 times in the number.',
+        /* OB-23: a placeholder or a straight run of digits (9999999999,
+           1234567890) is not a number anyone can be called on. */
+        placeholder_mobile:      'That is a placeholder number, not a real mobile.',
     }[e] || 'Could not save reference.';
 };
 

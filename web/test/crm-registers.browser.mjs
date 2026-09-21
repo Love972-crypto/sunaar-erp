@@ -432,7 +432,59 @@ try {
     await page.waitForFunction(() => document.activeElement?.id === 'cref-add-showroom');
     await page.keyboard.press('Enter');
     await page.getByRole('option', { name: 'Synthetic One (QA1)' }).click();
-    await refDrawer.getByLabel('Referred customer mobile').fill('9876543210');
+    /* FIXTURE CORRECTED 21-Sep-2026, openly (OB-23): this typed 9876543210,
+       which is a STRAIGHT RUN of digits - since the owner's one reachability
+       rule (mobileIdentity.service.js) the form refuses it as a placeholder,
+       so the duplicate check this block is about never ran. A real number
+       keeps the block testing what it is for. The placeholder refusal itself
+       is proved in backend/test/mobileRuleCallers.test.js and
+       web/test/mobile-identity-parity.test.mjs. */
+    /* OB-23 (owner decision 20-Sep-2026, batch 12): the form asks the ONE
+       reachability rule, so a placeholder and a straight run are named as
+       what they are - nobody can be called on either, and a referral is a
+       lead somebody will call. The rule lives in
+       web/src/utils/mobileIdentity.js, mirrored from
+       backend/src/services/mobileIdentity.service.js and held to it by
+       web/test/mobile-identity-parity.test.mjs. */
+    const mobileField = refDrawer.getByLabel('Referred customer mobile');
+    for (const placeholder of ['9999999999', '1234567890', '9876543210']) {
+        await mobileField.fill(placeholder);
+        await refDrawer.getByText('That is a placeholder number, not a real mobile.').waitFor();
+    }
+    await mobileField.fill('98123');
+    await refDrawer.getByText('10-digit number starting 6–9.').waitFor();
+    /* A number the Data Fill Rate rule refuses is still REACHABLE, and the
+       two rules stay apart: this one draws the repeated-digit message, not
+       the placeholder one. */
+    await mobileField.fill('9922000000');
+    await refDrawer.getByText('Same digit can’t repeat 6 times.').waitFor();
+    assert.equal(await refDrawer.getByText('That is a placeholder number, not a real mobile.').count(), 0,
+        'a real number with a repeated digit is never called a placeholder');
+    /* REVIEW FOLLOW-UP, 21-Sep-2026 (same OB-23 clause): the form and the
+       server must count repeated digits over the SAME digit string.
+       customer_reference.ingest_referral() normalises first
+       (v_mobile := right(digits, 10)) and only then calls
+       crm.valid_mobile(v_mobile), so the form now counts over
+       normaliseMobile(raw) too. The rule itself is proved in
+       web/test/mobile-identity-parity.test.mjs, which shows the two counts
+       disagreeing on '+91 9999911111'. HERE the field is capped at ten
+       characters (maxLength={10}), so a +91 prefix cannot be typed into it at
+       all - which is why the divergence was never visible and why this check
+       is about the RULE, on the ten digits the field does accept. */
+    const repeatMessage = refDrawer.getByText('Same digit can’t repeat 6 times.');
+    const placeholderMessage = refDrawer.getByText('That is a placeholder number, not a real mobile.');
+    await mobileField.fill('9999911111');
+    await repeatMessage.waitFor({ state: 'hidden' });
+    await placeholderMessage.waitFor({ state: 'hidden' });
+    assert.equal(await repeatMessage.count(), 0, 'five 9s and five 1s: no digit repeats six times, so the server would take it');
+    /* And a number whose ten digits really do repeat is still refused. */
+    await mobileField.fill('9999990000');
+    await repeatMessage.waitFor();
+    assert.equal(await mobileField.inputValue(), '9999990000', 'the field holds ten characters and no more');
+    report.checks.push({ case: 'OB-23 reachable mobile rule on the References form', placeholders: 'refused', shortNumber: 'refused',
+        repeatedDigit: 'own message', repeatedDigitBasis: 'normalised last 10, as the server counts' });
+
+    await mobileField.fill('9812345678');
     await refDrawer.getByText('Could not check for duplicates — it will be verified on save.').waitFor();
     const referrer = refDrawer.getByLabel('Who gave the reference?');
     await referrer.fill('Synthetic Referrer Draft');

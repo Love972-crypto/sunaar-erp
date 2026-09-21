@@ -2,14 +2,20 @@
  * mount, so the two pages show the same figures in the same words (W4-02,
  * W8-06; moved out of ShowroomTargetTable.jsx by U161, no behaviour change):
  *   - healthClass, AchieveBar  achievement health colour and bar
- *   - TargetHeadKpi      one head of the Target vs Achievement strip
- *   - KittyOverview      the Kitty cards (gross new value headline, OQ-13)
+ *   - SalesHeadGrid      Sales by head: the [data-head-col] grid both
+ *                        dashboards mount (owner batch 13, OB-26)
+ *   - KittyMtd           the Kitty cards both dashboards mount, gross new
+ *                        Kitty value as the headline (OQ-13, OB-26)
  *   - CategoryBucketGrid / DashboardCategoryGrid  the five reporting buckets
  *                        (Unclassified on its own, never folded into Others)
  *   - FtdKpiCard, useFtdFilter  FTD · For the day (OQ-01): one IST business
  *                        date beside Today and MTD, chosen in the filters
  *   - the reporting formatters the showroom target table shares with them
  *     (unknown amounts read "No data", never ₹0).
+ * TargetHeadKpi and KittyOverview were DELETED here on 21-Sep-2026 (OB-26
+ * step 3): no page mounted them once both dashboards moved onto SalesHeadGrid
+ * and KittyMtd, and two implementations of one figure is exactly what the
+ * owner's decision removed. Their source pins moved onto the shared parts.
  * Kitty is a monthly source and is never added to Total Sales; Kitty fields
  * whose meaning the owner has not confirmed keep their source names and read
  * 'as recorded in JewelDB'. Styles: dashboard.css (.dbx-* only) and the shared
@@ -20,7 +26,7 @@ import { useSearchParams } from 'react-router-dom';
 import { AppDatePicker, DisclosureButton, KpiCard, MobileDataCard, ResponsiveGrid } from '../shared/index.js';
 import { IconChevR } from '../ui/Icons.jsx';
 import { CAT_COLOR, SalesCategoryGrid } from './SalesCadenceParts.jsx';
-import { compactRs, formatPctKnown, fullN, fullRs, prettyDate, prettyMonth } from '../../utils/numberFormat.js';
+import { compactRs, formatPctKnown, fullN, fullRs, prettyDate } from '../../utils/numberFormat.js';
 import { reportingFilterError, reportingRange, writeReportingFilters } from '../../utils/salesReporting.js';
 import { describeTargetCoverage, isTargetConfigured, summarizeTargetHead, toPaise } from '../../utils/targetReporting.js';
 import './sales-reporting-filters.css';                 // the provenance chip the Kitty stamp uses
@@ -99,46 +105,180 @@ export const HeadTarget = ({ state, summary, configured, suffix = '' }) => {
     );
 };
 
-/* ─── Target vs Achievement head strip ─────────────────────────────────── */
+/* ─── Sales by head — the shared head-column grid (OB-26) ──────────────── */
 
-/** One head of the strip over server-scoped store rows. "Target not set" (no
- *  saved target) stays apart from a saved target that cannot give an
- *  achievement ("Not available"). Extra props (className, data-*) reach the card. */
-export const TargetHeadKpi = ({ stores = NO_STORES, slug, label, month, icon, ...rest }) => {
-    const summary = summarizeTargetHead(stores, null, slug);
-    const configured = stores.some((store) => isTargetConfigured(store.heads?.[slug]));
-    const pct = summary.achievement;
-    const hasTarget = summary.target != null;
+/* The four heads beside Total sales: the pulse bucket slug, the target head
+   (none for Gold plain and Others: owner answer, no invented targets) and
+   the weight field the bucket reports. */
+export const SALES_HEADS = [
+    { slug: 'gold-plain', label: 'Gold plain', head: null, weight: 'net_weight_g', unit: 'g net weight', digits: 1 },
+    { slug: 'diamond-jewellery', label: 'Diamond', head: 'diamond', weight: 'dmd_carat', unit: 'ct diamond weight', digits: 2 },
+    { slug: 'pjws', label: 'Antique / PJWS', head: 'antique', weight: 'net_weight_g', unit: 'g net weight', digits: 1 },
+    { slug: 'others', label: 'Others', head: null, weight: 'net_weight_g', unit: 'g net weight', digits: 1 },
+];
+const OLD_BUCKET_SLUGS = { diamond: 'diamond-jewellery', other: 'others' };
+/** The pulse's five buckets (or an older payload's four categories) by slug. */
+export const bucketsBySlug = (report) => {
+    const source = Array.isArray(report?.buckets) ? report.buckets : Array.isArray(report?.byCategory) ? report.byCategory : [];
+    return new Map(source.filter(Boolean).map((entry) => [OLD_BUCKET_SLUGS[entry.slug] || entry.slug, entry]));
+};
+/** Weight when the bucket reports it, else its source lines; never 0 for unknown. */
+const headBucketMeta = (spec, entry) => {
+    if (entry && Object.hasOwn(entry, spec.weight)) {
+        return isCount(entry[spec.weight]) ? `${fullN(entry[spec.weight], spec.digits)} ${spec.unit}` : 'No weight data';
+    }
+    return isCount(entry?.pieces) ? `${fullN(entry.pieces)} source lines` : 'Source lines not reported';
+};
+
+/* Category mix of a /sales/pulse window: the five reporting buckets (an older
+   payload's four categories, Unclassified inside Others), in grid order. A
+   share the payload does not give is derived from value ÷ total; with neither
+   it reads "Not available", never 0%. */
+const MIX_SLUGS = { diamond: 'diamond-jewellery', other: 'others' };
+const MIX_ORDER = REPORT_BUCKETS.map((bucket) => bucket.slug);
+const mixName = (slug) => REPORT_BUCKETS.find((bucket) => bucket.slug === slug)?.label || slug;
+const shareText = (pct) => (pct === null ? 'Not available' : `${pct.toFixed(1)}%`);
+const mixRank = (slug) => (MIX_ORDER.includes(slug) ? MIX_ORDER.indexOf(slug) : MIX_ORDER.length);
+export const categoryMix = (report, totalValue) => {
+    const source = Array.isArray(report?.buckets) ? report.buckets : Array.isArray(report?.byCategory) ? report.byCategory : [];
+    const total = isKnown(totalValue) && Number(totalValue) > 0 ? Number(totalValue) : null;
+    return source.filter(Boolean).map((entry) => {
+        const value = isKnown(entry.value) ? Number(entry.value) : null;
+        const share = isCount(entry.pct) ? Number(entry.pct) : value !== null && total !== null ? (value / total) * 100 : null;
+        return { slug: MIX_SLUGS[entry.slug] || entry.slug, share };
+    }).sort((a, b) => mixRank(a.slug) - mixRank(b.slug));
+};
+
+/** A stacked bar of the category shares (role img, every share in its
+ *  label) and a legend with dots. Slices use the category tokens. */
+const CategoryMix = ({ rows, range }) => {
+    const slices = rows.filter((row) => row.share !== null && row.share > 0);
+    if (slices.length === 0) return null;
+    const summary = rows.map((row) => `${mixName(row.slug)} ${shareText(row.share)}`).join(', ');
     return (
-        <KpiCard accent="neutral" icon={icon}
-            label={`${label} · ${prettyMonth(month)}`}
-            value={summary.actual == null ? 'No data' : compactRs(summary.actual)}
-            /* D-Main-Dashboard-desktop-1-18: 'No data' is the reason there is no
-               figure, so it reads as quiet muted body text, not a 35px headline. */
-            missing={summary.actual == null}
-            title={summary.actual == null ? 'No showroom has actual records for this head'
-                : `${fullRs(summary.actual)} across showrooms with actual records${hasTarget
-                    ? ` · ${fullRs(summary.targetActual)} ÷ ${fullRs(summary.target)} base-tier target` : ''}`}
-            sub={(
-                <span className="dbx-head-kpi__sub">
-                    <span className="dbx-head-kpi__line"
-                        title={hasTarget ? `${fullRs(summary.targetActual)} ÷ ${fullRs(summary.target)} base-tier target` : undefined}>
-                        {!configured ? 'Target not set · no saved target this month'
-                            : !hasTarget ? 'Not available · no showroom has both a positive target and actual records'
-                                : <><strong className={`dbx-pct ${healthClass(pct)}`}>{formatPctKnown(pct)}</strong>
-                                    {` achievement · ${compactRs(summary.targetActual)} of ${compactRs(summary.target)} base-tier target`}</>}
-                    </span>
-                    <AchieveBar pct={pct} />
-                    {summary.isRatio && <span>Ratio target · mix {formatPctKnown(summary.mix)} of sale</span>}
-                    {configured && <span>{describeTargetCoverage(summary.coverage)}</span>}
-                    {slug === 'kitty' && <span>Monthly source — not included in Total Sales</span>}
-                </span>
-            )}
-            {...rest} />
+        <div className="dbx-mix">
+            <div className="dbx-mix__bar" role="img" aria-label={`Category mix, ${range}: ${summary}`}>
+                {slices.map((row) => (
+                    <span key={row.slug} className="dbx-mix__slice" data-mix={row.slug}
+                        style={{ flexGrow: row.share, background: CAT_COLOR(row.slug) }} />
+                ))}
+            </div>
+            <ul className="dbx-mix__legend" aria-hidden="true">
+                {rows.map((row) => (
+                    <li key={row.slug}>
+                        <span className="dbx-mix__dot" style={{ background: CAT_COLOR(row.slug) }} />
+                        {mixName(row.slug)} {shareText(row.share)}
+                    </li>
+                ))}
+            </ul>
+        </div>
     );
 };
 
-/* ─── Kitty ─────────────────────────────────────────────────────────────── */
+const signedPct = (value) => `${Number(value) > 0 ? '+' : ''}${formatPctKnown(value)}`;
+
+/** Sales by head (D-Main-Dashboard-desktop-1-3, owner answer): Total sales for
+ *  the applied window with its sale target, bills, average bill, the
+ *  same-showroom comparisons and the category mix, then Gold plain, Diamond,
+ *  Antique / PJWS and Others. Diamond and Antique / PJWS carry their head
+ *  targets; Gold plain and Others have no target head and read "Target not
+ *  set". Achievement = Σ known actual ÷ Σ base-tier target (OQ-13).
+ *
+ *  Owner decision, batch 13 (DESIGN-R2-G1-FU10 / OB-26): this is the ONE
+ *  implementation both the Main Dashboard and the Sales Dashboard mount, so a
+ *  head can never read differently on the two pages. Head summaries and the
+ *  footnote are derived here from the SAME `stores` payload both pages pass,
+ *  never recomputed per page. Missing data says why it is missing and is never
+ *  shown as ₹0.
+ *
+ *  `hasReport` is "a sales payload arrived", `observed` is "it had source
+ *  lines": the two are different reasons for a missing amount and read
+ *  differently. */
+export const SalesHeadGrid = ({
+    report = null, hasReport = false, totals = null, observed = false,
+    stores = NO_STORES, targetState = 'ready', targetScope = '',
+    ownSalesLabel = '', mixRange = '', notes = [], deltas = [],
+}) => {
+    const buckets = bucketsBySlug(report);
+    const summaryOf = (slug) => summarizeTargetHead(stores, null, slug);
+    const headConfigured = (slug) => stores.some((store) => isTargetConfigured(store.heads?.[slug]));
+    const saleSummary = summaryOf('sale');
+    const headAmount = (value) => (observed ? moneyText(value) : hasReport ? 'No observed sales' : 'No data');
+    const headAmountTitle = (value) => (observed ? moneyTitle(value)
+        : hasReport ? 'No invoice source lines were observed in this period' : 'No data');
+    const avgBillKnown = observed && Number(totals?.bills) > 0;
+    const unclassified = buckets.get('unclassified');
+    const hasFiveBuckets = Array.isArray(report?.buckets);
+    const headTargetSum = ['diamond', 'antique'].map((slug) => summaryOf(slug)?.target).filter((value) => isKnown(value));
+    const headTargetsText = targetState === 'ready' && headTargetSum.length > 0 && isKnown(saleSummary?.target)
+        ? `head targets (${compactRs(headTargetSum.reduce((sum, value) => sum + Number(value), 0))}) are set separately from showroom totals (${compactRs(saleSummary.target)})`
+        : 'head targets are set separately from showroom totals';
+    /* The reconciliation is only claimed when the unclassified amount is known:
+       reportNumber/strictSum return null when a source row has a NULL amount,
+       and an unknown count never prints as 0 (the never-₹0 rule). */
+    const unclassifiedLines = isCount(unclassified?.pieces)
+        ? plural(unclassified.pieces, 'unclassified line') : 'unclassified lines not reported';
+    const unclassifiedText = !hasFiveBuckets ? 'unclassified sales are inside Others in this payload'
+        : !isKnown(unclassified?.value)
+            ? `unclassified sales not reported, so the head sales cannot be reconciled with Total sales · ${unclassifiedLines}`
+            : Number(unclassified.value) !== 0
+                ? `head sales plus ${compactRs(unclassified.value)} unclassified (${isCount(unclassified.pieces) ? plural(unclassified.pieces, 'line') : 'lines not reported'}, no main category) add up to Total sales`
+                : `head sales add up to Total sales · ${unclassifiedLines}`;
+    /* The target window and the achievement rule are stated ONCE, in the
+       showroom table's footnote (D-Main-Dashboard-desktop-1-14): this footnote
+       keeps only what is specific to the heads. */
+    const footnote = [
+        unclassifiedText.charAt(0).toUpperCase() + unclassifiedText.slice(1),
+        'Antique and PJWS are one head',
+        headTargetsText,
+        'Gold plain and Others have no target head',
+        'Kitty is reported in its own section, never in Total sales',
+    ].join(' · ');
+    return (
+        <>
+            <ResponsiveGrid mobile={1} tablet={2} desktop={4} className="dbx-headgrid" role="list" aria-label="Sales by head">
+                <div className="dbx-headcol dbx-headcol--total" data-head-col="total" role="listitem">
+                    <span className="dbx-headcol__label">{`Total sales${ownSalesLabel}`}</span>
+                    <span className="dbx-headcol__value" title={headAmountTitle(totals?.value)}>{headAmount(totals?.value)}</span>
+                    <HeadTarget state={targetState} summary={saleSummary} configured={headConfigured('sale')} suffix={targetScope} />
+                    <span className="dbx-headcol__meta">
+                        {[avgBillKnown ? `${countText(totals.bills)} bills · avg ${moneyText(totals.avgTicket)}`
+                            : hasReport && !observed ? 'No observed bills' : 'Bills: Not available',
+                            ...notes].join(' · ')}
+                        {deltas.map((delta) => (
+                            <span key={delta.label} className={`dbx-delta dbx-delta--${Number(delta.value) >= 0 ? 'up' : 'down'}`} title={delta.title}>
+                                {' · '}<strong>{signedPct(delta.value)}</strong>{` ${delta.label}`}
+                            </span>
+                        ))}
+                    </span>
+                    {observed && <CategoryMix rows={categoryMix(report, totals?.value)} range={mixRange} />}
+                </div>
+                {SALES_HEADS.map((spec) => {
+                    const entry = buckets.get(spec.slug);
+                    const summary = spec.head ? summaryOf(spec.head) : null;
+                    return (
+                        <div key={spec.slug} className="dbx-headcol" data-head-col={spec.slug} role="listitem">
+                            <span className="dbx-headcol__label">
+                                <span className="dbx-mix__dot" aria-hidden="true" style={{ background: CAT_COLOR(spec.slug) }} />
+                                {spec.label}
+                            </span>
+                            <span className="dbx-headcol__value"
+                                title={observed ? (isKnown(entry?.value) ? fullRs(entry.value) : 'No observed amount') : headAmountTitle(entry?.value)}>
+                                {headAmount(entry?.value)}
+                            </span>
+                            <HeadTarget state={spec.head ? targetState : 'ready'} summary={summary}
+                                configured={spec.head ? headConfigured(spec.head) : false} suffix={targetScope} />
+                            <span className="dbx-headcol__meta">{headBucketMeta(spec, entry)}</span>
+                        </div>
+                    );
+                })}
+            </ResponsiveGrid>
+            <p className="dbx-report-note dbx-headgrid__note">{footnote}.</p>
+        </>
+    );
+};
+
+/* ─── Kitty · the shared IST stamp ────────────────────────────────────── */
 
 const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
 const IST_CLOCK = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -149,176 +289,151 @@ const istStamp = (at) => {
     return Number.isFinite(date.getTime()) ? `${prettyDate(IST_DAY.format(date))} ${IST_CLOCK.format(date)} IST` : null;
 };
 
-/** Kitty for the target month from /targets/dashboard: gross new value is the
- *  headline (OQ-13); the other monthly fields keep their JewelDB source names;
- *  nothing here is added to Total Sales.
- *  `compact` (phones, D-Main-Dashboard-mobile-39-6): ONE card — the gross new
- *  headline with its achievement, then a short list — with the JewelDB source
- *  fields behind a disclosure, exactly as the Main Dashboard's Kitty section
- *  does, instead of four stacked cards. */
-export const KittyOverview = ({ targets, kittyHead, month, compact = false }) => {
+/* ─── Kitty · MTD — the shared Kitty cards (OB-26) ─────────────────────── */
+
+/** Status chips in a card header (the reporting chip tones). */
+const StatusChip = ({ tone = 'provenance', children, ...rest }) => (
+    <span className={`sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--${tone}`} {...rest}>
+        {children}
+    </span>
+);
+
+/** The Kitty figures (owner answer, D-Main-Dashboard-desktop-1-5): gross new
+ *  value with its target is the headline (OQ-13); new accounts (each queues a
+ *  thank-you call, OQ-02); collections and linked invoice sales keep their
+ *  source names until the owner confirms their meaning; pre-matured and net
+ *  values sit behind a disclosure. Nothing here is added to Total Sales.
+ *
+ *  Owner decision, batch 13 (DESIGN-R2-G1-FU10 / OB-26): the Main Dashboard
+ *  and the Sales Dashboard both mount THIS component, so the gross new Kitty
+ *  value can never read differently on the two pages. */
+export const KittyMtd = ({ targets, kittyHead, compact = false }) => {
     const [open, setOpen] = useState(false);
     const summary = targets?.kittySummary || null;
     const kittyStatus = summary?.status?.kitty;
     const collectionStatus = summary?.status?.collection;
-    const pct = kittyHead?.achievement ?? null;
     const synced = istStamp(targets?.kittySyncedAt ?? summary?.syncedAt);
     const sourceState = kittyStatus === 'storage_not_configured' ? 'Kitty source not configured'
         : kittyStatus === 'month_not_started' ? 'Month not started' : null;
-    const amount = (value) => <span title={moneyTitle(value)}>{moneyText(value)}</span>;
-    /* The unconfirmed source amounts: the field name stays in the label, the
-       value's title says it is the JewelDB figure as recorded. */
-    const sourceAmount = (value, field) => (
-        <span title={isKnown(value) ? `${fullRs(value)} · ${field} ${JEWELDB_SOURCE}` : `No data · ${field} ${JEWELDB_SOURCE}`}>{moneyText(value)}</span>
-    );
-    const linked = summary?.linkedInvoiceSales;
-    const showroomTotal = targets?.storeScope?.viewerSalesScope === 'own_sales';
     const configured = (targets?.stores || NO_STORES).some((store) => isTargetConfigured(store.heads?.kitty));
+    const linked = summary?.linkedInvoiceSales;
     const linkedAvailable = linked?.available === true && isKnown(linked.value);
-    /* D-Main-Dashboard-mobile-39-7: the redeemed meaning travels in the LABEL,
-       and only when the API says the source is available. No bill count is
-       printed here — the canvas's bill figure has no source in this payload. */
-    const linkedLabel = linkedAvailable ? 'Redeemed into bills' : 'Linked invoice sales';
+    const collectionMissing = collectionStatus === 'storage_not_configured' || !isKnown(summary?.collectionValue);
+    const showroomTotal = targets?.storeScope?.viewerSalesScope === 'own_sales';
+    const sourceAmount = (value, field) => (
+        <span title={`${isKnown(value) ? fullRs(value) : 'No data'} · ${field} ${JEWELDB_SOURCE}`}>{moneyText(value)}</span>
+    );
     const showroomsText = isCount(summary?.observedShowrooms) && isCount(summary?.showrooms)
         ? `${fullN(summary.observedShowrooms)} of ${fullN(summary.showrooms)}` : 'No data';
     const collectionValue = collectionStatus === 'storage_not_configured'
         ? 'Source not configured' : sourceAmount(summary?.collectionValue, 'collection_value');
+    const linkedLabel = linkedAvailable ? 'Redeemed into bills' : 'Linked invoice sales';
+    const linkedValue = linkedAvailable ? moneyText(linked.value) : 'Source not configured';
+    /* Redeemed Kitty value is ALREADY inside invoice sales, so the provenance
+       travels with the figure: the desktop card carries it as the sub-line, the
+       phone card inside the field value, because a reader who sees the amount
+       alone can add it to Total Sales twice. */
+    const linkedNote = [...(isCount(linked?.bills) ? [plural(linked.bills, 'bill')] : []), 'already counted in invoice sales'].join(' · ');
+    const chips = (
+        <div className="dbx-kitty-mtd__chips">
+            <StatusChip data-kitty-synced={synced ? 'yes' : 'no'}>{synced ? `Kitty synced ${synced}` : 'Kitty sync time unavailable'}</StatusChip>
+            {showroomTotal && <StatusChip>{`${targets?.storeScope?.label || 'Showroom total (all RSOs)'} · your whole showroom`}</StatusChip>}
+        </div>
+    );
     /* Pre-matured and net keep their JewelDB source names and stay behind the
-       disclosure (owner answer, D-Main-Dashboard-desktop-1-5). The showroom
-       count is already on the card above, so it is not repeated here. */
+       disclosure (owner answer, D-Main-Dashboard-desktop-1-5). On a phone the
+       showroom count is already on the card above, so it is not repeated. */
     const sourceFields = [
         { key: 'pre-value', label: 'Pre-matured · pre_value_total', value: sourceAmount(summary?.preMaturedValue, 'pre_value_total') },
         { key: 'pre-accounts', label: 'Pre-matured accounts · pre_acc_total', value: countText(summary?.preMaturedAccounts) },
         { key: 'net-value', label: 'Net · net_value_total', value: sourceAmount(summary?.netValue, 'net_value_total') },
         { key: 'net-accounts', label: 'Net accounts · net_acc_total', value: countText(summary?.netAccounts) },
+        ...(compact ? [] : [{ key: 'showrooms', label: 'Showrooms with Kitty records', value: showroomsText }]),
         ...(isCount(summary?.unattributedRows) && Number(summary.unattributedRows) > 0
             ? [{ key: 'unattributed', label: 'Rows without a showroom', value: `${fullN(summary.unattributedRows)} not in any showroom total` }]
             : []),
     ];
+    const disclosure = (
+        <>
+            <DisclosureButton className="dbx-disclosure" expanded={open} controls="dbx-kitty-source" onClick={() => setOpen((value) => !value)}>
+                <IconChevR size={13} />
+                {open ? 'Hide Kitty source fields' : compact ? 'More Kitty fields' : 'Show Kitty source fields'}
+            </DisclosureButton>
+            <div id="dbx-kitty-source" hidden={!open}>
+                <MobileDataCard title="Kitty source fields" meta={JEWELDB_AMOUNTS} fields={sourceFields} />
+            </div>
+        </>
+    );
 
-    /* Phones: the same single Kitty card the Main Dashboard shows, in place of
-       four stacked cards about 860px tall. The intro note and the provenance
-       chip are repeated verbatim so the two widths read alike. */
+    /* Phones (D-Main-Dashboard-mobile-39-6): ONE Kitty card — the gross new
+       value headline, its achievement with the bar, then a short list — instead
+       of four stacked cards about 860px tall. */
     if (compact) {
         return (
-            <>
-                <p className="dbx-report-note">
-                    Monthly source — not included in Total Sales; not available for Today or custom day ranges.
-                    {showroomTotal && <> <strong>{targets?.storeScope?.label || 'Showroom total (all RSOs)'}</strong>: Kitty figures cover your whole showroom.</>}
-                </p>
-                <span className="sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--provenance"
-                    data-kitty-synced={synced ? 'yes' : 'no'}>
-                    {synced ? `Kitty synced ${synced}` : 'Kitty sync time unavailable'}
-                </span>
-                <div className="dbx-kitty-mtd">
-                    <MobileDataCard className="dbx-kitty-card"
-                        title={(
-                            <span className="dbx-kitty-card__head">
-                                <span className="dbx-kitty-card__label">Gross new Kitty value</span>
-                                <span className={`dbx-kitty-card__value${isKnown(summary?.grossNewValue) ? '' : ' is-missing'}`}
-                                    title={moneyTitle(summary?.grossNewValue)}>
-                                    {moneyText(summary?.grossNewValue)}
-                                </span>
+            <div className="dbx-kitty-mtd">
+                {chips}
+                <MobileDataCard className="dbx-kitty-card"
+                    title={(
+                        <span className="dbx-kitty-card__head">
+                            <span className="dbx-kitty-card__label">Gross new Kitty value</span>
+                            <span className={`dbx-kitty-card__value${isKnown(summary?.grossNewValue) ? '' : ' is-missing'}`}
+                                title={moneyTitle(summary?.grossNewValue)}>
+                                {moneyText(summary?.grossNewValue)}
                             </span>
-                        )}
-                        meta={(
-                            <span className="dbx-kpi-lines">
-                                <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" base-tier target" />
-                                {sourceState && <span>{sourceState}</span>}
-                            </span>
-                        )}
-                        fields={[
-                            { key: 'accounts', label: 'New accounts opened', value: countText(summary?.newAccounts) },
-                            { key: 'collections', label: 'Collection · collection_value', value: collectionValue },
-                            { key: 'linked', label: linkedLabel, value: linkedAvailable ? amount(linked.value) : 'Source not configured' },
-                            { key: 'showrooms', label: 'Showrooms with Kitty records', value: showroomsText },
-                        ]} />
-                    <DisclosureButton className="dbx-disclosure" expanded={open} controls="dbx-kitty-source"
-                        onClick={() => setOpen((value) => !value)}>
-                        <IconChevR size={13} />
-                        {open ? 'Hide Kitty source fields' : 'More Kitty fields'}
-                    </DisclosureButton>
-                    <div id="dbx-kitty-source" hidden={!open}>
-                        <MobileDataCard title="Kitty source fields" meta={JEWELDB_AMOUNTS} fields={sourceFields} />
-                    </div>
-                </div>
-            </>
+                        </span>
+                    )}
+                    meta={(
+                        <span className="dbx-kpi-lines">
+                            <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" base-tier target" />
+                            {sourceState && <span>{sourceState}</span>}
+                        </span>
+                    )}
+                    fields={[
+                        { key: 'accounts', label: 'New accounts opened', value: countText(summary?.newAccounts) },
+                        { key: 'collections', label: 'Collection · collection_value', value: collectionValue },
+                        { key: 'linked',
+                            label: linkedLabel,
+                            value: linkedAvailable
+                                ? <span title={moneyTitle(linked.value)}>{`${moneyText(linked.value)} · ${linkedNote}`}</span>
+                                : linkedValue },
+                        { key: 'showrooms', label: 'Showrooms with Kitty records', value: showroomsText },
+                    ]} />
+                {disclosure}
+            </div>
         );
     }
     return (
-        <>
-            <p className="dbx-report-note">
-                Monthly source — not included in Total Sales; not available for Today or custom day ranges.
-                {showroomTotal && <> <strong>{targets?.storeScope?.label || 'Showroom total (all RSOs)'}</strong>: Kitty figures cover your whole showroom.</>}
-            </p>
-            {/* D-Main-Dashboard-mobile-39-21 (OQ-18): provenance is a chip, not a
-                clause in a muted sentence. Same element and tone as the Main
-                Dashboard's own Kitty stamp (Dashboard.jsx StatusChip), so the two
-                dashboards read alike. */}
-            <span className="sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--provenance"
-                data-kitty-synced={synced ? 'yes' : 'no'}>
-                {synced ? `Kitty synced ${synced}` : 'Kitty sync time unavailable'}
-            </span>
+        <div className="dbx-kitty-mtd">
+            {chips}
             <ResponsiveGrid mobile={1} tablet={2} desktop={4} className="dbx-kitty">
-                <MobileDataCard className="dbx-kitty__card dbx-kitty__card--headline"
-                    title="Gross new Kitty value" meta={sourceState || `Enrolment value · ${prettyMonth(month)} · achievement basis`}
-                    fields={[
-                        { key: 'value', label: 'Gross new value', value: <span className="dbx-kitty__value" title={moneyTitle(summary?.grossNewValue)}>{moneyText(summary?.grossNewValue)}</span> },
-                        {
-                            key: 'achievement',
-                            label: 'Achievement',
-                            value: (
-                                <span className="dbx-kitty__achievement"
-                                    title={kittyHead?.target != null ? `${fullRs(kittyHead.targetActual)} ÷ ${fullRs(kittyHead.target)} base-tier target` : undefined}>
-                                    <span>
-                                        <strong className={`dbx-pct ${healthClass(pct)}`}>{formatPctKnown(pct)}</strong>
-                                        {kittyHead?.target != null && ` of ${compactRs(kittyHead.target)} base-tier target`}
-                                    </span>
-                                    <AchieveBar pct={pct} />
-                                </span>
-                            ),
-                        },
-                        { key: 'coverage', label: 'Targets', value: describeTargetCoverage(kittyHead?.coverage) },
-                    ]} />
-                <MobileDataCard title="Accounts" meta="Account counts for the month"
-                    fields={[
-                        { key: 'new', label: 'New accounts', value: countText(summary?.newAccounts) },
-                        { key: 'pre', label: 'Pre-matured accounts · pre_acc_total', value: countText(summary?.preMaturedAccounts) },
-                        { key: 'net', label: 'Net accounts · net_acc_total', value: countText(summary?.netAccounts) },
-                    ]} />
-                <MobileDataCard title="Kitty amounts" meta={JEWELDB_AMOUNTS}
-                    fields={[
-                        { key: 'pre', label: 'Pre-matured · pre_value_total', value: sourceAmount(summary?.preMaturedValue, 'pre_value_total') },
-                        { key: 'net', label: 'Net · net_value_total', value: sourceAmount(summary?.netValue, 'net_value_total') },
-                        {
-                            key: 'collection',
-                            label: 'Collection · collection_value',
-                            value: collectionStatus === 'storage_not_configured' ? 'Source not configured' : sourceAmount(summary?.collectionValue, 'collection_value'),
-                        },
-                    ]} />
-                {/* D-Main-Dashboard-mobile-39-7 (owner answer): "Redeemed into
-                    bills" only when the API says the source is available; the
-                    unconfirmed meaning is never stated over "Source not
-                    configured", and no bill count is invented. */}
-                <MobileDataCard title="Linked invoice sales" meta={linked?.available === true ? 'Redeemed into bills' : undefined}
-                    fields={[
-                        {
-                            key: 'linked',
-                            label: 'Linked invoice sales',
-                            value: linked?.available === true && isKnown(linked.value) ? amount(linked.value) : 'Source not configured',
-                        },
-                        {
-                            key: 'showrooms',
-                            label: 'Showrooms with Kitty records',
-                            value: isCount(summary?.observedShowrooms) && isCount(summary?.showrooms)
-                                ? `${fullN(summary.observedShowrooms)} of ${fullN(summary.showrooms)}` : 'No data',
-                        },
-                        ...(isCount(summary?.unattributedRows) && Number(summary.unattributedRows) > 0
-                            ? [{ key: 'unattributed', label: 'Rows without a showroom', value: `${fullN(summary.unattributedRows)} not in any showroom total` }]
-                            : []),
-                    ]} />
+                <KpiCard accent="neutral" className="dbx-kitty-kpi dbx-kitty-kpi--headline" data-kitty="gross"
+                    label="Gross new Kitty value"
+                    value={moneyText(summary?.grossNewValue)} title={moneyTitle(summary?.grossNewValue)}
+                    missing={!isKnown(summary?.grossNewValue)}
+                    sub={(
+                        <span className="dbx-kpi-lines">
+                            <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" target" />
+                            {sourceState && <span>{sourceState}</span>}
+                        </span>
+                    )} />
+                <KpiCard accent="neutral" className="dbx-kitty-kpi" data-kitty="accounts"
+                    label="New accounts opened" value={countText(summary?.newAccounts)} missing={!isCount(summary?.newAccounts)}
+                    sub="Each one queues a thank-you call for the enrolling RSO" />
+                <KpiCard accent="neutral" data-kitty="collections" className="dbx-kitty-kpi"
+                    label="Collection · collection_value"
+                    value={collectionValue} missing={collectionMissing}
+                    sub={`Amount ${JEWELDB_SOURCE} · meaning not yet confirmed`} />
+                {/* D-Main-Dashboard-mobile-39-7 (owner answer): the redeemed meaning
+                    is stated only when the API says the source is available; over
+                    'Source not configured' there is no sub-line asserting it. */}
+                <KpiCard accent="neutral" className="dbx-kitty-kpi" data-kitty="linked"
+                    label={linkedLabel}
+                    value={linkedValue} missing={!linkedAvailable}
+                    title={linkedAvailable ? moneyTitle(linked.value) : 'The linked invoice sales source is not connected yet'}
+                    sub={linkedAvailable ? linkedNote : undefined} />
             </ResponsiveGrid>
-        </>
+            {disclosure}
+        </div>
     );
 };
 

@@ -293,7 +293,7 @@ try {
     /* 7. Error: the server's sentence, no zero count, showroom still labelled. */
     coverageFail = true;
     await go('/stock/norm-coverage/gold-plain');
-    await section().getByText('Could Not Load Records', { exact: true }).waitFor({ timeout: 60000 });
+    await section().getByText('Could not load records', { exact: true }).waitFor({ timeout: 60000 });
     const errorText = await section().innerText();
     assert.match(errorText, /Synthetic coverage outage\. Try again shortly\./, 'the server message replaces the axios text');
     assert.doesNotMatch(errorText, /status code 500/);

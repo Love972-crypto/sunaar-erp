@@ -341,7 +341,7 @@ try {
     await main().getByText('The call did not reach the customer, so there is no answer to record.', { exact: true }).waitFor();
     await pick('Next step', 'Complete task');
     await page.getByRole('button', { name: 'Save call log', exact: true }).click();
-    await page.locator(':text-is("No Follow-ups In This Queue"):visible').waitFor();
+    await page.locator(':text-is("No follow-ups in this queue"):visible').waitFor();
     const call = report.writes.findLast((write) => write.endpoint.endsWith('/calls')).body;
     assert.equal(call.outcome, 'no_answer'); assert.equal(call.nextState, 'completed');
     assert.equal(Object.hasOwn(call, 'technicalState'), false); assert.equal(Object.hasOwn(call, 'durationSeconds'), false);
@@ -578,7 +578,7 @@ try {
         await table.waitFor();
         const loadingHeight = (await table.boundingBox()).height;
         mode = 'empty'; release();
-        await table.locator(queuePage ? ':text-is("No Follow-ups In This Queue"):visible' : '.app-data-table__empty:visible').waitFor();
+        await table.locator(queuePage ? ':text-is("No follow-ups in this queue"):visible' : '.app-data-table__empty:visible').waitFor();
         const emptyHeight = (await table.boundingBox()).height;
         mode = 'error'; await page.reload();
         const errorText = queuePage ? 'Follow-ups could not load' : 'Customer report could not load.';

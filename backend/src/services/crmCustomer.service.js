@@ -28,7 +28,7 @@
  * and the profile summary (crmInsights.service.js) apply the same current
  * overrides (U202): link_state 'manual' counts as linked. */
 import { pool } from '../config/db.js';
-import { operationalPagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
+import { exportPagination, operationalPagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { rsoEmpNumber } from '../utils/rso.js';
 import {
     calendarMonthsBefore, classifyInactivity, customerPurchaseSummaries, effectiveHistoryStart, INACTIVITY_BASIS,
@@ -38,13 +38,19 @@ import {
 } from './customerPurchaseHistory.service.js';
 import { readBillNetFreshness } from './paymentsStorage.service.js';
 import {
-    changeContactRestrictionTx, contactMasked, contactNotConfiguredError, CONTACT_REASON_MAX, CONTACT_RESTRICTION_SOURCES,
-    contactRestrictionJsonSql, contactRestrictionOf, isMissingContactColumns, maskContactFields, withContactColumns,
+    changeContactRestrictionTx, changeWhatsappConsentTx, contactMasked, contactNotConfiguredError, CONTACT_REASON_MAX,
+    CONTACT_RESTRICTION_SOURCES, contactRestrictionJsonSql, contactRestrictionOf, isMissingContactColumns,
+    isMissingWhatsappColumns, maskContactFields, whatsappConsentOf, WHATSAPP_CONSENT_STATES, whatsappNotConfiguredError,
+    withContactColumns,
 } from './contactPrivacy.service.js';
 import { ENTITY_REASON_MAX, ENTITY_TYPES, withEntityChangeTx, writeEntityChangeTx } from './entityChange.service.js';
 import {
-    canManageLinks, isMissingLinkOverrides, linkOverrideStatus, manualLinkSql, sourceLinkAppliesSql, withLinkOverrides,
+    canManageLinks, identityGroupCtes, IDENTITY_LINK_ENTITY, isMissingLinkOverrides, linkOverrideStatus, manualLinkSql,
+    sourceLinkAppliesSql, withLinkOverrides,
 } from './crmLinkOverrides.service.js';
+import {
+    junkMobileReason, linkableMobile, linkableMobileValueSql, MOBILE_LINK_RULE_BASIS, MOBILE_LINK_RULE_LABEL,
+} from './mobileIdentity.service.js';
 
 /* Contact masking lives in contactPrivacy.service.js (W9-02): one masking
    rule. These re-exports keep this module's public names for its callers. */
@@ -208,13 +214,16 @@ export const withCustomerScope = async (user, options, run) => {
 
 export const CUSTOMER_OUT_OF_SCOPE_MESSAGE = 'Customer not found or outside your access.';
 
-/** Scope-first identity: { identity: { id, branch_id, customer_id, unique_customer_id }, access_scope }, else 404. */
+/** Scope-first identity: { identity: { id, branch_id, customer_id, unique_customer_id, mobile }, access_scope }, else 404.
+ *  OB-23: the mobile comes with it, because the linked-identity fallback that
+ *  runs when the override storage is missing has only the JavaScript rule to
+ *  work with and needs the number to apply it. */
 export const customerIdentity = async (user, uniqueCustomerId) => {
     const key = typeof uniqueCustomerId === 'string' ? uniqueCustomerId.trim() : '';
     if (!isCustomerKey(key)) fail('A valid customer reference is required.');
     const { rows, scope } = await withCustomerScope(user, { alias: 'c', start: 2 }, async (current) => ({
         ...(await pool.query(`
-        SELECT c.id, c.branch_id, c.customer_id, c.unique_customer_id
+        SELECT c.id, c.branch_id, c.customer_id, c.unique_customer_id, c.mobile
           FROM crm.v_customers c
          WHERE c.unique_customer_id=$1 AND ${current.sql}
          LIMIT 1`, [key, ...current.params])),
@@ -387,8 +396,19 @@ export const directorySearchTerms = (q) => {
 const digitsSql = (column) => `regexp_replace(COALESCE(${column}, ''), '\\D', '', 'g')`;
 /** Last 10 mobile digits, the only phone comparison the directory makes (never a merge). */
 export const mobileLast10Sql = (column) => `right(${digitsSql(column)}, 10)`;
-/** True when a mobile has enough digits to compare at all: the one definition,
- *  shared with crmInsights so the two never drift. */
+/** True when a mobile has enough digits to COMPARE at all: the one definition,
+ *  shared with crmInsights so the two never drift.
+ *
+ *  This is the "comparable for display" rule, NOT the linking rule, and the two
+ *  must never be folded together (OB-23, 20-Sep-2026). It answers "may I show
+ *  that these records carry the same digits?" and is deliberately loose: it
+ *  accepts 9999999999 and every other placeholder, because telling staff that a
+ *  number is shared with 400 other records is exactly how they learn it is a
+ *  placeholder. Whether two records are ONE PERSON is decided only by
+ *  mobileIdentity.service.js (linkableMobile / linkableMobileSql), which
+ *  rejects those placeholders. So Customer 360 can truthfully say "Mobile
+ *  shared with N other records" for 9999999999 AND say that this ID never
+ *  links: they are two different questions about the same digits. */
 export const comparableMobileSql = (column) => `length(${digitsSql(column)}) >= 10`;
 
 /* ── Grouped CTEs. `display` restricts to the page keys; otherwise the CTE is
@@ -693,15 +713,81 @@ const MATCH_RANK_ARMS = (search, { contactSubstring = true } = {}) => {
     };
 };
 
+/* ─── OB-23 review fix, 21-Sep-2026: ONE identity resolution ──────────────
+   A Customer Directory read builds identity groups TWICE - once
+   population-wide, to FILTER on the cohort (statement 1), and once for the
+   page's fifteen rows, to DISPLAY it (statement 3). They must be the same
+   answer or the screen contradicts itself: a row listed under "First observed"
+   that prints "Existing".
+
+   The 21-Sep review found they could disagree for a SCOPE-LIMITED viewer.
+   crmLinkOverrides.identityGroupCtes resolves an admin's 'link' override by
+   self-joining the population its `where` selects, so a population narrowed to
+   the viewer's own showrooms simply LOSES an anchor that sits elsewhere: the
+   record silently falls to the "stands alone" arm and gets a different person,
+   a different earliest purchase and a different cohort from the one the row
+   shows. Statement 3 resolved the same anchor over the whole customer table.
+
+   THE RULE, one way, for both: resolve the identity over the rows in question
+   PLUS the anchors their own overrides name - whatever showroom those anchors
+   sit at - and apply the viewer's scope to the DATA afterwards. That is
+   already what the other caller of the shared helper does (crmCustomerMis's
+   "New to Sunaar" basis passes no `where` at all and scopes its bills through
+   the roster), and it is what the owner's rule requires: identity is a fact
+   about the person, not about who is looking, and a viewer is never shown a
+   showroom they cannot open but IS told a linked ID exists there
+   (cohort_records_outside_scope).
+
+   An anchor row joins the population so the rule can read its mobile. It never
+   reaches a figure: statement 1 filters `identity_member` by the viewer's
+   scope and statement 3 aggregates FILTER (WHERE <scope>).
+
+   `rowsSql(alias)` is trusted SQL naming the rows the statement is about. */
+const identityAnchorCte = (name, rowsSql) => `${name} AS (
+        SELECT DISTINCT lo.customer_id AS anchor_id
+          FROM crm.v_customer_link_current lo
+          JOIN crm.v_customers c ON c.unique_customer_id = lo.entity_key
+         WHERE ${manualLinkSql(IDENTITY_LINK_ENTITY, 'lo')}
+           AND lo.customer_id IS NOT NULL
+           AND (${rowsSql('c')})
+    )`;
+
+/**
+ * The identity-group CTEs for one directory statement: the anchor CTE (only
+ * when the override storage is there - without it nothing links manually) and
+ * crmLinkOverrides.identityGroupCtes over `rows OR their anchors`.
+ * Returns an array of CTE bodies, in order, WITHOUT a leading WITH.
+ */
+const directoryIdentityCtes = ({ baseName, name, anchorCte, rowsSql, linkOverrides }) => {
+    const where = linkOverrides
+        ? `(${rowsSql('c')})
+            OR c.id IN (SELECT anchor_id FROM ${anchorCte})`
+        : rowsSql('c');
+    return [
+        linkOverrides ? identityAnchorCte(anchorCte, rowsSql) : null,
+        identityGroupCtes({
+            baseName, name, source: 'crm.v_customers c', where, linkOverrides, linkableMobileValue: linkableMobileValueSql,
+        }),
+    ].filter(Boolean);
+};
+
 /**
  * Statement 1: the page of customer keys with total and exact-match counts
  * (window counts over the filtered set). `scope` is a customerScope result on
  * alias c numbered from $1. `contactSubstring` false limits contact search to
  * exact values (masked viewers). `linkOverrides` false reads source links
  * only (the override migration is not applied). Returns { sql, params, needs }.
+ *
+ * `pageSize` is the screen's fixed 15 (PAGINATION_PAGE_SIZE) unless the caller
+ * is building a file: an export asks for the bounded export page (GAP-07,
+ * utils/pagination.js exportPagination), because looping this read fifteen
+ * customers at a time would cost one list + display + purchase-summary +
+ * freshness round trip per fifteen rows — thousands of sequential requests on
+ * a real segment, which is the unbounded spinner GAP-07 removed elsewhere.
  */
 export const buildDirectoryPageStatement = ({
     filters, scope, clock, available = { tasks: true, calls: true }, page = 1, contactSubstring = true, linkOverrides = true,
+    pageSize = PAGINATION_PAGE_SIZE,
 }) => {
     const search = directorySearchTerms(filters.q);
     const needs = directoryNeeds(filters);
@@ -738,11 +824,45 @@ export const buildDirectoryPageStatement = ({
         fixed.push(clock.asOf, clock.months3, clock.months6, clock.months12);
         const n = scope.params.length;
         const [asOf, m3, m6, m12] = [1, 2, 3, 4].map((offset) => `$${n + offset}`);
-        ctes.push(`roster AS (
+        /* OB-23 (owner batch 12, clause 5: "the Customer directory ... uses the
+           linked identity"). The COHORT is a fact about the PERSON - somebody
+           who bought at another showroom last year is not "first observed" here
+           this year - so it is read over the linked identity. The rule is
+           crmLinkOverrides.identityGroupCtes, the SAME one the Customer MIS
+           "New to Sunaar" basis uses; there is no second copy.
+
+           SCOPE (corrected 21-Sep-2026, review fix): the RULE runs over this
+           viewer's rows AND the anchors their own overrides name, through the
+           shared directoryIdentityCtes, so it is the same answer statement 3
+           displays. The viewer's scope is applied to the DATA one CTE below -
+           a person's group can still never contain a showroom record the
+           viewer could not open on their own. Records they cannot open are
+           counted, never read: the row carries cohort_records_outside_scope
+           and the screen says so. */
+        ctes.push(...directoryIdentityCtes({
+            baseName: 'identity_base', name: 'identity_group', anchorCte: 'scoped_anchor',
+            rowsSql: () => scope.sql, linkOverrides,
+        }), `base_person AS (
+        SELECT DISTINCT g.person_key FROM identity_group g JOIN base b ON b.id = g.id
+    )`, `identity_member AS (
+        -- THE SCOPE, on the DATA. identity_group also carries the anchors a
+        -- 'link' override names, which may sit at a showroom this viewer
+        -- cannot open: they gave the rule the anchor's mobile and stop here,
+        -- so no figure below is ever read over a record outside the scope.
+        SELECT g.id, g.unique_customer_id, g.branch_id, g.person_key
+          FROM identity_group g
+          JOIN base_person p ON p.person_key = g.person_key
+          JOIN crm.v_customers c ON c.id = g.id
+         WHERE ${scope.sql}
+    )`, `roster AS (
         -- HISTORICAL join (no is_active filter): a closed showroom's past bills stay in purchase
         -- history, as in the Customer MIS roster and qualifiedBillsSql. Only listed showrooms are read.
+        -- OB-23: the showrooms of the LINKED records too, not only the filtered
+        -- page's own - or a person's earlier purchase at a showroom outside the
+        -- current FILTER would be invisible and they would be called "first
+        -- observed" when they are not.
         SELECT r.id, r.code, r.active_since FROM core.v_active_branches r
-         WHERE r.id IN (SELECT DISTINCT branch_id FROM base)
+         WHERE r.id IN (SELECT DISTINCT branch_id FROM identity_member)
     )`, purchaseHistoryCtesForRoster({ rosterCte: 'roster', asOfParam: asOf, linkOverrides }), `purchase AS (
         -- U202: a bill a current manual link gives this customer ('manual') counts like a direct one.
         SELECT q.unique_customer_id, COUNT(*)::int AS eligible_bill_count,
@@ -751,6 +871,15 @@ export const buildDirectoryPageStatement = ({
           FROM qualified_bills q
          WHERE ${linkOverrides ? `q.link_state IN ${LINKED_BILL_STATES_SQL}` : "q.link_state = 'direct'"}
          GROUP BY q.unique_customer_id
+    )`, `person_purchase AS (
+        -- OB-23: the person's FIRST observed qualifying purchase across the
+        -- linked records this viewer can open. MIN, so one record's earlier
+        -- purchase decides for the person; a record with none contributes
+        -- nothing and is never read as a zero or as "no purchase".
+        SELECT m.person_key, MIN(p.first_qualifying_purchase) AS first_qualifying_purchase
+          FROM identity_member m
+          LEFT JOIN purchase p ON p.unique_customer_id = m.unique_customer_id
+         GROUP BY m.person_key
     )`, `heal_gaps AS (
         -- salesCoverageGapSql per showroom: coverage is incomplete for a customer when a pending or stuck
         -- sales heal cell falls on or after their creation date, i.e. last_gap >= created_date.
@@ -760,10 +889,16 @@ export const buildDirectoryPageStatement = ({
          GROUP BY hq.branch_code
     )`);
         joins.push('LEFT JOIN purchase p ON p.unique_customer_id = b.unique_customer_id',
+            'LEFT JOIN identity_group ig ON ig.id = b.id',
+            'LEFT JOIN person_purchase pp ON pp.person_key = ig.person_key',
             'LEFT JOIN roster r ON r.id = b.branch_id', 'LEFT JOIN heal_gaps g ON g.branch_code = r.code');
         columns.push('p.last_qualifying_purchase', 'p.eligible_net', 'COALESCE(p.eligible_bill_count, 0) AS eligible_bill_count',
-            `CASE WHEN p.first_qualifying_purchase IS NULL THEN 'unknown'
-                  WHEN p.first_qualifying_purchase < {{cohort_from}}::date THEN 'existing'
+            /* OB-23: over pp (the PERSON), not p (this showroom record). The
+               inactivity bucket below stays per record, with the per-record
+               money it sits beside; the payload and the screen say which is
+               which (DIRECTORY_BASIS). */
+            `CASE WHEN pp.first_qualifying_purchase IS NULL THEN 'unknown'
+                  WHEN pp.first_qualifying_purchase < {{cohort_from}}::date THEN 'existing'
                   ELSE 'first_observed' END AS cohort`,
             `${inactivityBucketSql({
                 lastPurchase: 'p.last_qualifying_purchase',
@@ -841,14 +976,15 @@ export const buildDirectoryPageStatement = ({
         callback: filters.callback,
         outcome: filters.outcome,
         occasion_days: OCCASION_DAYS[filters.occasion] ?? null,
-        page_limit: PAGINATION_PAGE_SIZE,
-        page_offset: (page - 1) * PAGINATION_PAGE_SIZE,
+        page_limit: pageSize,
+        page_offset: (page - 1) * pageSize,
     }, fixed);
     return { ...bound, needs };
 };
 
 /**
- * Statement 2: display figures for the page keys (at most 15), in page order.
+ * Statement 2: display figures for the page keys (the screen's 15, or one
+ * bounded export page), in page order.
  * `otherScope` is a customerScope on alias o numbered from $1: shared-mobile
  * counts only count records the viewer may open. `linkOverrides` adds the
  * manual links (and their counts); `contactColumns` false leaves the
@@ -938,18 +1074,94 @@ export const buildDirectoryDisplayStatement = ({
     }, otherScope.params);
 };
 
-const pageEnvelope = (rows, total, page) => ({
+/* ─── OB-23: the linked identity of the page's fifteen rows ───────────────
+   Statement 3 of one directory read. The COHORT is a fact about the PERSON,
+   so the screen's cohort must be the person's - and it must agree, row for
+   row, with the cohort the page statement FILTERS on. Both read the same
+   rule, through the same shared directoryIdentityCtes above, with the same
+   anchor policy; this one answers for fifteen keys, cheaply, so an unfiltered
+   directory page never pays for the population-wide scan.
+
+   WHAT LEAVES IT: for each page row, the person key, the linked records THIS
+   VIEWER CAN OPEN (their customer keys, which the purchase summaries are then
+   read over), and a COUNT of the members they cannot. No id, code, name or
+   date of an out-of-scope record ever leaves the statement - the same promise
+   crmCustomer.linkedIdentityTotal makes for one profile.
+
+   $1 the page's customer keys; the viewer's scope follows from $2 on alias c. */
+export const buildDirectoryIdentityStatement = ({ rows, scope, linkOverrides = true }) => {
+    const overrideCte = linkOverrides ? `ov AS (
+        SELECT lo.entity_key AS unique_customer_id, lo.action, lo.customer_id AS anchor_id
+          FROM crm.v_customer_link_current lo
+         WHERE lo.entity_type = '${IDENTITY_LINK_ENTITY}'
+    ), ` : '';
+    /* An admin's manual links INTO one of these people. The override table is
+       an exception list, so this arm is small; without the storage it is
+       nothing at all. */
+    const manualArm = linkOverrides ? `
+        UNION
+        SELECT k.person_key, c.id, c.unique_customer_id, c.branch_id, c.cust_id AS customer_id, c.rso_emp_code
+          FROM (SELECT DISTINCT person_key FROM page_key) k
+          JOIN (SELECT o.unique_customer_id,
+                       COALESCE('M:'||${linkableMobileValueSql('a.mobile')}, 'C:'||a.id::text) AS person_key
+                  FROM ov o JOIN crm.customers a ON a.id = o.anchor_id
+                 WHERE o.action = 'link') m ON m.person_key = k.person_key
+          JOIN crm.customers c ON c.unique_customer_id = m.unique_customer_id` : '';
+    /* THE person key, from the one shared helper - no second CASE lives here.
+       The population is the page's keys plus the anchors their own overrides
+       name, exactly as statement 1 builds it, so an anchor at a showroom this
+       viewer cannot open still resolves and both statements get the same
+       person. The scope is applied to the DATA, in the aggregate below. */
+    const rowsSql = (alias) => `${alias}.unique_customer_id = ANY($1::text[])`;
+    const identityCtes = directoryIdentityCtes({
+        baseName: 'seed_base', name: 'seed_key', anchorCte: 'seed_anchor', rowsSql, linkOverrides,
+    });
+    const sql = `WITH ${overrideCte}${identityCtes.join(',\n    ')},
+    page_key AS (
+        /* The page's own rows. seed_key also holds the anchor records, which
+           were there so the rule could read their mobile; they are not page
+           rows and go no further. */
+        SELECT g.id, g.unique_customer_id AS row_key, g.person_key
+          FROM seed_key g
+         WHERE ${rowsSql('g')}
+    ), member AS (
+        /* The record itself is always a member. */
+        SELECT k.person_key, c.id, c.unique_customer_id, c.branch_id, c.cust_id AS customer_id, c.rso_emp_code
+          FROM page_key k JOIN crm.customers c ON c.id = k.id
+        UNION
+        /* The automatic mobile group. The BARE indexed expression
+           (idx_customers_mobile_last10), as linkedIdentitySql uses: the right
+           side already passed the full linkable rule, so nothing junk and
+           nothing outside 6-9 can be on it. A record with an override of its
+           own left the automatic group. */
+        SELECT k.person_key, c.id, c.unique_customer_id, c.branch_id, c.cust_id AS customer_id, c.rso_emp_code
+          FROM (SELECT DISTINCT person_key FROM page_key WHERE person_key LIKE 'M:%') k
+          JOIN crm.customers c ON ${mobileLast10Sql('c.mobile')} = substring(k.person_key FROM 3)
+         WHERE ${linkOverrides ? `NOT EXISTS (SELECT 1 FROM ov o WHERE o.unique_customer_id = c.unique_customer_id)` : 'TRUE'}${manualArm}
+    )
+    SELECT k.row_key, k.person_key,
+           COUNT(*)::int AS members_total,
+           COUNT(*) FILTER (WHERE ${scope.sql})::int AS members_in_scope,
+           COALESCE(array_agg(c.unique_customer_id) FILTER (WHERE ${scope.sql}), ARRAY[]::text[]) AS member_keys
+      FROM page_key k JOIN member c ON c.person_key = k.person_key
+     GROUP BY k.row_key, k.person_key`;
+    return { sql, params: [rows.map((row) => row.unique_customer_id), ...scope.params] };
+};
+
+const pageEnvelope = (rows, total, page, pageSize = PAGINATION_PAGE_SIZE) => ({
     rows,
     total: Number(total),
     page,
-    perPage: PAGINATION_PAGE_SIZE,
-    pages: Math.ceil(Number(total) / PAGINATION_PAGE_SIZE),
+    perPage: pageSize,
+    pages: Math.ceil(Number(total) / pageSize),
 });
 
-/* A clamped page: out-of-range requests land on the last page (page 1 when empty). */
-const clampedPage = (total, requestedPage) => {
+/* A clamped page: out-of-range requests land on the last page (page 1 when
+   empty). `pageSize` is the size the caller actually read with, so an export
+   page is clamped against its own pages and never against the screen's 15. */
+const clampedPage = (total, requestedPage, pageSize = PAGINATION_PAGE_SIZE) => {
     const requested = operationalPagination({ page: requestedPage });
-    return Math.min(requested.page, Math.max(1, Math.ceil(total / requested.perPage)));
+    return Math.min(requested.page, Math.max(1, Math.ceil(total / pageSize)));
 };
 
 /* Purchase-based filters and sorts (cohort, inactivity, last_purchase,
@@ -1110,7 +1322,29 @@ const cohortOf = (firstPurchase, fyStart) => {
     return firstPurchase < fyStart ? 'existing' : 'first_observed';
 };
 
-export const directory = async ({ user, page: requestedPage, ...input } = {}) => {
+/* OB-23 (clause 5) and the review follow-up of 21-Sep-2026: the directory
+   shows TWO BASES in one row, so it says which is which rather than leaving a
+   reader to assume. The money and the inactivity bucket are THIS showroom
+   customer ID's - a person's total shown on two rows would invite a reader to
+   add them. The COHORT is the person's, because "first observed this year" is
+   a fact about a person, not about a showroom record. Customer 360 totals the
+   whole linked identity, and this sentence is what stops the two screens
+   reading as a contradiction. */
+export const DIRECTORY_BASIS_NOTE = 'Figures in this list are for this showroom’s customer ID. '
+    + 'The cohort follows the linked identity, and Customer 360 totals every linked ID you can open.';
+
+/**
+ * The directory page a screen or an export reads.
+ *
+ * GAP-15: `export: true` switches ONLY the page size, to the bounded export
+ * page (`perPage`, capped at EXPORT_PAGE_SIZE). Every filter, scope, mask and
+ * statement is the one the screen uses, so export rights are view rights and
+ * the file can never show a row the screen would not. Without it the download
+ * would loop the fixed-15 route once per fifteen customers.
+ */
+export const directory = async ({
+    user, page: requestedPage, export: exporting = false, perPage: requestedPerPage, ...input
+} = {}) => {
     customerScope(user);
     const filters = parseDirectoryFilters(input);
     const clock = directoryClock();
@@ -1118,6 +1352,7 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
     const masked = contactMasked(user);
     await assertActiveShowrooms(filters.branchIds);
     const available = { tasks: true, calls: true };
+    const pageSize = exporting ? exportPagination({ perPage: requestedPerPage }).perPage : PAGINATION_PAGE_SIZE;
     const firstPage = operationalPagination({ page: requestedPage }).page;
     const search = directorySearchTerms(filters.q);
     let contactConfigured = true;
@@ -1128,7 +1363,7 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
         const listed = await withCustomerScope(user, { alias: 'c', start: 1 }, (scope) => withoutMissingWorkflowTables(
             available, { tasks: needs.callbacks, calls: needs.outcome }, async () => {
                 const readPage = (page) => readPageStatement(buildDirectoryPageStatement({
-                    filters, scope, clock, available, page, contactSubstring: !masked, linkOverrides,
+                    filters, scope, clock, available, page, contactSubstring: !masked, linkOverrides, pageSize,
                 }));
                 let page = firstPage;
                 let rows = await readPage(page);
@@ -1137,7 +1372,7 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
                     // Out of range: learn the total from page 1, then land on the last page.
                     const probe = await readPage(1);
                     head = probe[0];
-                    page = clampedPage(Number(head?.total_count || 0), page);
+                    page = clampedPage(Number(head?.total_count || 0), page, pageSize);
                     rows = page === 1 ? probe : await readPage(page);
                 }
                 return {
@@ -1150,6 +1385,27 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
             }));
 
         const keys = listed.rows.map((row) => row.unique_customer_id);
+        /* OB-23: the linked identity of the page's rows, BEFORE the purchase
+           summaries, because the cohort is read over the person's keys and a
+           figure must not start before the set it covers is known. A failed
+           read falls back to this showroom record and says so on the row
+           (cohort_covers), exactly as Customer 360's rollup does - it never
+           guesses a link. */
+        const identity = listed.rows.length ? await withCustomerScope(user, { alias: 'c', start: 2 }, async (scope) => {
+            const statement = buildDirectoryIdentityStatement({ rows: listed.rows, scope, linkOverrides });
+            const { rows } = await pool.query(statement.sql, statement.params);
+            return { state: 'ok', rows };
+        }).catch((error) => {
+            if (linkOverrides && isMissingLinkOverrides(error)) throw error;
+            console.warn(`[crm-directory] linked identity unavailable: ${error.message}`);
+            return { state: 'failed', rows: [] };
+        }) : { state: 'ok', rows: [] };
+        const identityByKey = new Map(identity.rows.map((row) => [row.row_key, row]));
+        /* The purchase summaries cover the page's own keys AND every linked key
+           the viewer can open, so the person's FIRST purchase can be found
+           wherever it happened. At most a few dozen keys, one statement. */
+        const purchaseKeys = [...new Set([...keys,
+            ...identity.rows.flatMap((row) => (Array.isArray(row.member_keys) ? row.member_keys : []))])];
         const [display, purchase, freshness, unlinked] = await Promise.all([
             listed.rows.length
                 ? withContactColumns((contactColumns) => withCustomerScope(user, { alias: 'o', start: 1 }, (otherScope) => withoutMissingWorkflowTables(
@@ -1164,7 +1420,7 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
                 : [],
             /* Eligible-bill figures for the visible page only (at most 15 keys, one
                statement). A failure leaves them null and is reported in sections. */
-            customerPurchaseSummaries({ keys: keys.filter(isCustomerKey), asOf: clock.asOf, linkOverrides }).then(
+            customerPurchaseSummaries({ keys: purchaseKeys.filter(isCustomerKey), asOf: clock.asOf, linkOverrides }).then(
                 (summaries) => ({ state: 'ok', summaries }),
                 (error) => {
                     console.warn(`[crm-directory] purchase history unavailable: ${error.message}`);
@@ -1173,11 +1429,30 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
             readBillNetFreshness(),
             search ? unlinkedBillMatches({ q: search.exact, filters, accessScope: listed.access_scope, user, linkOverrides }) : null,
         ]);
-        return { listed, display, purchase, freshness, unlinked };
+        return { listed, display, purchase, freshness, unlinked, identity, identityByKey };
     };
-    const { value: { listed, display, purchase, freshness, unlinked }, linkOverrides } = await withLinkOverrides(read);
+    const { value: { listed, display, purchase, freshness, unlinked, identity, identityByKey }, linkOverrides } = await withLinkOverrides(read);
 
     const byKey = new Map(display.map((row) => [row.unique_customer_id, row]));
+    /* OB-23: one row's cohort, and the honest statement of what it covered.
+       `cohort_records_outside_scope` is a COUNT of linked IDs this viewer
+       cannot open: never silently included (a scope leak) and never silently
+       dropped (a part presented as the whole). */
+    const cohortFor = (row) => {
+        const person = identity.state === 'ok' ? identityByKey.get(row.unique_customer_id) ?? null : null;
+        const memberKeys = person && Array.isArray(person.member_keys) && person.member_keys.length
+            ? person.member_keys : [row.unique_customer_id];
+        const firsts = purchase.state === 'ok'
+            ? memberKeys.map((key) => purchase.summaries.get(key)?.first_qualifying_purchase).filter(Boolean).sort()
+            : [];
+        const covered = purchase.state === 'ok';
+        return {
+            cohort: covered ? cohortOf(firsts[0] ?? null, clock.fyStart) : null,
+            cohort_covers: person ? ROLLUP_BASIS : ONE_RECORD_BASIS,
+            cohort_records: person ? person.members_in_scope : 1,
+            cohort_records_outside_scope: person ? Math.max(0, person.members_total - person.members_in_scope) : null,
+        };
+    };
     const merged = listed.rows.map((listedRow) => {
         const row = byKey.get(listedRow.unique_customer_id);
         if (!row) return null; // removed by a sync between the two statements
@@ -1201,7 +1476,13 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
             ...Object.fromEntries(PURCHASE_SUMMARY_FIELDS.map((field) => [field, summary?.[field] ?? null])),
             match_rank: listedRow.match_rank,
             match_type: listedRow.match_type,
-            cohort: summary ? cohortOf(summary.first_qualifying_purchase, clock.fyStart) : null,
+            /* OB-23: the cohort covers the LINKED IDENTITY - the earliest
+               qualifying purchase across the records this viewer can open.
+               MIN, so one record's earlier purchase decides for the person; a
+               record with no purchase contributes nothing and is never read as
+               "no purchase". A failed purchase part leaves it null, never a
+               guessed bucket. */
+            ...cohortFor(row),
             inactivity_bucket: inactivity?.inactivity_bucket ?? null,
             inactivity_reason: inactivity?.inactivity_reason ?? null,
             history_start: historyStart,
@@ -1210,7 +1491,10 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
     }).filter(Boolean);
 
     return {
-        ...pageEnvelope(merged, listed.total, listed.page),
+        ...pageEnvelope(merged, listed.total, listed.page, pageSize),
+        /* Which page size this read used, so a looping export can tell that the
+           server honoured its request instead of silently clamping to 15. */
+        export: exporting,
         access_scope: listed.access_scope,
         contact_masked: masked,
         contact_search: masked ? 'exact_only' : 'full',
@@ -1236,7 +1520,19 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
         history_basis: 'all_available_linked_records',
         purchase_history_basis: PURCHASE_HISTORY_BASIS,
         purchase_history_as_of: clock.asOf,
-        cohort_period: { from: clock.fyStart, to: clock.asOf, basis: 'first_observed_qualifying_purchase_in_financial_year_to_date' },
+        cohort_period: {
+            from: clock.fyStart, to: clock.asOf, basis: 'first_observed_qualifying_purchase_in_financial_year_to_date',
+            /* OB-23: across the linked showroom customer IDs the viewer can open. */
+            covers: ROLLUP_BASIS,
+        },
+        /* Which basis each column of this list rests on, in the payload, so no
+           screen has to guess and no reader has to (OB-23 + review 21-Sep). */
+        directory_basis: {
+            money: ONE_RECORD_BASIS,
+            inactivity: ONE_RECORD_BASIS,
+            cohort: ROLLUP_BASIS,
+            note: DIRECTORY_BASIS_NOTE,
+        },
         inactivity: {
             basis: INACTIVITY_BASIS, as_of: clock.asOf,
             thresholds: { months_3: clock.months3, months_6: clock.months6, months_12: clock.months12 },
@@ -1247,6 +1543,10 @@ export const directory = async ({ user, page: requestedPage, ...input } = {}) =>
         sections: {
             linked_bills: 'ok',
             purchase_history: purchase.state,
+            /* OB-23: the linked identity behind the cohort column. 'failed'
+               means the rows fell back to their own showroom record and SAY so
+               (cohort_covers), never that a link was guessed. */
+            cohort_identity: identity.state,
             callbacks: available.tasks ? 'ok' : STORAGE_NOT_CONFIGURED,
             last_outcome: available.calls ? 'ok' : STORAGE_NOT_CONFIGURED,
             unlinked_bill_matches: unlinked ? unlinked.status : 'not_requested',
@@ -1595,7 +1895,14 @@ const billLink = (billExpr, invoiceExpr) => `jsonb_build_object('type','bill','u
 const KITTY_SECTION_COLUMNS = Object.freeze([
     'source_record_key', 'scheme_account_no', 'scheme_group_id', 'scheme_type', 'scheme_amount', 'maturity_amount', 'enrollment_date', 'maturity_date',
     'account_close_date', 'group_status', 'maturity_type', 'installment_amount', 'total_installments', 'paid_installments',
-    'pending_installments', 'last_payment_date', 'draw_date', 'rso_name', 'seen_now', 'last_seen_at', 'is_actionable',
+    'pending_installments', 'last_payment_date', 'draw_date', 'rso_name',
+    /* rso_emp_code is NOT a Kitty LIST column (the list projects
+       KITTY_SECTION_FIELDS): it is here so crmInsights.relationshipOwnerSql can
+       read the RSO of a Kitty enrolment over this EFFECTIVE set rather than over
+       the raw source table - an account an admin moved away must stop deciding
+       the relationship owner, and one moved in must start. */
+    'rso_emp_code',
+    'seen_now', 'last_seen_at', 'is_actionable',
 ]);
 const KITTY_SECTION_FIELDS = `k.source_record_key, k.scheme_account_no, k.scheme_group_id, k.scheme_type, k.scheme_amount, k.maturity_amount,
             k.enrollment_date::text AS enrollment_date, k.maturity_date::text AS maturity_date,
@@ -1603,18 +1910,32 @@ const KITTY_SECTION_FIELDS = `k.source_record_key, k.scheme_account_no, k.scheme
             k.installment_amount, k.total_installments, k.paid_installments, k.pending_installments,
             k.last_payment_date::text AS last_payment_date, k.draw_date::text AS draw_date,
             k.rso_name, k.seen_now, k.last_seen_at, k.is_actionable`;
-/* W10-02: the Kitty accounts of one customer (placeholders `branch` and
-   `code`, a SQL text each) as a subquery aliased k with the columns above,
-   _branch_id and customer_id of the customer the account now counts for,
-   the source customer code, and the link method. Source links apply unless
-   an override exists; current manual links add accounts. The profile's
-   Kitty counts (crmInsights KITTY_SUMMARY) read the same set (U220). */
-export const effectiveKittyFrom = (branch, code) => `(
+/* The (showroom, customer code) pairs of a linked identity, as one SQL
+   predicate. OB-23: positional unnest, NEVER branch = ANY(...) AND code =
+   ANY(...) - that cross product would pick up a DIFFERENT customer who
+   happens to carry one record's code at another record's showroom. */
+export const customerPairsSql = (branchExpr, codeExpr, branchesParam, codesParam) =>
+    `(${branchExpr}, ${codeExpr}) IN (SELECT p.b, p.c FROM unnest(${branchesParam}::int[], ${codesParam}::text[]) AS p(b, c))`;
+
+/* W10-02: the Kitty accounts of one customer as a subquery aliased k with the
+   columns above, _branch_id and customer_id of the customer the account now
+   counts for, the source customer code, and the link method. Source links
+   apply unless an override exists; current manual links add accounts. The
+   profile's Kitty counts (crmInsights KITTY_SUMMARY) read the same set (U220).
+
+   OB-23 (owner decision 20-Sep-2026): `branches` and `codes` are SQL int[] and
+   text[] expressions read POSITIONALLY as pairs, so the set can be one
+   showroom record or a whole linked identity. NO ACCOUNT CAN BE COUNTED
+   TWICE: an account is either source-linked to exactly one pair (and only
+   while it has no override at all) or given to exactly one customer by the
+   one current manual link, and crm.v_customer_link_current is DISTINCT ON
+   (entity_type, entity_key). */
+export const effectiveKittyFrom = (branches, codes) => `(
             SELECT ${KITTY_SECTION_COLUMNS.map((column) => `s.${column}`).join(', ')},
                    s._branch_id, s.customer_id, s.customer_id AS source_customer_id, 'direct'::text AS link_method,
                    NULL::bigint AS link_override_id, NULL::text AS link_reason, NULL::text AS linked_by_name, NULL::timestamptz AS linked_at
               FROM kitty.scheme_customer_accounts s
-             WHERE s._branch_id = ${branch} AND s.customer_id = ${code}
+             WHERE ${customerPairsSql('s._branch_id', 's.customer_id', branches, codes)}
                AND ${sourceLinkAppliesSql('kitty_account', 's.source_record_key')}
             UNION ALL
             SELECT ${KITTY_SECTION_COLUMNS.map((column) => `s.${column}`).join(', ')},
@@ -1622,7 +1943,8 @@ export const effectiveKittyFrom = (branch, code) => `(
                    lo.id, lo.reason, lo.actor_name, lo.created_at
               FROM crm.v_customer_link_current lo
               JOIN kitty.scheme_customer_accounts s ON s.source_record_key = lo.entity_key
-             WHERE ${manualLinkSql('kitty_account', 'lo')} AND lo.customer_branch_id = ${branch} AND lo.customer_code = ${code}
+             WHERE ${manualLinkSql('kitty_account', 'lo')}
+               AND ${customerPairsSql('lo.customer_branch_id', 'lo.customer_code', branches, codes)}
           ) k`;
 
 const kittyTimelineArm = (overrides) => timelineArm({
@@ -1630,7 +1952,9 @@ const kittyTimelineArm = (overrides) => timelineArm({
     when: dateEvent('v.day'), reference: 'k.scheme_account_no', actor: 'k.rso_name', status: 'k.group_status',
     detail: overrides ? "v.label||CASE WHEN k.link_method='manual' THEN ' · manually linked' ELSE '' END" : 'v.label',
     link: "jsonb_build_object('type','kitty_account','source_record_key',k.source_record_key)",
-    from: `FROM ${overrides ? effectiveKittyFrom('{{branch}}::int', '{{code}}::text') : 'kitty.scheme_customer_accounts k'}
+    /* The timeline stays THIS showroom record (OB-23 rollup boundary), so it
+       passes a one-element pair set. */
+    from: `FROM ${overrides ? effectiveKittyFrom('ARRAY[{{branch}}::int]', 'ARRAY[{{code}}::text]') : 'kitty.scheme_customer_accounts k'}
          CROSS JOIN LATERAL (VALUES ('kitty_opened', k.enrollment_date, 'Kitty opened'),
                                    ('kitty_closed', k.account_close_date, 'Kitty closed'),
                                    ('kitty_last_payment_source_reported', k.last_payment_date, 'Last Kitty payment (source-reported)')) AS v(kind, day, label)
@@ -1834,8 +2158,13 @@ const customerValues = (identity) => ({
 /* Bill columns the bills section reads from payments.v_bill_net.
    sale_net_qty is NULL exactly when no sales.transactions line matched the
    bill key: a payment-only document (an advance or booking payment). */
+/* rso_emp_code is NOT rendered in the Bills list; it is projected because
+   crmInsights.relationshipOwnerSql(true) reads b.rso_emp_code from this
+   subquery (OB-18 (3)). Leaving it out made that query invalid SQL
+   (42703) on every database carrying crm.customer_link_overrides. */
 const BILL_SECTION_COLUMNS = Object.freeze([
-    'unique_bill_id', 'invoice_no', 'bill_first_date', 'branch_code', 'rso_name', 'gross_invoice_amt', 'sales_return_value', 'has_return',
+    'unique_bill_id', 'invoice_no', 'bill_first_date', 'branch_code', 'rso_name', 'rso_emp_code',
+    'gross_invoice_amt', 'sales_return_value', 'has_return',
     'sale_net_qty', ...PAYMENT_MODES.map((mode) => `net_${mode}`),
 ]);
 /* Owner decision OQ-14 (sixth batch): only real sale bills count as bills;
@@ -1846,36 +2175,45 @@ const BILL_SECTION_FIELDS = `b.unique_bill_id, b.invoice_no, b.bill_first_date::
             b.rso_name, b.gross_invoice_amt AS gross_amt, b.sales_return_value AS return_amt,
             (b.gross_invoice_amt-b.sales_return_value) AS net_amt, b.has_return,
             ${PAYMENT_MODES.map((mode) => `b.net_${mode} AS ${mode}`).join(', ')}`;
-/* W10-02: one customer's bills ($1 = unique_customer_id) as a subquery
-   aliased b: source-linked bills without an override, plus the bills a
-   current manual link gives this customer. */
+/* W10-02: one customer's bills as a subquery aliased b: source-linked bills
+   without an override, plus the bills a current manual link gives them.
+
+   OB-23 (owner decision 20-Sep-2026, OWNER_DECISIONS batch 12): $1 is a KEY
+   SET, not one key - "the linked profile is what Customer 360 totals use". A
+   caller that wants one showroom record passes a one-element array. NO BILL
+   CAN BE COUNTED TWICE by widening the set: payments.v_bill_net carries ONE
+   linked_unique_customer_id per bill, and crm.v_customer_link_current is
+   DISTINCT ON (entity_type, entity_key), so a bill reaches at most one key
+   through the direct arm and at most one through the manual arm - and
+   sourceLinkAppliesSql drops the direct arm for any bill that has an
+   override at all. */
 export const EFFECTIVE_BILLS_FROM = `(
             SELECT ${BILL_SECTION_COLUMNS.map((column) => `v.${column}`).join(', ')},
                    v.linked_unique_customer_id, 'direct'::text AS link_method, NULL::bigint AS link_override_id,
                    NULL::text AS link_reason, NULL::text AS linked_by_name, NULL::timestamptz AS linked_at
               FROM payments.v_bill_net v
-             WHERE v.linked_unique_customer_id = $1
+             WHERE v.linked_unique_customer_id = ANY($1::text[])
                AND ${sourceLinkAppliesSql('bill', 'v.unique_bill_id')}
             UNION ALL
             SELECT ${BILL_SECTION_COLUMNS.map((column) => `v.${column}`).join(', ')},
                    lo.unique_customer_id, 'manual'::text, lo.id, lo.reason, lo.actor_name, lo.created_at
               FROM crm.v_customer_link_current lo
               JOIN payments.v_bill_net v ON v.unique_bill_id = lo.entity_key
-             WHERE ${manualLinkSql('bill', 'lo')} AND lo.unique_customer_id = $1
+             WHERE ${manualLinkSql('bill', 'lo')} AND lo.unique_customer_id = ANY($1::text[])
           ) b`;
 /* U202: the same effective set with every payments.v_bill_net column, for
    the Customer 360 profile summary (crmInsights lifetime totals and
-   category mix) and the Scheme Calling context. $1 = unique_customer_id. */
+   category mix) and the Scheme Calling context. OB-23: $1 is the KEY SET. */
 export const EFFECTIVE_BILL_NET_FROM = `(
             SELECT v.*, 'direct'::text AS link_method
               FROM payments.v_bill_net v
-             WHERE v.linked_unique_customer_id = $1
+             WHERE v.linked_unique_customer_id = ANY($1::text[])
                AND ${sourceLinkAppliesSql('bill', 'v.unique_bill_id')}
             UNION ALL
             SELECT v.*, 'manual'::text
               FROM crm.v_customer_link_current lo
               JOIN payments.v_bill_net v ON v.unique_bill_id = lo.entity_key
-             WHERE ${manualLinkSql('bill', 'lo')} AND lo.unique_customer_id = $1
+             WHERE ${manualLinkSql('bill', 'lo')} AND lo.unique_customer_id = ANY($1::text[])
           ) b`;
 const LINK_FIELDS = (alias) => `${alias}.link_method, ${alias}.link_override_id::text AS link_override_id, ${alias}.link_reason,
             ${alias}.linked_by_name, ${alias}.linked_at`;
@@ -1920,21 +2258,28 @@ const byLinkBasis = (withLinks, sourceOnly) => (identity, requestedPage, context
     : sourceOnly(identity, requestedPage, context));
 
 const relatedSections = {
+    /* OB-23 (owner decision, batch 12): the Bills list covers the LINKED
+       IDENTITY, because the Bills tab COUNT on the profile does. A count that
+       did not match its own list would be the worst of both. Every listed
+       record is one the viewer could open on its own (the rollup set is
+       inside their scope), and the bill's own showroom code is on every row,
+       so nothing here hides which showroom a bill belongs to. */
     bills: {
+        rollup: 'keys',
         run: byLinkBasis(listSection({
             from: EFFECTIVE_BILLS_FROM,
-            where: `b.linked_unique_customer_id=$1 AND ${SALE_BILL_PREDICATE}`,
+            where: `b.linked_unique_customer_id=ANY($1::text[]) AND ${SALE_BILL_PREDICATE}`,
             fields: `${BILL_SECTION_FIELDS},
             ${LINK_FIELDS('b')}`,
             order: 'b.bill_first_date DESC NULLS LAST, b.unique_bill_id',
-            params: (id) => [id.unique_customer_id],
+            params: (id) => [id.rollup.keys],
         }), listSection({
             from: 'payments.v_bill_net b',
-            where: `b.linked_unique_customer_id=$1 AND ${SALE_BILL_PREDICATE}`,
+            where: `b.linked_unique_customer_id=ANY($1::text[]) AND ${SALE_BILL_PREDICATE}`,
             fields: `${BILL_SECTION_FIELDS},
             'direct'::text AS link_method`,
             order: 'b.bill_first_date DESC NULLS LAST, b.unique_bill_id',
-            params: (id) => [id.unique_customer_id],
+            params: (id) => [id.rollup.keys],
         })),
         freshness: true,
         linkAware: true,
@@ -1949,21 +2294,26 @@ const relatedSections = {
         linkAware: true,
         meta: { basis: 'recorded_payment_documents_not_an_allocation_ledger' },
     },
+    /* OB-23: the Kitty list covers the LINKED IDENTITY, for the same reason
+       as the Bills list - the profile's Kitty counts do. The pair predicate
+       is positional, so a code that belongs to a different person at another
+       showroom is never picked up. */
     kitty: {
+        rollup: 'pairs',
         run: byLinkBasis(listSection({
             from: effectiveKittyFrom('$1', '$2'),
-            where: 'k._branch_id=$1 AND k.customer_id=$2',
+            where: customerPairsSql('k._branch_id', 'k.customer_id', '$1', '$2'),
             fields: `${KITTY_SECTION_FIELDS},
             k.source_customer_id, ${LINK_FIELDS('k')}`,
             order: 'k.seen_now DESC, k.enrollment_date DESC NULLS LAST, k.source_record_key',
-            params: (id) => [id.branch_id, id.customer_id],
+            params: (id) => [id.rollup.branch_ids, id.rollup.codes],
         }), listSection({
             from: 'kitty.scheme_customer_accounts k',
-            where: 'k._branch_id=$1 AND k.customer_id=$2',
+            where: customerPairsSql('k._branch_id', 'k.customer_id', '$1', '$2'),
             fields: `${KITTY_SECTION_FIELDS},
             k.customer_id AS source_customer_id, 'direct'::text AS link_method`,
             order: 'k.seen_now DESC, k.enrollment_date DESC NULLS LAST, k.source_record_key',
-            params: (id) => [id.branch_id, id.customer_id],
+            params: (id) => [id.rollup.branch_ids, id.rollup.codes],
         })),
         linkAware: true,
         // Kitty amount meanings are unconfirmed: label them by their source field.
@@ -2048,8 +2398,13 @@ export const RELATED_SECTIONS = Object.freeze(Object.keys(relatedSections));
 
 export const relatedRecords = async ({ user, uniqueCustomerId, section, page: requestedPage } = {}) => {
     if (!Object.hasOwn(relatedSections, String(section))) fail('Choose bills, payments, kitty, tasks, calls, timeline or shared_mobile.');
-    const { identity, access_scope: accessScope } = await customerIdentity(user, uniqueCustomerId);
+    const { identity: found, access_scope: accessScope } = await customerIdentity(user, uniqueCustomerId);
     const definition = relatedSections[section];
+    /* OB-23: only the two sections the owner's totals cover resolve the linked
+       identity; every other section stays this showroom record and says so in
+       `covers` below, so no reader has to guess which a list answers for. */
+    const rollup = definition.rollup ? await customerRollup(user, found) : rollupSetOf(found, null);
+    const identity = { ...found, rollup };
     let result;
     let linkBasis = {};
     if (definition.linkAware) {
@@ -2066,6 +2421,14 @@ export const relatedRecords = async ({ user, uniqueCustomerId, section, page: re
         section,
         access_scope: accessScope,
         history_basis: 'all_available_linked_records',
+        /* OB-23: what this list answers for - the linked identity, or this
+           showroom record alone - and, when it is the identity, how many
+           linked IDs the viewer cannot open. */
+        covers: definition.rollup ? rollup.basis : ONE_RECORD_BASIS,
+        ...(definition.rollup ? {
+            rollup_records: rollup.records_in_scope,
+            rollup_records_outside_scope: rollup.records_outside_scope,
+        } : {}),
         ...(definition.meta || {}),
         ...linkBasis,
         ...freshness,
@@ -2268,6 +2631,306 @@ export const customerBill = async ({ user, uniqueCustomerId, billId } = {}) => {
     };
 };
 
+/* ─── Customer identity across showrooms (OB-23) ──────────────────────────
+   Owner decision 20-Sep-2026 (OWNER_DECISIONS batch 12). Identity is showroom
+   + customer ID: crm.customers is UNIQUE (branch_id, cust_id) and
+   unique_customer_id is '<branch_id>/<cust_id>'. One person has one ID per
+   showroom, and every bill carries a customer ID. The NEW rule links the same
+   person ACROSS showrooms automatically on the MOBILE NUMBER ALONE — never on
+   a name — and only when that mobile passes the one shared rule in
+   mobileIdentity.service.js (exactly 10 digits after normalisation, starting
+   6-9, and not a placeholder or a straight run). A customer whose mobile does
+   not pass simply never auto-links; the profile stays its own.
+
+   The link is COMPUTED ON READ, so there is no new table. An admin records
+   the exceptions in crm.customer_link_overrides under the entity type
+   'customer_identity' (migrations/2026_09_25_customer_identity_links.sql):
+     - 'unlink' on a record: it stands on its own whatever the mobile says —
+       the answer to a shared family number that put two people in one profile;
+     - 'link'  on a record: it belongs with the named customer, a link the
+       mobile does not give.
+   The override ALWAYS wins: a record carrying any current identity override
+   leaves the automatic group, and only the override places it.
+
+   Resolution is deliberately ONE hop, not a transitive closure: merging two
+   real people is the catastrophic failure here, so an overridden record is
+   never used as a bridge into a third group.
+
+   Scope and masking are unchanged (OQ-05): every listed record passes the
+   viewer's own customerScope, so this block can never reveal a customer the
+   viewer could not already open. */
+
+export const IDENTITY_LINK_METHODS = Object.freeze(['self', 'mobile', 'manual']);
+export const IDENTITY_LINK_BASIS = MOBILE_LINK_RULE_BASIS;
+export const IDENTITY_LINK_LABEL = MOBILE_LINK_RULE_LABEL;
+
+/* $1 = crm.customers.id of the record the profile was opened on; the scope
+   placeholders follow it. Members are deduplicated with the strongest link
+   method first, so the record itself always reads 'self'. */
+const linkedIdentitySql = (scopeSql) => `
+    WITH me AS (
+        SELECT m.id, m.unique_customer_id, ${linkableMobileValueSql('m.mobile')} AS link_mobile
+          FROM crm.customers m WHERE m.id = $1
+    ), my_override AS (
+        SELECT lo.action, lo.customer_id, lo.reason, lo.actor_name, lo.created_at
+          FROM crm.v_customer_link_current lo JOIN me ON TRUE
+         WHERE lo.entity_type = '${IDENTITY_LINK_ENTITY}' AND lo.entity_key = me.unique_customer_id
+    ), anchor AS (
+        SELECT COALESCE((SELECT o.customer_id FROM my_override o WHERE o.action = 'link'), (SELECT id FROM me)) AS id,
+               (SELECT o.action FROM my_override o) AS my_action
+    ), anchor_row AS (
+        SELECT a.id, a.my_action, c.unique_customer_id, ${linkableMobileValueSql('c.mobile')} AS link_mobile
+          FROM anchor a JOIN crm.customers c ON c.id = a.id
+    ), auto_members AS (
+        /* The anchor together with its automatic mobile group: the records an
+           admin's manual link may have been recorded against. The manual
+           branch below resolves against THIS SET, not against the anchor
+           alone, so the linked identity is the same whichever showroom record
+           the profile was opened on — otherwise a record an admin linked to
+           one member was invisible from every other member, and "Customer
+           since" gave one person two different answers.
+           Still ONE hop: a manual member's OWN mobile group is never followed.
+
+           The mobile comparison is the BARE indexed expression
+           (idx_customers_mobile_last10 in db/crm-schema.sql), not
+           linkableMobileValueSql(): a CASE wrapper cannot match a functional
+           index, and this runs on every Customer 360 open and every Calling
+           workspace profile expansion over the largest CRM table. The meaning
+           is identical because ar.link_mobile is NULL unless it already passed
+           the full linkable rule, so no junk and no non-6-9 value can ever be
+           on the right-hand side. */
+        SELECT ar.id FROM anchor_row ar
+        UNION
+        SELECT o.id
+          FROM crm.customers o, anchor_row ar
+         WHERE ar.my_action IS DISTINCT FROM 'unlink'
+           AND ar.link_mobile IS NOT NULL
+           AND ${mobileLast10Sql('o.mobile')} = ar.link_mobile
+           AND NOT EXISTS (SELECT 1 FROM crm.v_customer_link_current lo
+                            WHERE lo.entity_type = '${IDENTITY_LINK_ENTITY}' AND lo.entity_key = o.unique_customer_id)
+    ), members AS (
+        /* The record the profile was opened on is always a member. */
+        SELECT (SELECT id FROM me) AS id, 'self'::text AS link_method
+        UNION ALL
+        /* Automatic: the same linkable mobile as the anchor, and no identity
+           override of their own — an override takes a record out of the
+           automatic group entirely. */
+        SELECT am.id, 'mobile'::text FROM auto_members am
+        UNION ALL
+        /* Manual: a record an admin linked to ANY member of that group, and
+           the anchor itself when THIS record was the one linked. */
+        SELECT oc.id, 'manual'::text
+          FROM crm.v_customer_link_current lo
+          JOIN crm.customers oc ON oc.unique_customer_id = lo.entity_key
+          JOIN auto_members am ON lo.customer_id = am.id
+         WHERE lo.entity_type = '${IDENTITY_LINK_ENTITY}' AND lo.action = 'link'
+        UNION ALL
+        SELECT ar.id, 'manual'::text FROM anchor_row ar WHERE ar.my_action = 'link'
+    ), ranked AS (
+        SELECT DISTINCT ON (m.id) m.id, m.link_method
+          FROM members m
+         ORDER BY m.id, CASE m.link_method WHEN 'self' THEN 0 WHEN 'manual' THEN 1 ELSE 2 END
+    )
+    SELECT c.id, c.unique_customer_id, c.customer_id, c.customer_name, c.branch_id, c.branch_code, c.branch_name,
+           c.created_date::text AS created_date, c.rso_name, c.rso_emp_code, r.link_method,
+           (SELECT o.action FROM my_override o) AS my_override_action,
+           (SELECT o.reason FROM my_override o) AS my_override_reason,
+           (SELECT o.actor_name FROM my_override o) AS my_override_actor_name,
+           (SELECT o.created_at FROM my_override o) AS my_override_at
+      FROM ranked r
+      JOIN crm.v_customers c ON c.id = r.id
+     WHERE ${scopeSql}
+     ORDER BY c.created_date NULLS LAST, c.branch_code NULLS LAST, c.unique_customer_id`;
+
+/* Without the override storage the automatic mobile link still applies on its
+   own; the profile says the corrections are not set up. $1 = this record,
+   $<last> = the normalised linkable mobile. */
+const autoIdentitySql = (scopeSql, mobileIdx) => `
+    SELECT c.id, c.unique_customer_id, c.customer_id, c.customer_name, c.branch_id, c.branch_code, c.branch_name,
+           c.created_date::text AS created_date, c.rso_name, c.rso_emp_code,
+           CASE WHEN c.id = $1 THEN 'self' ELSE 'mobile' END AS link_method,
+           NULL::text AS my_override_action, NULL::text AS my_override_reason,
+           NULL::text AS my_override_actor_name, NULL::timestamptz AS my_override_at
+      FROM crm.v_customers c
+     /* The bare indexed expression, as in linkedIdentitySql: $<mobileIdx> is
+        already the JavaScript rule's output (NULL when this record must never
+        link), so nothing junk can be on the right-hand side. */
+     WHERE (c.id = $1 OR ${mobileLast10Sql('c.mobile')} = $${mobileIdx}::text)
+       AND ${scopeSql}
+     ORDER BY c.created_date NULLS LAST, c.branch_code NULLS LAST, c.unique_customer_id`;
+
+/* OB-23 rollup honesty: how many members the identity has BEFORE the viewer's
+   scope narrows it. linkedIdentitySql ends in `WHERE <scope>`, so a linked ID
+   at a showroom the viewer cannot open silently vanishes from `records` - and
+   a total built from what is left would be a figure presented as whole that
+   is not. This counts the same members with the scope replaced by TRUE, and
+   returns A COUNT ONLY: no id, code, name or date of an out-of-scope record
+   ever leaves this function, so it can reveal nothing masking or the role
+   scope would not. */
+const linkedIdentityTotal = async (identity) => {
+    const { rows } = await pool.query(
+        `SELECT COUNT(*)::int AS members FROM (${linkedIdentitySql('TRUE')}) AS every_member`, [identity.id]);
+    return Number(rows[0]?.members ?? 0);
+};
+
+/**
+ * The linked identity of one customer record, as of this read.
+ *
+ * @param {object} user     the viewer; every listed record passes their own scope.
+ * @param {object} identity the profile row (id, unique_customer_id, mobile).
+ * @returns {Promise<object>} the identity block for the profile payload.
+ *   status is 'ok', or linkOverrideStatus(false) when the override table is
+ *   missing — the automatic mobile link then applies on its own.
+ */
+export const linkedIdentity = async (user, identity) => {
+    const linkMobile = linkableMobile(identity?.mobile);
+    const base = {
+        basis: IDENTITY_LINK_BASIS,
+        rule: IDENTITY_LINK_LABEL,
+        /* Why this customer can never auto-link, when it cannot. */
+        mobile_linkable: linkMobile !== null,
+        not_linkable_reason: linkMobile === null ? junkMobileReason(identity?.mobile) : null,
+    };
+    let rows;
+    let status = 'ok';
+    let members = null;
+    try {
+        [rows, members] = await Promise.all([
+            withCustomerScope(user, { alias: 'c', start: 2 }, async (scope) => {
+                const { rows: found } = await pool.query(linkedIdentitySql(scope.sql), [identity.id, ...scope.params]);
+                return found;
+            }),
+            linkedIdentityTotal(identity),
+        ]);
+    } catch (error) {
+        if (!isMissingLinkOverrides(error)) throw error;
+        status = linkOverrideStatus(false);
+        rows = await withCustomerScope(user, { alias: 'c', start: 2 }, async (scope) => {
+            const { rows: auto } = await pool.query(autoIdentitySql(scope.sql, 2 + scope.params.length),
+                [identity.id, ...scope.params, linkMobile]);
+            return auto;
+        });
+        /* Without the override storage the automatic rule is the whole rule,
+           so the same statement with no scope is the member count. */
+        const { rows: counted } = await pool.query(
+            `SELECT COUNT(*)::int AS members FROM (${autoIdentitySql('TRUE', 2)}) AS every_member`, [identity.id, linkMobile]);
+        members = Number(counted[0]?.members ?? 0);
+    }
+    const records = rows.map((row) => ({
+        unique_customer_id: row.unique_customer_id,
+        customer_id: row.customer_id,
+        customer_name: row.customer_name ?? null,
+        branch_id: Number(row.branch_id),
+        branch_code: row.branch_code ?? null,
+        branch_name: row.branch_name ?? null,
+        created_date: row.created_date ?? null,
+        rso_name: row.rso_name ?? null,
+        rso_emp_code: row.rso_emp_code ?? null,
+        link_method: row.link_method,
+        is_self: row.unique_customer_id === identity.unique_customer_id,
+    }));
+    const overrideRow = rows.find((row) => row.my_override_action) ?? null;
+    const override = overrideRow ? {
+        action: overrideRow.my_override_action,
+        reason: overrideRow.my_override_reason ?? null,
+        actor_name: overrideRow.my_override_actor_name ?? null,
+        at: overrideRow.my_override_at ?? null,
+    } : null;
+    const linked = records.filter((record) => !record.is_self);
+    /* "Customer since" (OB-18, owner 20-Sep-2026): the date that showroom's
+       customer ID was created — the customer's first visit to that showroom.
+       IDs are per showroom, so the OLDEST creation date across the linked IDs
+       leads and each showroom keeps its own date below it. A record with no
+       creation date contributes nothing: a missing date is never the oldest
+       and never a zero. */
+    const dated = records.filter((record) => typeof record.created_date === 'string' && record.created_date);
+    const customerSince = dated.length
+        ? dated.reduce((oldest, record) => (record.created_date < oldest.created_date ? record : oldest))
+        : null;
+    return {
+        ...base,
+        status,
+        records,
+        /* True only when the mobile placed at least one OTHER showroom's ID in
+           this profile — what Customer 360 must say out loud. */
+        auto_linked: linked.some((record) => record.link_method === 'mobile'),
+        manually_linked: linked.some((record) => record.link_method === 'manual'),
+        linked_records: linked.length,
+        showrooms: [...new Set(records.map((record) => record.branch_id))].length,
+        customer_since: customerSince ? {
+            date: customerSince.created_date,
+            unique_customer_id: customerSince.unique_customer_id,
+            branch_code: customerSince.branch_code,
+            branch_name: customerSince.branch_name,
+            basis: 'oldest_showroom_customer_id_creation_date_across_linked_ids',
+        } : null,
+        /* OB-23 ROLLUP (owner decision, batch 12: "the linked profile is what
+           Customer 360 totals use"). These are the keys and the (showroom,
+           code) pairs the money figures read - EXACTLY the records above, so
+           the totals cover precisely what the identity block lists and the
+           viewer could open every one of them on its own. */
+        rollup: {
+            keys: records.map((record) => record.unique_customer_id),
+            branch_ids: records.map((record) => record.branch_id),
+            codes: records.map((record) => record.customer_id),
+            basis: ROLLUP_BASIS,
+            records_in_scope: records.length,
+            /* Linked IDs this viewer may NOT open. Said out loud, never
+               silently included (which would leak a showroom) and never
+               silently dropped (which would present a part as the whole). */
+            records_outside_scope: members === null ? null : Math.max(0, members - records.length),
+        },
+        /* The admin's exit: an override already recorded on THIS record, and
+           whether this viewer may record one. */
+        override,
+        can_unlink: canManageLinks(user),
+        entity_type: IDENTITY_LINK_ENTITY,
+    };
+};
+
+/* The rollup set of one profile, for the figure queries and the Bills and
+   Kitty lists. A failed identity read falls back to THIS showroom record
+   alone and says so, so a broken link can never widen a total. */
+export const ROLLUP_BASIS = 'linked_showroom_customer_ids_in_viewer_scope';
+export const ONE_RECORD_BASIS = 'this_showroom_customer_id_only';
+export const rollupSetOf = (identity, linked) => {
+    const rollup = linked?.rollup;
+    /* THE INVARIANT: the set a total is read over must contain the record the
+       profile was opened on. If it does not - a failed or empty identity read,
+       or a row without a key - the total falls back to THIS record alone. A
+       rollup that lost its own record would be a figure about somebody else. */
+    const usable = rollup && Array.isArray(rollup.keys)
+        && rollup.keys.every((key) => typeof key === 'string' && key)
+        && rollup.keys.includes(identity.unique_customer_id);
+    if (!usable) {
+        /* THE FALLBACK ROW'S CONTRACT: it must carry unique_customer_id,
+           branch_id and customer_id. A caller that projects a narrow row and
+           omits branch_id gets Number(undefined) = NaN here, which PostgreSQL
+           then refuses in an int[] - the figure FAILS and reads "Could not
+           load", which is right, but the real defect is upstream. Every caller
+           projects all three; callingIdentity says so at its projection. */
+        return {
+            keys: [identity.unique_customer_id],
+            branch_ids: [Number(identity.branch_id)],
+            codes: [identity.customer_id],
+            basis: ONE_RECORD_BASIS,
+            records_in_scope: 1,
+            records_outside_scope: null,
+        };
+    }
+    return rollup;
+};
+
+/** The linked rollup set of one profile, or this record alone when it fails. */
+export const customerRollup = async (user, identity) => {
+    try {
+        return rollupSetOf(identity, await linkedIdentity(user, identity));
+    } catch (error) {
+        console.warn(`[crm-identity] rollup fell back to one record: ${error.message}`);
+        return rollupSetOf(identity, null);
+    }
+};
+
 /* ─── Customer-level do not contact (W9-02 follow-through) ───────────────
    PATCH /api/crm/customers/contact-restriction. Do not contact could be set
    or cleared only from a follow-up task; this changes it on the customer,
@@ -2290,6 +2953,69 @@ export const customerContactRestrictionReady = () => CONTACT_RESTRICTION_SOURCES
     && ENTITY_TYPES.includes(CUSTOMER_CONTACT_RESTRICTION_ENTITY);
 /* The audit row's reason column holds at most ENTITY_REASON_MAX characters. */
 const CUSTOMER_CONTACT_REASON_MAX = Math.min(CONTACT_REASON_MAX, ENTITY_REASON_MAX);
+
+/* ─── WhatsApp consent (OB-19, owner decision 20-Sep-2026) ──────────
+   PATCH /api/crm/customers/whatsapp-consent. The owner's words: "WhatsApp
+   consent is assumed yes for every customer." So there is no consent to
+   record and nothing to ask for — the profile states the ASSUMPTION, and the
+   only thing this endpoint ever writes is the EXCEPTION: a customer who said
+   no. It goes through contactPrivacy.changeWhatsappConsentTx (role rules,
+   mandatory reason, row lock) and audits the change in the same transaction
+   as an audit.entity_change_events row, exactly like do-not-contact.
+
+   Do-not-contact is untouched and still blocks contact regardless: a customer
+   who never objected to WhatsApp but IS do-not-contact stays blocked, and
+   clearing a WhatsApp opt-out never re-opens a restricted customer.
+
+   Both whitelists name this entity type: ENTITY_TYPES in
+   entityChange.service.js and the entity_type CHECK in
+   2026_09_20_entity_change_events.sql. customerWhatsappConsentReady() is the
+   guard: if the list ever drops it, the change is refused with 409 and
+   nothing is written — an opt-out that cannot be audited is not recorded. */
+export const CUSTOMER_WHATSAPP_CONSENT_ENTITY = 'customer_whatsapp_consent';
+export const customerWhatsappConsentReady = () => ENTITY_TYPES.includes(CUSTOMER_WHATSAPP_CONSENT_ENTITY);
+
+export const changeCustomerWhatsappConsent = async ({ user, customerId, next, reason } = {}) => {
+    customerScope(user);
+    if (typeof next !== 'string' || !WHATSAPP_CONSENT_STATES.includes(next)) {
+        throw Object.assign(new Error('Choose no, or assumed yes.'), { status: 400, field: 'next' });
+    }
+    const note = typeof reason === 'string' ? reason.trim() : '';
+    if (!note || note.length > CUSTOMER_CONTACT_REASON_MAX) {
+        throw Object.assign(new Error(`Enter why, in 1 to ${CUSTOMER_CONTACT_REASON_MAX} characters.`), { status: 400, field: 'reason' });
+    }
+    if (!customerWhatsappConsentReady()) {
+        throw Object.assign(new Error('A WhatsApp opt-out can be recorded only once the audit list names this change.'),
+            { status: 409, errorCode: 'whatsapp_consent_endpoint_not_configured' });
+    }
+    const { identity } = await customerIdentity(user, customerId);
+    try {
+        const applied = await withEntityChangeTx((client) => changeWhatsappConsentTx(client, {
+            customerId: identity.id,
+            next,
+            reason: note,
+            user,
+            audit: (change) => writeEntityChangeTx(client, {
+                entityType: CUSTOMER_WHATSAPP_CONSENT_ENTITY,
+                entityId: identity.id,
+                action: 'update',
+                actor: user,
+                before: change.before,
+                after: change.after,
+                reason: note,
+                sourceRef: 'PATCH /api/crm/customers/whatsapp-consent',
+            }),
+        }));
+        return {
+            customer: { unique_customer_id: identity.unique_customer_id },
+            whatsapp_consent: whatsappConsentOf(applied.after.opted_out ? applied.after : null),
+            previous: whatsappConsentOf(applied.before.opted_out ? applied.before : null),
+        };
+    } catch (error) {
+        if (isMissingWhatsappColumns(error)) throw whatsappNotConfiguredError();
+        throw error;
+    }
+};
 
 export const changeCustomerContactRestriction = async ({ user, customerId, next, reason } = {}) => {
     customerScope(user);

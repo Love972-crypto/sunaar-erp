@@ -8,6 +8,11 @@
     },
     {
       "screen": "order-exceptions",
+      "width": 390,
+      "fits": true
+    },
+    {
+      "screen": "order-exceptions",
       "width": 1440,
       "fits": true
     },
@@ -23,21 +28,394 @@
     }
   ],
   "flows": [
-    "Exception queue renders the loading skeletons, rows, the empty frame and the error frame with a working Try again at 360 and 1440, with no horizontal overflow.",
-    "The type filter reaches the URL and the queue; the summary shares the showroom, vendor and age filters but never the type, so all ten type cards survive a type selection; the type is chosen and cleared on its count card (aria-pressed), and an unconfigured type is disabled with its reason.",
-    "The exception export is single-flight, marks its button busy and carries the screen filters.",
-    "The queue shows an empty frame with no rows and an error frame whose Try again reloads the rows.",
-    "Owner deadlines: server labels and notes for every type, row and type overdue figures, overdue styling from row.sla, and the Overdue (owner deadline) view sending overdue=true to both reads and living in the URL, at 360 and 1440.",
-    "A live order.cancellation_requested or order.cancellation_declined event refreshes both the summary and the queue.",
+    "Exception queue opens on the type tabs (first tab selected, loading pills, Not configured pills), renders the loading skeletons, rows, the empty frame and the error frame with a working Try again at 360, 390 and 1440, with no horizontal overflow and no \"Records: 0\" while the count is unknown; at 390 the queue starts in the first viewport.",
+    "At 1440 every configured tab's queue table fits its container (no inner scroll) with AGE and HANDLING TEAM left of the sticky actions; the showroom is a titled code chip and the reason wraps.",
+    "VO-8: Old orders to review, Mapping issues and Cap rejections add Product · slab (13px name over a muted caption slab) and Effect, name the first line (VO-… · L2), say \"Not recorded\" for an unscoped slab or norm, and keep the Record and Pieces headings; order-level tabs are unchanged.",
+    "D-tokens-17: at 768 and 1024 the table tokens stay 13px cells / 11px headers and the widest queue tab does not overflow the page.",
+    "VO-7: the owner's eight tabs (No verified receipt, Receipt issues, Waiting for stock fetch, Old orders to review, Mapping issues, Cap rejections, Advance orders, Cancellation requests) carry the server's tab counts; Receipt issues writes both type keys as one ?type= csv to the URL and the queue; the summary shares the showroom, vendor and age filters but never the type; roving tabindex and arrow/Home/End keys move between the seven configured tabs; the unconfigured Advance orders tab is disabled with its reason; the overdue count is in the tab title.",
+    "The exception export is single-flight, marks its button busy and carries the selected tab and the screen filters.",
+    "CLEANUP-R4-G1-FU2: an approver gets a separate \"Export receipt register\" action that writes the register with the register filters only.",
+    "The queue shows an empty frame with no rows and an error frame whose Try again reloads the rows; a failed count reads Unavailable on every tab with its own Try again.",
+    "Age chips: danger from row.sla, else by bucket (over 30 danger, 16–30 warning, 15 or fewer neutral), with the full reading as title; server labels and notes for every type; the Overdue (owner deadline) view with its own tabs sending overdue=true to both reads and living in the URL, at 360 and 1440.",
+    "A live order.cancellation_requested or order.cancellation_declined event refreshes the summary, the queue and the open pieces card.",
+    "Open pieces by vendor and age: view=open_pieces with the page's showroom and vendor filters, four day buckets plus No date recorded, Total pcs and Lines, the All vendors totals row, warning-token shading with every number printed, fixed 15-row pagination, 360 and 1440 without overflow, and a failed read with the section's own error and Try again.",
     "A branch manager sees the queue read-only: their own action stays, head-office actions are stated as text, not dead controls.",
     "An analytics 500 on first load shows an alert with a working Try again at 360 and 1440; the retry renders the tiles.",
-    "The Rejected tile drills to the orders list with its status and the same 30-day window."
+    "The Rejected tile drills to the orders list with its status and the same 30-day window.",
+    "Every ageing count whose row has a vendor or showroom filter drills with the server’s own parameters (stage total, age bucket range, undated column, overdue count, showroom row; U253); grouping by showroom refetches.",
+    "A From date after the To date shows the picker error and sends no request.",
+    "The dashboard orders export is one server XLSX request for the window on screen, and is single-flight."
   ],
   "failures": [],
   "unexpectedWrites": [],
+  "queueTopAt390": 76,
+  "layout1440": [
+    {
+      "type": "completed_unreceived",
+      "scrollWidth": 1120,
+      "clientWidth": 1120,
+      "ageRight": 1104.4375,
+      "teamRight": 1232.328125,
+      "actionsLeft": 1232.328125,
+      "columns": [
+        [
+          "Record",
+          113
+        ],
+        [
+          "Showroom",
+          102
+        ],
+        [
+          "Vendor",
+          157
+        ],
+        [
+          "Pieces",
+          72
+        ],
+        [
+          "Why it is here",
+          305
+        ],
+        [
+          "Age",
+          79
+        ],
+        [
+          "Handling team",
+          128
+        ],
+        [
+          "ACTIONS",
+          164
+        ]
+      ]
+    },
+    {
+      "type": "receipt_exception,receipt_awaiting_verification",
+      "scrollWidth": 1120,
+      "clientWidth": 1120,
+      "ageRight": 1100.546875,
+      "teamRight": 1230.546875,
+      "actionsLeft": 1230.546875,
+      "columns": [
+        [
+          "Record",
+          116
+        ],
+        [
+          "Showroom",
+          104
+        ],
+        [
+          "Vendor",
+          149
+        ],
+        [
+          "Pieces",
+          74
+        ],
+        [
+          "Why it is here",
+          310
+        ],
+        [
+          "Age",
+          73
+        ],
+        [
+          "Handling team",
+          130
+        ],
+        [
+          "ACTIONS",
+          165
+        ]
+      ]
+    },
+    {
+      "type": "receipt_awaiting_stock_proof",
+      "scrollWidth": 1120,
+      "clientWidth": 1120,
+      "ageRight": 1069.28125,
+      "teamRight": 1267.984375,
+      "actionsLeft": 1267.984375,
+      "columns": [
+        [
+          "Record",
+          124
+        ],
+        [
+          "Showroom",
+          159
+        ],
+        [
+          "Vendor",
+          123
+        ],
+        [
+          "Pieces",
+          112
+        ],
+        [
+          "Why it is here",
+          193
+        ],
+        [
+          "Age",
+          83
+        ],
+        [
+          "Handling team",
+          199
+        ],
+        [
+          "ACTIONS",
+          128
+        ]
+      ]
+    },
+    {
+      "type": "legacy_commitment_missing",
+      "scrollWidth": 1120,
+      "clientWidth": 1120,
+      "ageRight": 1139.609375,
+      "teamRight": 1241.109375,
+      "actionsLeft": 1241.109375,
+      "columns": [
+        [
+          "Record",
+          109
+        ],
+        [
+          "Showroom",
+          109
+        ],
+        [
+          "Vendor",
+          116
+        ],
+        [
+          "Product · slab",
+          112
+        ],
+        [
+          "Pieces",
+          57
+        ],
+        [
+          "Why it is here",
+          157
+        ],
+        [
+          "Effect",
+          133
+        ],
+        [
+          "Age",
+          69
+        ],
+        [
+          "Handling team",
+          102
+        ],
+        [
+          "ACTIONS",
+          155
+        ]
+      ]
+    },
+    {
+      "type": "commitment_scope_drift",
+      "scrollWidth": 1120,
+      "clientWidth": 1120,
+      "ageRight": 1136.59375,
+      "teamRight": 1237.234375,
+      "actionsLeft": 1237.234375,
+      "columns": [
+        [
+          "Record",
+          111
+        ],
+        [
+          "Showroom",
+          80
+        ],
+        [
+          "Vendor",
+          115
+        ],
+        [
+          "Product · slab",
+          136
+        ],
+        [
+          "Pieces",
+          57
+        ],
+        [
+          "Why it is here",
+          156
+        ],
+        [
+          "Effect",
+          132
+        ],
+        [
+          "Age",
+          74
+        ],
+        [
+          "Handling team",
+          101
+        ],
+        [
+          "ACTIONS",
+          159
+        ]
+      ]
+    },
+    {
+      "type": "cap_rejection",
+      "scrollWidth": 1120,
+      "clientWidth": 1120,
+      "ageRight": 1157.78125,
+      "teamRight": 1259.90625,
+      "actionsLeft": 1259.90625,
+      "columns": [
+        [
+          "Record",
+          109
+        ],
+        [
+          "Showroom",
+          82
+        ],
+        [
+          "Vendor",
+          117
+        ],
+        [
+          "Product · slab",
+          139
+        ],
+        [
+          "Pieces",
+          86
+        ],
+        [
+          "Why it is here",
+          158
+        ],
+        [
+          "Effect",
+          134
+        ],
+        [
+          "Age",
+          57
+        ],
+        [
+          "Handling team",
+          102
+        ],
+        [
+          "ACTIONS",
+          136
+        ]
+      ]
+    },
+    {
+      "type": "cancellation_requested",
+      "scrollWidth": 1120,
+      "clientWidth": 1120,
+      "ageRight": 1078.125,
+      "teamRight": 1204.921875,
+      "actionsLeft": 1204.921875,
+      "columns": [
+        [
+          "Record",
+          113
+        ],
+        [
+          "Showroom",
+          101
+        ],
+        [
+          "Vendor",
+          145
+        ],
+        [
+          "Pieces",
+          72
+        ],
+        [
+          "Why it is here",
+          302
+        ],
+        [
+          "Age",
+          69
+        ],
+        [
+          "Handling team",
+          127
+        ],
+        [
+          "ACTIONS",
+          191
+        ]
+      ]
+    }
+  ],
+  "lineProductStyle": {
+    "name": "13px",
+    "slab": "color: var(--color-text-muted); font-size: var(--fs-caption); line-height: var(--line-height-body); display: block; white-space: normal; max-inline-size: calc(var(--space-12) * 2.5);",
+    "slabColour": "rgb(101, 108, 117)",
+    "muted": "#656c75"
+  },
+  "tabletType": {
+    "768": {
+      "cellToken": "0.8125rem",
+      "headerToken": "0.6875rem",
+      "th": "11px"
+    },
+    "1024": {
+      "cellToken": "0.8125rem",
+      "headerToken": "0.6875rem",
+      "th": "11px"
+    }
+  },
   "overdueChipRendered": 1,
   "liveEventsPushed": [
     "order.cancellation_requested",
     "order.cancellation_declined"
-  ]
+  ],
+  "themeContrast": {
+    "light": {
+      "weakestHeatCell": {
+        "level": 4,
+        "ratio": 9.29
+      },
+      "tabUnderline": {
+        "colour": "rgb(17, 20, 24)",
+        "ratio": 18.47
+      }
+    },
+    "dark": {
+      "weakestHeatCell": {
+        "level": 4,
+        "ratio": 4.98
+      },
+      "tabUnderline": {
+        "colour": "rgb(255, 255, 255)",
+        "ratio": 17.65
+      }
+    }
+  },
+  "liveEvents": {
+    "tickets": 39,
+    "streams": 48
+  }
 }

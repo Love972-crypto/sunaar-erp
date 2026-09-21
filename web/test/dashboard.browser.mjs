@@ -5,6 +5,10 @@ import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
+/* The one place the tests read the compact breakpoint and the width
+   ladder from: it derives both from the app's own shared viewport hook
+   (web/src/components/shared/useCompactView.js). OB-10 / CLEANUP-R4-G2-FU2. */
+import { COMPACT_BREAKPOINT, WIDTHS } from './helpers/viewport.mjs';
 /* Main dashboard fixture. Synthetic data only; writes: answerLiveEvents
    answers the realtime ticket (POST /api/events/ticket) and any other write
    fails the run. Founder flows (W8-06 / U156) cover each unavailable reason
@@ -15,7 +19,6 @@ const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'play
 const base = process.env.SUNAAR_QA_BASE || 'http://127.0.0.1:5174';
 const out = evidenceDir();
 clearStaleFailure(out, 'dashboard-failure.png');
-const WIDTHS = [360, 390, 430, 768, 1024, 1280, 1440, 1920];
 const NOW = new Date('2026-09-01T00:15:00Z');   // 05:45 IST on 01-Sep-2026; device clock is Los Angeles (31-Aug)
 const report = { fixtureOnly: true, viewports: [], roles: [], checks: [], requests: [], writes: [], errors: [] };
 const state = { mode: 'success', flows: 'ok', gates: {} };
@@ -245,9 +248,29 @@ const openRole = async (role) => {
             if (state.mode === 'target-error') return route.fulfill({ status: 503, json: { message: 'Fixture targets unavailable' } });
             data = targetsFor(month, role, resolveSelection(role, branchCodes));
         }
+        /* OB-15 (owner batch 10): the expanded showroom row reads this for its
+           period lines, and the "Open <n> MTD bills" drill link takes its count
+           from the SAME cached read. The bill count differs per window, so a
+           link that read the wrong window would show the wrong number. */
+        if (endpoint.startsWith('/sales/branch/')) {
+            const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+            report.requests.push({ ...entry, from, to });
+            /* The MTD window on this fixture's clock is 01-Sep-2026 only. */
+            const bills = from === '2026-09-01' && to === '2026-09-01' ? 1234 : 7;
+            data = { code: endpoint.split('/')[3], name: 'Synthetic showroom',
+                totals: { value: 400, bills, sourceLines: 9, avgTicket: 400, coverage: true,
+                    rsos: 1, vendors: 1, discount: 0 },
+                byCategory: [], trend: [], trendTotals: {} };
+        }
         if (endpoint === '/sales/branches-trend') {
             report.requests.push({ ...entry, from: url.searchParams.get('from'), to: url.searchParams.get('to') });
             data = trend();
+        }
+        /* OB-21 (owner batch 10): the founder figures have their own call now,
+           so a slow or failed founder read never holds up the trend. */
+        if (endpoint === '/sales/founder-insights') {
+            report.requests.push({ ...entry, from: url.searchParams.get('from'), to: url.searchParams.get('to') });
+            data = founderFlows();
         }
         if (endpoint === '/sales/showrooms-range/export.xlsx') {
             report.requests.push({ ...entry, from: url.searchParams.get('from'), to: url.searchParams.get('to') });
@@ -340,7 +363,7 @@ try {
            phone can never open the title the full stamps live in. Both shapes
            are asserted, not the looser union. */
         const stamps = page.locator('.sales-reporting-filters__chip--provenance');
-        if (width < 768) {
+        if (width < COMPACT_BREAKPOINT) {
             const compactStamp = stamps.filter({ hasText: /Days synced/ });
             assert.equal(await compactStamp.count(), 1, `${width}: one compact ice stamp`);
             assert.equal((await compactStamp.innerText()).replace(/\s+/g, ' ').trim(),
@@ -365,19 +388,28 @@ try {
             assert.match(await feedChip.innerText(), /Today’s feed till \d{2}:\d{2} IST/);
         }
         assert.match(status, /Targets · Aug 2026/);
-        /* ONE coverage sentence, in words, naming the showroom without records
-           (D-Main-Dashboard-mobile-39-11). The filter bar's own "without a sync
-           record in this window" chip is deliberately suppressed while the note
-           covers the applied range (syncGapChip), so it is not re-asserted. */
+        /* ONE coverage sentence, in words (D-Main-Dashboard-mobile-39-11).
+           PREMISE UPDATED 21-Sep-2026, owner-approved: OWNER_DECISIONS batch 10
+           says "the coverage note speaks for the applied filter window", so the
+           sentence now counts the PULSE coverage of the applied range
+           (showrooms 5 / observed 3 / registered 1 / not open 0 => 3 of 4, gap
+           1) and names that range instead of the target month. It states the
+           gap as a count, because the applied-range read carries no showroom
+           codes. The filter bar's own "without a sync record in this window"
+           chip is suppressed while the note states the same gap (syncGapChip). */
         assert.doesNotMatch(status, /without a sync record in this window/, 'the note replaces the duplicate chip');
         const coverageNote = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
-        assert.match(await coverageNote.innerText(),
-            /3 of 4 open showrooms sent sales in Aug 2026\. QA5 has no records and is not counted as zero\./);
+        const coverageText = await coverageNote.innerText();
+        assert.match(coverageText,
+            /3 of 4 open showrooms sent sales in 01-Aug-2026 . 31-Aug-2026 . IST\. 1 showroom has no records and is not counted as zero\./,
+            `the note names the applied range (${coverageText})`);
+        assert.doesNotMatch(coverageText, /Aug 2026\./, 'and never the target month alone');
+        assert.doesNotMatch(coverageText, /QA5/, 'target-month showroom codes are not borrowed by an applied-range note');
 
         /* Kitty (D-Main-Dashboard-desktop-1-5): the gross new value is the
            headline — one KpiCard at 768px and up, one card on a phone — and the
            JewelDB source fields sit behind a disclosure. */
-        const kittyHeadline = width < 768
+        const kittyHeadline = width < COMPACT_BREAKPOINT
             ? page.locator('#dbx-kitty .dbx-kitty-card__value')
             : page.locator('#dbx-kitty [data-kitty="gross"] .kpi__value');
         assert.equal((await kittyHeadline.textContent()).trim(), '₹120');
@@ -471,6 +503,35 @@ try {
     assert.equal(await registeredRow.getByRole('button', { name: /Show QA2/ }).count(), 0,
         'Registered showroom cannot expand');
     check('keyboard expansion with the five head rows and the ratio target; registered row not expandable');
+
+    /* ── OB-15: the "Open <n> MTD bills" drill link ──────────────────────── */
+    /* The owner asked for the Main Dashboard's expanded showroom row to open
+       that showroom's MTD bills. The count in the label is the one the period
+       block already fetched, so no second read is made; the link carries the
+       showroom AND the MTD window, and lands on the Bills section itself. */
+    const billsLink = detail.getByRole('button', { name: 'Open MTD bills for QA1' });
+    await billsLink.waitFor();
+    await page.waitForFunction(() => {
+        const node = document.querySelector('[data-drill="mtd-bills"]');
+        return node && /Open 1,234 MTD bills/.test(node.textContent || '');
+    }, null, { timeout: 20000 });
+    assert.match(await billsLink.textContent(), /Open 1,234 MTD bills/,
+        'the label carries the MTD bill count the period block already read');
+    /* The count came from the cached period read: the MTD window was requested
+       once for this showroom, not twice. */
+    const mtdReads = report.requests.filter(r => r.endpoint === '/sales/branch/QA1'
+        && r.from === '2026-09-01' && r.to === '2026-09-01');
+    assert.equal(mtdReads.length, 1, `the drill link reuses the cached MTD read; saw ${mtdReads.length}`);
+    await billsLink.click();
+    await page.waitForURL(/\/sales\/branch\/QA1/, { timeout: 20000 });
+    const drilled = new URL(page.url());
+    assert.equal(drilled.pathname, '/sales/branch/QA1', 'the showroom is in the path');
+    assert.equal(drilled.searchParams.get('from'), '2026-09-01', 'and the MTD window in the URL, not the applied range');
+    assert.equal(drilled.searchParams.get('to'), '2026-09-01');
+    assert.equal(drilled.hash, '#branch-bills', 'the drill lands on the Bills section, not the top of the report');
+    await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
+    await waitForSale(page, '87.5%');
+    check('OB-15: the expanded row opens "Open 1,234 MTD bills" on /sales/branch/QA1 with the MTD window and #branch-bills');
 
     report.requests.length = 0;
     await page.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31&branches=QA3,QA1`);
@@ -653,12 +714,12 @@ try {
             await rolePage.goto(`${base}/dashboard?from=2026-08-01&to=2026-08-31`);
             await waitForSale(rolePage, '50.0%');
             assert.equal(await rolePage.locator('#dbx-insights').count(), 0, `${role} does not see business insights`);
-            const rows = width < 768 ? rolePage.locator('.showroom-target-table .app-data-table__mobile-record') : rolePage.locator('.showroom-target-table tbody tr');
+            const rows = width < COMPACT_BREAKPOINT ? rolePage.locator('.showroom-target-table .app-data-table__mobile-record') : rolePage.locator('.showroom-target-table tbody tr');
             assert.equal(await rows.count(), 1, `${role} sees only its authorized showroom`);
             /* The Main Dashboard carries no 'Set Targets' button any more; the
                only target-editing affordance on it is 'Edit head targets' in an
                expanded showroom row, and it is admin-only (canEditTargets). */
-            if (width >= 768) {
+            if (width >= COMPACT_BREAKPOINT) {
                 await rolePage.getByRole('button', { name: 'Show QA1 head targets and drill-down' }).click();
                 await rolePage.getByRole('region', { name: 'QA1 head targets and drill-down details' }).waitFor();
                 assert.equal(await rolePage.getByRole('button', { name: 'Edit head targets for QA1' }).count(), 0, `${role} cannot set targets`);
@@ -687,6 +748,9 @@ try {
     }
     assert.ok(report.requests.filter(r => r.role !== 'super_admin' && r.endpoint === '/targets/dashboard').length > 0);
     assert.equal(report.requests.filter(r => r.role !== 'super_admin' && r.endpoint === '/sales/branches-trend').length, 0, 'Non-admin roles never load the trend');
+    /* OB-21: the founder figures moved to their own call and kept the same
+       admin-and-above scope, so a non-admin role never asks for them either. */
+    assert.equal(report.requests.filter(r => r.role !== 'super_admin' && r.endpoint === '/sales/founder-insights').length, 0, 'Non-admin roles never load the founder figures');
     check('branch_manager and user role fixtures');
     assert.deepEqual(report.writes, [], 'No writes except POST /api/events/ticket');
     assert.deepEqual(report.errors, []);

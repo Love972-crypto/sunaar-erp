@@ -39,6 +39,10 @@
 .org-category-form-actions { display: flex; justify-content: flex-end; gap: var(--control-gap); }
 .org-category-delete-error { display: block; margin-top: var(--space-3); color: var(--color-danger); }
 .org-category-form .org-report-notice p { margin: 0 0 var(--space-3); }
+/* GAP-06 part (3): the drawer's Active switch and the one line that says what
+   switching it off protects. The checkbox owns its own 44px hit area. */
+.org-category-status-field { display: grid; gap: var(--space-2); }
+.org-category-status-field .app-field__hint { margin: 0; }
 @media (max-width: 767px) {
     .org-report-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
     .org-report-filters .app-filter-bar__desktop { display: none; }
@@ -150,6 +154,27 @@
     .org-users-form-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .org-users-details, .org-users-historical { grid-template-columns: minmax(0, 1fr); }
     .org-users-historical > .app-button { justify-self: start; }
+}
+
+/* Change history panel (EntityHistoryPanel.jsx, owner decision OB-28). Page-local
+   composition on SectionCard + AppDataTable only: no colour literals, no type
+   sizes of its own — the table keeps the shared 13px cell text. It is mounted on
+   the Organisation record drawers and under the Target editors, so it also has to
+   sit correctly inside a FormDrawer's narrow column. */
+.org-history-actor { display: grid; gap: var(--space-1); min-width: 0; }
+.org-history-actor > span { color: var(--color-text-muted); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+/* Which record inside the entity the row belongs to, above the change itself.
+   Muted caption, like the actor's role: it identifies, it is not the reading. */
+.org-history-change { display: grid; gap: var(--space-1); min-width: 0; }
+.org-history-change .org-history-scope { color: var(--color-text-muted); font-size: var(--fs-caption); overflow-wrap: anywhere; }
+.org-history-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--section-gap); margin: 0; padding: var(--space-3); }
+.org-history-details > div { min-width: 0; }
+.org-history-details dt { font-size: var(--fs-caption); color: var(--color-text-muted); overflow-wrap: anywhere; }
+.org-history-details dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1); margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.org-history-details .org-history-before { color: var(--color-text-muted); }
+.org-history-details .org-history-after { color: var(--color-text); font-weight: var(--font-weight-label); }
+@media (max-width: 767px) {
+    .org-history-details { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Shared portal controls are styled by the canonical dialog/control owners. */

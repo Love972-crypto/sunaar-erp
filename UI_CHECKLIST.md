@@ -91,6 +91,7 @@ The indigo items that used to be here (canvas `#f6f8fc` + indigo grid, deep indi
 - [ ] Param change on mounted component resets state to null (loader re-fires)
 - [ ] Empty states: designed message (not blank, not "undefined"), consistent component
 - [ ] Error states: human message + retry where applicable; no raw stack/JSON
+- [ ] **State headings are sentence case** — empty AND error alike: "No admins yet", "Could not load records". Proper nouns and acronyms keep their capitals (Kitty, RSO, FTD, PJWS, Excel). Wording and meaning never change with the case. Applies to the heading a PAGE passes (`emptyTitle` / `errorTitle`, including the `{filtered ? … : …}` form) and to a hand-rolled `<h2>`/`<strong>` state heading, not only to the shared components — `web/test/owner-round-styles.test.mjs` scans all of `web/src` and fails on a Title-Case state heading anywhere. *(OWNER_DECISIONS batch 13, 20-Sep-2026, DESIGN-R2-G5-FU8 — the first case rule this project has; nothing in DESIGN.md, DESIGN_SYSTEM.md or the approved canvas stated one before.)*
 - [ ] No layout shift when data lands (skeleton reserves space)
 
 ### 1.6 Accessibility

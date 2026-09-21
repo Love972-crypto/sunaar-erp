@@ -844,7 +844,13 @@
    ("4.000 to under 6.000 g"); an unknown value is muted so it reads as
    missing, never as a figure. The provenance chip uses the ice pair, the
    interim chip the warning-soft pair; the slab rule and the formula are
-   plain helper text, so only warnings stay banners. */
+   plain helper text, so only warnings stay banners.
+
+   Norm-weight confidence is NOT painted here: `.ng-norm-weight.is-high`
+   and `.is-fallback` live in globals.css and components/shared/shared.css.
+   OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R2-G2-FU1) approved the
+   deviation from the design canvas recorded there — is-high stays ink,
+   only is-fallback carries the warning tone. */
 .stx .norm-coverage__slab {
     display: block;
     white-space: nowrap;

@@ -159,6 +159,8 @@ const openRole = async (role) => {
             freshness: { refreshed: true, lastSyncAt: '2026-09-01T00:05:00.000Z' }, branchFreshness: { lastSyncAt: '2026-09-01T00:10:00.000Z' } };
         if (endpoint === '/targets/dashboard') data = targetsFor(url, role);
         if (endpoint === '/sales/branches-trend') data = trendFor(role);
+        /* OB-21: the founder figures on their own endpoint. */
+        if (endpoint === '/sales/founder-insights') data = trendFor(role).founderFlows;
         if (endpoint === '/sales/insights') data = { range: { from: url.searchParams.get('from'), to: url.searchParams.get('to') }, selection: { valid: true },
             coverage: {}, totals: {}, categories: [], branches: [], trend: [],
             dailyTrend: [{ date: url.searchParams.get('to'), observed: true, value: 500, bills: 2, pieces: 4, avgTicket: 250, byCategory: [] }] };
@@ -357,16 +359,27 @@ try {
     const salesCells = page.locator('#sov-cats .sales-cat-grid__cell');
     await salesCells.nth(4).waitFor();
     assert.equal(await salesCells.count(), 5);
-    await page.locator('#sov-kitty .dbx-kitty__value').waitFor();
+    /* OB-26 (owner batch 13, DESIGN-R2-G1-FU10): the Sales Dashboard now mounts
+       the SAME shared parts the Main Dashboard does, so both figures are read
+       through the SAME selectors on both pages - [data-kitty="gross"] for the
+       Kitty headline and the Sales-by-head Total column for the sale
+       achievement. The assertion is stronger, not weaker: one selector can no
+       longer find two different numbers on the two pages. */
+    await page.locator('#sov-kitty [data-kitty="gross"] .kpi__value').waitFor();
+    const salesTotalHead = page.locator('#sov-targets [data-head-col="total"]');
+    await salesTotalHead.waitFor();
     figures.sales = {
         ftd: await salesFtd.locator('.kpi__value').innerText(),
         unclassified: await salesCells.nth(4).locator('.sales-cat-grid__cell-value').innerText(),
-        kitty: await page.locator('#sov-kitty .dbx-kitty__value').innerText(),
-        saleAchievement: await page.locator('[data-target-head="sale"] .dbx-pct').innerText(),
+        kitty: await page.locator('#sov-kitty [data-kitty="gross"] .kpi__value').innerText(),
+        saleAchievement: await salesTotalHead.locator('.dbx-headcol__target .dbx-pct').innerText(),
     };
     assert.deepEqual(figures.sales, figures.main, 'Both dashboards show identical figures for the same fixture');
-    assert.match(await text(page.locator('[data-target-head="sale"]')), /80\.0% achievement · ₹80 of ₹100 base-tier target/);
-    assert.match(await text(page.locator('#sov-kitty')), /Collection · collection_value ?₹55/);
+    assert.match(await text(salesTotalHead.locator('.dbx-headcol__target')), /80\.0% of ₹100/,
+        'the sale achievement reads the same words as the Main Dashboard');
+    assert.match(await salesTotalHead.locator('.dbx-headcol__target').getAttribute('title'),
+        /₹80 ÷ ₹100 base-tier target/, 'and its title still states the base-tier basis');
+    assert.match(await text(page.locator('#sov-kitty')), /Collection · collection_value ?₹55/i);
     assert.equal(await page.locator('#dbx-insights').count(), 0, 'Business insights stay on the Main Dashboard');
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 });

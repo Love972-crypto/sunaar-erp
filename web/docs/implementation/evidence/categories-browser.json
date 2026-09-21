@@ -1,0 +1,217 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "width": 360,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 390,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 430,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 768,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1024,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1280,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1440,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "width": 1920,
+      "fixed15AndAppliedFilters": "pass",
+      "filterPopupViewport": "pass",
+      "firstInvalidFocus": "pass",
+      "dirtyDiscard": "pass",
+      "uploadFocusEscape": "pass",
+      "overflow": "none"
+    },
+    {
+      "refreshRetainsRowsAndRetries": "pass",
+      "duplicateSaveGuard": "pass",
+      "pendingFieldsEscapeGuard": "pass",
+      "failedSaveDraftRetained": "pass",
+      "retrySaveTrimsExistingContract": "pass",
+      "successClearsDraft": "pass",
+      "failedDeleteRetry": "pass"
+    },
+    {
+      "editPreservesInactiveAndExistingPayload": "pass",
+      "activeToggleRetiresCategory": "pass",
+      "deleteWordingStatesConsequence": "pass",
+      "createPayloadUnchanged": "pass"
+    },
+    {
+      "emptyAndSizeValidation": "pass",
+      "keyboardFileChooser": "pass",
+      "templateFailureRetryRetainsFile": "pass",
+      "uploadDirtyEscapeKeepFile": "pass",
+      "duplicateUploadGuard": "pass",
+      "uploadPendingCloseFileDisabled": "pass",
+      "uploadFailureRetry": "pass",
+      "partialResultRetained": "pass",
+      "rowErrorFixed15Paging": "pass",
+      "zeroUpdatedHonest": "pass"
+    },
+    {
+      "fullExport": 16,
+      "csvEscaping": "pass",
+      "failedPagePreventsPartialCsv": "pass",
+      "exportRetry": "pass"
+    },
+    {
+      "inSessionHistoryNavigationDraftRestore": "pass"
+    },
+    {
+      "width": 360,
+      "stableStates": {
+        "loading": {
+          "x": 30,
+          "y": 312,
+          "width": 300,
+          "height": 308
+        },
+        "error": {
+          "x": 30,
+          "y": 312,
+          "width": 300,
+          "height": 308
+        },
+        "empty": {
+          "x": 30,
+          "y": 312,
+          "width": 300,
+          "height": 308
+        }
+      }
+    },
+    {
+      "width": 1440,
+      "stableStates": {
+        "loading": {
+          "x": 276,
+          "y": 303.1875,
+          "width": 1120,
+          "height": 336
+        },
+        "error": {
+          "x": 276,
+          "y": 303.1875,
+          "width": 1120,
+          "height": 336
+        },
+        "empty": {
+          "x": 276,
+          "y": 303.1875,
+          "width": 1120,
+          "height": 336
+        }
+      }
+    }
+  ],
+  "pageErrors": [],
+  "mutations": [
+    {
+      "method": "POST",
+      "endpoint": "/api/org/categories",
+      "payload": {
+        "main_category": "gold-plain",
+        "category_name": "Fixture saved"
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/categories",
+      "payload": {
+        "main_category": "gold-plain",
+        "category_name": "Fixture saved"
+      }
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/org/categories/999",
+      "payload": null
+    },
+    {
+      "method": "DELETE",
+      "endpoint": "/api/org/categories/999",
+      "payload": null
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/categories/102",
+      "payload": {
+        "main_category": "others",
+        "category_name": "Fixture edited category",
+        "is_active": false
+      }
+    },
+    {
+      "method": "PUT",
+      "endpoint": "/api/org/categories/103",
+      "payload": {
+        "main_category": "pjws",
+        "category_name": "Fixture category 3",
+        "is_active": false
+      }
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/categories/bulk",
+      "payload": "synthetic file"
+    },
+    {
+      "method": "POST",
+      "endpoint": "/api/org/categories/bulk",
+      "payload": "synthetic file"
+    }
+  ],
+  "blockedExternal": []
+}

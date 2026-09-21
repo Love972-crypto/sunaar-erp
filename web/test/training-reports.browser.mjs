@@ -92,7 +92,7 @@ try {
   // Hold, failure and successful empty render inside identical frames at every width.
   mode='hold';readGate=deferred();readReached=deferred();await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=states-${width}`);await readReached.promise;await page.locator('.training-report-table.is-loading').first().waitFor();const loadingFrames=await frame();const kpiHeight=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
   mode='success';readGate.resolve();await ready();mode='error';await button('Refresh').click();await page.getByText('The report could not refresh. The last successful snapshot for these applied filters remains visible.',{exact:true}).waitFor();assert.equal(await page.locator('#training-session-details').getByText('Records: 17',{exact:false}).count(),1);
-  await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=error-${width}`);await page.locator('.training-report-table').first().getByRole('heading',{name:'Could Not Load Records',exact:true}).waitFor();const errorFrames=await frame();const errorKpi=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
+  await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=error-${width}`);await page.locator('.training-report-table').first().getByRole('heading',{name:'Could not load records',exact:true}).waitFor();const errorFrames=await frame();const errorKpi=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
   mode='empty';await button('Refresh').click();await page.getByText('No resource activity found',{exact:true}).waitFor();const emptyFrames=await frame();const emptyKpi=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
   assert.deepEqual(errorFrames,loadingFrames,`error frames ${width}`);assert.deepEqual(emptyFrames,loadingFrames,`empty frames ${width}`);assert.equal(errorKpi,kpiHeight,`error KPI ${width}`);assert.equal(emptyKpi,kpiHeight,`empty KPI ${width}`);
   evidence.widths.push(width);evidence.checks.push({width,localSummaryPaging:true,serverSessionPaging:true,applyClearBack:true,frames:loadingFrames,kpiHeight});
@@ -104,9 +104,15 @@ try {
   const region=page.locator(route==='/training'?'.training-library-stage':'.training-manage-table');
   await region.locator(route==='/training'?'.training-card-skeleton-grid':'.app-data-table__mobile-skeleton, .table-skeleton, .sk-row').first().waitFor();
   const loading=await region.evaluate(node=>node.getBoundingClientRect().height);resourceMode='error';readGate.resolve();await region.getByRole('button',{name:'Try again',exact:true}).waitFor();
-  const failed=await region.evaluate(node=>node.getBoundingClientRect().height);resourceMode='empty';await region.getByRole('button',{name:'Try again',exact:true}).click();await region.getByText(route==='/training'?'No Matching Resources':'No matching resources',{exact:true}).waitFor();
+  const failed=await region.evaluate(node=>node.getBoundingClientRect().height);resourceMode='empty';await region.getByRole('button',{name:'Try again',exact:true}).click();await region.getByText(route==='/training'?'No matching resources':'No matching resources',{exact:true}).waitFor();
   const empty=await region.evaluate(node=>node.getBoundingClientRect().height);assert.equal(failed,loading);assert.equal(empty,loading);
-  const expected=route==='/training'?(width===360?352:384):(width===360?231.640625:207);assert.equal(loading,expected,`Earlier verified ${route} frame ${width}`);
+  /* Pinned frame heights. /training/manage at 1440 moved 207 -> 215 when the owner-approved
+     AppDataTable type scale landed (responsive-system.css --fs-table-header-compact
+     0.608rem -> 0.6875rem = 11px, OQ-18 / U044 / D-tokens-17): the manage skeleton's thead
+     carries the real column header strings, so the taller header row grows the region by 8px.
+     The phone value is unchanged because /training/manage at 360 renders the mobile skeleton,
+     which has no header row. The three states must still agree exactly, which is asserted above. */
+  const expected=route==='/training'?(width===360?352:384):(width===360?231.640625:215);assert.equal(loading,expected,`Earlier verified ${route} frame ${width}`);
   resourceMode='success';await button('Refresh').click();await region.locator(route==='/training'?'.training-resource-card':'.mobile-data-card, tbody tr').first().waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(output,`training-css-recovery-${route==='/training'?'library':'manage'}-${width}.png`),timeout:45000});
   evidence.checks.push({recoveredExistingCss:route,width,loading,failed,empty,previousVerifiedFrameMatches:true});

@@ -55,15 +55,16 @@ import { downloadBlob, targetsApi } from '../api/targets.js';
 import { useApiQuery } from '../hooks/useApiQuery.js';
 import { compactRs, compactRsLoss, fullN, fullRs, formatPctKnown, prettyDate, prettyMonth } from '../utils/numberFormat.js';
 import { getApiErrorMessage } from '../utils/errorText.js';
+import { readBlobError } from '../utils/workbookDownload.js';
 import {
-    AppButton, AppDatePicker, DisclosureButton, KpiCard, MobileDataCard, PageContainer, ResponsiveGrid, SectionCard,
+    AppButton, AppDatePicker, DisclosureButton, KpiCard, PageContainer, ResponsiveGrid, SectionCard,
     useCompactView,
 } from '../components/shared/index.js';
 import { SalesReportingFilters } from '../components/sales/SalesReportingFilters.jsx';
-import { CAT_COLOR, SalesTrendLineChart } from '../components/sales/SalesCadenceParts.jsx';
+import { SalesTrendLineChart } from '../components/sales/SalesCadenceParts.jsx';
 import { ShowroomTargetTable, TARGET_HEADS } from '../components/sales/ShowroomTargetTable.jsx';
 import {
-    AchieveBar, FtdKpiCard, HeadTarget, JEWELDB_SOURCE, REPORT_BUCKETS, ftdDateError, ftdPulseParams, healthClass,
+    AchieveBar, FtdKpiCard, KittyMtd, SalesHeadGrid, ftdDateError, ftdPulseParams, healthClass,
     useFtdFilter,
 } from '../components/sales/DashboardParts.jsx';
 import { useSalesReportingFilters } from '../hooks/useSalesReportingFilters.js';
@@ -95,7 +96,7 @@ const isMissingValue = value => typeof value === 'string' && MISSING_VALUES.has(
 /* Labels for the signed-in RSO's own heads; 'collection' matches the
    Achievement page. */
 const RSO_HEAD_LABELS = { sale: 'Sale', diamond: 'Diamond', antique: 'Antique / PJWS', kitty: 'Kitty', collection: 'Collection' };
-/* Founder flows (/sales/branches-trend `founderFlows`): the reason a figure is missing.
+/* Founder flows (/sales/founder-insights, OB-21): the reason a figure is missing.
    'error' is one figure's failed read; the trend and the other figure still load. */
 const flowUnavailable = (flows, part) => {
     if (!flows) return 'Not available';
@@ -186,25 +187,6 @@ const comparisonNote = (comparable, kind) => {
 const periodTabId = (id) => `dbx-period-tab-${id}`;
 const periodPanelId = (id) => `dbx-period-panel-${id}`;
 
-/* Category mix of the selected-period pulse: the five reporting buckets
-   (an older payload's four categories, Unclassified inside Others), in grid
-   order. A share the payload does not give is derived from value ÷ total;
-   with neither it reads "Not available", never 0%. */
-const MIX_SLUGS = { diamond: 'diamond-jewellery', other: 'others' };
-const MIX_ORDER = REPORT_BUCKETS.map((bucket) => bucket.slug);
-const mixName = (slug) => REPORT_BUCKETS.find((bucket) => bucket.slug === slug)?.label || slug;
-const shareText = (pct) => (pct === null ? 'Not available' : `${pct.toFixed(1)}%`);
-const mixRank = (slug) => (MIX_ORDER.includes(slug) ? MIX_ORDER.indexOf(slug) : MIX_ORDER.length);
-const categoryMix = (report, totalValue) => {
-    const source = Array.isArray(report?.buckets) ? report.buckets : Array.isArray(report?.byCategory) ? report.byCategory : [];
-    const total = known(totalValue) && Number(totalValue) > 0 ? Number(totalValue) : null;
-    return source.filter(Boolean).map((entry) => {
-        const value = known(entry.value) ? Number(entry.value) : null;
-        const share = known(entry.pct) ? Number(entry.pct) : value !== null && total !== null ? (value / total) * 100 : null;
-        return { slug: MIX_SLUGS[entry.slug] || entry.slug, share };
-    }).sort((a, b) => mixRank(a.slug) - mixRank(b.slug));
-};
-
 /** Today / FTD / MTD as one tab group; each panel is the period's own card,
  *  so figures and copy match the desktop grid. */
 const PeriodTabs = ({ tabs, value, onChange }) => {
@@ -245,202 +227,6 @@ const StatusChip = ({ tone = 'provenance', children, ...rest }) => (
 );
 
 /* ─── FTD · For the day (OQ-01) ───────────────────────────────────────── */
-
-/* ─── Sales by head ────────────────────────────────────────────────────── */
-
-/* The four heads beside Total sales: the pulse bucket slug, the target head
-   (none for Gold plain and Others: owner answer, no invented targets) and
-   the weight field the bucket reports. */
-const SALES_HEADS = [
-    { slug: 'gold-plain', label: 'Gold plain', head: null, weight: 'net_weight_g', unit: 'g net weight', digits: 1 },
-    { slug: 'diamond-jewellery', label: 'Diamond', head: 'diamond', weight: 'dmd_carat', unit: 'ct diamond weight', digits: 2 },
-    { slug: 'pjws', label: 'Antique / PJWS', head: 'antique', weight: 'net_weight_g', unit: 'g net weight', digits: 1 },
-    { slug: 'others', label: 'Others', head: null, weight: 'net_weight_g', unit: 'g net weight', digits: 1 },
-];
-const OLD_BUCKET_SLUGS = { diamond: 'diamond-jewellery', other: 'others' };
-/** The pulse's five buckets (or an older payload's four categories) by slug. */
-const bucketsBySlug = (report) => {
-    const source = Array.isArray(report?.buckets) ? report.buckets : Array.isArray(report?.byCategory) ? report.byCategory : [];
-    return new Map(source.filter(Boolean).map((entry) => [OLD_BUCKET_SLUGS[entry.slug] || entry.slug, entry]));
-};
-/** Weight when the bucket reports it, else its source lines; never 0 for unknown. */
-const bucketMeta = (spec, entry) => {
-    if (entry && Object.hasOwn(entry, spec.weight)) {
-        return known(entry[spec.weight]) ? `${fullN(entry[spec.weight], spec.digits)} ${spec.unit}` : 'No weight data';
-    }
-    return known(entry?.pieces) ? `${fullN(entry.pieces)} source lines` : 'Source lines not reported';
-};
-
-/** A stacked bar of the category shares (role img, every share in its
- *  label) and a legend with dots. Slices use the category tokens. */
-const CategoryMix = ({ rows, range }) => {
-    const slices = rows.filter((row) => row.share !== null && row.share > 0);
-    if (slices.length === 0) return null;
-    const summary = rows.map((row) => `${mixName(row.slug)} ${shareText(row.share)}`).join(', ');
-    return (
-        <div className="dbx-mix">
-            <div className="dbx-mix__bar" role="img" aria-label={`Category mix, ${range}: ${summary}`}>
-                {slices.map((row) => (
-                    <span key={row.slug} className="dbx-mix__slice" data-mix={row.slug}
-                        style={{ flexGrow: row.share, background: CAT_COLOR(row.slug) }} />
-                ))}
-            </div>
-            <ul className="dbx-mix__legend" aria-hidden="true">
-                {rows.map((row) => (
-                    <li key={row.slug}>
-                        <span className="dbx-mix__dot" style={{ background: CAT_COLOR(row.slug) }} />
-                        {mixName(row.slug)} {shareText(row.share)}
-                    </li>
-                ))}
-            </ul>
-        </div>
-    );
-};
-
-/* ─── Kitty · MTD ──────────────────────────────────────────────────────── */
-
-const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
-/** '14-Sep-2026 06:12 IST', or null for a missing or unreadable instant. */
-const istStamp = (at) => {
-    const date = validInstant(at);
-    return date ? `${prettyDate(IST_DAY.format(date))} ${istClock.format(date)} IST` : null;
-};
-
-/** The Kitty figures (owner answer, D-Main-Dashboard-desktop-1-5): gross new
- *  value with its target is the headline (OQ-13); new accounts (each queues a
- *  thank-you call, OQ-02); collections and linked invoice sales keep their
- *  source names until the owner confirms their meaning; pre-matured and net
- *  values sit behind a disclosure. Nothing here is added to Total Sales. */
-const KittyMtd = ({ targets, kittyHead, compact = false }) => {
-    const [open, setOpen] = useState(false);
-    const summary = targets?.kittySummary || null;
-    const kittyStatus = summary?.status?.kitty;
-    const collectionStatus = summary?.status?.collection;
-    const synced = istStamp(targets?.kittySyncedAt ?? summary?.syncedAt);
-    const sourceState = kittyStatus === 'storage_not_configured' ? 'Kitty source not configured'
-        : kittyStatus === 'month_not_started' ? 'Month not started' : null;
-    const configured = (targets?.stores || []).some((store) => isTargetConfigured(store.heads?.kitty));
-    const linked = summary?.linkedInvoiceSales;
-    const linkedAvailable = linked?.available === true && known(linked.value);
-    const collectionMissing = collectionStatus === 'storage_not_configured' || !known(summary?.collectionValue);
-    const showroomTotal = targets?.storeScope?.viewerSalesScope === 'own_sales';
-    const sourceAmount = (value, field) => (
-        <span title={`${known(value) ? fullRs(value) : 'No data'} · ${field} ${JEWELDB_SOURCE}`}>{money(value)}</span>
-    );
-    const showroomsText = known(summary?.observedShowrooms) && known(summary?.showrooms)
-        ? `${fullN(summary.observedShowrooms)} of ${fullN(summary.showrooms)}` : 'No data';
-    const collectionValue = collectionStatus === 'storage_not_configured'
-        ? 'Source not configured' : sourceAmount(summary?.collectionValue, 'collection_value');
-    const linkedLabel = linkedAvailable ? 'Redeemed into bills' : 'Linked invoice sales';
-    const linkedValue = linkedAvailable ? money(linked.value) : 'Source not configured';
-    /* Redeemed Kitty value is ALREADY inside invoice sales, so the provenance
-       travels with the figure: the desktop card carries it as the sub-line, the
-       phone card inside the field value, because a reader who sees the amount
-       alone can add it to Total Sales twice. */
-    const linkedNote = [...(known(linked?.bills) ? [plural(linked.bills, 'bill')] : []), 'already counted in invoice sales'].join(' · ');
-    const chips = (
-        <div className="dbx-kitty-mtd__chips">
-            <StatusChip data-kitty-synced={synced ? 'yes' : 'no'}>{synced ? `Kitty synced ${synced}` : 'Kitty sync time unavailable'}</StatusChip>
-            {showroomTotal && <StatusChip>{`${targets?.storeScope?.label || 'Showroom total (all RSOs)'} · your whole showroom`}</StatusChip>}
-        </div>
-    );
-    /* Pre-matured and net keep their JewelDB source names and stay behind the
-       disclosure (owner answer, D-Main-Dashboard-desktop-1-5). On a phone the
-       showroom count is already on the card above, so it is not repeated. */
-    const sourceFields = [
-        { key: 'pre-value', label: 'Pre-matured · pre_value_total', value: sourceAmount(summary?.preMaturedValue, 'pre_value_total') },
-        { key: 'pre-accounts', label: 'Pre-matured accounts · pre_acc_total', value: count(summary?.preMaturedAccounts) },
-        { key: 'net-value', label: 'Net · net_value_total', value: sourceAmount(summary?.netValue, 'net_value_total') },
-        { key: 'net-accounts', label: 'Net accounts · net_acc_total', value: count(summary?.netAccounts) },
-        ...(compact ? [] : [{ key: 'showrooms', label: 'Showrooms with Kitty records', value: showroomsText }]),
-        ...(known(summary?.unattributedRows) && Number(summary.unattributedRows) > 0
-            ? [{ key: 'unattributed', label: 'Rows without a showroom', value: `${fullN(summary.unattributedRows)} not in any showroom total` }]
-            : []),
-    ];
-    const disclosure = (
-        <>
-            <DisclosureButton className="dbx-disclosure" expanded={open} controls="dbx-kitty-source" onClick={() => setOpen((value) => !value)}>
-                <IconChevR size={13} />
-                {open ? 'Hide Kitty source fields' : compact ? 'More Kitty fields' : 'Show Kitty source fields'}
-            </DisclosureButton>
-            <div id="dbx-kitty-source" hidden={!open}>
-                <MobileDataCard title="Kitty source fields" meta={`Amounts ${JEWELDB_SOURCE} · meaning not yet confirmed`}
-                    fields={sourceFields} />
-            </div>
-        </>
-    );
-
-    /* Phones (D-Main-Dashboard-mobile-39-6): ONE Kitty card — the gross new
-       value headline, its achievement with the bar, then a short list — instead
-       of four stacked cards about 860px tall. */
-    if (compact) {
-        return (
-            <div className="dbx-kitty-mtd">
-                {chips}
-                <MobileDataCard className="dbx-kitty-card"
-                    title={(
-                        <span className="dbx-kitty-card__head">
-                            <span className="dbx-kitty-card__label">Gross new Kitty value</span>
-                            <span className={`dbx-kitty-card__value${known(summary?.grossNewValue) ? '' : ' is-missing'}`}
-                                title={moneyTitle(summary?.grossNewValue)}>
-                                {money(summary?.grossNewValue)}
-                            </span>
-                        </span>
-                    )}
-                    meta={(
-                        <span className="dbx-kpi-lines">
-                            <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" base-tier target" />
-                            {sourceState && <span>{sourceState}</span>}
-                        </span>
-                    )}
-                    fields={[
-                        { key: 'accounts', label: 'New accounts opened', value: count(summary?.newAccounts) },
-                        { key: 'collections', label: 'Collection · collection_value', value: collectionValue },
-                        { key: 'linked',
-                            label: linkedLabel,
-                            value: linkedAvailable
-                                ? <span title={moneyTitle(linked.value)}>{`${money(linked.value)} · ${linkedNote}`}</span>
-                                : linkedValue },
-                        { key: 'showrooms', label: 'Showrooms with Kitty records', value: showroomsText },
-                    ]} />
-                {disclosure}
-            </div>
-        );
-    }
-    return (
-        <div className="dbx-kitty-mtd">
-            {chips}
-            <ResponsiveGrid mobile={1} tablet={2} desktop={4} className="dbx-kitty">
-                <KpiCard accent="neutral" className="dbx-kitty-kpi dbx-kitty-kpi--headline" data-kitty="gross"
-                    label="Gross new Kitty value"
-                    value={money(summary?.grossNewValue)} title={moneyTitle(summary?.grossNewValue)}
-                    missing={!known(summary?.grossNewValue)}
-                    sub={(
-                        <span className="dbx-kpi-lines">
-                            <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" target" />
-                            {sourceState && <span>{sourceState}</span>}
-                        </span>
-                    )} />
-                <KpiCard accent="neutral" className="dbx-kitty-kpi" data-kitty="accounts"
-                    label="New accounts opened" value={count(summary?.newAccounts)} missing={!known(summary?.newAccounts)}
-                    sub="Each one queues a thank-you call for the enrolling RSO" />
-                <KpiCard accent="neutral" data-kitty="collections" className="dbx-kitty-kpi"
-                    label="Collection · collection_value"
-                    value={collectionValue} missing={collectionMissing}
-                    sub={`Amount ${JEWELDB_SOURCE} · meaning not yet confirmed`} />
-                {/* D-Main-Dashboard-mobile-39-7 (owner answer): the redeemed meaning
-                    is stated only when the API says the source is available; over
-                    'Source not configured' there is no sub-line asserting it. */}
-                <KpiCard accent="neutral" className="dbx-kitty-kpi" data-kitty="linked"
-                    label={linkedLabel}
-                    value={linkedValue} missing={!linkedAvailable}
-                    title={linkedAvailable ? moneyTitle(linked.value) : 'The linked invoice sales source is not connected yet'}
-                    sub={linkedAvailable ? linkedNote : undefined} />
-            </ResponsiveGrid>
-            {disclosure}
-        </div>
-    );
-};
 
 /* ─── Section states ───────────────────────────────────────────────────── */
 
@@ -531,6 +317,15 @@ export const Dashboard = () => {
     const trendQ = useApiQuery(['dashboard', 'monthly-trend', { from: filters.from, to: filters.to, branchCodes }],
         () => salesApi.branchesTrend({ from: filters.from, to: filters.to, branchCodes }),
         { enabled: enabled && isAdmin, staleTime: 5 * 60_000 });
+    /* OWNER DECISION 20-Sep-2026 (batch 10, OB-21): the founder figures have
+       their OWN endpoint. They used to ride on the 13-month trend request, so a
+       slow or failed founder read held the whole Business Insights section. The
+       two reads are independent now, each with its own loading, empty and error
+       state, and each founder FIGURE still fails on its own savepoint
+       server-side (OQ-18). */
+    const founderQ = useApiQuery(['sales', 'founder-insights', { from: filters.from, to: filters.to, branchCodes }],
+        () => salesApi.founderInsights({ from: filters.from, to: filters.to, branchCodes }),
+        { enabled: enabled && isAdmin, staleTime: 5 * 60_000, retry: 0 });
 
     const roster = rosterQ.data;
     const pulse = pulseQ.data;
@@ -552,7 +347,7 @@ export const Dashboard = () => {
         if (enabled) refetches.push(pulseQ.refetch(), todayQ.refetch(), mtdQ.refetch(), tvaQ.refetch());
         if (enabled && month !== currentMonthKey) refetches.push(mtdTargetsQ.refetch());
         if (enabled && !ftd.error) refetches.push(ftdQ.refetch());
-        if (enabled && isAdmin) refetches.push(trendQ.refetch());
+        if (enabled && isAdmin) refetches.push(trendQ.refetch(), founderQ.refetch());
         Promise.allSettled(refetches).finally(() => { if (mounted.current) setManualRefresh(false); });
     };
     /* Export covers exactly the applied dates and showrooms; the server applies
@@ -564,7 +359,8 @@ export const Dashboard = () => {
             const blob = await salesApi.showroomsByRangeExportXlsx({ from: filters.from, to: filters.to, branchCodes });
             downloadBlob(blob, `dashboard_showrooms_${filters.from}_to_${filters.to}.xlsx`);
         } catch (failure) {
-            toast.error(getApiErrorMessage(failure, 'Could not export the dashboard. Try again.'));
+            /* GAP-11: the refusal arrives as a Blob body; decode it so the server's own reason shows. */
+            toast.error(getApiErrorMessage(await readBlobError(failure), 'Could not export the dashboard. Try again.'));
         } finally {
             if (mounted.current) setExporting(false);
         }
@@ -580,9 +376,14 @@ export const Dashboard = () => {
        (D-Main-Dashboard-mobile-39-18). That copy is only for bad filter dates,
        a failed pulse, or a server window that reports itself unavailable. */
     const windowUnavailable = reportedWindow?.available === false;
-    const monthRange = reportedWindow?.from && !windowUnavailable ? `${rangeLabel(reportedWindow)} · IST`
+    /* The applied reporting window in words: the server's own echo of the
+       range it measured, or the applied dates while that read is in flight.
+       It never carries a failure message, because the coverage note below
+       counts this same read and must always be able to name its own window. */
+    const appliedWindowText = `${rangeLabel(reportedWindow?.from && !windowUnavailable ? reportedWindow : filters)} · IST`;
+    const monthRange = reportedWindow?.from && !windowUnavailable ? appliedWindowText
         : filterError || pulseQ.error || windowUnavailable ? 'Reporting range unavailable'
-            : `${rangeLabel(filters)} · IST`;
+            : appliedWindowText;
     const todayObserved = today && Number(today.totals?.pieces) > 0;
     /* /sales/day: branchFreshness is the selected showrooms' own latest load;
        freshness.lastSyncAt is the date-level load and only a fallback. */
@@ -605,10 +406,10 @@ export const Dashboard = () => {
        it is the first line behind "About these figures"
        (D-Main-Dashboard-mobile-39-16), where it names its own window, because a
        Today or financial-year range makes these counts differ from the target
-       month's. It is deliberately NOT the coverage note's title — that note
-       speaks for the target month and gets targetCoverageText instead. Every
-       showroom's own state is still a chip in the showroom table's Coverage
-       column. */
+       month's. Since the owner's 14-Sep-2026 decision (batch 10) it is ALSO
+       the coverage note's title, because that note now counts this same
+       applied-range read. Every showroom's own state is still a chip in the
+       showroom table's Coverage column. */
     const rosterCoverageText = coverage
         ? `${showroomLabel(coverage.showrooms)} selected · ${count(coverage.observedShowrooms)} with sales records · ${count(coverage.missingShowrooms)} without records · ${count(coverage.registeredShowrooms)} registered · ${count(coverage.notOpenShowrooms)} not yet open`
         : pulseQ.loading ? 'Loading roster coverage…' : 'Roster coverage unavailable';
@@ -626,8 +427,8 @@ export const Dashboard = () => {
         label: head.slug === 'kitty' ? 'Kitty · gross new' : head.label,
         summary: summarizeTargetHead(stores, null, head.slug),
     })), [stores]);
-    /* Founder flows ride on the admin-only 13-month trend request. */
-    const flows = trendQ.data?.founderFlows ?? null;
+    /* Founder flows come from the admin-only /sales/founder-insights read. */
+    const flows = founderQ.data ?? null;
     const oldGold = flows?.oldGoldReceived;
     const conversion = flows?.customerIdConversion;
     const saleSummary = headSummaries.find(head => head.slug === 'sale')?.summary;
@@ -671,62 +472,52 @@ export const Dashboard = () => {
     const statusChips = filterError ? [] : [
         { key: 'targets', label: `Targets · ${prettyMonth(month)}`, title: 'Targets, Kitty and showroom targets cover this whole month' },
     ];
-    /* '8 of 9 open showrooms sent sales in Sep 2026. JMI has no records and is
-       not counted as zero.'
-       Counts AND codes come from ONE read: the /targets/dashboard payload,
-       whose `coverage` counts exactly the `stores[]` rows the codes come from,
-       over the target month. The pulse coverage is deliberately NOT used here:
-       it is measured over the applied filter range, so mixing the two made the
-       stated gap disagree with the showrooms it named — with 'Today' the pulse
-       gap is "has not billed yet today" while a 'missing' row means "no records
-       all month", and a financial-year range is six months wide against one
-       target month. The month is named so the window is never in doubt. */
-    const targetCoverage = tva?.coverage;
-    /* The breakdown behind the coverage note's own sentence, from the SAME read
-       and the SAME window as that sentence (/targets/dashboard for the whole
-       target month). Using the pulse's rosterCoverageText here made the two
-       halves of one tooltip come from two different windows, so a Today or
-       financial-year range put a gap in the title that contradicted the
-       showrooms named in the note. This payload carries no missingShowrooms, so
-       the gap is derived exactly as coverageNote derives it. */
-    const targetCoverageGap = [targetCoverage?.showrooms, targetCoverage?.observedShowrooms,
-        targetCoverage?.registeredShowrooms, targetCoverage?.notOpenShowrooms].every(known)
-        ? Math.max(0, Number(targetCoverage.showrooms) - Number(targetCoverage.registeredShowrooms)
-            - Number(targetCoverage.notOpenShowrooms) - Number(targetCoverage.observedShowrooms))
-        : null;
-    const targetCoverageText = targetCoverage
-        ? `${showroomLabel(targetCoverage.showrooms)} selected · ${count(targetCoverage.observedShowrooms)} with records · ${count(targetCoverageGap)} without records · ${count(targetCoverage.registeredShowrooms)} registered · ${count(targetCoverage.notOpenShowrooms)} not yet open`
-        : tvaQ.loading ? 'Loading showroom coverage…' : 'Showroom coverage unavailable';
-    const missingCodes = useMemo(() => stores
-        .filter(store => store.coverage_state === 'missing')
-        .map(store => store.branch_code)
-        .filter(Boolean), [stores]);
+    /* '8 of 9 open showrooms sent sales in 01-Sep-2026 – 20-Sep-2026 · IST.
+       1 showroom has no records and is not counted as zero.'
+
+       OWNER DECISION 14-Sep-2026 (OWNER_DECISIONS batch 10, the eleven small
+       visual choices — it answers DESIGN-R3-G1-FU8): the coverage note SPEAKS
+       FOR THE APPLIED FILTER WINDOW. It used to count the /targets/dashboard
+       target month and name that month, which the owner overruled: a reader
+       who applies Today, a custom range or a financial year was told about a
+       window they did not choose, and the gap moved when the filter did not.
+       The note now counts `coverage` — the pulse's own roster coverage of the
+       applied range — and names the window THAT read reports, so it changes
+       with the filter and stays true while a new selection loads.
+
+       It states the COUNT ONLY, deliberately. The applied-range payload
+       carries missingShowrooms as a number with no per-showroom rows
+       (backend/src/services/salesInsights.service.js reportCoverage), and
+       borrowing the target month's `missingCodes` would name showrooms
+       measured over a different window — with 'Today' a pulse gap means "has
+       not billed yet today" while a target-month 'missing' row means "no
+       records all month". Naming codes from another read is the trap the
+       earlier design avoided, and it is still avoided here.
+
+       The gap is derived, not read: `coverage.missingShowrooms` already is
+       eligible − observed, but deriving it from the four counts that the
+       sentence itself quotes keeps the sentence and its own arithmetic from
+       ever disagreeing. */
     const coverageNote = useMemo(() => {
-        const counts = [targetCoverage?.showrooms, targetCoverage?.observedShowrooms,
-            targetCoverage?.registeredShowrooms, targetCoverage?.notOpenShowrooms];
+        const counts = [coverage?.showrooms, coverage?.observedShowrooms,
+            coverage?.registeredShowrooms, coverage?.notOpenShowrooms];
         if (filterError || !counts.every(known)) return null;
         const [selected, observed, registered, notOpen] = counts.map(Number);
         const eligible = selected - registered - notOpen;
         const gap = eligible - observed;
         if (!(gap > 0)) return null;
-        const sent = `${fullN(observed)} of ${fullN(eligible)} open showroom${eligible === 1 ? '' : 's'} sent sales in ${prettyMonth(month)}.`;
+        const sent = `${fullN(observed)} of ${fullN(eligible)} open showroom${eligible === 1 ? '' : 's'} sent sales in ${appliedWindowText}.`;
         const has = gap === 1 ? 'has' : 'have';
         const is = gap === 1 ? 'is' : 'are';
-        /* The codes ARE the eligible-not-observed rows of this same payload, so
-           they normally account for the whole gap. Should a row arrive without
-           a code, the note counts the gap and names the codes as a subset,
-           never as the whole of it. */
-        if (missingCodes.length === gap) return `${sent} ${missingCodes.join(', ')} ${has} no records and ${is} not counted as zero.`;
-        const counted = `${sent} ${fullN(gap)} showroom${gap === 1 ? '' : 's'} ${has} no records and ${is} not counted as zero`;
-        return missingCodes.length > 0 ? `${counted}, including ${missingCodes.join(', ')}.` : `${counted}.`;
-    }, [filterError, targetCoverage, missingCodes, month]);
-    /* The filters' own "without a sync record" chip counts the APPLIED range;
-       the note above counts the target month. They are the same fact only when
-       the applied range IS the target actual window, and only then is the chip
-       dropped as a repeat — otherwise the applied range keeps its own,
-       independently derived gap (D-Main-Dashboard-mobile-39-11). */
-    const noteCoversAppliedRange = Boolean(coverageNote) && !filterError
-        && actualWindow?.from === filters.from && actualWindow?.to === filters.to;
+        return `${sent} ${fullN(gap)} showroom${gap === 1 ? '' : 's'} ${has} no records and ${is} not counted as zero.`;
+    }, [filterError, coverage, appliedWindowText]);
+    /* The filters' own "without a sync record" chip counts the APPLIED range,
+       and since the owner's decision so does the note above — the same read,
+       the same window, the same gap — so whenever the note renders the chip
+       would repeat it word for word. When the note is absent (no gap, or the
+       coverage counts did not arrive) the chip stays, so the applied range is
+       never left unreported (D-Main-Dashboard-mobile-39-11). */
+    const noteCoversAppliedRange = Boolean(coverageNote);
 
     /* ── business insights ── */
     const remainingDays = remainingTargetDays(month, todayYmd);
@@ -773,15 +564,16 @@ export const Dashboard = () => {
                     ? [`Lines without direction ${fullN(totals.undirectedLines)} · split not available`] : []),
             ]
             : pulse ? ['Return value, gross value and lines: No observed sales'] : ['Return value, gross value and lines: No data'];
-    /* The two founder flows ride on the trend request and fail on their own. */
-    const oldGoldMissing = trendQ.error && !trendQ.data ? 'Not available' : flowUnavailable(flows, oldGold);
+    /* The two founder figures share one read and still fail on their own. */
+    const founderFailed = Boolean(founderQ.error) && !founderQ.data;
+    const oldGoldMissing = founderFailed ? 'Could not load · retry shortly' : flowUnavailable(flows, oldGold);
     const oldGoldValue = oldGoldMissing || (known(oldGold?.value) ? compactRs(oldGold.value) : 'No data');
     const oldGoldLines = oldGoldMissing ? [] : [
         `GEP payment documents ${count(oldGold?.documents)}`,
         `Showrooms with payment records ${known(oldGold?.observedShowrooms) && known(oldGold?.showrooms)
             ? `${fullN(oldGold.observedShowrooms)} of ${fullN(oldGold.showrooms)}` : 'No data'}`,
     ];
-    const conversionMissing = trendQ.error && !trendQ.data ? 'Not available' : flowUnavailable(flows, conversion);
+    const conversionMissing = founderFailed ? 'Could not load · retry shortly' : flowUnavailable(flows, conversion);
     const conversionValue = conversionMissing || formatPctKnown(conversion?.conversionPct);
     const conversionLines = conversionMissing ? [] : [
         `Customer IDs registered ${count(conversion?.registered)}`,
@@ -803,7 +595,6 @@ export const Dashboard = () => {
     /* ── period cards: three in a row from 768px, one tab group on phones
           (D-Main-Dashboard-desktop-1-2). The selected-period total, bills,
           average bill and comparisons live in Sales by head. ── */
-    const avgBillKnown = rangeObserved && Number(totals?.bills) > 0;
     const todayValue = todayObserved ? money(today.totals.value) : today ? 'No observed sales' : 'No data';
     const todayCard = (
         <KpiCard key="today" accent="neutral" icon={<IconTrendUp size={16} />} data-period-card="today"
@@ -886,8 +677,12 @@ export const Dashboard = () => {
     ];
     const activePeriod = periodTabs.some(tab => tab.id === periodTab) ? periodTab : 'mtd';
 
-    /* ── Sales by head (D-Main-Dashboard-desktop-1-3) ── */
-    const buckets = bucketsBySlug(pulse?.thisMtd);
+    /* ── Sales by head (D-Main-Dashboard-desktop-1-3) ──
+       The grid itself and its footnote are the shared SalesHeadGrid in
+       components/sales/DashboardParts.jsx (owner batch 13, OB-26): the Main
+       and the Sales dashboard mount ONE implementation, so a head can never
+       read differently on the two pages. Only what this PAGE has to decide
+       stays here. */
     /* Head target lines come from /targets/dashboard, so the card must keep
        showing them when the sales pulse is empty or failed (OQ-18 section
        independence): the pulse's empty and error states only take over the
@@ -897,44 +692,11 @@ export const Dashboard = () => {
     /* A target is always the showroom's, even where the amount above it is the
        viewer's own sales; the MTD card words it the same way. */
     const targetScope = ownSalesViewer ? ' showroom target' : '';
-    const headAmount = (value) => (rangeObserved ? money(value) : pulse ? 'No observed sales' : 'No data');
-    const headAmountTitle = (value) => (rangeObserved ? moneyTitle(value)
-        : pulse ? 'No invoice source lines were observed in this period' : 'No data');
-    const unclassified = buckets.get('unclassified');
-    const hasFiveBuckets = Array.isArray(pulse?.thisMtd?.buckets);
     const headRange = reportedWindow?.from && reportedWindow?.to
         ? `${shortWindow(reportedWindow).replace('–', ' → ')}`
         : `${shortWindow(filters).replace('–', ' → ')}`;
-    const headTargetSum = ['diamond', 'antique']
-        .map(slug => headSummaries.find(head => head.slug === slug)?.summary?.target)
-        .filter(value => known(value));
-    const headTargetsText = targetState === 'ready' && headTargetSum.length > 0 && known(saleSummary?.target)
-        ? `head targets (${compactRs(headTargetSum.reduce((sum, value) => sum + Number(value), 0))}) are set separately from showroom totals (${compactRs(saleSummary.target)})`
-        : 'head targets are set separately from showroom totals';
-    /* The reconciliation is only claimed when the unclassified amount is known:
-       reportNumber/strictSum return null when a source row has a NULL amount,
-       and an unknown count never prints as 0 (the page's never-₹0 rule). */
-    const unclassifiedLines = known(unclassified?.pieces)
-        ? plural(unclassified.pieces, 'unclassified line') : 'unclassified lines not reported';
-    const unclassifiedText = !hasFiveBuckets ? 'unclassified sales are inside Others in this payload'
-        : !known(unclassified?.value)
-            ? `unclassified sales not reported, so the head sales cannot be reconciled with Total sales · ${unclassifiedLines}`
-            : Number(unclassified.value) !== 0
-                ? `head sales plus ${compactRs(unclassified.value)} unclassified (${known(unclassified.pieces) ? plural(unclassified.pieces, 'line') : 'lines not reported'}, no main category) add up to Total sales`
-                : `head sales add up to Total sales · ${unclassifiedLines}`;
-    /* The target window and the achievement rule are stated ONCE, in the
-       showroom table's footnote (D-Main-Dashboard-desktop-1-14): this footnote
-       keeps only what is specific to the heads. */
-    const headFootnote = [
-        unclassifiedText.charAt(0).toUpperCase() + unclassifiedText.slice(1),
-        'Antique and PJWS are one head',
-        headTargetsText,
-        'Gold plain and Others have no target head',
-        'Kitty is reported in its own section, never in Total sales',
-    ].join(' · ');
     const openSalesDashboard = () => navigate(`/sales/dashboard?${writeReportingFilters(
         new URLSearchParams(ftd.value.ftd ? { ftd: ftd.value.ftd } : {}), filters)}`);
-    const signedPct = (value) => `${Number(value) > 0 ? '+' : ''}${formatPctKnown(value)}`;
 
     return (
         <PageContainer className="dbx">
@@ -1005,7 +767,7 @@ export const Dashboard = () => {
                         records (D-Main-Dashboard-mobile-39-11). */}
                     {coverageNote && (
                         <p className="dbx-note--warn" role="status" data-coverage-note="missing"
-                            title={`${targetCoverageText} · Counted from the showroom records for ${prettyMonth(month)}: a showroom with no sales and no Kitty records for the month is left out of the target figures, never added as zero.`}>
+                            title={`${rosterCoverageText} · Counted from the sales records of the applied range ${appliedWindowText}: a showroom with no records in that range is left out of these figures, never added as zero.`}>
                             <IconInfo size={14} aria-hidden />
                             <span>{coverageNote}</span>
                         </p>
@@ -1078,44 +840,9 @@ export const Dashboard = () => {
                                 No invoice source lines were observed in this period, so every amount reads “No observed sales”, never ₹0; the target figures are unaffected.
                             </p>
                         )}
-                        <ResponsiveGrid mobile={1} tablet={2} desktop={4} className="dbx-headgrid" role="list" aria-label="Sales by head">
-                            <div className="dbx-headcol dbx-headcol--total" data-head-col="total" role="listitem">
-                                <span className="dbx-headcol__label">{`Total sales${mySales}`}</span>
-                                <span className="dbx-headcol__value" title={headAmountTitle(totals?.value)}>{headAmount(totals?.value)}</span>
-                                <HeadTarget state={targetState} summary={saleSummary} configured={headConfigured('sale')} suffix={targetScope} />
-                                <span className="dbx-headcol__meta">
-                                    {[avgBillKnown ? `${count(totals.bills)} bills · avg ${money(totals.avgTicket)}`
-                                        : pulse && !rangeObserved ? 'No observed bills' : 'Bills: Not available',
-                                        ...selectedNotes].join(' · ')}
-                                    {selectedDeltas.map(delta => (
-                                        <span key={delta.label} className={`dbx-delta dbx-delta--${Number(delta.value) >= 0 ? 'up' : 'down'}`} title={delta.title}>
-                                            {' · '}<strong>{signedPct(delta.value)}</strong>{` ${delta.label}`}
-                                        </span>
-                                    ))}
-                                </span>
-                                {rangeObserved && <CategoryMix rows={categoryMix(pulse.thisMtd, totals?.value)} range={monthRange} />}
-                            </div>
-                            {SALES_HEADS.map(spec => {
-                                const entry = buckets.get(spec.slug);
-                                const summary = spec.head ? headSummaries.find(head => head.slug === spec.head)?.summary : null;
-                                return (
-                                    <div key={spec.slug} className="dbx-headcol" data-head-col={spec.slug} role="listitem">
-                                        <span className="dbx-headcol__label">
-                                            <span className="dbx-mix__dot" aria-hidden="true" style={{ background: CAT_COLOR(spec.slug) }} />
-                                            {spec.label}
-                                        </span>
-                                        <span className="dbx-headcol__value"
-                                            title={rangeObserved ? (known(entry?.value) ? fullRs(entry.value) : 'No observed amount') : headAmountTitle(entry?.value)}>
-                                            {headAmount(entry?.value)}
-                                        </span>
-                                        <HeadTarget state={spec.head ? targetState : 'ready'} summary={summary}
-                                            configured={spec.head ? headConfigured(spec.head) : false} suffix={targetScope} />
-                                        <span className="dbx-headcol__meta">{bucketMeta(spec, entry)}</span>
-                                    </div>
-                                );
-                            })}
-                        </ResponsiveGrid>
-                        <p className="dbx-report-note dbx-headgrid__note">{headFootnote}.</p>
+                        <SalesHeadGrid report={pulse?.thisMtd} hasReport={Boolean(pulse)} totals={totals}
+                            observed={rangeObserved} stores={stores} targetState={targetState} targetScope={targetScope}
+                            ownSalesLabel={mySales} mixRange={monthRange} notes={selectedNotes} deltas={selectedDeltas} />
                     </SectionCard>
 
                     {/* ── My targets: the signed-in RSO's own heads, straight
@@ -1216,7 +943,7 @@ export const Dashboard = () => {
                                     sub={<span className="dbx-kpi-lines">{returnsLines.map(line => <span key={line}>{line}</span>)}</span>} />
                                 <KpiCard accent="neutral" className="dbx-insight-kpi" data-insight="old-gold"
                                     icon={<IconRupee size={16} />} label="Old gold received"
-                                    loading={trendQ.loading}
+                                    loading={founderQ.loading}
                                     value={oldGoldValue} missing={isMissingValue(oldGoldValue)}
                                     title={oldGoldMissing ? 'The old gold figure is not available for this selection'
                                         : known(oldGold?.value) ? `${fullRs(oldGold.value)} paid by GEP (old gold) on payment documents dated in the period`
@@ -1226,7 +953,7 @@ export const Dashboard = () => {
                                         : 'Payments GEP mode · never counted as sales'} />
                                 <KpiCard accent="neutral" className="dbx-insight-kpi" data-insight="conversion"
                                     icon={<IconUserCheck size={16} />} label="Customer ID conversion"
-                                    loading={trendQ.loading}
+                                    loading={founderQ.loading}
                                     value={conversionValue} missing={isMissingValue(conversionValue)}
                                     title={conversionMissing ? 'The conversion figure is not available for this selection'
                                         : known(conversion?.conversionPct)
@@ -1236,6 +963,16 @@ export const Dashboard = () => {
                                         ? <span className="dbx-kpi-lines">{conversionLines.map(line => <span key={line}>{line}</span>)}</span>
                                         : 'Customer IDs registered in the period, never walk-ins'} />
                             </ResponsiveGrid>
+                            {/* OB-21: the founder read owns its failure. One panel,
+                                one retry, and the trend beside it is untouched. */}
+                            {founderFailed && (
+                                <InlineError title="The founder figures could not load."
+                                    message="Old gold received and Customer ID conversion read their reason; the trend and the other insights are unaffected."
+                                    onRetry={founderQ.refetch} retryLabel="Retry founder figures" />
+                            )}
+                            {!founderFailed && founderQ.backgroundError && (
+                                <StaleNote what="the founder figures" updatedAt={founderQ.updatedAt} onRetry={founderQ.refetch} />
+                            )}
                             <div className="dbx-insights__trend">
                                 {trendQ.loading ? <SkeletonLines rows={5} /> : trendQ.error ? (
                                     <InlineError title="The 13-month trend could not load." message="Other insights are unaffected."

@@ -8,6 +8,13 @@
    Loaded by scripts/import-customer-references.js (idempotent upsert) —
    manual runs only, never from cron/boot (pool-management rule).
 
+   OB-23 (owner decision 20-Sep-2026): the mobile rules here are NOT written
+   out again. ingest_referral() calls crm.linkable_mobile() / crm.junk_mobile()
+   (db/migrations/2026_09_26_shared_mobile_rule.sql, the SQL side of
+   backend/src/services/mobileIdentity.service.js) for "is this number
+   reachable", and crm.valid_mobile() (crm-schema.sql) for the separate Data
+   Fill Rate rule. Apply that migration before this file.
+
    Conventions follow crm.customers:
      - branch_id INTEGER FK → core.branches(id) (rename-stable key); the
        sheet's code is kept as branch_code_snapshot for audit.
@@ -142,16 +149,31 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'error', 'missing_emp_code', 'value', p_emp_code);
     END IF;
 
-    v_mobile := regexp_replace(COALESCE(p_mobile, ''), '\D', '', 'g');
-    -- Indian mobile rule (owner 2026-06-13): exactly 10 digits, first 6-9.
-    IF v_mobile !~ '^[6-9][0-9]{9}$' THEN
-        RETURN jsonb_build_object('ok', false, 'error', 'invalid_mobile', 'value', p_mobile);
+    -- OB-23 step 1 of the shared rule: normalise to the LAST 10 digits, so a
+    -- number typed with a +91 prefix, spaces or dashes is the SAME lead as the
+    -- plain one - and the "logged once" duplicate check further down really
+    -- catches it, instead of storing a second 12-digit row for one person.
+    -- right() returns the whole string when it is shorter than 10, so a short
+    -- number still fails the format check below.
+    v_mobile := right(regexp_replace(COALESCE(p_mobile, ''), '\D', '', 'g'), 10);
+    -- OB-23 (owner decision 20-Sep-2026): a referral is a lead somebody will
+    -- CALL, so "is this mobile reachable?" is exactly the shared question.
+    -- This used to hand-write the Indian-mobile pattern and the repeated-digit
+    -- loop, two of the three divergent copies of that rule; both come from the
+    -- functions that own them (crm-schema.sql), which are the SQL side of
+    -- backend/src/services/mobileIdentity.service.js.
+    --   crm.linkable_mobile  10 digits starting 6-9, and not a placeholder
+    --                        or a straight run. NEW behaviour: 1234567890
+    --                        and 9876543210 were accepted as leads before.
+    --   crm.valid_mobile     the separate Data Fill Rate rule (owner
+    --                        2026-06-13): no digit repeated 6+ times.
+    -- A placeholder now says so ('placeholder_mobile') instead of coming back
+    -- as 'repeated_digit'; the number is refused either way.
+    IF NOT crm.linkable_mobile(v_mobile) THEN
+        RETURN jsonb_build_object('ok', false, 'value', p_mobile,
+            'error', CASE WHEN crm.junk_mobile(v_mobile) THEN 'placeholder_mobile' ELSE 'invalid_mobile' END);
     END IF;
-    -- No single digit may repeat 6+ times (e.g. 9922000000, 9182888888).
-    IF EXISTS (
-        SELECT 1 FROM regexp_split_to_table(v_mobile, '') AS ch
-         GROUP BY ch HAVING count(*) >= 6
-    ) THEN
+    IF NOT crm.valid_mobile(v_mobile) THEN
         RETURN jsonb_build_object('ok', false, 'error', 'repeated_digit', 'value', p_mobile);
     END IF;
 

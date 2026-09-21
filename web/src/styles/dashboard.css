@@ -1,7 +1,8 @@
 /* ============================================================
    Home Dashboard (.dbx) — period cards, Sales by head, Kitty,
-   showroom performance, business insights and role-gated quick
-   links (approved design canvas). The page opens on the filter
+   showroom performance and business insights (approved design
+   canvas). The nine role-gated quick-link tiles were removed by
+   OB-16, and no quick-link rule survives. It opens on the filter
    card: the greeting strip is gone (D-Main-Dashboard-desktop-1-14),
    because the shell header already reads Home / Dashboard and the
    date is in the Applied line. Every section owns its loading,

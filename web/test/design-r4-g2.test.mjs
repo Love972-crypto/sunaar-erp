@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { COMPACT_BREAKPOINT, COMPACT_MAX_WIDTH, COMPACT_QUERY, WIDTHS, withViewport } from './helpers/viewport.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { buildSync } = createRequire(import.meta.url)('esbuild');
@@ -88,23 +89,17 @@ const freshnessAt = (lastSyncAt, extra = {}) => ({
 
 /* The phone-width compaction is gated through the shared useCompactView
    hook, which reads window.matchMedia. renderToStaticMarkup runs no effect,
-   so the hook's first read decides: a stub that matches IS the phone width.
-   The stub is removed again, so no other render in this file sees it. */
-const renderCompact = (props) => {
-    const had = Object.prototype.hasOwnProperty.call(globalThis, 'window');
-    const previous = globalThis.window;
-    globalThis.window = {
-        innerWidth: 390,
-        matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
-        addEventListener() {}, removeEventListener() {},
-    };
-    try {
-        return render(props);
-    } finally {
-        if (had) globalThis.window = previous;
-        else delete globalThis.window;
-    }
-};
+   so the hook's first read decides: a stub that answers the shared compact
+   query IS the phone width.
+
+   The stub comes from test/helpers/viewport.mjs, the ONE place the tests
+   read this breakpoint from (owner decision, tenth batch: "one shared
+   viewport hook serves the three fixtures", ref CLEANUP-R4-G2-FU2). That
+   helper derives the width from the hook's own COMPACT_QUERY, so this file
+   states no breakpoint of its own. withViewport puts the real window back
+   afterwards, so no other render in this file sees the stub. */
+const PHONE_WIDTH = 390;   // the canvas frame this deviation is about
+const renderCompact = (props) => withViewport(PHONE_WIDTH, () => render(props));
 
 test('39-21: one instant, one chip — today’s feed merges into "Sales data as of"', () => {
     const chips = chipsOf(render({ freshness: freshnessAt(LOAD_1340), todayFeedAt: LOAD_1340 }));
@@ -346,4 +341,113 @@ test('39-21: the freshness helper and its one call site are unchanged', () => {
     assert.match(source, /label:\s*`Today’s feed till \$\{feedText\}`/);
     assert.match(source, /tone:\s*'provenance',\s*label:\s*`Updated \$\{updatedText\}`/);
     assert.doesNotMatch(source, /tone:\s*'neutral',\s*label:\s*`Updated/, 'the as-of chip is never neutral grey');
+});
+
+/* OB-10 (owner decision, tenth batch: "one shared viewport hook serves the
+   three fixtures"; ref CLEANUP-R4-G2-FU2). The routed decision recorded at the
+   head of this file said the phone-width compaction is pinned by three
+   fixtures OUTSIDE this component — dashboard.browser.mjs,
+   advance-orders.browser.mjs and sales-reporting.browser.mjs — and routed the
+   shared viewport hook to the round that could amend them together.
+
+   The hook is web/src/components/shared/useCompactView.js and it is the one
+   definition of "compact" the product has. These tests close the routed
+   decision by proving there is ONE source of truth for the breakpoint values:
+   the hook decides, test/helpers/viewport.mjs derives from it without
+   restating it, and none of the three fixtures — nor this file — carries a
+   width that disagrees with it. Move the breakpoint in the hook and anything
+   that drifted fails here by name. */
+const FIXTURES = ['dashboard.browser.mjs', 'advance-orders.browser.mjs', 'sales-reporting.browser.mjs'];
+/* The only operands a fixture may compare a viewport width against. Both are
+   derived from the hook by test/helpers/viewport.mjs, never typed — a bare
+   768 is exactly the restatement this decision removes, even on the day it
+   still happens to agree. */
+const SHARED_WIDTH_NAMES = ['COMPACT_BREAKPOINT', 'COMPACT_MAX_WIDTH'];
+
+test('OB-10: the shared hook decides the breakpoint and the test helper derives it, never restates it', () => {
+    const hook = read('src/components/shared/useCompactView.js');
+    assert.match(hook, /export const COMPACT_QUERY = '\(max-width: 47\.9375rem\)';/,
+        'the one compact query lives in the shared hook');
+    assert.equal(COMPACT_QUERY, '(max-width: 47.9375rem)', 'and the helper reads that very string');
+    assert.equal(COMPACT_MAX_WIDTH, 767);
+    assert.equal(COMPACT_BREAKPOINT, 768);
+
+    /* The helper must not carry a second copy of the number. Its only digits
+       are the root font size it converts rem by, and the width ladder. */
+    const helper = read('test/helpers/viewport.mjs').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    assert.doesNotMatch(helper, /\b76[78]\b/, 'the helper derives 767/768 from the query and never types them');
+    assert.match(helper, /readFileSync\(new URL\('\.\.\/\.\.\/src\/components\/shared\/useCompactView\.js'/,
+        'it reads the hook’s own source, so the two can never drift');
+
+    /* The stylesheet the compaction is drawn in agrees with the hook: the
+       query is the inclusive twin of the CSS block. */
+    assert.ok(read('src/components/sales/sales-reporting-filters.css')
+        .includes(`@media (max-width: ${COMPACT_MAX_WIDTH}px)`),
+        'the component’s phone rules start at the same width the hook does');
+});
+
+test('OB-10: the routed fixtures take every width from the shared helper, never a digit of their own', () => {
+    for (const name of FIXTURES) {
+        const fixture = read(`test/${name}`);
+        /* Every width comparison in the fixture, e.g. `width < COMPACT_BREAKPOINT`.
+           The operand has to BE one of the shared names: a literal that merely
+           equals today's breakpoint is a second source of truth waiting to
+           drift, which is the whole of this decision. */
+        const compared = [...fixture.matchAll(/\bwidth\s*(?:<|<=|>|>=)\s*([A-Za-z_$][\w$]*|[\d.]+)/g)]
+            .map((match) => match[1]);
+        for (const operand of compared) {
+            assert.ok(SHARED_WIDTH_NAMES.includes(operand),
+                `${name} compares a viewport width against ${operand}; the compact breakpoint has ONE source `
+                + '(web/src/components/shared/useCompactView.js via test/helpers/viewport.mjs), so the fixture '
+                + `must import and compare against ${SHARED_WIDTH_NAMES.join(' or ')}`);
+        }
+        /* No fixture declares its own ladder any more — it imports WIDTHS. */
+        assert.doesNotMatch(fixture, /const WIDTHS\s*=\s*\[/,
+            `${name} declares its own width ladder; it must import WIDTHS from './helpers/viewport.mjs'`);
+        if (compared.length || /\bWIDTHS\b/.test(fixture)) {
+            assert.match(fixture, /from '\.\/helpers\/viewport\.mjs'/,
+                `${name} uses a viewport width, so it must read it from './helpers/viewport.mjs'`);
+        }
+        /* And every width the fixture explains itself with in prose: a
+           "760px" in a comment would be a second breakpoint hiding in words.
+           Only the shared breakpoint, a width on the shared ladder, or a
+           round scroll/height figure may be named. */
+        for (const [, text] of fixture.matchAll(/\b(\d{3,4})px\b/g)) {
+            const value = Number(text);
+            assert.ok(value === COMPACT_BREAKPOINT || value === COMPACT_MAX_WIDTH
+                || WIDTHS.includes(value) || value % 100 === 0,
+                `${name} names ${value}px, which is neither the shared breakpoint ${COMPACT_BREAKPOINT} `
+                + 'nor a width on the shared ladder (test/helpers/viewport.mjs)');
+        }
+    }
+    /* dashboard.browser.mjs is the fixture that actually switches layout on
+       the breakpoint, so the loop above is not vacuous — and it must still do
+       it THROUGH the shared name. This is the assertion that fails the day
+       anyone types the number back in; it is also the assertion that would
+       have failed while all three fixtures still said 768. */
+    const dashboard = read('test/dashboard.browser.mjs');
+    const shared = dashboard.match(new RegExp(String.raw`\bwidth\s*(?:<|<=|>|>=)\s*(?:${SHARED_WIDTH_NAMES.join('|')})\b`, 'g')) || [];
+    assert.ok(shared.length >= 3,
+        'dashboard.browser.mjs still branches on the compact breakpoint, and does it through the shared name');
+    assert.match(read('test/sales-reporting.browser.mjs'),
+        /import \{ COMPACT_BREAKPOINT, WIDTHS \} from '\.\/helpers\/viewport\.mjs';/,
+        'sales-reporting.browser.mjs takes both the breakpoint and the ladder from the shared helper');
+});
+
+test('OB-10: this file takes its compact render from the shared helper', () => {
+    const self = read('test/design-r4-g2.test.mjs');
+    assert.match(self, /from '\.\/helpers\/viewport\.mjs';/, 'the breakpoint is imported, never retyped');
+    assert.match(self, /const renderCompact = \(props\) => withViewport\(PHONE_WIDTH, \(\) => render\(props\)\);/);
+    /* A width that is NOT compact must render the desktop shape through the
+       same helper — the stub answers the real query, not "always matches". */
+    const desktop = chipsOf(withViewport(COMPACT_BREAKPOINT, () => render({
+        freshness: freshnessAt(LOAD_0612), todayFeedAt: LOAD_1340,
+    })));
+    assert.equal(desktop.filter((chip) => chip.text.startsWith('Days synced')).length, 0,
+        'at the breakpoint itself the layout is not compact');
+    const phone = chipsOf(withViewport(COMPACT_MAX_WIDTH, () => render({
+        freshness: freshnessAt(LOAD_0612), todayFeedAt: LOAD_1340,
+    })));
+    assert.equal(phone.filter((chip) => chip.text.startsWith('Days synced')).length, 1,
+        'one pixel below it, it is');
 });

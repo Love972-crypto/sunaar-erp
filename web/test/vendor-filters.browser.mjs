@@ -40,7 +40,12 @@ const verifyGeometry=async(page,name,width)=>{
  const geometry=await readGeometry(page,layout);assert.ok(geometry.controls.length>=(phoneBar?2:3),`${name} has its controls`);
  if(name==='orders'&&!phoneBar){
   /* One filter row: every control shares the row's top and bottom edge (a trigger left on the label row is misaligned even when it is more than 20px off). */
-  assert.equal(geometry.controls.length,5,`${name}/${width} search, From, To, Filters and Reload`);
+  /* PREMISE CHANGE, stated openly. Owner decision, thirteenth batch, ref
+     CLEANUP-R4-G1-FU1: the STAFF orders toolbar now carries "Download XLSX"
+     beside Reload, so its aligned row holds SIX controls, not the five this
+     line pinned before. The vendor's own list is never offered a staff
+     sheet and still has five; the OB-24 block at the end proves both. */
+  assert.equal(geometry.controls.length,6,`${name}/${width} search, From, To, Filters, Download XLSX and Reload`);
   for(const control of geometry.controls)assert.ok(Math.abs(control.y-geometry.controls[0].y)<1&&Math.abs(control.bottom-geometry.controls[0].bottom)<1,`${name}/${width} ${control.name} leaves the filter row`);
  }
  for(const control of geometry.controls){
@@ -179,8 +184,80 @@ try{
   }
   report.viewports.push(width);process.stdout.write(`Vendor filters ${width} passed\n`);
  }
+ /* ─── OB-24: Download XLSX on the orders list ───────────────────────────
+    Owner decision, thirteenth batch, ref CLEANUP-R4-G1-FU1. The staff order
+    export (GET /api/vendors/orders/export.xlsx, requireExport('staffVendorOrders'))
+    was only offered on /vendors/dashboard, which a branch manager, manager or
+    floor manager cannot open — although the policy already admits them. It now
+    sits on this toolbar in STAFF mode, gated on the page's own vendor check.
+
+    One width is enough: the geometry at all eight is already checked above.
+    What is proven here is the behaviour — a branch manager sees it, ONE click
+    issues exactly ONE GET carrying the filters that are on screen, and the
+    vendor's own list still has no such button. */
+ const exportChecks=[];
+ if(!rangeOnly){
+  const manager={id:999983,role:'branch_manager',account_type:'employee',full_name:'Branch manager QA',branch_id:1,branch_ids:[1]};
+  /* The Ageing grid's own drill-through, so the sheet has real filters to carry. */
+  const drill='?status=sent_to_vendor&from=2026-09-01&to=2026-09-14&vendor_id=10&branch_id=1&age_basis=sent_at&age_min=8&age_max=15';
+  const exportRun=async(user,url)=>{
+   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce',acceptDownloads:true});
+   const exports=[],writes=[];
+   await context.addInitScript(u=>{localStorage.setItem('sunaar.token','isolated-vendor-filters');localStorage.setItem('sunaar.user',JSON.stringify(u));},user);
+   await context.route('**/*',async route=>{
+    const request=route.request(),target=new URL(request.url());
+    if(!target.pathname.startsWith('/api/'))return target.origin===new URL(base).origin?route.continue():route.abort();
+    const live=answerLiveEvents(route);if(live)return live;
+    /* Still read-only: the realtime ticket above is the only write allowed. */
+    if(request.method()!=='GET'){writes.push(`${request.method()} ${target.pathname}`);return route.fulfill({status:405,json:{message:'Read-only fixture refuses writes'}});}
+    if(target.pathname==='/api/auth/me')return route.fulfill({json:{user}});
+    if(target.pathname==='/api/vendors/orders/export.xlsx'){exports.push(target);return route.fulfill({body:'fixture-workbook',contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});}
+    if(target.pathname==='/api/vendors/lookup')return route.fulfill({json:{data:[account]}});
+    if(target.pathname.includes('/branches/lookup'))return route.fulfill({json:{branches:[{id:1,code:'QA',name:'QA showroom'}]}});
+    if(['/api/vendors/orders','/api/vendor/orders'].includes(target.pathname))return route.fulfill({json:empty});
+    if(target.pathname.endsWith('/stats'))return route.fulfill({json:{counts:{all:0,draft:0,sent:0,completed:0},total_orders:0}});
+    return route.fulfill({json:{...empty,rows:[],resources:[],count:0}});
+   });
+   const view=await context.newPage();view.setDefaultTimeout(20000);view.on('pageerror',error=>report.errors.push(error.message));
+   await view.goto(base+url,{waitUntil:'domcontentloaded',timeout:45000});
+   await view.locator('.vnx .app-filter-bar').waitFor();
+   await view.getByRole('button',{name:'Reload',exact:true}).first().waitFor();
+   return {context,view,exports,writes};
+  };
+
+  /* (a) Staff: a branch manager gets the button, and it downloads the screen. */
+  {
+   const {context,view,exports,writes}=await exportRun(manager,'/vendors/orders'+drill);
+   const button=view.getByRole('button',{name:'Download XLSX',exact:true}).filter({visible:true});
+   await button.waitFor();
+   const waitForExport=view.waitForRequest(request=>new URL(request.url()).pathname==='/api/vendors/orders/export.xlsx');
+   await button.click();
+   await waitForExport;
+   await view.waitForFunction(()=>!document.querySelector('.vnx .app-filter-bar .app-button[aria-busy="true"]'));
+   assert.equal(exports.length,1,`one click, one export request (got ${exports.length})`);
+   const sent=Object.fromEntries(exports[0].searchParams);
+   assert.deepEqual(sent,{status:'sent_to_vendor',date_from:'2026-09-01',date_to:'2026-09-14',vendor_id:'10',branch_id:'1',age_basis:'sent_at',age_min:'8',age_max:'15'},
+    'the sheet carries exactly the filters on screen, and no page/perPage (the export is the whole window)');
+   assert.deepEqual(writes,[],'the export is a GET; the page still writes nothing');
+   await view.locator('.vnx .app-filter-bar').screenshot({path:path.join(output,'vendor-filters-orders-export-1440.png')});
+   exportChecks.push('branch_manager sees Download XLSX and one click sends ONE GET carrying the applied filters');
+   await context.close();
+  }
+
+  /* (b) Vendor mode: no staff sheet, on their own list. */
+  {
+   const {context,view,exports}=await exportRun(vendor,'/vendor/orders');
+   assert.equal(await view.getByRole('button',{name:'Download XLSX',exact:true}).count(),0,'the vendor list offers no staff export');
+   assert.equal(exports.length,0);
+   exportChecks.push('the vendor-role orders list still shows no Download XLSX');
+   await context.close();
+  }
+  page=null;
+ }
+ report.exportChecks=exportChecks;
+
  report.checks=[rangeOnly?'catalog range revision at eight widths':'four real vendor toolbar compositions at eight widths (orders on the shared AppFilterBar: one aligned row from 768px, drawer below)','44px control shells and action heights','aligned baselines without overlap or body overflow','range inputs fit their group and keep stable clear position','settled bounds never cross units','same-unit range preserved','rapid unit round-trip cannot revive old bounds','fresh current-unit input works','search clear restores focus','filter popup fits viewport'];
- if(!rangeOnly)report.checks.push('busy export preserves button geometry','phone orders drawer: Escape closes only the Filters popover, a second Escape closes the drawer (U119)');
+ if(!rangeOnly)report.checks.push('busy export preserves button geometry','phone orders drawer: Escape closes only the Filters popover, a second Escape closes the drawer (U119)',...exportChecks);
  assert.deepEqual(report.errors,[]);await fs.writeFile(path.join(output,`${evidenceName}.json`),JSON.stringify(report,null,2));
 }catch(error){report.errors.push(error.message);await fs.writeFile(path.join(output,`${evidenceName}.json`),JSON.stringify(report,null,2));if(page)await page.screenshot({path:path.join(output,`${evidenceName}-failure.png`),fullPage:true}).catch(()=>{});throw error;}
 finally{await browser.close();}

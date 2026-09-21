@@ -872,7 +872,11 @@ export const Sidebar = ({ open, onClose, onToggle, user, mobile = false, fallbac
                         </div>
                         <div className="sb-user-info">
                             <div className="sb-user-name">{user?.full_name}</div>
-                            <div className="sb-user-role">{user?.role_display}</div>
+                            {/* No role to show means no line: an empty div still
+                               claimed its own row under the name. */}
+                            {user?.role_display ? (
+                                <div className="sb-user-role">{user.role_display}</div>
+                            ) : null}
                         </div>
                     </div>
                 </div>

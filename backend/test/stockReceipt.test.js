@@ -13,6 +13,8 @@ import {requireDisposableUrl} from './helpers/disposableDatabase.js';
 import {addClient,removeClient} from '../src/realtime/eventBus.js';
 
 const actor={account_type:'admin',sub:1,role:'super_admin',branch_ids:[4]};
+// OB-12: the instant the fixture's pending post-confirmation cancellation request was raised.
+const CANCELLATION_REQUESTED_AT=new Date('2026-09-19T06:30:00.000Z');
 const rs=rows=>({rows,rowCount:rows.length});
 // jsonb stores object keys shorter-first, then bytewise. The fixture hands
 // stored details back in that order, exactly as PostgreSQL would.
@@ -22,7 +24,7 @@ const input=()=>({branch_id:4,source_reference:'INWARD-001',received_at:new Date
 /* One order (99, branch 4) whose line 21 holds commitment 51 on scope 8, and
    one receipt (31) with line 41, or options.lines (each merged over line 41). */
 const fixture=(options={})=>{
-    const calls=[],events=[],orderItems=[],history=[]; let reflected=options.reflected??0,cancelled=options.cancelled??0,orderStatus=options.orderStatus||'completed';
+    const calls=[],events=[],orderItems=[],history=[]; let reflected=options.reflected??0,cancelled=options.cancelled??0,orderStatus=options.orderStatus||'completed',cancellationRequest=options.cancellationRequest??null;
     let receipt={id:31,order_id:99,branch_id:4,state:options.state||'verified',exception_code:null,exception_details:null,received_at:new Date(Date.now()-60000).toISOString(),...options.receipt};
     // Reconciliation rows: {line, tag, state}.
     const links=(options.links||[]).map(link=>({...link}));
@@ -37,11 +39,23 @@ const fixture=(options={})=>{
     const commitment=()=>({id:51,scope_id:8,order_line_id:21,committed_pcs:line.committed_pcs,cancelled_pcs:cancelled,reflected_pcs:reflected});
     const query=async(sql,params=[])=>{
         calls.push({sql,params});
-        if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)||sql.includes('pg_advisory_xact_lock'))return rs([]);
+        if(/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)/.test(sql)||sql.includes('pg_advisory_xact_lock'))return rs([]);
         if(sql.includes('AS present'))return rs([{present:!!options.unresolvedReceipts}]);
         // U200 (d): lines a reviewer marked represented in stock, and the order's line count.
         if(sql.includes('AS represented'))return rs([{order_lines:options.orderLines??1,represented:(options.representedLines||[]).filter(row=>params[1]==='legacy_order_line_disposed')}]);
         if(sql.includes('$1::jsonb IS NOT DISTINCT FROM $2::jsonb'))return rs([{same:JSON.stringify(jsonbOrder(JSON.parse(params[0])))===JSON.stringify(jsonbOrder(JSON.parse(params[1])))}]);
+        /* OB-12 (owner batch 10): the order's pending post-confirmation cancellation request (W8-02)
+           and the clearing a close as cancelled_by_manager performs. cancellationColumns:false is a
+           database that predates W8-02, which raises 42703 on the read. */
+        if(sql.includes('cancellation_request')){
+            if(options.cancellationColumns===false) throw Object.assign(new Error('column "cancellation_request" does not exist'),{code:'42703'});
+            if(/^\s*UPDATE/.test(sql)){
+                if(!cancellationRequest)return rs([]);
+                cancellationRequest=null;return rs([{id:99}]);
+            }
+            return rs(cancellationRequest?[{cancellation_request:cancellationRequest,cancellation_requested_at:CANCELLATION_REQUESTED_AT,
+                cancellation_requested_by_type:'employee',cancellation_requested_by_id:12}]:[]);
+        }
         if(sql.includes('UPDATE vendors.orders SET updated_at'))return rs([]);
         // U195: the order header settles as a line cancellation does (status UPDATE guarded by the status read under the lock).
         if(/UPDATE vendors\.orders SET\s+status = '/.test(sql)){
@@ -140,6 +154,7 @@ const fixture=(options={})=>{
     };
     return {client:{query,release(){}},calls,events,links,scope,lineRows,orderItems,history,
         get reflected(){return reflected;},get cancelled(){return cancelled;},get receipt(){return receipt;},get orderStatus(){return orderStatus;},set orderStatus(value){orderStatus=value;},
+        get cancellationRequest(){return cancellationRequest;},
         get remaining(){return remainingCommitment({committed_pcs:line.committed_pcs,cancelled_pcs:cancelled,reflected_pcs:reflected});}};
 };
 const withDb=async(db,work)=>{const old=pool.connect;pool.connect=async()=>db.client;try{return await work();}finally{pool.connect=old;}};
@@ -899,6 +914,71 @@ test('U195: a reversal that cancels the obligation settles the header; a closed 
     assert.equal((await withDb(restore,()=>reverseReceipt(99,31,{reason:'Recorded against the wrong order'},actor))).order_settlement,null);
 });
 
+/* OB-12 (owner batch 10, 20-Sep): a receipt settlement that closes the order as
+   cancelled_by_manager clears any pending post-confirmation cancellation request
+   in the SAME transaction and audits the clearing. Nothing is left to decide,
+   and decideCancellationRequest answers STATUS_CHANGED on a closed order, so a
+   surviving request would sit in the approver's queue for ever. */
+const PENDING_REQUEST={all_eligible:true,reason:'Customer changed her mind',requested_by_name:'Showroom user',
+    lines:[{line_id:21,name:'Ring',vendor_product_code:'A',quantity:2,remaining_at_request:2}]};
+test('OB-12: a pending cancellation request cannot survive a receipt settlement that closes the order as cancelled_by_manager',async()=>{
+    // 2 ordered, both returned damaged without replacement, nothing received: the header closes (OQ-10).
+    const closing=fixture(exceptionReceipt('RECEIPT_CONDITION_EXCEPTION',{orderStatus:'confirmed_by_vendor',line:{condition:'damaged',committed_pcs:2},cancellationRequest:PENDING_REQUEST}));
+    const result=await withDb(closing,()=>resolveReceipt(99,31,resolveBody([{line_id:41,disposition:'returned_to_vendor',reference:'RTN-OB12',replacement_expected:false}]),actor));
+    assert.equal(result.order_settlement.final_status,'cancelled_by_manager');
+    assert.equal(closing.cancellationRequest,null,'the pending request is gone');
+    const cleared=closing.events.find(event=>event.event==='order_cancellation_request_cleared');
+    assert.deepEqual(cleared.before,PENDING_REQUEST,'the request itself is kept in the audit event');
+    assert.deepEqual([cleared.after.cleared_because,cleared.after.from_status,cleared.after.to_status,cleared.after.vendor_reference],
+        ['order_closed_by_receipt_settlement','confirmed_by_vendor','cancelled_by_manager','RTN-OB12']);
+    assert.deepEqual(cleared.after.request,{requested_at:CANCELLATION_REQUESTED_AT.toISOString(),requested_by_type:'employee',requested_by_id:12});
+    // Same transaction: the clearing sits after the status move and before the only COMMIT, with no rollback.
+    const at=pattern=>closing.calls.findIndex(call=>pattern.test(call.sql));
+    const moved=at(/UPDATE vendors\.orders SET\s+status = 'cancelled_by_manager'/);
+    const clearedAt=at(/UPDATE vendors\.orders SET cancellation_request=NULL/);
+    const audited=closing.calls.findIndex(call=>call.sql.includes('INSERT INTO audit.stock_order_events')&&call.params[0]==='order_cancellation_request_cleared');
+    const commit=at(/^COMMIT/);
+    assert.ok(moved>=0&&clearedAt>moved&&audited>clearedAt&&commit>audited,'cleared and audited after the close, before the commit');
+    assert.equal(closing.calls.some(call=>/^ROLLBACK/.test(call.sql)),false,'nothing was rolled back');
+
+    // The same settlement that COMPLETES the order leaves the request alone: 'completed' is still a
+    // post-confirmation status, so inventory or admin can still decide it.
+    const completing=fixture(exceptionReceipt('RECEIPT_CONDITION_EXCEPTION',{orderStatus:'dispatched',reflected:2,line:{condition:'damaged',committed_pcs:4},cancellationRequest:PENDING_REQUEST}));
+    const done=await withDb(completing,()=>resolveReceipt(99,31,resolveBody([{line_id:41,disposition:'written_off',reference:'WO-OB12',replacement_expected:false}]),actor));
+    assert.equal(done.order_settlement.final_status,'completed');
+    assert.deepEqual(completing.cancellationRequest,PENDING_REQUEST,'a completed order is still decidable, so its request stays');
+    assert.equal(completing.events.some(event=>event.event==='order_cancellation_request_cleared'),false);
+
+    // Pieces still owed: nothing closes, so nothing is cleared.
+    const owed=fixture(exceptionReceipt('RECEIPT_CONDITION_EXCEPTION',{orderStatus:'confirmed_by_vendor',line:{condition:'damaged'},cancellationRequest:PENDING_REQUEST}));
+    await withDb(owed,()=>resolveReceipt(99,31,resolveBody([{line_id:41,disposition:'returned_to_vendor',reference:'RTN-OB12-2',replacement_expected:false}]),actor));
+    assert.deepEqual(owed.cancellationRequest,PENDING_REQUEST);
+    assert.equal(owed.calls.some(call=>/UPDATE vendors\.orders SET cancellation_request=NULL/.test(call.sql)),false);
+
+    // The other settlement caller: a cancelling reversal that closes the order clears it too.
+    const reversed=fixture({orderStatus:'completed',line:{committed_pcs:2},cancellationRequest:PENDING_REQUEST});
+    const back=await withDb(reversed,async()=>{await reconcileReceipt(99,31,actor);return reverseReceipt(99,31,{reason:'Every piece went back',obligation:'cancel',reference:'VENDOR-CN-OB12'},actor);});
+    assert.equal(back.order_settlement.final_status,'cancelled_by_manager');
+    assert.equal(reversed.cancellationRequest,null);
+    assert.equal(reversed.events.filter(event=>event.event==='order_cancellation_request_cleared').length,1,'exactly one clearing event');
+
+    // An order with no pending request closes exactly as before: no clearing UPDATE, no event.
+    const none=fixture(exceptionReceipt('RECEIPT_CONDITION_EXCEPTION',{orderStatus:'confirmed_by_vendor',line:{condition:'damaged',committed_pcs:2}}));
+    await withDb(none,()=>resolveReceipt(99,31,resolveBody([{line_id:41,disposition:'returned_to_vendor',reference:'RTN-OB12-3',replacement_expected:false}]),actor));
+    assert.equal(none.orderStatus,'cancelled_by_manager');
+    assert.equal(none.calls.some(call=>/UPDATE vendors\.orders SET cancellation_request=NULL/.test(call.sql)),false);
+    assert.equal(none.events.some(event=>event.event==='order_cancellation_request_cleared'),false);
+});
+
+test('OB-12: a database without the W8-02 cancellation columns still closes the order, on its own savepoint',async()=>{
+    const legacy=fixture(exceptionReceipt('RECEIPT_CONDITION_EXCEPTION',{orderStatus:'confirmed_by_vendor',line:{condition:'damaged',committed_pcs:2},cancellationColumns:false}));
+    const result=await withDb(legacy,()=>resolveReceipt(99,31,resolveBody([{line_id:41,disposition:'returned_to_vendor',reference:'RTN-OB12-4',replacement_expected:false}]),actor));
+    assert.equal(result.order_settlement.final_status,'cancelled_by_manager');
+    assert.equal(legacy.orderStatus,'cancelled_by_manager');
+    assert.ok(legacy.calls.some(call=>/^ROLLBACK TO SAVEPOINT receipt_close_cancel_request/.test(call.sql)),'the 42703 is unwound to its own savepoint, never the whole transaction');
+    assert.equal(legacy.events.some(event=>event.event==='order_cancellation_request_cleared'),false);
+});
+
 test('U195: the route broadcasts the settled event once, on the staff and vendor channels',async()=>{
     const wires={staff:[],vendor:[]};
     addClient('u195-staff',{write:(data)=>{wires.staff.push(data);return true;}},{account_type:'admin',sub:919191,role:'super_admin'},['staff:orders']);
@@ -1053,7 +1133,12 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
             CREATE TABLE vendors.products(id INTEGER PRIMARY KEY,vendor_id INTEGER,name TEXT DEFAULT 'Fixture Ring',vendor_tag_id TEXT DEFAULT 'A',master_category TEXT DEFAULT 'gold-plain',gross_weight NUMERIC DEFAULT 5,net_weight NUMERIC DEFAULT 5,diamond_carat NUMERIC,status TEXT DEFAULT 'approved',stock_pcs INTEGER DEFAULT 20);
             CREATE TABLE vendors.product_photos(id INTEGER,product_id INTEGER,file_path TEXT,sort_order INTEGER);
             CREATE TABLE vendors.orders(id INTEGER PRIMARY KEY,order_no TEXT,vendor_id INTEGER,branch_id INTEGER,order_type TEXT,status TEXT,submitted_at TIMESTAMPTZ,sent_at TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),completed_at TIMESTAMPTZ,cancelled_at TIMESTAMPTZ,manager_remarks TEXT);
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),completed_at TIMESTAMPTZ,cancelled_at TIMESTAMPTZ,manager_remarks TEXT,
+                -- W8-02 post-confirmation cancellation request, with the production shape CHECK (vendors-schema.sql): all four columns move together.
+                cancellation_requested_at TIMESTAMPTZ,cancellation_requested_by_type VARCHAR(10),cancellation_requested_by_id INTEGER,cancellation_request JSONB,
+                CONSTRAINT vendors_orders_cancellation_request_shape_check CHECK ((cancellation_request IS NULL) = (cancellation_requested_at IS NULL)
+                    AND (cancellation_request IS NULL) = (cancellation_requested_by_type IS NULL)
+                    AND (cancellation_request IS NULL OR jsonb_typeof(cancellation_request) = 'object')));
             -- Production-shaped subset of vendors.order_items with the W6-03/W8-02 cancellation columns (vendors-schema.sql).
             CREATE TABLE vendors.order_items(id INTEGER PRIMARY KEY,order_id INTEGER,product_id INTEGER,quantity INTEGER,snapshot_net_weight NUMERIC(12,3),snapshot_diamond_carat NUMERIC(12,3),snapshot_master_category TEXT,snapshot_vendor_tag_id TEXT,
                 snapshot_name TEXT NOT NULL DEFAULT 'Fixture Ring',source_line_key TEXT,cancelled_qty INTEGER NOT NULL DEFAULT 0,cancel_reason TEXT,cancelled_by_type VARCHAR(10),cancelled_by_id INTEGER,cancelled_at TIMESTAMPTZ,cancel_vendor_reference TEXT,
@@ -1111,6 +1196,16 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
 
         await stockRows(Array.from({length:70},(_,index)=>`TAG-${index+1}`));
         await publish('receipt-source-v1',70);
+
+        /* OB-12 (owner batch 10, 20-Sep): two orders carry a pending post-confirmation cancellation
+           request. Order 2 is closed as cancelled_by_manager by the reverse-cancel in step 5, so its
+           request must be gone and audited; order 1 is never closed, so its request must survive. */
+        const pendingRequest=id=>({all_eligible:true,reason:`Customer changed her mind (order ${id})`,requested_by_name:'Showroom user',
+            lines:[{line_id:id===2?21:11,name:'Fixture Ring',quantity:2,remaining_at_request:2}]});
+        await db.query(`UPDATE vendors.orders SET cancellation_request=$2::jsonb,cancellation_requested_at=NOW()-INTERVAL '1 hour',
+                cancellation_requested_by_type='employee',cancellation_requested_by_id=12 WHERE id=$1`,[1,JSON.stringify(pendingRequest(1))]);
+        await db.query(`UPDATE vendors.orders SET cancellation_request=$2::jsonb,cancellation_requested_at=NOW()-INTERVAL '1 hour',
+                cancellation_requested_by_type='employee',cancellation_requested_by_id=12 WHERE id=$1`,[2,JSON.stringify(pendingRequest(2))]);
 
         // 1. Two damaged pieces returned WITH replacement: commitment unchanged.
         const kept=await record(1,'W1001-DAMAGED-1',[{order_line_id:11,actual_scope_id:8,quantity:2,condition:'damaged',stock_tag_ids:['D-1','D-2']}]);
@@ -1182,6 +1277,20 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         assert.deepEqual(reversedEvent.republished,[{scope_id:8,republished:true,code:null}],'today\'s certified snapshot restamps the scope (W3-01)');
         assert.equal((await db.query('SELECT stock_state FROM inventory.order_capacity_scopes WHERE id=8')).rows[0].stock_state,'complete');
         await assert.rejects(db.query(`UPDATE inventory.stock_receipts SET reversal_obligation='cancel',reversal_reference=NULL WHERE id=$1`,[excess.id]),error=>error.code==='23514','a cancelling reversal keeps its reference');
+        /* OB-12: the close left no pending request behind. All four columns are NULL together (the shape
+           CHECK would have refused a half-clearing), and the request itself is in the audit trail. */
+        assert.deepEqual((await db.query(`SELECT cancellation_request,cancellation_requested_at,cancellation_requested_by_type,cancellation_requested_by_id FROM vendors.orders WHERE id=2`)).rows[0],
+            {cancellation_request:null,cancellation_requested_at:null,cancellation_requested_by_type:null,cancellation_requested_by_id:null},'no cancellation request survives the close');
+        const clearedEvents=(await db.query(`SELECT reason,before_state,after_state FROM audit.stock_order_events WHERE event_type='order_cancellation_request_cleared' AND order_id=2`)).rows;
+        assert.equal(clearedEvents.length,1,'exactly one clearing event');
+        assert.deepEqual(clearedEvents[0].before_state,pendingRequest(2),'the cleared request is kept in the audit event');
+        assert.deepEqual([clearedEvents[0].after_state.cleared_because,clearedEvents[0].after_state.from_status,clearedEvents[0].after_state.to_status,clearedEvents[0].after_state.vendor_reference],
+            ['order_closed_by_receipt_settlement','confirmed_by_vendor','cancelled_by_manager','VENDOR-CN-9']);
+        assert.deepEqual([clearedEvents[0].after_state.request.requested_by_type,clearedEvents[0].after_state.request.requested_by_id],['employee',12]);
+        assert.equal(clearedEvents[0].reason,'Pieces went back; vendor will not re-supply','the settlement reason is on the clearing too');
+        // Order 1 was not closed, so inventory or admin can still decide its request: it is untouched.
+        assert.deepEqual((await db.query(`SELECT cancellation_request FROM vendors.orders WHERE id=1`)).rows[0].cancellation_request,pendingRequest(1));
+        assert.equal(Number((await db.query(`SELECT COUNT(*)::int AS n FROM audit.stock_order_events WHERE event_type='order_cancellation_request_cleared' AND order_id=1`)).rows[0].n),0);
 
         // 6. Lost starting stock: the original baseline from the remap event plus a recorded new arrival.
         const lostId=Number((await db.query('SELECT id FROM inventory.order_commitments WHERE order_line_id=31')).rows[0].id);

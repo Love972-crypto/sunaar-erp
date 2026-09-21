@@ -60,6 +60,14 @@ export const salesApi = {
         api.get(`/sales/branches-trend${buildQS({ from, to, cat, branchCode, branchCodes })}`,
                 { timeout: 90_000 }).then(r => r.data),
 
+    /* The Main Dashboard's founder figures on their OWN call (owner batch 10,
+     * OB-21): old gold received from the payments GEP mode and Customer ID
+     * conversion, admin and above. It used to ride on branchesTrend, so a slow
+     * founder read held up the 13-month trend; now each loads on its own. */
+    founderInsights: ({ from, to, branchCode, branchCodes } = {}) =>
+        api.get(`/sales/founder-insights${buildQS({ from, to, branchCode, branchCodes })}`,
+                { timeout: 90_000 }).then(r => r.data),
+
     /* RSO detail — totals, 13-month trend with cat mix, branches, sub-cats */
     rsoDetail: (name, { from, to, branchCode, branchCodes, cat } = {}) =>
         api.get(`/sales/rso/${encodeURIComponent(name)}${buildQS({ from, to, branchCode, branchCodes, cat })}`,
@@ -69,6 +77,28 @@ export const salesApi = {
     branchDetail: (code, { from, to, cat } = {}) =>
         api.get(`/sales/branch/${encodeURIComponent(code)}${buildQS({ from, to, cat })}`,
                 { timeout: 60_000 }).then(r => r.data),
+
+    /* Showroom BILLS section (owner batch 10): one row per real sale bill
+     * (OQ-14), filtered, sorted and paginated on the server, fixed 15 rows.
+     * `all: true` is the EXPORT read - the same route and the same guard, so
+     * export rights equal view rights - and returns up to the service's
+     * export cap with `truncated` set when the list was cut. */
+    branchBills: (code, { from, to, cat, bucket, q, sortBy, page, all } = {}) =>
+        api.get(`/sales/branch/${encodeURIComponent(code)}/bills${buildQS({
+            from, to, cat, bucket, q, sortBy, page, all: all ? 1 : undefined,
+        })}`, { timeout: 60_000 }).then(r => r.data),
+
+    /* New vs existing customer business (owner batch 11, OB-22): the buckets
+     * for a window, the company totals and one paginated grain (showroom or
+     * RSO). `all: true` is the EXPORT read - the same route and guard, so
+     * export rights equal view rights. */
+    newVsExisting: ({ from, to, branchCodes, branchIds, basis, groupBy, q, sortBy, page, all } = {}) =>
+        api.get(`/sales/new-vs-existing${buildQS({
+            from, to, branchCodes: showroomCodesParam(branchCodes),
+            /* The Customer MIS names showrooms by id; the Sales Dashboard by code. */
+            branchIds: Array.isArray(branchIds) ? branchIds.join(',') || undefined : branchIds || undefined,
+            basis, groupBy, q, sortBy, page, all: all ? 1 : undefined,
+        })}`, { timeout: 90_000 }).then(r => r.data),
 
     /* Paginated lists */
     rsos:         (args = {}) => paginated('/sales/rsos',         args),

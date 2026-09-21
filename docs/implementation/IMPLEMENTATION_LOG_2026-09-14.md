@@ -3786,3 +3786,55 @@ Six fixtures promoted from the session scratchpad into `web/test`, each run once
 - Browser fixtures, all on one fixture-mode Vite on port 5480, one browser at a time, stopped afterwards: the five promoted fixtures, plus `capacity-review`, `rso-status-reason`, `vendor-orders-dashboard-drill`, `crm-dashboard-access`, `scheme-calling-context`, `vendor-orders-list`, `vendor-turn`, `daily-ledger`, `replacement-retry`, `training-viewer`, `training-viewer-notices`, `crm-legacy`, `design-r2-g1`, `design-r3-g1`, `norm-coverage-page`, `norm-orders`, `sales-reporting` and `vendor-products` — all passing. Two failed for reasons that predate this session and are not in these files: `crm-workflows` and `scheme-calling-celebrations` both wait for the `Show Actions and history for …` button the calling-workspace redesign removed.
 - `vendor-products.browser.mjs` (U134) ran once into a scratch folder and once into `docs/implementation/evidence`, both passing, so `vendor-products-browser.json` is the canonical record again. The backup of the previous file is in the session scratchpad. No `vendor-products-failure.png` is left.
 - No full `vite build` was run (the task forbids it); Vite dev compiled and rendered every changed page through the fixtures above.
+
+## 21 September 2026 - Customer identity defects (OB-18, OB-23) and the day's verification
+
+Pre-change copies of every edited file are in `scratchpad\snapshots\FINALFIX`. Every change is uncommitted in the working tree; no git commit, stash, reset, checkout or revert was made.
+
+**How to read this entry.** *Implemented* means the code exists and was written to the approved decision. *Tested* means a named suite ran **today** and passed, with its count. *Verified* means a human confirmed the behaviour against real data - **nothing in this entry is Verified in that sense, and nothing in this log ever has been.** No run today touched the production PostgreSQL database, the MSSQL source or any deployed environment, and no member of staff has used any of this.
+
+### Implemented
+
+1. **HIGH, data correctness: the Kitty arm of `relationshipOwnerSql` matched a cross product** (`backend/src/services/crmInsights.service.js`). It matched showrooms and customer codes as two independent `= ANY()` lists. Customer codes are per showroom (`crm.customers` is UNIQUE (branch_id, cust_id)), so a customer holding ID 350 at showroom A and ID 4002 at showroom B also matched showroom A's ID 4002 and showroom B's ID 350 - **different people**. Because the most recent event wins, a stranger's Kitty enrolment could be printed as this profile's "Relationship owner". The arm now reads positional `(showroom, code)` pairs through the shared `customerPairsSql` helper exported from `crmCustomer.service.js`, so one rule serves every caller.
+2. **The audit behind that fix.** Every rollup statement in the file was read for the same shape. This was the **only** rollup cross product. The six Customer Directory per-page pre-filters that use the same two-list shape were each checked and are safe: they `GROUP BY (branch_id, customer_id)` and join back on the pair, so a spurious match cannot survive the join. Nothing else was changed on the strength of the audit.
+3. **OB-18: the same arm read the wrong Kitty set.** `relationshipOwnerSql`'s Kitty arm read the raw `kitty.scheme_customer_accounts` table, while its own bills arm and the Kitty counts already honoured the **effective** set (source links an override moved away are dropped, current manual links are added). A Kitty account an admin had moved **away** could therefore still name a customer's "Relationship owner - since &lt;date&gt;", and one moved **to** them could not. It now reads the same effective set (`effectiveKittyFrom`), so the relationship owner, the Kitty counts and the Kitty list cannot disagree about which accounts belong to the person.
+4. **OB-23's last clause completed.** The Customer Directory cohort column (`existing` / `first_observed` / `unknown`) now reads the **linked identity** rather than a single customer ID, so the Customer Directory and Customer 360 no longer disagree in silence about the same customer. The Directory prints the basis of its own figures (`cohort_covers`, rendered as "N linked showroom IDs you can open") and counts the linked IDs outside the viewer's access (`cohort_records_outside_scope`, shown as "Linked IDs Outside Your Access").
+5. **Seven further review findings fixed**, at documentation-accuracy and UI-copy level, **plus one reviewer claim honestly downgraded after inspection**: the Customer References mobile field is `maxLength={10}` (`web/src/pages/crm/CustomerReferences.jsx`), so the client/server divergence the reviewer described **is not reachable through that form**. The code fix stands, but the claim that the form could produce the divergence does not; the rule is proved at rule level instead, not through that form.
+
+### Open, not done
+
+- **MEDIUM, found late and still in flight (another agent is on it now).** The Customer Directory cohort **filter** and the row's **displayed** cohort use two different identity computations and can disagree for a scope-limited viewer. The page statement filters on `s.cohort`, computed in the pre-filter from one customer ID's `first_qualifying_purchase` (`crmCustomer.service.js`); the value the row displays comes from `cohortFor(row)`, computed over the linked identity. Recorded here as **OPEN**, not done.
+
+### Tested - what actually ran today
+
+| Check | Result |
+|---|---|
+| Backend offline suite, full (`node backend/test/run-tests.mjs`) | **154 files, 1245 pass, 0 fail, 245 skip** (120 files passed, 34 files fully skipped, 0 failed); `blocked_network_attempts` 0, `blocked_dotenv_reads` 0; exit 0. Run **twice** today - once by the implementing agent, once independently by a reviewer - with the same result |
+| Web unit tests | **549 pass, 0 fail** |
+| `npx vite build` | **exit 0** |
+| PostgreSQL suites, each on a freshly created empty disposable database | **16 suites green**, including `crmCustomer.postgres` 35/35, `crmCustomer` (access) 45/45, `crmLinkOverrides.postgres` 24/24, `customerIdentityLinks.postgres` 13/13, `crmCustomerMis.postgres` 10/10, `newVsExisting.postgres` 8/8, `contactPrivacy` 26/26. All ran **before** the cluster crashed (below) |
+| Browser fixtures, fixture mode (no backend, no database), one browser at a time | **15 runs green**, over 12 repository fixtures: `crm`, `crm-directory-linked-bills`, `crm-exports`, `crm-registers`, `customer-directory`, `customer-directory-export`, `customer-mis`, `customer-mis-never-purchased`, `customer360`, `customer360-access`, `customer360-identity`, `sales-new-vs-existing`. `crm-registers`, `customer-directory` and `customer360-identity` ran a second time in the reviewer's own pass |
+
+Every database created today was dropped. The 18 pre-existing `sunaar_*_test_2026091*` databases were untouched.
+
+### Not run today - recorded plainly, because it matters
+
+- **The full re-run of all 50 `backend/test/*.postgres.test.js` suites did not happen.** The local disposable PostgreSQL cluster on 127.0.0.1:55432 crashed at **17:33 IST**: an autovacuum worker was killed by exception `0xC0000142`, after which the postmaster failed every child with "could not reserve shared memory region ... error code 487". It could not be restarted within the session. The **~34 database suites covering the areas not changed today** - stock, vendor, training, targets, payments - were therefore **not re-run today**. They last passed in earlier sessions. This entry makes no claim about their state today. (In the full offline run above those files count as skipped, each printing its own reason; 34 files skipped in full.)
+- **The full sweep of all 114 browser fixtures was not re-run.** `web/test` holds 115 `*.browser.mjs` files, 114 of them excluding the one `*baseline*` file. 15 runs over 12 fixtures happened today, all in the Customer 360 / Customer Directory / CRM-register area that changed. **The other 102 fixtures were not run today.**
+- Nothing was run against the production PostgreSQL database, the MSSQL source or any deployed environment. No screen was used by a member of staff. **Nothing here is Verified.**
+
+### Evidence on disk
+
+- Implementing agent's run: `C:\Users\samir\AppData\Local\Temp\claude\d--Apps-Sunaar-The-Jeweller-ERP\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\evidence-finalfix\`
+- Reviewer's independent run: `...\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\evidence-review\`
+- Full runner log of the reviewer's backend run: `...\scratchpad\review-backend-full.log`
+- The 7 final design screenshots: `...\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\design-qa\final\` - another agent is filling this folder as this entry is written; it was empty when the path was recorded here.
+- Pre-change file copies: `...\scratchpad\snapshots\FINALFIX`
+
+These are temporary session folders outside the repository and may be cleared.
+
+### Carried forward
+
+- **OPEN (MEDIUM), in flight:** the Customer Directory cohort filter versus the displayed cohort, above.
+- **No new database table was added today.** The two migration files touched today, `backend/db/migrations/2026_09_25_customer_identity_links.sql` and `backend/db/migrations/2026_09_26_shared_mobile_rule.sql`, contain no `CREATE TABLE`: the first only widens the already-approved `crm.customer_link_overrides`, the second creates two functions (`CREATE OR REPLACE`, idempotent). The 2026-09-13 approved-table list in `MASTER_TRACKER.md` is unchanged.
+- **The loopback PostgreSQL cluster is down.** The next session must start it again before any `*.postgres.test.js` suite can run, and the ~34 suites listed above still owe a re-run.

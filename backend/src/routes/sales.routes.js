@@ -43,7 +43,21 @@ router.get('/day',              allowRead, ctrl.getDay);
 /* Authorized active showroom roster + selection validity, without a fact scan. */
 router.get('/reporting-roster', allowRead, ctrl.getReportingRoster);
 router.get('/branches-trend',   allowRead, ctrl.getBranchesTrend);
+/* The founder figures on their own call (owner batch 10, OB-21): the same
+   admin-and-above scope they always had, so a slow founder read can no longer
+   hold up the 13-month trend they used to travel with. */
+router.get('/founder-insights', allowAdmin, ctrl.getFounderInsights);
 router.get('/rso/:name',        allowRead, ctrl.getRsoDetail);
+/* New vs existing customer business (owner batch 11, OB-22): the Sales
+   Dashboard card, the showroom-wise / RSO-wise table and the Customer MIS tab
+   all read this one endpoint. The SERVICE applies the viewer's C360 customer
+   scope and refuses the roles whose scope cannot produce a showroom-wide
+   figure; `all=1` is the export read on the same route and guard. */
+router.get('/new-vs-existing', allowRead, ctrl.getNewVsExisting);
+/* The Showroom detail page's BILLS section (owner batch 10). `all=1` is the
+   export read on the SAME route and the SAME guard, so export rights equal
+   view rights (OQ-17) without a second policy to keep in step. */
+router.get('/branch/:code/bills', allowRead, ctrl.getBranchBills);
 router.get('/branch/:code',     allowRead, ctrl.getBranchDetail);
 router.get('/rsos',             allowRead, ctrl.getRsos);
 router.get('/branches',         allowRead, ctrl.getBranchesList);

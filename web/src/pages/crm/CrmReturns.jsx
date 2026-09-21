@@ -277,8 +277,13 @@ export default function CrmReturns() {
                     />
                 ) : undefined}
             >
+                {/* GAP-05 made this a horizontal scroll container at <=760px, and every
+                    cell in its rows is a plain <span>, so it has no focusable descendant:
+                    without a tabindex a keyboard user on a narrow window cannot scroll it
+                    and cannot reach the Return column (axe scrollable-region-focusable,
+                    WCAG 2.1.1). role="table" + aria-label already name it. */}
                 {data && (
-                <div id="crx-fullreturns-list" className={`sov-table sov-table--fullreturns ${busy ? 'is-busy' : ''}`} role="table" aria-label="Full-bill returns">
+                <div id="crx-fullreturns-list" tabIndex={0} className={`sov-table sov-table--fullreturns ${busy ? 'is-busy' : ''}`} role="table" aria-label="Full-bill returns">
                     <div className="sov-tr sov-tr--head" role="row">
                         <span role="columnheader">Bill</span>
                         <span role="columnheader">Date</span>

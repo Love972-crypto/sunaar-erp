@@ -33,6 +33,9 @@
 --
 -- Idempotent and schema-qualified: every object is created IF NOT EXISTS or
 -- replaced, and every CHECK is dropped and re-added, so a re-run is a no-op.
+-- The ONE exception is the entity_type CHECK, which a later migration widens:
+-- it is re-added only when it has not already been widened, or the re-run
+-- would fail against rows the later migration allows (see below).
 -- Needs crm.customers (crm-schema.sql). No FK points at payments or kitty:
 -- the service validates each key against its source instead.
 BEGIN;
@@ -74,9 +77,31 @@ CREATE INDEX IF NOT EXISTS idx_customer_link_overrides_customer
 CREATE INDEX IF NOT EXISTS idx_customer_link_overrides_previous
     ON crm.customer_link_overrides (previous_customer_id, created_at DESC) WHERE previous_customer_id IS NOT NULL;
 
-ALTER TABLE crm.customer_link_overrides DROP CONSTRAINT IF EXISTS customer_link_overrides_entity_type_check;
-ALTER TABLE crm.customer_link_overrides ADD CONSTRAINT customer_link_overrides_entity_type_check
-    CHECK (entity_type IN ('bill','kitty_account'));
+/* The entity_type list is the ONE constraint a later migration widens:
+   migrations/2026_09_25_customer_identity_links.sql adds 'customer_identity'.
+   migrate.js has no tracking table and re-runs every file in order, so
+   unconditionally re-adding the two-value list here broke the whole migration
+   RUN with 23514 ("violated by some row") the moment one identity override
+   existed — this file runs BEFORE the file that widens it. It is therefore
+   (re)written only when it is missing or has not already been widened: a
+   database that has moved on keeps the wider list, a fresh or older one still
+   gets the list this migration is responsible for. */
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_constraint
+         WHERE conrelid = 'crm.customer_link_overrides'::regclass
+           AND conname  = 'customer_link_overrides_entity_type_check'
+           AND pg_catalog.pg_get_constraintdef(oid) LIKE '%customer_identity%'
+    ) THEN
+        ALTER TABLE crm.customer_link_overrides
+            DROP CONSTRAINT IF EXISTS customer_link_overrides_entity_type_check;
+        ALTER TABLE crm.customer_link_overrides
+            ADD CONSTRAINT customer_link_overrides_entity_type_check
+            CHECK (entity_type IN ('bill','kitty_account'));
+    END IF;
+END $$;
 ALTER TABLE crm.customer_link_overrides DROP CONSTRAINT IF EXISTS customer_link_overrides_entity_key_check;
 ALTER TABLE crm.customer_link_overrides ADD CONSTRAINT customer_link_overrides_entity_key_check
     CHECK (length(entity_key) BETWEEN 1 AND 300 AND btrim(entity_key) = entity_key);

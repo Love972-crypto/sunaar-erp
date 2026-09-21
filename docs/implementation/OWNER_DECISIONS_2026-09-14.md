@@ -246,3 +246,28 @@ What the hunt found to be SOUND, and therefore must not be "fixed" later by some
 | CRM salesperson table capped at 10 (GAP-04) | **List every salesperson with a true company total underneath.** The Top 10 cap with a full-width "Total" row understated the business and hid everyone below tenth, while a second card on the same screen showed a different, larger total. Also count a shopper billed by several salespeople ONCE, and apply the same correction to the top-50 cap on the returns page. |
 | Purchase-inactivity call queue (GAP-13) | **Build it - raise a call task automatically at 3, 6 and 12 months of no purchase**, as the brief asks. The owner accepted that this creates a fixed amount of new calling work each month. Use the existing `crm.customer_tasks` table and the existing inactivity query; no new table. It must be idempotent (re-running on the same day never duplicates a task) and must respect do-not-contact and the C360 role scope. |
 | Customer Directory export (GAP-15) | **Add a Download button** so a filtered segment (Kitty status, salesperson, any on-screen filter) can leave the screen as a file. Export rights = view rights, same masking, standard Report-info preamble naming the filters and the history window. |
+
+## Fifteenth batch (21-Sep-2026, the two partial gap fixes)
+
+Relayed to the gap-fix phase on 21-Sep-2026. Recorded here because the code now depends on it; the wording is the brief's, not a transcript of the owner's own words.
+
+| Topic | Decision |
+|---|---|
+| Stock-proof deadline (GAP-01 part 2) | **`receipt_awaiting_stock_proof` gets an SLA of 2 days, measured from `verified_at`** — the moment the receipt was verified, **not** the date the order was sent. It must **not** be added to `ORDER_AGEING_SLA_DAYS`: the ageing grid's single `sent_at` rule is the 19-Sep owner answer and keeps its three stages. It lives in the local `STOCK_PROOF_SLA_DAYS` in `backend/src/services/orderExceptions.service.js`. The ground for two days is mechanical, not an owner ageing figure: the stock fetch runs daily, so two days means at least two fetches have passed without the tag appearing. The tab name "Waiting for stock fetch" is unchanged (line 136 above). |
+
+## OPEN QUESTIONS for the owner (raised 21-Sep-2026 - NOT decided, nothing above depends on them)
+
+These two are **not decisions**. They are the two places where OB-22 as built
+deviates from the owner's own batch-11 wording. Both deviations are disclosed on
+screen and in `docs/implementation/customer-mis-contract.md`; neither can be
+resolved without the owner, and no code was changed on a guess.
+
+| Question | What the owner wrote | What is built, and why | What is needed |
+|---|---|---|---|
+| Kitty VALUE per bucket | "Kitty value is the gross new Kitty value" (batch 11). | The per-bucket Kitty value is `kitty.scheme_customer_accounts.scheme_amount`, the per-account scheme amount, named as such on both screens and in `metadata.kittyValueBasis`. The company gross new Kitty value, `kitty.monthly_performance.new_value_total`, is a per (month, showroom, RSO) figure with **no customer column at all**, so it cannot be split into new and existing customers. As written the instruction is not computable from the source. A consequence the owner should see: the Sales Dashboard now shows two different Kitty values on one page - `#sov-kitty` is the gross new Kitty value, `#sov-new-vs-existing` is the per-account scheme amount. | Either **confirm `scheme_amount`** as the per-customer Kitty value (and, if the two should tie, that it sums to `new_value_total`), or have JewelDB give the monthly new value a customer key. |
+| Customer MIS export format | "plus an Excel export whose rights and scope equal the view, opening with the Report info sheet" (batch 11). | The section downloads a **CSV** opening with the project's `# ...` Report info preamble, built in the browser from the same view endpoint, so export rights equal view rights by construction. This is the project's other sanctioned export form and matches the rest of Customer MIS. A real server XLSX needs a route registered in `backend/src/middleware/exportPolicy.js` and its `POLICY` entry in `backend/test/exportPolicy.test.js`. | Either **confirm the CSV preamble**, or approve adding `{ router: 'sales', path: '/new-vs-existing/export.xlsx', dataset: 'sales', roles: SHOWROOM_VIEW }` to the export policy plus a server XLSX route behind `requireExport`. |
+
+A third item needs no answer unless the owner wants it changed: an RSO (`user`
+role) is **refused** this report rather than shown a partial one, because their
+C360 scope is `own_and_assigned_customers`, which cannot produce an honest
+showroom-wide new-versus-existing figure.

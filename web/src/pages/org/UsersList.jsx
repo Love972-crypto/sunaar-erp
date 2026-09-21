@@ -17,6 +17,7 @@ import { businessToday } from '../../utils/salesReporting.js';
 import { orgCount, orgFullCount } from './orgReportModel.js';
 import { USER_STATUS_OPTIONS, isEmployeeRole, allowsMultiBranch, userRole, userStatus, userKey, userRoleOptions, userBranchIds, userAssignments, userForm, userDraftForm, userDraftContext, userRecordFingerprint, userPayload, validateUserForm, userFilters, userFilterParams, emptyUserDirectoryDraft, sanitizeUserDirectoryDraft, safeAccountFailure, safeUserUploadResult } from './userModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
+import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
 import '../../styles/org-pages.css';
 
 const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
@@ -236,7 +237,7 @@ function UserDirectory({ actor, actorKey }) {
                     { label: 'Email', value: row.email || 'Not recorded' }, { label: 'Role', value: userRole(row.role) }, { label: 'Showrooms', value: assignmentText(row) }, { label: 'Status', value: userStatus(row.is_active) },
                 ]} />}
                 expanded={expanded} onExpandedChange={setExpanded} expandLabel={(row) => `${row.full_name || 'user'} access`} renderExpandedRow={(row) => <dl className="org-users-details"><div><dt>Showroom assignments, in recorded order</dt><dd>{userAssignments(row).length ? userAssignments(row).map((branch) => <p key={branch.id}>{branch.label}</p>) : 'Not assigned'}</dd></div><div><dt>Recorded primary showroom</dt><dd>{row.branch_id ? userAssignments(row).find((branch) => branch.id === String(row.branch_id))?.label || `Showroom ${row.branch_id} · details unavailable` : 'Not assigned'}</dd></div></dl>}
-                emptyTitle={activeFilters.length ? 'No Users Match These Filters' : 'No Users Yet'} emptyMessage="Change the filters or add an employee login account. Admin accounts appear in Admins."
+                emptyTitle={activeFilters.length ? 'No users match these filters' : 'No users yet'} emptyMessage="Change the filters or add an employee login account. Admin accounts appear in Admins."
                 pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
         </SectionCard>
         <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit user' : 'Add user'} sub="Choose the account role and showroom access. Passwords are never kept in navigation drafts."
@@ -267,6 +268,10 @@ function UserDirectory({ actor, actorKey }) {
                 {drawer.editing && <p className="org-report-note">Inactive accounts cannot sign in. Unrecorded status stays unchanged unless you select a status.</p>}
                 {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
             </form>
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this record and when, from audit.entity_change_events. The panel
+                repeats this screen's admin scope itself, so it can only ever narrow it. */}
+            {drawer.editing && <EntityHistoryPanel entityType={drawer.editing.account_type === 'admin' ? 'admin' : 'employee'} entityId={drawer.editing.id} recordLabel="this account" />}
         </FormDrawer>
         <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard user changes?" message="Your unsaved account changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
             onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />

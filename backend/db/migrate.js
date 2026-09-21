@@ -35,6 +35,11 @@ const run = async () => {
         'migrations/2026_09_14_sales_audit_reviews.sql', // Coordinated rollout: append-only source-anchored reviews
         'payments-schema.sql',
         'payments-views.sql',
+        /* OB-23: the one SQL form of the shared "reachable mobile" rule
+           (crm.junk_mobile / crm.linkable_mobile). It needs only the crm
+           schema, and customer-reference-schema.sql calls it, so it runs
+           before crm-schema.sql and a suite can apply it on its own. */
+        'migrations/2026_09_26_shared_mobile_rule.sql', // OB-23: crm.junk_mobile + crm.linkable_mobile
         'crm-schema.sql',
         /* Needs crm.scheme_call_events from crm-schema.sql. Apply before the
            scheme-calling service that writes request_key/request_fingerprint. */
@@ -44,6 +49,11 @@ const run = async () => {
            kitty). Apply before the link endpoint writes; until then readers
            fall back to source links and report storage_not_configured. */
         'migrations/2026_09_21_customer_link_overrides.sql', // Approved (OQ-04) append-only manual bill / Kitty link and unlink
+        /* MUST follow the file above, which creates the table: this only widens
+           its entity_type CHECK. Until it is applied, identity READS still work
+           (they simply find no override rows) but an identity write is refused
+           by the two-value CHECK. */
+        'migrations/2026_09_25_customer_identity_links.sql', // OB-23: customer identity across showrooms (entity_type 'customer_identity')
         /* Needs core.branches (schema.sql) and crm.customers (crm-schema.sql).
            Apply before the reception import stages or publishes: until then
            file checks still run, every write answers 409

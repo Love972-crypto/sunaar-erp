@@ -233,7 +233,7 @@ export const VendorOrderReceipts=({order,user,onChanged})=>{
         {q.data?.receipt_marks?.legacy&&<p className="order-receipts__summary"><LegacyChip/>{' '}{`${orderLines(q.data.receipt_marks.legacy.order_line_ids.length,'has','have')} no starting-stock baseline. ${LEGACY_HINT}`}</p>}
         {q.backgroundError&&<p role="alert">Receipt status could not refresh. <AppButton variant="text" onClick={()=>q.refetch()}>Refresh status</AppButton></p>}
         {error&&!open&&<p role="alert" className="order-receipts__error">{error}</p>}
-        <AppDataTable columns={columns} rows={pager.pageRows} caption="Order receipts" loading={q.loading&&!q.error} refreshing={q.isFetching&&!!q.data} error={q.error} onRetry={()=>q.refetch()} emptyTitle="No Receipts Recorded" emptyMessage="Record the actual delivered pieces, then verify their stock tags. Commercial completion alone does not receive stock."
+        <AppDataTable columns={columns} rows={pager.pageRows} caption="Order receipts" loading={q.loading&&!q.error} refreshing={q.isFetching&&!!q.data} error={q.error} onRetry={()=>q.refetch()} emptyTitle="No receipts recorded" emptyMessage="Record the actual delivered pieces, then verify their stock tags. Commercial completion alone does not receive stock."
             pagination={{page:pager.page,pageCount:pager.pages,totalRecords:pager.total,onChange:pager.setPage,ariaLabel:'Receipt pagination'}}
             expandLabel={row=>`Receipt ${row.source_reference} details`} renderExpandedRow={row=><div className="order-receipts__detail">
                 <p>{row.reason}</p>{row.exception_details?.message&&<p role="status">{row.exception_details.message}</p>}

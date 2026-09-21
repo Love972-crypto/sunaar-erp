@@ -336,8 +336,20 @@ mockModule('../src/services/bulkImport.service.js', [], {
     parseSheet: () => [{ mobile: 'synthetic' }],
     rowsToCsv: () => '',
 });
-mockModule('../src/services/masterProductNames.service.js',
-    ['listMainCategories', 'listProductNames', 'listAllProductNames']);
+/* masterProductNames exports more than the three functions the master
+   controller drives, and other services import those extras at load time:
+   vendor.service.js takes MAIN_CATEGORIES (reached from ledger.controller ->
+   branchRoster -> stockStorage -> stockReceipt -> vendorOrder -> vendor) and
+   vendorProduct.service.js takes isValidProductName / validateBulkNames.
+   mock.module replaces the WHOLE namespace, so any export left out of the
+   mock breaks those consumers' ESM link before a single test runs. Start from
+   the real namespace and replace only the three functions under test, so a
+   future export can never silently break the link again. */
+const MASTER_PRODUCT_NAME_STUBS = ['listMainCategories', 'listProductNames', 'listAllProductNames'];
+const masterProductNamesReal = await import('../src/services/masterProductNames.service.js');
+mockModule('../src/services/masterProductNames.service.js', MASTER_PRODUCT_NAME_STUBS,
+    Object.fromEntries(Object.entries(masterProductNamesReal)
+        .filter(([name]) => !MASTER_PRODUCT_NAME_STUBS.includes(name))));
 mockModule('../src/services/collections.service.js', ['syncMonth', 'syncCurrentMonth', 'backfillRange']);
 mockModule('../src/services/collectionsStorage.service.js', ['listSyncLog']);
 mockModule('../src/services/collectionsHealing.service.js', ['listHealQueue']);

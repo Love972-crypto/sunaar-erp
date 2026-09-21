@@ -199,7 +199,7 @@ Findings C360-05, C360-06, C360-10 (directory part), C360-18 (directory part), C
 |---|---|
 | `branchIds` | Comma list of at most 100 active showroom ids, bound as one `int[]`. A closed or unknown id is a 400 (see decisions). |
 | `ownerEmpCode` | Positive RSO emp code on `crm.customers.rso_emp_code`, or `unassigned`. |
-| `cohort` | `existing` / `first_observed` / `unknown`: first observed qualifying purchase (MIS definition) before, within, or absent from the current financial year to date. Never "verified new". |
+| `cohort` | `existing` / `first_observed` / `unknown`: first observed qualifying purchase (MIS definition) before, within, or absent from the current financial year to date. Never "verified new". **OB-23, 21-Sep-2026: read over the LINKED IDENTITY**, not one customer ID - the earliest qualifying purchase across the linked showroom IDs the viewer can open, using `crmLinkOverrides.identityGroupCtes`, the same rule the Customer MIS "New to Sunaar" basis uses. The row's money and inactivity bucket stay per record and the payload says so. |
 | `inactivity` | `within_3`, `months_3_6`, `months_6_12`, `months_12_plus`, `never_purchased`, `history_unknown`: `inactivityBucketSql`, identical to the profile's `classifyInactivity` (PostgreSQL-tested for every fixture customer with and without `SALES_HISTORY_START` and a pending heal cell). |
 | `kittyStatus` | `active` (a current actionable row), `closed_only` (every row closed), `snapshot_only` (rows, none actionable, not all closed), `none` (no row). |
 | `callback` | State of the earliest open callback: `overdue` (an open task past due, or a scheme date before today IST), `due_today`, `scheduled`, `none`. |
@@ -207,7 +207,7 @@ Findings C360-05, C360-06, C360-10 (directory part), C360-18 (directory part), C
 | `occasion` | `next_7` / `next_30`: next observed birthday or anniversary (`crm.next_occurrence` on corrected dates) within 7 or 30 days, today included. |
 | `sort`, `dir` | `name`, `last_purchase`, `eligible_net`, `eligible_bills`, `next_callback`, `next_occasion`, plus the pre-W4-05 linked-bill sorts `last_bill`, `gross`, `bills`. `dir` is `asc` or `desc`; NULLs sort last in both directions. |
 
-Response rows add: `match_rank`, `match_type` (`customer_code`, `bill`, `kitty_account`, `mobile`, `email`, `text`), `matched_bills` (FY, showroom, invoice), `matched_kitty_accounts`, `kitty_status`, `open_tasks` / `overdue_tasks` (null, never 0, without task storage), `next_callback_at` with `next_callback_source`, `last_outcome` with source and time, the next occasions with `days_until`, `inactivity_bucket`, `cohort` and `shared_mobile_records`. The envelope adds `exact_match_count`, `unlinked_bill_matches` (bills whose invoice equals the search but link to no directory customer: `sales_only`, `ambiguous`, `blank_customer`, `customer_not_in_master`), `cohort_period`, `callback_source` (`storage_not_configured` when `crm.customer_tasks` is missing, and the response is still 200), and `sections` (`linked_bills`, `purchase_history`, `callbacks`, `last_outcome`, `unlinked_bill_matches`).
+Response rows add: `match_rank`, `match_type` (`customer_code`, `bill`, `kitty_account`, `mobile`, `email`, `text`), `matched_bills` (FY, showroom, invoice), `matched_kitty_accounts`, `kitty_status`, `open_tasks` / `overdue_tasks` (null, never 0, without task storage), `next_callback_at` with `next_callback_source`, `last_outcome` with source and time, the next occasions with `days_until`, `inactivity_bucket`, `cohort` and `shared_mobile_records`. OB-23 adds `cohort_covers`, `cohort_records` and `cohort_records_outside_scope` per row: which records the cohort covered, how many, and a COUNT ONLY of the linked IDs this viewer cannot open - never silently included and never silently dropped. The envelope adds `exact_match_count`, `unlinked_bill_matches` (bills whose invoice equals the search but link to no directory customer: `sales_only`, `ambiguous`, `blank_customer`, `customer_not_in_master`), `cohort_period` (with `covers`), `directory_basis` (`money`, `inactivity`, `cohort` and the sentence the page prints), `callback_source` (`storage_not_configured` when `crm.customer_tasks` is missing, and the response is still 200), and `sections` (`linked_bills`, `purchase_history`, `cohort_identity`, `callbacks`, `last_outcome`, `unlinked_bill_matches`).
 
 Search rank: 0 = exact customer code (case and leading zeros kept), exact invoice of a bill linked to exactly one customer (any FY or showroom, through `ix_pay_bill_net_invoice`), or exact Kitty account (`idx_kitty_sca_account`); 1 = the last 10 mobile digits when the query has at least 10 digits, or exact email; 2 = substring match on name, code, mobile or email. Invoice and Kitty numbers are never substring-matched.
 
@@ -268,3 +268,62 @@ Source: `OWNER_DECISIONS_2026-09-14.md`, eighth batch, row U207 (it settles OQ-0
 Screen wording (labels only): the Customer directory's Link review tab and the link drawer now introduce the policy as **Link policy** instead of "Provisional policy". The policy text itself is unchanged: "Super admins and admins may link or unlink. Every change is audited and reversible; customer records are never merged." The migration file's comment still says provisional; it is a historical comment and does not reach any screen.
 
 Verification: `crmLinkOverrides.postgres.test.js` 23/23 through `npm test` under the loopback contract, on a fresh `sunaar_links_test_cleanup_r1_g8` database that was dropped afterwards. The policy test now expects `provisional: false` with the other three rules unchanged.
+
+
+## Customer identity across showrooms (OB-23, 20 September 2026)
+
+Source: `OWNER_DECISIONS_2026-09-14.md`, batch 12. The rule is written up in
+full in **`docs/implementation/customer-identity-linking.md`**; this section is
+the pointer the owner's decision asked Customer 360's audit file to carry, plus
+the rule itself in four lines so a reader of this file is never guessing.
+
+Identity is **showroom + customer ID** (`crm.customers` is
+`UNIQUE (branch_id, cust_id)`, `unique_customer_id` = `'<branch_id>/<cust_id>'`).
+One person has one ID per showroom; those IDs are joined into one person like
+this, **computed on read**, with no new table and no customer master ever
+merged:
+
+1. **Normalise the mobile** to its last 10 digits (`+91`, a leading zero and any
+   spacing or punctuation are stripped). Fewer than 10 digits: this ID never
+   links.
+2. **It must be an Indian mobile** — exactly 10 digits starting 6, 7, 8 or 9.
+3. **It must not be junk** — never an all-same-digit placeholder (9999999999
+   above all), never a straight run of digits up or down (1234567890,
+   0123456789, 9876543210, including the 9→0 wrap). A customer whose number
+   fails simply never auto-links; the profile stays its own, and that is not an
+   error and not a data-quality flag.
+4. **An admin override always wins.** A `customer_identity` row on
+   `crm.customer_link_overrides` (storage:
+   `db/migrations/2026_09_25_customer_identity_links.sql`) either unlinks a
+   record from its automatic group or links it to a record the mobile does not
+   join. Resolution is deliberately **one hop, never transitive**: merging two
+   real people is the failure this rule exists to prevent.
+
+The rule lives in exactly one module, in JavaScript and in SQL:
+`backend/src/services/mobileIdentity.service.js`. It is **not**
+`crm.valid_mobile()`, which additionally rejects any digit repeated six or more
+times — that is the Data Fill Rate scoring rule (2026-06-13) and using it for
+linking would split real people's profiles.
+
+What the profile says because of this rule:
+
+| Fact | Basis string | Where |
+|---|---|---|
+| Linked showroom customer IDs | `normalised_last_10_digits_indian_mobile_not_junk` | `crmCustomer.linkedIdentity` |
+| Customer since | `oldest_showroom_customer_id_creation_date_across_linked_ids` | `crmCustomer.linkedIdentity` |
+| Relationship owner | `rso_of_most_recent_sale_bill_or_kitty_enrolment` | `crmInsights.relationshipOwnerSql` |
+| Kitty paid to date | `installment_amount_times_paid_installments` | `crmInsights.kittySummarySql` |
+
+All four are in the metric dictionary (`docs/implementation/metric-dictionary.md`,
+section H) with their formulas and citations.
+
+Scope is unchanged: every listed record passes the viewer's own Customer 360
+scope, so this block can never name a customer the viewer could not already
+open. A viewer whose scope is not `full_business` and who sees no other ID is
+told so in those words ("…linked to this profile **that you can open**"), never
+that no other ID exists — the records may simply be outside their scope.
+
+**Not done here:** the profile TOTALS (lifetime, eligible purchases, category
+mix, the Bills and Kitty tab counts, the directory's new-vs-existing figures)
+still cover **this showroom record**, not the linked person. See point 4 of
+"Still to do" in `customer-identity-linking.md`.

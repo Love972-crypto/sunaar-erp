@@ -21,6 +21,7 @@ import {
     savedRowNotes, seedRsoRow, useLeaveGuard, useReasonPrompt,
 } from './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
+import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
@@ -753,6 +754,11 @@ function RsoTargetsEditor({ month, onMonthChange }) {
             />
             {/* busy also while an alert hide/restore request runs, so its dialog shows progress. */}
             <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy || rowOps.size > 0} />
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this month's figures and when, from audit.entity_change_events.
+                Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
+                again itself and shows nothing while the month has no saved record. */}
+            <EntityHistoryPanel entityType="target_scheme" entityId={scheme?.id} recordLabel="this month’s target scheme" />
         </PageContainer>
     );
 }

@@ -140,6 +140,60 @@ export const coverageInterim = (report) => {
     return { interim: true, codes, message: warning?.message || '' };
 };
 
+/* OB-06 (owner batch 10, 20-Sep): the note under the chips says which window
+   the figures and the stock time cover - the APPLIED FILTER WINDOW, the one
+   the user selected - and nothing else.
+
+   It is built from report.filters, the selection the SERVER answered, never
+   from the dropdowns. That is what keeps it honest while a filter changes: the
+   report in hand still belongs to the previous window, so the note keeps naming
+   that window and says the new selection is still loading, instead of
+   relabelling old figures with a selection they were never measured for.
+   The report stays in hand across a filter change only because the query below
+   passes placeholderData; without it there is no previous report to speak for
+   and coverageWindowStale could never be true. */
+const SHOW_WINDOW_WORD = Object.freeze({
+    ready: 'data ready', blocked: 'blocked', stale: 'stock expired', unreviewed: 'scope not reviewed',
+    norm_missing: 'no norm configured', norm_zero: 'norm set to zero',
+});
+export const coverageWindowText = (report) => {
+    const filters = report?.filters;
+    if (!filters) return null;
+    const ids = Array.isArray(filters.branch_ids) ? filters.branch_ids : [];
+    const byId = new Map((report.branches || []).map((branch) => [String(branch.id), branch.code || `Showroom ${branch.id}`]));
+    const showrooms = ids.length ? ids.map((id) => byId.get(String(id)) || `showroom ${id}`).join(', ') : 'all showrooms';
+    const productId = filters.norm_product_id;
+    const product = productId
+        ? ((report.products || []).find((entry) => String(entry.id) === String(productId))?.name || `product ${productId}`)
+        : 'all products';
+    const show = filters.over_norm_only ? 'over norm' : (SHOW_WINDOW_WORD[filters.data_health] || 'all slabs');
+    return `${showrooms} · ${product} · ${show}`;
+};
+/* React Query placeholderData for the coverage read: keep the report the
+   figures on screen came from while a new selection loads, so the note can
+   still speak for it — but only within ONE main category, because
+   report.filters does not echo the category and another category's figures
+   must never sit under this one. `previousQuery.queryKey[4]` is the filter
+   object of the key below; if that key shape ever moves, this returns
+   undefined and the card falls back to the plain loading state. */
+export const keepReportWithinCategory = (main) => (previous, previousQuery) => (
+    previousQuery?.queryKey?.[4]?.main === main ? previous : undefined);
+/* True while the controls have moved on from the window this report answers, so
+   the note can say the figures are still the previous selection's. */
+export const coverageWindowStale = (report, selection) => {
+    const filters = report?.filters;
+    if (!filters || !selection) return false;
+    const ids = (Array.isArray(filters.branch_ids) ? filters.branch_ids : []).map(String);
+    const branch = selection.branchId === ALL ? '' : String(selection.branchId);
+    const sameBranch = branch ? (ids.length === 1 && ids[0] === branch) : ids.length === 0;
+    const product = selection.productId === ALL ? '' : String(selection.productId);
+    const sameProduct = String(filters.norm_product_id ?? '') === product;
+    const sameShow = selection.show === 'over'
+        ? filters.over_norm_only === true
+        : (!filters.over_norm_only && String(filters.data_health ?? '') === (selection.show === ALL ? '' : String(selection.show)));
+    return !(sameBranch && sameProduct && sameShow);
+};
+
 /* The scoped showroom's label before the report (and its branch list) exists,
    so the Showroom filter never falls back to "Select..." while loading or
    after a failed load. The session's own branch fields win; the
@@ -178,11 +232,22 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
         overNormOnly: show === 'over',
     };
     /* The server's text (or a plain sentence) replaces axios's "Request
-       failed with status code 500", as NormOrderDrawer does. */
+       failed with status code 500", as NormOrderDrawer does.
+
+       OB-06: placeholderData keeps the report the figures on screen came from
+       while a new showroom / product / status / page loads, so the note below
+       can still name THAT window and say the new selection is loading —
+       without it the query key changes, data is undefined and the note goes
+       silent at exactly the moment it is needed. It is kept only within one
+       main category (keepReportWithinCategory). This is the repo's pattern, as
+       in CrmNonConversion / ReceptionVisits. A failed load still clears it:
+       React Query only substitutes a placeholder while the query is pending,
+       so an error never leaves stale figures on screen. */
     const query = useApiQuery(['stock', 'norm-coverage', user?.id, user?.role, { main, branchId, productId, show, page }],
         () => stockApi.normCoverage({ ...filters, page }).catch((error) => {
             throw new Error(getApiErrorMessage(error, 'Norm coverage could not be loaded. Try again.'));
-        }));
+        }),
+        { placeholderData: keepReportWithinCategory(main) });
     const report = query.data;
     const unit = report?.unit || meta.unit;
     const totals = report?.totals;
@@ -311,6 +376,9 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
     const stockTime = report?.stock_as_of ? COVERAGE_TIME.format(new Date(report.stock_as_of)) : null;
     const checkedTime = report?.generated_at ? COVERAGE_TIME.format(new Date(report.generated_at)) : null;
     const interimCodes = interim.codes.length ? interim.codes.join(', ') : 'this showroom';
+    /* OB-06: the window these figures and this stock time belong to. */
+    const windowText = coverageWindowText(report);
+    const windowStale = coverageWindowStale(report, { branchId, productId, show });
 
     return (
         <SectionCard id="norm-coverage" title="Norm Coverage"
@@ -350,6 +418,9 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
                 )}
                 <p className="norm-coverage__note" role="note">
                     {unit === 'ct' ? 'Carat' : 'Net weight'} slabs run from the lower weight up to, not including, the upper weight; the top slab includes its upper weight. Quantities are pieces.
+                    {/* OB-06: every figure and the stock time speak for this window only. */}
+                    {windowText && ` Every figure on this card, and the stock time, covers the filter applied: ${windowText}.`}
+                    {windowText && windowStale && ' Your new selection is still loading.'}
                 </p>
             </div>
 

@@ -59,11 +59,16 @@ CREATE TABLE IF NOT EXISTS audit.entity_change_events (
    ENTITY_ACTIONS and ACTOR_TYPES in entityChange.service.js identical;
    backend/test/orgAuditTrail.postgres.test.js compares them. */
 ALTER TABLE audit.entity_change_events DROP CONSTRAINT IF EXISTS entity_change_events_entity_type_check;
+-- OB-19 (owner decision 20-Sep-2026): 'customer_whatsapp_consent' is a
+-- customer's WhatsApp opt-out, audited exactly like do-not-contact. Keep this
+-- list in step with ENTITY_TYPES in entityChange.service.js; the list itself
+-- carries no comment, because orgAuditTrail.postgres.test.js reads it.
 ALTER TABLE audit.entity_change_events ADD CONSTRAINT entity_change_events_entity_type_check
     CHECK (entity_type IN ('employee','admin','branch','staff','category','vendor',
                            'target_scheme','incentive_config','scoring_config','kitty_cutoff',
                            'customer_date_correction','google_review_assignment',
-                           'rso_alert_status','customer_contact_restriction'));
+                           'rso_alert_status','customer_contact_restriction',
+                           'customer_whatsapp_consent'));
 ALTER TABLE audit.entity_change_events DROP CONSTRAINT IF EXISTS entity_change_events_action_check;
 ALTER TABLE audit.entity_change_events ADD CONSTRAINT entity_change_events_action_check
     CHECK (action IN ('create','update','delete','deactivate',

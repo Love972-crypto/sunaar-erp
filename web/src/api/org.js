@@ -66,6 +66,18 @@ export const orgApi = {
     adminDelete:      (id)                     => api.delete(`/org/admins/${id}`).then(r => r.data),
     adminsExport:     ()                       => downloadCsv('/org/admins/export', `admins-${new Date().toISOString().slice(0,10)}.csv`),
 
+    /* ─── Change history of ONE record (U166; owner decision OB-28) ───
+       GET /org/history?entity_type=&entity_id=&page= over
+       audit.entity_change_events (backend/src/services/entityChange.service.js),
+       newest first, fixed 15 per page. One reply row carries id, entity_type,
+       entity_id, action, actor_type, actor_id, actor_name, actor_role, reason,
+       source_ref, before_state, after_state and created_at.
+       The route is admin-only (super_admin, admin) because a stored state can
+       hold customer dates, and entity_type 'admin' is super-admin only, so only
+       call it from a screen already scoped that way. */
+    entityHistory:    ({ entityType, entityId, page } = {}) =>
+        api.get(`/org/history${qs({ entity_type: entityType, entity_id: entityId, page })}`).then(r => r.data),
+
     // ─── Recent Activity (account creates + logins; logged-in vs never) ──
     activity:         (params)                 => api.get(`/org/activity${qs(params)}`).then(r => r.data),
 

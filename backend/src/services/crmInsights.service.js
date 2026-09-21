@@ -49,11 +49,13 @@ import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
    contactPrivacy.service.js (owner decisions OQ-05, OQ-06, OQ-17). */
 import {
     contactMasked, contactRestrictionJsonSql, contactRestrictionOf, exactMobileSearch, exactMobileSql, maskContactFields,
-    withContactColumns,
+    whatsappConsentJsonSql, whatsappConsentOf, withContactColumns, withWhatsappColumns,
 } from './contactPrivacy.service.js';
 import {
-    comparableMobileSql, CUSTOMER_PROFILE_ROLES, customerScope, EFFECTIVE_BILL_NET_FROM, EFFECTIVE_BILLS_FROM, effectiveKittyFrom,
-    isMissingCustomerTasks, isMissingRelation, mobileLast10Sql, positiveBranchIds, SALE_BILL_PREDICATE, withCustomerScope,
+    comparableMobileSql, CUSTOMER_PROFILE_ROLES, customerPairsSql, customerRollup, customerScope,
+    EFFECTIVE_BILL_NET_FROM, EFFECTIVE_BILLS_FROM, effectiveKittyFrom, ONE_RECORD_BASIS, rollupSetOf,
+    isMissingCustomerTasks, isMissingRelation, linkedIdentity, mobileLast10Sql, positiveBranchIds, SALE_BILL_PREDICATE,
+    withCustomerScope,
 } from './crmCustomer.service.js';
 import { withLinkOverrides } from './crmLinkOverrides.service.js';
 import { validMisDate } from './crmCustomerMis.service.js';
@@ -880,7 +882,7 @@ const lifetimeSql = (withLinks) => `
             MIN(b.bill_first_date)::text                                                    AS first_purchase,
             MAX(b.bill_first_date)::text                                                    AS last_purchase
           FROM ${withLinks ? EFFECTIVE_BILL_NET_FROM : `payments.v_bill_net b
-         WHERE b.linked_unique_customer_id = $1`}
+         WHERE b.linked_unique_customer_id = ANY($1::text[])`}
     `;
 /** The link basis label of a figure read with or without link storage. */
 const LINK_BASIS = (linkOverrides) => (linkOverrides ? 'source_links_then_current_manual_overrides' : 'source_links_only');
@@ -936,8 +938,17 @@ const callingContextScope = (user, startIdx, { includeTasks = true } = {}) => {
     };
 };
 
+/* OB-30 (owner 20-Sep-2026, batch 13): the calling workspace's meta line
+   needs "Customer since" — the date that showroom's customer ID was created,
+   with the OLDEST linked showroom's date leading (OB-18 (2)). id and mobile
+   are what linkedIdentity resolves that from; neither leaves the server. */
 const callingIdentity = (scope, key) => pool.query(`
-        SELECT c.customer_name, c.customer_id, c.branch_code, c.rso_name
+        SELECT c.customer_name, c.customer_id, c.branch_code, c.rso_name, c.id, c.mobile,
+               c.created_date::text AS created_date, c.unique_customer_id,
+               /* branch_id is NOT for the call card: it is what rollupSetOf's
+                  one-record fallback needs to name this record's showroom. Drop
+                  it and a failed identity read builds branch_ids: [NaN]. */
+               c.branch_id
           FROM crm.v_customers c
          WHERE c.unique_customer_id = $1
            ${scope.sql}
@@ -972,11 +983,26 @@ export const callingContext = async ({ user, uniqueCustomerId } = {}) => {
     if (!identity) return null;
 
     const asOf = todayIST();
+    /* OB-23 (owner decision, batch 12): the identity is resolved FIRST here
+       too, and the totals cover it. The Calling workspace and Customer 360
+       must show THE SAME figures for the same person - an RSO reading a
+       lifetime value on a call and a manager reading it on the profile
+       cannot be handed two different numbers - so this screen totals exactly
+       the set the profile totals, inside this viewer's own scope.
+       OB-30: "Customer since" comes from that same read. */
+    const identityLinks = await Promise.allSettled([linkedIdentity(user, identity)]).then(([settled]) => settled);
+    const identityStatus = settledSection(identityLinks, 'calling_customer_since');
+    /* callingIdentity projects a narrow row for the call card. The key is
+       restated from the request because the fallback set must be the key that
+       was asked for, or a failed identity read would leave the totals with no
+       key at all; branch_id and customer_id are projected above because the
+       same fallback names this record's (showroom, code) pair. */
+    const rollup = rollupSetOf({ ...identity, unique_customer_id: key }, identityStatus === 'ok' ? identityLinks.value : null);
     /* U202: the linked totals and the eligible summary apply current manual
        links, as Customer 360 does, when the link storage exists. */
     const [lifetimeResult, purchaseResult, freshness] = await Promise.allSettled([
-        withLinkOverrides((present) => pool.query(lifetimeSql(present), [key])),
-        withLinkOverrides((present) => customerPurchaseSummaries({ keys: [key], asOf, linkOverrides: present })),
+        withLinkOverrides((present) => pool.query(lifetimeSql(present), [rollup.keys])),
+        withLinkOverrides((present) => customerPurchaseSummaries({ keys: rollup.keys, asOf, linkOverrides: present })),
         readBillNetFreshness(),
     ]);
     const lifetimeStatus = settledSection(lifetimeResult, 'calling_lifetime');
@@ -994,7 +1020,7 @@ export const callingContext = async ({ user, uniqueCustomerId } = {}) => {
 
     /* Eligible sale bills (owner decision OQ-14: only real sale bills are
        bills), built like customerProfile's summary.purchase. */
-    const purchaseRow = purchaseStatus === 'ok' ? (purchaseResult.value.value.get(key) ?? null) : null;
+    const purchaseRow = purchaseStatus === 'ok' ? rollupPurchase(purchaseResult.value.value, rollup.keys) : null;
     const purchaseHistory = {
         status: purchaseStatus,
         basis: PURCHASE_HISTORY_BASIS,
@@ -1015,12 +1041,25 @@ export const callingContext = async ({ user, uniqueCustomerId } = {}) => {
        of them, so the screens label them as linked invoice records, not
        bills. `purchase_history` holds the eligible sale bills. bills_as_of,
        stale and stale_reason say how fresh the bill figures are. */
+    /* OB-30: the oldest showroom customer ID creation date across the linked
+       IDs, with the showroom it came from. A failed part is null and the
+       screen says "Not available" — never a zero and never a blank. */
+    const linked = identityStatus === 'ok' ? identityLinks.value : null;
     return {
         identity: {
             customer_name: identity.customer_name ?? null,
             customer_id:   identity.customer_id ?? null,
             branch_code:   identity.branch_code ?? null,
             rso_name:      identity.rso_name ?? null,
+        },
+        customer_since: linked?.customer_since ?? null,
+        customer_since_status: identityStatus,
+        /* OB-23: which identity these figures cover, and how many linked IDs
+           this viewer cannot open - the same honesty as the profile. */
+        rollup: {
+            basis: rollup.basis,
+            records: rollup.records_in_scope,
+            records_outside_scope: rollup.records_outside_scope,
         },
         lifetime,
         lifetime_status: lifetimeStatus,
@@ -1051,8 +1090,9 @@ export const callingContext = async ({ user, uniqueCustomerId } = {}) => {
    the correction columns (the view is created before they are added on a
    fresh install), so the base table is joined by id. `birthday` and
    `anniversary` are the EFFECTIVE dates; the source dates stay alongside. */
-const profileIdentitySql = (scopeSql, contactColumns = true) => `
+const profileIdentitySql = (scopeSql, contactColumns = true, whatsappColumns = true) => `
         SELECT ${contactRestrictionJsonSql('cu', contactColumns)} AS contact_restriction,
+               ${whatsappConsentJsonSql('cu', whatsappColumns)} AS whatsapp_consent,
                c.id, c.unique_customer_id, c.customer_id, c.customer_name,
                c.branch_id, c.branch_code, c.branch_name, c.mobile, c.email,
                c.rso_name, c.rso_emp_code, c.created_date::text AS created_date,
@@ -1083,14 +1123,69 @@ const profileIdentitySql = (scopeSql, contactColumns = true) => `
    effective set (crmCustomer effectiveKittyFrom: source links an override
    moved away are dropped, current manual links added), so the Kitty KPI, the
    identity chip and the Kitty list agree; without it, source links only. */
+export const KITTY_PAID_BASIS = 'installment_amount_times_paid_installments';
+/* OB-18 (1), owner decision 20-Sep-2026: "Kitty paid to date" = installment
+   amount x paid installments. It is a CALCULATION, never a source figure, so
+   it travels with its basis and with the number of accounts it could be
+   calculated for: an account missing either field contributes nothing and is
+   not counted as zero. When no account carries both fields the sum is NULL,
+   and the profile says the figure is not available rather than showing 0.
+   This replaces the earlier "no paid-to-date until the owner confirms what the
+   Kitty amount fields mean" hold (D-Customer-360-profile-web-5, 19-Sep). */
+const KITTY_PAID_KNOWN = 'k.installment_amount IS NOT NULL AND k.paid_installments IS NOT NULL';
 export const kittySummarySql = (withLinks) => `
         SELECT COUNT(*)::int                                                   AS accounts_total,
                COUNT(*) FILTER (WHERE k.seen_now AND k.is_actionable)::int     AS accounts_active,
                COUNT(*) FILTER (WHERE k.account_close_date IS NOT NULL)::int   AS accounts_closed,
                COUNT(*) FILTER (WHERE k.seen_now)::int                         AS accounts_in_latest_snapshot,
-               MAX(k.last_seen_at)                                             AS latest_snapshot_at
+               MAX(k.last_seen_at)                                             AS latest_snapshot_at,
+               SUM(k.installment_amount * k.paid_installments)
+                   FILTER (WHERE ${KITTY_PAID_KNOWN})                          AS paid_to_date,
+               COUNT(*) FILTER (WHERE ${KITTY_PAID_KNOWN})::int                AS paid_to_date_accounts
           FROM ${withLinks ? effectiveKittyFrom('$1', '$2') : 'kitty.scheme_customer_accounts k'}
-         WHERE k._branch_id = $1 AND k.customer_id = $2
+         WHERE ${customerPairsSql('k._branch_id', 'k.customer_id', '$1', '$2')}
+    `;
+
+/* OB-18 (3), owner decision 20-Sep-2026: "Relationship owner" is the RSO of
+   the MOST RECENT sale bill or Kitty enrolment — not the RSO written on the
+   customer master, which never moves. The RSO can change from bill to bill, so
+   the profile shows it as "<name> - since <that bill or enrolment date>" and
+   never as permanent ownership. A customer with neither a dated sale bill nor a
+   dated Kitty enrolment has no relationship owner: the answer is null, never
+   the master's RSO and never a blank passed off as one.
+
+   OB-23: read over the LINKED IDENTITY. $1 is its unique_customer_id keys;
+   $2 and $3 are its showroom ids and customer codes read POSITIONALLY as
+   pairs (customerPairsSql), NOT as two independent sets. */
+export const relationshipOwnerSql = (withLinks) => `
+        WITH events AS (
+            SELECT b.rso_name, b.rso_emp_code, b.bill_first_date::date AS since, 'sale_bill'::text AS source
+              FROM ${withLinks ? EFFECTIVE_BILLS_FROM : 'payments.v_bill_net b'}
+             WHERE b.linked_unique_customer_id = ANY($1::text[]) AND ${SALE_BILL_PREDICATE}
+               AND b.rso_name IS NOT NULL AND b.bill_first_date IS NOT NULL
+            UNION ALL
+            SELECT k.rso_name, k.rso_emp_code, k.enrollment_date::date, 'kitty_enrolment'::text
+              /* U220: the SAME effective Kitty set as the Kitty counts and the
+                 Kitty list - source links an override moved away are dropped,
+                 current manual links added - so the three cannot disagree about
+                 which accounts belong to this person. */
+              FROM ${withLinks ? effectiveKittyFrom('$2', '$3') : 'kitty.scheme_customer_accounts k'}
+             /* OB-23: POSITIONAL (showroom, code) PAIRS, never
+                branch = ANY(...) AND code = ANY(...). Customer codes are per
+                showroom (crm.customers is UNIQUE (branch_id, cust_id)), so
+                that cross product would also match a DIFFERENT real person
+                who carries one record's code at another record's showroom -
+                and because the most recent event wins below, that stranger's
+                Kitty enrolment could be shown as this profile's relationship
+                owner. */
+             WHERE ${customerPairsSql('k._branch_id', 'k.customer_id', '$2', '$3')}
+               AND k.rso_name IS NOT NULL AND k.enrollment_date IS NOT NULL
+        )
+        SELECT e.rso_name, e.rso_emp_code, e.since::text AS since, e.source
+          FROM events e
+         -- A bill and an enrolment on the same day: the bill is the later contact.
+         ORDER BY e.since DESC, (e.source = 'sale_bill') DESC
+         LIMIT 1
     `;
 
 /* The Bills tab count (U209, owner decision OQ-14): the Bills list's own set,
@@ -1099,7 +1194,7 @@ export const kittySummarySql = (withLinks) => `
 export const saleBillsCountSql = (withLinks) => `
         SELECT COUNT(*)::int AS sale_bills_total
           FROM ${withLinks ? EFFECTIVE_BILLS_FROM : 'payments.v_bill_net b'}
-         WHERE b.linked_unique_customer_id = $1 AND ${SALE_BILL_PREDICATE}
+         WHERE b.linked_unique_customer_id = ANY($1::text[]) AND ${SALE_BILL_PREDICATE}
     `;
 
 /* The Payments tab count (U220): the Payments list's own count basis, every
@@ -1216,11 +1311,74 @@ const SCHEME_FOLLOW_UP_SQL = `
    is_active filter — a closed showroom's sales history is still that
    history. $1 branch id, $2 customer created date (may be NULL). */
 const HISTORY_COVERAGE_SQL = `
-        SELECT r.active_since::text AS active_since,
-               ${salesCoverageGapSql({ branchCodeExpr: 'r.code', fromDateExpr: '$2::date' })} AS coverage_gap
-          FROM core.v_active_branches r
-         WHERE r.id = $1
+        SELECT p.b AS branch_id, p.d::text AS created_date, r.active_since::text AS active_since,
+               ${salesCoverageGapSql({ branchCodeExpr: 'r.code', fromDateExpr: 'p.d::date' })} AS coverage_gap
+          FROM unnest($1::int[], $2::date[]) AS p(b, d)
+          LEFT JOIN core.v_active_branches r ON r.id = p.b
     `;
+
+/* OB-23, review follow-up 21-Sep-2026. The inactivity segment reads a
+   ROLLED-UP last purchase, so its completeness test has to cover the SAME
+   records - otherwise a person can be called "Never purchased" on the strength
+   of one showroom's history while the purchase total was read over several.
+   N18 opened 15-Aug-2026, so a set whose history is complete at one showroom
+   and not at another is a real case, not a hypothetical.
+
+   THE WEAKEST RECORD DECIDES, exactly as crmCustomerMis.newVsExistingSummary
+   does: one record whose showroom has no known history start, or that has no
+   creation date, or that was created before that start, or whose sales
+   coverage still has an unresolved gap, makes the WHOLE person's history
+   unknown. The returned triple is fed to classifyInactivity, whose own order
+   of tests is the order of the ranks below, so the reason on screen names the
+   weakest record's problem.
+
+   When every record can be trusted, the reported history start is the LATEST
+   across the set - the day the whole set became observable - and coverage is
+   complete. max(created) >= max(start) always holds there, because every
+   record satisfies created >= its own start. */
+const rollupCoverage = (rows, configured) => {
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const per = rows.map((row) => {
+        const historyStart = effectiveHistoryStart({ activeSince: row.active_since, configured });
+        const created = row.created_date ?? null;
+        const complete = row.coverage_gap === false;
+        let rank = 4;
+        if (!historyStart) rank = 0;
+        else if (!created) rank = 1;
+        else if (created < historyStart) rank = 2;
+        else if (!complete) rank = 3;
+        return { historyStart, created, complete, rank };
+    });
+    const weakest = per.reduce((worst, row) => (row.rank < worst.rank ? row : worst));
+    if (weakest.rank < 4) {
+        return { customerCreatedDate: weakest.created, historyStart: weakest.historyStart, coverageComplete: weakest.complete };
+    }
+    const latest = (values) => values.slice().sort().at(-1) ?? null;
+    return {
+        customerCreatedDate: latest(per.map((row) => row.created)),
+        historyStart: latest(per.map((row) => row.historyStart)),
+        coverageComplete: true,
+    };
+};
+
+/* The (showroom, creation date) pairs the coverage test must cover: EXACTLY
+   the records the purchase figure was read over. When the rollup is this one
+   record, that is this record. When a rolled-up key has no record in the
+   identity block (it cannot today - the keys come from that same list - but a
+   total must never rest on an assumption), the answer is null and the segment
+   reports a failed coverage part rather than a narrower one passed off as the
+   whole. */
+const coverageSetOf = (rollup, identity, records) => {
+    const own = { branch_ids: [Number(identity.branch_id)], created_dates: [identity.created_date ?? null] };
+    if (rollup.basis === ONE_RECORD_BASIS) return own;
+    const byKey = new Map((Array.isArray(records) ? records : []).map((record) => [record.unique_customer_id, record]));
+    const found = rollup.keys.map((key) => byKey.get(key));
+    if (found.some((record) => !record)) return null;
+    return {
+        branch_ids: found.map((record) => Number(record.branch_id)),
+        created_dates: found.map((record) => record.created_date ?? null),
+    };
+};
 
 /* Next occurrences of the EFFECTIVE occasions via crm.next_occurrence (29-Feb
    is observed on 28-Feb in non-leap years). $1 crm.customers.id, $2 IST today. */
@@ -1256,7 +1414,7 @@ const categoryMixSql = (withLinks) => `
            AND s.sale_date >= make_date(b.fy_year, 4, 1)
            AND s.sale_date <  make_date(b.fy_year + 1, 4, 1)
            AND s.unique_bill_id = b.unique_bill_id
-         ${withLinks ? '' : 'WHERE b.linked_unique_customer_id = $1'}
+         ${withLinks ? '' : 'WHERE b.linked_unique_customer_id = ANY($1::text[])'}
          GROUP BY 1
          ORDER BY gross_value DESC NULLS LAST, cat
     `;
@@ -1348,50 +1506,144 @@ export const occasionYearKnown = (value) => {
     return Number(match[1]) > OCCASION_YEAR_UNKNOWN_MAX;
 };
 
+/* OB-23 (owner decision 20-Sep-2026, OWNER_DECISIONS batch 12: "the linked
+   profile is what Customer 360 totals use"). Eligible purchases are the one
+   figure that cannot be rolled up in SQL here, because
+   customerPurchaseSummaries answers PER KEY. They are combined in one place,
+   with the two traps written out:
+
+     - an AVERAGE is never averaged. The overall average bill value is the
+       summed net over the summed count, which is the true average of the
+       whole set; averaging the per-record averages would weight a record
+       with one bill the same as one with fifty.
+     - "the last qualifying bill" is not a sum at all. It is the LATEST bill
+       across the set, carried whole (its id, invoice, date and net), so the
+       date on screen always belongs to the bill named beside it.
+
+   ONE record in the set returns that record's own row untouched, byte for
+   byte, so a profile with nothing linked is exactly what it was before. */
+const rollupPurchase = (summaries, keys) => {
+    const rows = keys.map((key) => summaries.get(key)).filter(Boolean);
+    if (rows.length === 0) return null;
+    if (rows.length === 1) return rows[0];
+    const numbers = (field) => rows.map((row) => row[field])
+        .filter((value) => value !== null && value !== undefined && Number.isFinite(Number(value)))
+        .map(Number);
+    /* A figure nobody reported stays null: a missing part is never a zero. */
+    const sum = (field) => {
+        const values = numbers(field);
+        return values.length ? values.reduce((total, value) => total + value, 0) : null;
+    };
+    const money = (value) => (value === null ? null : value.toFixed(2));
+    const earliest = (field) => rows.map((row) => row[field]).filter(Boolean).sort()[0] ?? null;
+    const count = sum('eligible_bill_count');
+    const net = sum('eligible_net');
+    const last = rows.filter((row) => row.last_qualifying_purchase)
+        .sort((a, b) => (a.last_qualifying_purchase < b.last_qualifying_purchase ? 1
+            : a.last_qualifying_purchase > b.last_qualifying_purchase ? -1
+                : String(b.last_qualifying_bill_id ?? '').localeCompare(String(a.last_qualifying_bill_id ?? ''))))[0] ?? null;
+    const first = rows.filter((row) => row.first_qualifying_purchase)
+        .sort((a, b) => (a.first_qualifying_purchase < b.first_qualifying_purchase ? -1
+            : a.first_qualifying_purchase > b.first_qualifying_purchase ? 1
+                : String(a.first_qualifying_bill_id ?? '').localeCompare(String(b.first_qualifying_bill_id ?? ''))))[0] ?? null;
+    return {
+        basis: rows[0].basis,
+        as_of: rows[0].as_of,
+        eligible_bill_count: count,
+        first_qualifying_purchase: earliest('first_qualifying_purchase'),
+        last_qualifying_purchase: last?.last_qualifying_purchase ?? null,
+        eligible_gross: money(sum('eligible_gross')),
+        eligible_returns: money(sum('eligible_returns')),
+        eligible_net: money(net),
+        average_bill_value: net !== null && count ? money(net / count) : null,
+        first_qualifying_bill_id: first?.first_qualifying_bill_id ?? null,
+        first_qualifying_invoice_no: first?.first_qualifying_invoice_no ?? null,
+        last_qualifying_bill_id: last?.last_qualifying_bill_id ?? null,
+        last_qualifying_invoice_no: last?.last_qualifying_invoice_no ?? null,
+        last_qualifying_net: last?.last_qualifying_net ?? null,
+    };
+};
+
 export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {}) => {
     const key = typeof uniqueCustomerId === 'string' ? uniqueCustomerId : '';
     if (!isCustomerKey(key)) throw invalidCustomerKey();
     const period = profilePeriod(from, to);
 
-    const { identity: identityRow, accessScope, contactColumns } = await withContactColumns((columns) => (
-        withCustomerScope(user, { alias: 'c', start: 2 }, async (scope) => {
-            const { rows } = await pool.query(profileIdentitySql(scope.sql, columns), [key, ...scope.params]);
-            return { identity: rows[0], accessScope: scope.access_scope, contactColumns: columns };
-        })));
+    /* Two independent optional column sets on crm.customers: the OQ-06
+       do-not-contact columns and the OB-19 WhatsApp opt-out columns. A
+       database may have either, both or neither, so each has its own retry
+       and each reports its own storage state. Both wrap a READ, which is safe
+       to repeat. */
+    const { identity: identityRow, accessScope, contactColumns, whatsappColumns } = await withContactColumns((columns) => (
+        withWhatsappColumns((waColumns) => (
+            withCustomerScope(user, { alias: 'c', start: 2 }, async (scope) => {
+                const { rows } = await pool.query(profileIdentitySql(scope.sql, columns, waColumns), [key, ...scope.params]);
+                return { identity: rows[0], accessScope: scope.access_scope, contactColumns: columns, whatsappColumns: waColumns };
+            })))));
     if (!identityRow) return null;
-    /* The do-not-contact state leaves the identity: it is a CRM field with
-       its own change record, returned as contact_preference below. */
-    const { contact_restriction: contactRestriction, ...identity } = identityRow;
+    /* The do-not-contact state and the WhatsApp opt-out both leave the
+       identity: each is a CRM field with its own change record, returned as
+       contact_preference and whatsapp_consent below. */
+    const { contact_restriction: contactRestriction, whatsapp_consent: whatsappConsent, ...identity } = identityRow;
 
     const asOf = todayIST();
     const asOfAt = new Date().toISOString();
+    /* OB-23 (owner decision, batch 12): the LINKED IDENTITY is resolved FIRST,
+       before any figure, because the money figures read its key set. It is
+       deliberately not one of the parallel parts any more: a total must never
+       start before the set it totals is known. A failed identity read falls
+       back to THIS showroom record and says so (customerRollup), so a broken
+       link can only ever narrow a total, never widen one.
+
+       Scope: linkedIdentity lists only records the viewer could already open,
+       so the rollup can never show a showroom the role scope hides. The
+       records it could NOT open are counted and reported
+       (records_outside_scope), never silently included and never silently
+       dropped. Masking is untouched: no contact field is read here. */
+    const identityLinks = await Promise.allSettled([linkedIdentity(user, identity)]).then(([settled]) => settled);
+    const identityState = settledSection(identityLinks, 'linked_identity');
+    const rollup = rollupSetOf(identity, identityState === 'ok' ? identityLinks.value : null);
+    /* OB-23: the coverage test's own record set - the same one the purchase
+       figure is read over, so the inactivity segment cannot mix the two. */
+    const coverageSet = coverageSetOf(rollup, identity, identityState === 'ok' ? identityLinks.value.records : null);
     /* U202: every bill figure (lifetime, eligible purchases, category mix,
        the selected period, the Bills count) and the Kitty counts apply the
        current manual links when the link storage exists, the same basis as
        the Bills and Kitty sections; without it, source links only. */
     const [lifetime, purchaseHistory, categoryMix, freshness, kitty, tasks, schemeFollowUp, coverage, occasions, periodResult, saleBills, paymentDocuments,
-        sharedMobile] = await Promise.allSettled([
-        withLinkOverrides((present) => pool.query(lifetimeSql(present), [key])),
-        withLinkOverrides((present) => customerPurchaseSummaries({ keys: [key], asOf, linkOverrides: present })),
-        withLinkOverrides((present) => pool.query(categoryMixSql(present), [key])),
+        sharedMobile, relationshipOwner] = await Promise.allSettled([
+        withLinkOverrides((present) => pool.query(lifetimeSql(present), [rollup.keys])),
+        withLinkOverrides((present) => customerPurchaseSummaries({ keys: rollup.keys, asOf, linkOverrides: present })),
+        withLinkOverrides((present) => pool.query(categoryMixSql(present), [rollup.keys])),
         readBillNetFreshness(),
-        withLinkOverrides((present) => pool.query(kittySummarySql(present), [identity.branch_id, identity.customer_id])),
+        withLinkOverrides((present) => pool.query(kittySummarySql(present), [rollup.branch_ids, rollup.codes])),
         (async () => {
             const taskScope = followUpTaskScope(user);
             return pool.query(taskSummarySql(taskScope.sql), [identity.id, ...taskScope.params]);
         })(),
         pool.query(SCHEME_FOLLOW_UP_SQL, [identity.branch_id, identity.customer_id, asOf]),
-        pool.query(HISTORY_COVERAGE_SQL, [identity.branch_id, identity.created_date]),
+        /* OB-23: over the SAME record set as the purchase figure (coverageSet
+           above); null when that set could not be built, which reads as a
+           failed coverage part, never as a narrower one. */
+        coverageSet ? pool.query(HISTORY_COVERAGE_SQL, [coverageSet.branch_ids, coverageSet.created_dates])
+            : Promise.reject(new Error('The linked identity did not yield a coverage set.')),
         pool.query(OCCASIONS_SQL, [identity.id, asOf]),
         period
             ? withLinkOverrides((present) => pool.query(customerPeriodSummarySql({ keysParam: '$1', fromParam: '$2', toParam: '$3', linkOverrides: present }),
-                [[key], period.from, period.to]))
+                [rollup.keys, period.from, period.to]))
             : Promise.resolve(null),
-        withLinkOverrides((present) => pool.query(saleBillsCountSql(present), [key])),
+        withLinkOverrides((present) => pool.query(saleBillsCountSql(present), [rollup.keys])),
+        /* Payments stay THIS showroom record: a payment document carries a
+           showroom and a customer code, and the Payments list is that
+           showroom's. The payload says so in `covers` below. */
         pool.query(PAYMENT_DOCUMENTS_COUNT_SQL, [identity.branch_id, identity.customer_id]),
         /* U210: other records the viewer may open with the same last 10
            mobile digits, in the viewer's own customer scope (alias o). */
         withCustomerScope(user, { alias: 'o', start: 2 }, (scope) => pool.query(sharedMobileCountSql(scope.sql), [identity.id, ...scope.params])),
+        /* OB-18 (3): the RSO of the most recent sale or Kitty enrolment,
+           across the linked identity - the person's most recent contact,
+           whichever showroom it happened at. */
+        withLinkOverrides((present) => pool.query(relationshipOwnerSql(present), [rollup.keys, rollup.branch_ids, rollup.codes])),
     ]);
 
     const state = {
@@ -1407,10 +1659,12 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
         bills: settledSection(saleBills, 'sale_bills'),
         payments: settledSection(paymentDocuments, 'payment_documents'),
         shared_mobile: settledSection(sharedMobile, 'shared_mobile'),
+        linked_identity: identityState,
+        relationship_owner: settledSection(relationshipOwner, 'relationship_owner'),
     };
 
     /* Purchase (observed qualifying, the MIS definition). */
-    const purchaseRow = state.purchase_history === 'ok' ? (purchaseHistory.value.value.get(key) ?? null) : null;
+    const purchaseRow = state.purchase_history === 'ok' ? rollupPurchase(purchaseHistory.value.value, rollup.keys) : null;
     const purchase = {
         status: state.purchase_history,
         basis: PURCHASE_HISTORY_BASIS,
@@ -1433,6 +1687,20 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
         basis: 'source_account_snapshots',
         link_basis: state.kitty === 'ok' ? LINK_BASIS(kitty.value.linkOverrides) : null,
         ...pick(kittyRow, ['accounts_total', 'accounts_active', 'accounts_closed', 'accounts_in_latest_snapshot', 'latest_snapshot_at']),
+        /* OB-18 (1): a CALCULATION, with the basis and the accounts it covers,
+           so the screen can say so and never present it as a source figure. */
+        paid_to_date: kittyRow?.paid_to_date ?? null,
+        paid_to_date_accounts: kittyRow?.paid_to_date_accounts ?? null,
+        paid_to_date_basis: KITTY_PAID_BASIS,
+    };
+    /* OB-18 (3): the RSO of the most recent sale or Kitty enrolment, with the
+       date that contact happened. Null when there is no dated contact at all. */
+    const relationshipOwnerRow = state.relationship_owner === 'ok' ? (relationshipOwner.value.value.rows[0] ?? null) : null;
+    const relationshipOwnerSummary = {
+        status: state.relationship_owner,
+        basis: 'rso_of_most_recent_sale_bill_or_kitty_enrolment',
+        permanent: false,
+        ...pick(relationshipOwnerRow, ['rso_name', 'rso_emp_code', 'since', 'source']),
     };
 
     /* Tab counts that match their lists; a failed part is null, never zero. */
@@ -1475,10 +1743,17 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
     };
 
     /* Segments. Inactivity needs the purchase part; "never purchased" also
-       needs the showroom's history coverage. A missing input is a failed
-       segment, never a guessed bucket. */
+       needs the history coverage. A missing input is a failed segment, never a
+       guessed bucket.
+
+       OB-23 (review follow-up, 21-Sep-2026): the purchase part is rolled up
+       across the linked identity, so the coverage part is too - the same
+       records, weakest record decides (rollupCoverage). Both rest on
+       `rollup.basis`, which `summary.rollup.covers.segments` states in the
+       payload, so no reader has to guess which basis the bucket used. */
     const historyConfig = salesHistoryStartConfig();
-    const coverageRow = state.coverage === 'ok' ? (coverage.value.rows[0] ?? null) : null;
+    const coverageRows = state.coverage === 'ok' ? (coverage.value.rows ?? []) : [];
+    const rolledCoverage = state.coverage === 'ok' ? rollupCoverage(coverageRows, historyConfig.configured) : null;
     const lastPurchase = purchaseRow?.last_qualifying_purchase ?? null;
     let inactivity = null;
     let inactivityState = 'ok';
@@ -1487,14 +1762,19 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
     else {
         inactivity = classifyInactivity({
             lastQualifyingPurchase: lastPurchase,
-            customerCreatedDate: identity.created_date,
-            historyStart: coverageRow ? effectiveHistoryStart({ activeSince: coverageRow.active_since, configured: historyConfig.configured }) : null,
-            coverageComplete: coverageRow ? coverageRow.coverage_gap === false : null,
+            customerCreatedDate: rolledCoverage?.customerCreatedDate ?? null,
+            historyStart: rolledCoverage?.historyStart ?? null,
+            coverageComplete: rolledCoverage?.coverageComplete ?? null,
             asOf,
         });
     }
     const segments = {
         status: inactivityState === 'ok' && state.purchase_history === 'ok' && state.kitty === 'ok' ? 'ok' : 'failed',
+        /* WHICH RECORDS the bucket rests on, and how many the completeness
+           test actually covered - a count, so a set that lost a record cannot
+           read as a whole one. */
+        covers: rollup.basis,
+        coverage_records: state.coverage === 'ok' ? coverageRows.length : null,
         inactivity_bucket: inactivity?.inactivity_bucket ?? null,
         inactivity_as_of: inactivity?.inactivity_as_of ?? null,
         inactivity_thresholds: inactivity?.inactivity_thresholds ?? null,
@@ -1514,10 +1794,71 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
     const sharedMobileRecords = state.shared_mobile === 'ok'
         ? finiteOrNull(sharedMobile.value.rows[0]?.shared_mobile_records)
         : null;
+    /* OB-23: the linked identity. When the part failed the profile says so and
+       falls back to this one showroom record; it never guesses a link. */
+    const linkedIdentityBlock = state.linked_identity === 'ok' ? identityLinks.value : {
+        status: 'failed',
+        records: [],
+        auto_linked: null,
+        manually_linked: null,
+        linked_records: null,
+        showrooms: null,
+        customer_since: null,
+        override: null,
+        can_unlink: false,
+        mobile_linkable: null,
+        not_linkable_reason: null,
+        rollup: null,
+    };
+    /* OB-23 (owner decision, batch 12): WHICH figures cover the linked
+       identity and which cover this showroom record alone, said in the
+       payload so no screen has to guess and no reader has to.
+
+       The owner named the totals: lifetime value, eligible purchases,
+       category mix, the Bills count and the Kitty counts. The Bills and Kitty
+       LISTS follow them, because a tab count that did not match its own list
+       would be worse than either. Relationship owner follows too: "the RSO of
+       the most recent contact" is a fact about the person.
+
+       Payments, follow-ups, calls, occasions, the timeline and Possible
+       related records stay THIS showroom record - a payment document, a task
+       and a timeline event each belong to one showroom - and say so here.
+       That boundary is a statement, not an oversight. */
+    const rollupMeta = {
+        basis: rollup.basis,
+        rule: rollup.basis === ONE_RECORD_BASIS
+            ? 'This showroom customer ID only.'
+            : 'Every showroom customer ID linked to this person that you can open.',
+        records: rollup.records_in_scope,
+        /* Linked IDs this viewer cannot open: stated, never included and
+           never dropped in silence. null when the identity read failed. */
+        records_outside_scope: rollup.records_outside_scope,
+        identity_status: identityState,
+        covers: {
+            lifetime: rollup.basis,
+            purchase: rollup.basis,
+            category_mix: rollup.basis,
+            bills: rollup.basis,
+            kitty: rollup.basis,
+            relationship_owner: rollup.basis,
+            period: rollup.basis,
+            /* The inactivity bucket, history start, coverage and repeat-buyer
+               flag: the rolled-up last purchase AND the rolled-up completeness
+               test behind it, weakest record deciding. */
+            segments: rollup.basis,
+            payments: ONE_RECORD_BASIS,
+            follow_up: ONE_RECORD_BASIS,
+            occasions: ONE_RECORD_BASIS,
+            timeline: ONE_RECORD_BASIS,
+            shared_mobile: ONE_RECORD_BASIS,
+        },
+    };
     const summary = {
         as_of: { date: asOf, at: asOfAt, timezone: 'Asia/Kolkata' },
+        rollup: rollupMeta,
         purchase,
         kitty: kittySummary,
+        relationship_owner: relationshipOwnerSummary,
         bills: billsSummary,
         payments: paymentsSummary,
         follow_up: followUp,
@@ -1526,6 +1867,11 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
            section's total; null when it failed or the mobile has fewer than
            10 digits. */
         shared_mobile_records: sharedMobileRecords,
+        /* OB-23: how many OTHER showroom IDs this profile covers, and whether
+           the mobile number is what put them there. A failed part is null,
+           never zero — a customer with no linked ID reads 0 only when the
+           identity part answered. */
+        linked_records: state.linked_identity === 'ok' ? linkedIdentityBlock.linked_records : null,
         identifiers: {
             canonical_key: identity.unique_customer_id,
             source_customer_code: identity.customer_id,
@@ -1571,11 +1917,22 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
            where it was made (source), when and by whom. storage
            'not_configured' means the approved columns are not applied yet. */
         contact_preference: contactRestrictionOf(contactRestriction, { configured: contactColumns }),
+        /* OB-19 (owner decision 20-Sep-2026): WhatsApp consent is ASSUMED YES.
+           `recorded` is true only for a stored "No" - there is no recorded
+           yes here and no screen may show one. Do-not-contact above still
+           blocks contact regardless of this flag. */
+        whatsapp_consent: whatsappConsentOf(whatsappConsent, { configured: whatsappColumns }),
         /* Linked-bill basis (payments.v_bill_net), as of bills_as_of. */
         lifetime: state.lifetime === 'ok' ? (lifetime.value.value.rows[0] ?? null) : null,
         /* Observed qualifying purchases — the Customer MIS definition, read
            live through purchase_history.as_of. */
         purchase_history: purchaseRow,
+        /* OB-23: the showroom IDs that make up this person, how each one got
+           here ('self', 'mobile' for the automatic link, 'manual' for an admin
+           correction) and the admin's unlink. The totals above still cover
+           THIS showroom record's linked bills and Kitty accounts; the profile
+           says which figures are which. */
+        linked_identity: linkedIdentityBlock,
         category_mix: state.category_mix === 'ok' ? categoryMix.value.value.rows : null,
         summary,
         field_ownership: profileFieldOwnership(identity),
@@ -1590,6 +1947,8 @@ export const customerProfile = async ({ user, uniqueCustomerId, from, to } = {})
             bills: state.bills,
             payments: state.payments,
             shared_mobile: state.shared_mobile,
+            linked_identity: state.linked_identity === 'ok' ? linkedIdentityBlock.status : state.linked_identity,
+            relationship_owner: state.relationship_owner,
             ...(period ? { period: state.period } : {}),
         },
         ...(freshness.status === 'fulfilled' ? freshness.value : billNetFreshnessFromNote(null)),

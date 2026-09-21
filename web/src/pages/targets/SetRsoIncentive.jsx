@@ -19,6 +19,7 @@ import { seedRsoIncentive, incentiveFingerprint, reviewRsoIncentive, specialTagR
 import { LEAVE_WHILE_SAVING, reasonRefusal, reviewDialogMessage, reviewDialogTitle, useLeaveGuard, useReasonPrompt } from './targetEditorModel.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
+import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
@@ -455,7 +456,7 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                             getRowId={(row) => row.index} columns={specialColumns}
                             mobileCard={(row) => <MobileDataCard title={`Tag ${row.index + 1}`} fields={specialColumns.map((column) => ({ label: column.label, value: column.render(row) }))} />}
                             actions={editing ? (row) => <AppButton variant="ghost" disabled={busy} onClick={() => rmSpecial(row.index)} aria-label={`Remove special tag ${row.index + 1}`}>Remove</AppButton> : undefined}
-                            emptyTitle="No Special Tags Configured" emptyMessage="Upload a file to review special tag rates, or add a row while editing."
+                            emptyTitle="No special tags configured" emptyMessage="Upload a file to review special tag rates, or add a row while editing."
                             pagination={{ page: specialPage, pageCount: Math.ceil(cfg.specialTags.length / PAGINATION_PAGE_SIZE), totalRecords: cfg.specialTags.length, onChange: setSpecialPage }} />
                         <details className="rso-incentive-help"><summary>How special tag rates work</summary><p className="tva-card__hint" style={{ marginTop: 'var(--space-2)' }}>
                             These tags earn their <strong>own</strong> rate instead of the slab (their value is removed from the slab base). Example: of ₹10 lac PJWS, ₹2 lac is special tags → normal slab on ₹8 lac, special rate on ₹2 lac. If the list is unchanged it carries over from last month automatically; upload a new CSV to replace it.
@@ -475,6 +476,11 @@ function RsoIncentiveEditor({ month, actorKey, onMonthChange }) {
                 onCancel={() => { const current = confirm; setConfirm(null); current?.onCancel?.(); }}
                 onConfirm={() => { const action = confirm?.action; setConfirm(null); action?.(); }} />
             <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this month's figures and when, from audit.entity_change_events.
+                Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
+                again itself and shows nothing while the month has no saved record. */}
+            <EntityHistoryPanel entityType="incentive_config" entityId={scheme?.id} recordLabel="this month’s incentive scheme" />
         </PageContainer>
     );
 }

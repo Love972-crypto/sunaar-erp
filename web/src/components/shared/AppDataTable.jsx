@@ -324,7 +324,7 @@ export const AppDataTable = ({
                     role="alert"
                 >
                     <div>
-                        <h3>Could Not Load Records</h3>
+                        <h3>Could not load records</h3>
                         <p>{typeof error === 'string' ? error : 'Try again or contact support if this continues.'}</p>
                     </div>
                     {onRetry && <AppButton variant="secondary" size="sm" onClick={onRetry}>{retryLabel}</AppButton>}

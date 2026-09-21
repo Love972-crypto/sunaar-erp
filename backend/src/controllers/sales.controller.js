@@ -14,6 +14,7 @@ import { logInternalError } from '../utils/httpError.js';
 import { operationalPagination } from '../utils/pagination.js';
 import { reportingDateRange } from '../utils/reportingDates.js';
 import { getDashboard as targetDashboard } from '../services/targets.service.js';
+import { newVsExistingSummary } from '../services/crmCustomerMis.service.js';
 
 const ok   = (res, body) => res.json(body);
 const fail = (res, err, status = err.status || 500) => {
@@ -436,6 +437,27 @@ export const getBranchesTrend = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+// ─── GET /api/sales/founder-insights?from&to&branchCodes ───────
+//     The Main Dashboard's founder figures - old gold received (the payments
+//     GEP mode) and Customer ID conversion - on their OWN call (owner decision
+//     20-Sep-2026, batch 10, OB-21). They used to ride on /sales/branches-trend
+//     beside the 13-month trend, so a slow or failed founder read held up the
+//     whole Business Insights section. Same admin-and-above scope, same
+//     figures, same per-figure failure (OQ-18); the page loads it on its own.
+export const getFounderInsights = async (req, res) => {
+    try {
+        const range = parseRange(req);
+        const branchCodes = reportingBranchCodesParam(req);
+        const data = await withCache(
+            'sales:founder-insights',
+            [scopeKey(req.user), range.from, range.to, branchCodes],
+            ANALYTICS_TTL_MS,
+            () => insights.founderInsights({ user: req.user, ...range, branchCodes }),
+        );
+        ok(res, data);
+    } catch (err) { fail(res, err); }
+};
+
 // ─── GET /api/sales/rso/:name?from&to ────────────────────────────────
 //     Full RSO profile: range totals, 13-month trend with cat mix,
 //     branch breakdown, sub-category breakdown.
@@ -472,6 +494,56 @@ export const getBranchDetail = async (req, res) => {
         const status = err.status || 500;
         res.status(status).json({ message: status < 500 ? err.message : 'Showroom report is unavailable. Try again.' });
     }
+};
+
+// ─── GET /api/sales/new-vs-existing?from&to&branchCodes&basis&groupBy… ──
+//     New vs existing customer business (OB-22, owner batch 11). The service
+//     applies the viewer's C360 customer scope and states which history window
+//     it could see; the route guard is the sales read guard, so the Sales
+//     Dashboard card and the Customer MIS tab read one endpoint. `all=1` is the
+//     export read on the SAME route and guard, so export rights equal view
+//     rights (OQ-17). Not cached: it is filtered, sorted and scoped per caller.
+export const getNewVsExisting = async (req, res) => {
+    try {
+        const data = await newVsExistingSummary({
+            user: req.user, from: req.query.from, to: req.query.to,
+            branchCodes: reportingBranchCodesParam(req) || [],
+            branchIds: req.query.branchIds,
+            basis: typeof req.query.basis === 'string' ? req.query.basis : 'sunaar',
+            groupBy: typeof req.query.groupBy === 'string' ? req.query.groupBy : 'branch',
+            page: operationalPagination(req.query).page,
+            q: typeof req.query.q === 'string' ? req.query.q : '',
+            sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'new_value_desc',
+            all: String(req.query.all || '') === '1',
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err, err.status || 500); }
+};
+
+// ─── GET /api/sales/branch/:code/bills?from&to&q&bucket&sortBy&page&all ──
+//     The Showroom detail page's BILLS section (owner decision 20-Sep, batch
+//     10). One row per real sale bill (OQ-14), server-side filters and sort,
+//     the canonical fixed 15 rows. `all=1` is the EXPORT read: the same
+//     route, the same guard and the same server-side scope as the view, so
+//     export rights equal view rights by construction (OQ-17) - it only
+//     lifts the page window to the service's export cap and says so when the
+//     list was cut. Not cached: the section is filtered and sorted per
+//     request, and a bill list must never be served from another caller's
+//     scope.
+export const getBranchBills = async (req, res) => {
+    try {
+        const code = String(req.params.code || '').trim();
+        if (!code) return res.status(400).json({ message: 'Missing branch code.' });
+        const { page } = operationalPagination(req.query);
+        const data = await insights.branchBills({
+            user: req.user, code, ...parseRange(req), cat: catParam(req),
+            bucket: typeof req.query.bucket === 'string' ? req.query.bucket.trim() : null,
+            page, q: typeof req.query.q === 'string' ? req.query.q : '',
+            sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'date_desc',
+            all: String(req.query.all || '') === '1',
+        });
+        ok(res, data);
+    } catch (err) { fail(res, err, err.status || 500); }
 };
 
 // ─── GET /api/sales/products ─────────────────────────────────────────

@@ -75,17 +75,22 @@ test('desktop-1-14: the two long page notes are not paragraphs in the flow', () 
     /* The roster-coverage sentence is built once and read inside the disclosure
        — never as a paragraph between the figures. */
     assert.match(dashboard, /const rosterCoverageText = coverage/, 'the sentence is built once');
-    assert.equal((dashboardJsx.match(/rosterCoverageText/g) || []).length, 2,
-        'declared once, then the one disclosure line');
+    /* PREMISE UPDATED 21-Sep-2026 (owner decision, OWNER_DECISIONS batch 10):
+       the coverage note now speaks for the APPLIED FILTER WINDOW, so its title
+       is this same applied-range sentence. It is therefore read twice - the
+       disclosure line and the note's title - instead of once. */
+    assert.equal((dashboardJsx.match(/rosterCoverageText/g) || []).length, 3,
+        'declared once, then the disclosure line and the coverage note title');
     /* It counts the APPLIED range, so it names that range wherever it is read. */
     /* The label is a separate field, so the line still reads as a sentence when
        monthRange is the "Reporting range unavailable" failure copy. */
     assert.match(dashboardJsx, /\{`Applied range · \$\{monthRange\} · \$\{rosterCoverageText\}`\}/,
         'the disclosure line is self-describing about its window');
-    /* The coverage note\'s title comes from the read its own sentence comes
-       from — /targets/dashboard for the target month, never the pulse. */
-    assert.match(dashboardJsx, /title=\{`\$\{targetCoverageText\} · Counted from the showroom records/,
+    /* The coverage note's title comes from the read its own sentence comes
+       from - the pulse, over the applied range, and it names that window. */
+    assert.match(dashboardJsx, /title=\{`\$\{rosterCoverageText\} · Counted from the sales records of the applied range \$\{appliedWindowText\}/,
         'it is the coverage warning note\'s title (desktop-1-14)');
+    assert.doesNotMatch(dashboardJsx, /targetCoverageText/, 'the overruled target-month title is gone');
     /* The "Dates control…" copy is inside the disclosure panel, not loose. */
     const about = /<div id="dbx-about"([\s\S]*?)<\/div>/.exec(dashboardJsx);
     assert.ok(about, 'the disclosure panel exists');
@@ -95,35 +100,43 @@ test('desktop-1-14: the two long page notes are not paragraphs in the flow', () 
 });
 
 test('desktop-1-14: both halves of the coverage note come from one read', () => {
-    /* The note's visible sentence is built from targetCoverage (the whole target
-       month). Its title must be built from the same payload and the same window,
-       or a Today / financial-year range puts a gap in the tooltip that
-       contradicts the showrooms the sentence names — the r3 rule
-       (design-r3-g1.test.mjs "mobile-39-11: the note's counts and codes come
-       from ONE read") applied to the title as well. */
-    const derived = /const targetCoverageText = targetCoverage([\s\S]*?)\n    const missingCodes/.exec(dashboard);
-    assert.ok(derived, 'targetCoverageText is built once, beside targetCoverage');
-    assert.doesNotMatch(derived[1], /[^a-zA-Z]coverage[?.]/, 'the pulse coverage is not read for it');
-    assert.doesNotMatch(derived[1], /rosterCoverageText/, 'and neither is the applied-range sentence');
-    for (const field of ['showrooms', 'observedShowrooms', 'registeredShowrooms', 'notOpenShowrooms']) {
-        assert.match(derived[1], new RegExp(`targetCoverage\\.${field}`), `it reads targetCoverage.${field}`);
+    /* PREMISE UPDATED 21-Sep-2026, owner-approved behaviour change: this test
+       used to require both halves to come from the TARGET-MONTH read.
+       OWNER_DECISIONS_2026-09-14.md batch 10 overruled the window itself --
+       "the coverage note speaks for the applied filter window" -- so the rule
+       is unchanged but the read it points at is now the pulse: the sentence,
+       the title and the window named must all come from the APPLIED-RANGE
+       read, or a Today / financial-year range puts a gap in the tooltip that
+       contradicts the sentence above it. */
+    const derived = /const rosterCoverageText = coverage([\s\S]*?)\n    const selectedDeltas/.exec(dashboard);
+    assert.ok(derived, 'rosterCoverageText is built once, beside the pulse coverage');
+    assert.doesNotMatch(derived[1], /targetCoverage/, 'the target-month coverage is not read for it');
+    for (const field of ['showrooms', 'observedShowrooms', 'registeredShowrooms', 'notOpenShowrooms', 'missingShowrooms']) {
+        assert.match(derived[1], new RegExp(`coverage\\.${field}`), `it reads coverage.${field}`);
     }
-    /* The gap is derived the same way coverageNote derives it, because this
-       payload carries no missingShowrooms count (targets.service.js). */
-    const gap = /const targetCoverageGap = \[([\s\S]*?)\n    const targetCoverageText/.exec(dashboard);
-    assert.ok(gap, 'the gap is derived, not read');
-    assert.match(gap[1], /Number\(targetCoverage\.showrooms\) - Number\(targetCoverage\.registeredShowrooms\)/);
-    assert.match(gap[1], /- Number\(targetCoverage\.notOpenShowrooms\) - Number\(targetCoverage\.observedShowrooms\)/);
-    assert.doesNotMatch(gap[1], /missingShowrooms/, 'the target payload has no missingShowrooms to read');
-    /* The pulse's own missingShowrooms still feeds only the applied-range line. */
-    assert.match(dashboard, /coverage\.missingShowrooms/, 'rosterCoverageText keeps the pulse gap');
+    /* The applied-range payload DOES carry its own missingShowrooms count, so
+       the title reads it instead of deriving a second one. */
+    assert.match(dashboard, /coverage\.missingShowrooms/, 'the title reads the pulse gap the server counted');
+    /* Nothing on this page reads the target-month coverage for the note any
+       more -- not the sentence, not the title, not the showroom codes. */
+    assert.doesNotMatch(dashboard, /const targetCoverage\b/, 'the target-month coverage block is gone');
+    assert.doesNotMatch(dashboard, /const missingCodes\b/, 'and so are the target-month showroom codes');
 });
 
 test('desktop-1-14: the target window and achievement rule are stated once', () => {
-    const footnote = /const headFootnote = \[([\s\S]*?)\]\.join/.exec(dashboard);
+    /* OB-26 (owner batch 13): the Sales-by-head grid AND its footnote moved into
+       the shared SalesHeadGrid, which both dashboards mount, so the sentence is
+       built ONCE for the whole app instead of once per page. */
+    const parts = read('src/components/sales/DashboardParts.jsx');
+    const grid = /export const SalesHeadGrid = [\s\S]*?\n\};/.exec(parts);
+    assert.ok(grid, 'the shared Sales by head grid exists');
+    const footnote = /const footnote = \[([\s\S]*?)\]\.join/.exec(grid[0]);
     assert.ok(footnote, 'the Sales by head footnote is built once');
     assert.doesNotMatch(footnote[1], /tvaWindowText/, 'it no longer repeats the target actual window');
     assert.doesNotMatch(dashboard, /tvaWindowText/, 'the duplicate window sentence is gone from the page');
+    assert.doesNotMatch(parts, /tvaWindowText/, 'and from the shared grid');
+    assert.doesNotMatch(dashboard, /const headFootnote = /, 'the page keeps no second footnote of its own');
+    assert.equal((parts.match(/dbx-headgrid__note/g) || []).length, 1, 'exactly one head-grid footnote in the app');
     /* The one remaining statement is the showroom table's own footnote. */
     const table = read('src/components/sales/ShowroomTargetTable.jsx');
     assert.match(table, /Overall achievement = total actual ÷ total base-tier target/,
@@ -253,10 +266,18 @@ test('desktop-1-18: a missing headline renders muted and smaller, through one pr
        DESIGN-R2-G1-FU5 moved the FTD card out to DashboardParts' shared
        FtdKpiCard, so one of them is counted there instead — with the same
        rule, NOT_A_FIGURE.includes(value). */
-    const cards = (dashboardJsx.match(/<KpiCard/g) || []).length;
-    assert.ok(cards >= 10, `the page has ${cards} KPI cards`);
-    assert.equal((dashboardJsx.match(/missing=\{/g) || []).length, cards, 'every one of them passes `missing`');
+    /* OB-26 (owner batch 13): the four Kitty cards moved with KittyMtd into the
+       shared DashboardParts, which the page mounts, so the count spans the page
+       AND the shared parts it renders - the rule itself is unchanged: every
+       KpiCard either page shows passes `missing`. */
     const parts = read('src/components/sales/DashboardParts.jsx');
+    const partsJsx = jsx(parts);
+    const pageCards = (dashboardJsx.match(/<KpiCard/g) || []).length;
+    const sharedCards = (partsJsx.match(/<KpiCard/g) || []).length;
+    const cards = pageCards + sharedCards;
+    assert.ok(cards >= 10, `the dashboard shows ${cards} KPI cards`);
+    assert.equal((dashboardJsx.match(/missing=\{/g) || []).length, pageCards, 'every one on the page passes `missing`');
+    assert.equal((partsJsx.match(/missing=\{/g) || []).length, sharedCards, 'and so does every shared one');
     assert.match(parts, /missing=\{NOT_A_FIGURE\.includes\(value\)\}/, 'and so does the shared FTD card');
     assert.doesNotMatch(dashboardJsx, /const FtdCard = /, 'the page keeps no second FTD card');
     assert.match(dashboard, /const MISSING_VALUES = new Set\(\['No data', 'No observed sales', 'Not available'/,

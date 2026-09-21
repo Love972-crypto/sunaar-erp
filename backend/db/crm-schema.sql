@@ -269,13 +269,28 @@ COMMENT ON TABLE  crm.customers IS
 COMMENT ON VIEW   crm.v_customers IS
     'Customers with current branch code projected — use this for any UI / dashboard so renames cascade automatically.';
 
+/* ─── The shared "reachable mobile" rule (OB-23) ──────────────────
+   crm.junk_mobile() and crm.linkable_mobile() are the SQL side of the one
+   reachability rule (owner decision 20-Sep-2026, OWNER_DECISIONS batch 12,
+   backend/src/services/mobileIdentity.service.js). They live in
+   db/migrations/2026_09_26_shared_mobile_rule.sql, which runs immediately
+   before this file, because customer-reference-schema.sql needs them and a
+   test that applies only that file must be able to apply them alone.
+
+   They are NOT crm.valid_mobile() below, which additionally rejects any
+   digit repeated six or more times: that is the Data Fill Rate SCORING
+   rule (owner 2026-06-13) and must never be used for linking, because
+   9922000000 is a real number somebody answers. */
+
 /* ─── Mobile validity (Data Fill Rate) ─────────────────────────────────
-   A "valid" Indian mobile (same rule as customer_reference.ingest_referral):
+   The SCORING rule (owner 2026-06-13), NOT the reachability rule above:
      - exactly 10 digits after stripping non-digits
      - first digit 6-9
      - no single digit repeated 6+ times total (kills 9999999999,
        9922000000, 9182888888 … junk numbers)
-   IMMUTABLE so it can sit inside COUNT(*) FILTER (WHERE …) efficiently. */
+   IMMUTABLE so it can sit inside COUNT(*) FILTER (WHERE ...) efficiently.
+   It is deliberately stricter than crm.linkable_mobile() and must never be
+   used for linking: 9922000000 is a real number somebody answers. */
 CREATE OR REPLACE FUNCTION crm.valid_mobile(p TEXT)
 RETURNS BOOLEAN LANGUAGE plpgsql IMMUTABLE AS $fn$
 DECLARE
@@ -357,6 +372,43 @@ ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_a
 ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_by_type TEXT;
 ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_by_id   INTEGER;
 ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS contact_restriction_updated_by_name TEXT;
+
+/* ─── WhatsApp consent (OB-19, owner decision 20-Sep-2026) ─────────────
+   "WhatsApp consent is ASSUMED YES for every customer." There is no recorded
+   consent to store, so there is no consent column: the screens state the
+   assumption ("Assumed yes"), never a recorded yes. The only thing worth
+   storing is the EXCEPTION — a customer who objects — and the owner directed
+   that it use the already-approved crm.customers opt-out columns (OQ-04), not
+   a new table.
+
+     whatsapp_opt_out        FALSE (the assumption holds) or TRUE (the
+                             customer said no to WhatsApp)
+     whatsapp_opt_out_reason / _at / _by_*
+                             the latest change: why, when and by whom, the
+                             same shape as contact_restriction above, so the
+                             writer can audit it exactly like do-not-contact.
+
+   Do-not-contact still blocks contact regardless: this flag never re-opens a
+   channel, it only closes one. Like the *_corrected dates and the contact
+   restriction, these columns are CRM-owned — crmStorage.service.js COLUMNS
+   and its ON CONFLICT list never name them, so a re-sync leaves them alone.
+
+   THE WRITER SHIPPED, 21-Sep-2026 (OB-19). These columns are written by
+   crmCustomer.changeCustomerWhatsappConsent, through
+   contactPrivacy.changeWhatsappConsentTx, behind
+   PATCH /api/crm/customers/whatsapp-consent (src/routes/crm.routes.js). Every
+   change is audited in the SAME transaction under the entity type
+   'customer_whatsapp_consent' - in entityChange.service.js ENTITY_TYPES and in
+   the entity_type CHECK of db/migrations/2026_09_20_entity_change_events.sql.
+   Only the EXCEPTION is stored: a customer with no row here reads as the
+   assumed yes, which the profile labels "Assumed yes" and never as a recorded
+   consent. Do not drop these columns. */
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS whatsapp_opt_out              BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS whatsapp_opt_out_reason       TEXT;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS whatsapp_opt_out_at           TIMESTAMPTZ;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS whatsapp_opt_out_by_type      TEXT;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS whatsapp_opt_out_by_id        INTEGER;
+ALTER TABLE crm.customers ADD COLUMN IF NOT EXISTS whatsapp_opt_out_by_name      TEXT;
 /* customers_contact_restriction_shape: 'unknown' carries no change record.
    Every other state records who changed it, when, where and why. The reason
    is mandatory (OQ-06). NULL-safe on purpose: a CHECK passes when its

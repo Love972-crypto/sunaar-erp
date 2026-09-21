@@ -17,12 +17,15 @@ import { assertFixtureServer } from './helpers/qaGuard.mjs';
      ("Refresh figures") and Export XLSX on one row; the applied line names the
      preset and the authorized count; the as-of chip is ice-blue provenance and
      names today's feed; no second "without a sync record" chip.
-   - D-Main-Dashboard-mobile-39-11  ONE coverage warning note naming the
-     showroom without records, and the phone showroom card stating "not counted
-     as zero" visibly instead of only in a title. The note's counts and codes
-     come from ONE read (the target month), proved by a one-day applied range
-     whose pulse reports a different gap; the applied range then keeps its own
-     "without a sync record" chip.
+   - D-Main-Dashboard-mobile-39-11  ONE coverage warning note stating the
+     showrooms without records, and the phone showroom card stating "not
+     counted as zero" visibly instead of only in a title. PREMISE UPDATED
+     21-Sep-2026 (OWNER_DECISIONS_2026-09-14.md batch 10, the eleven small
+     visual choices): the note speaks for the APPLIED FILTER WINDOW, so its
+     counts and the window it names both come from the applied-range pulse
+     read, and a one-day range must move BOTH — it used to be pinned to the
+     target month and to move for neither. The sync-gap chip is then dropped
+     as a repeat, because it states the same applied-range gap.
    - D-Main-Dashboard-desktop-1-7 / -mobile-39-14  the showroom search and sort
      bar is static (it does not stick over the rows while the column header
      scrolls away) and sits on the Pearl surface; on a phone search and sort
@@ -93,12 +96,13 @@ const shiftMonths = (ymd, months) => {
     const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
     return `${first.getUTCFullYear()}-${pad(first.getUTCMonth() + 1)}-${pad(Math.min(day, last))}`;
 };
-/* Coverage: 3 open showrooms, 2 with records for the MONTH — the gap the note
-   must state. A ONE-DAY applied range deliberately reports a DIFFERENT pulse
-   gap (1 of 3 observed, 2 without a sync record) than the target month does, so
-   the note is proved to count one read only: mixing the two is exactly the
-   defect this round fixes (the codes name month-long gaps while the pulse gap
-   is "has not billed yet today"). */
+/* Coverage: 3 open showrooms, 2 with records over the applied month range —
+   the gap the note must state. A ONE-DAY applied range deliberately reports a
+   DIFFERENT pulse gap (1 of 3 observed), and since the owner's 14-Sep decision
+   (OWNER_DECISIONS batch 10) that is exactly what the note must follow: it
+   speaks for the APPLIED FILTER WINDOW, so changing the filter must change
+   both the counts and the window it names. The target month's own coverage
+   (2 observed, 1 missing, codes QA3) must never reach this note. */
 const oneDay = (from, to) => Boolean(from) && from === to;
 const pulseFor = (from, to) => ({
     asOf: to, rangeMode: true, selection: { branchCodes: [], valid: true },
@@ -195,6 +199,8 @@ try {
         if (endpoint === '/targets/dashboard') data = targetsFor(url.searchParams.get('month'));
         if (endpoint.startsWith('/sales/branch/')) data = { totals: { value: 900, bills: 3, avgTicket: 300, coverage: true } };
         if (endpoint === '/sales/branches-trend') data = trend();
+        /* OB-21: the founder figures on their own endpoint. */
+        if (endpoint === '/sales/founder-insights') data = trend().founderFlows;
         return route.fulfill({ status: 200, json: data });
     };
     const context = await browser.newContext({ timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce' });
@@ -258,37 +264,46 @@ try {
     const chipText = await text(page.locator('.sales-reporting-filters__chips'));
     match(chipText, /Today’s feed till 13:40 IST/, 'the as-of chip names today’s feed');
     assert.doesNotMatch(chipText, /without a sync record/,
-        'the chip is dropped only while the note counts exactly this range — the one-day case below keeps it');
+        'the chip is dropped because the note now states the same applied-range gap');
     assert.doesNotMatch(chipText, /open showrooms sent sales/, 'the coverage chip is a note now');
     const asOf = chips.filter({ hasText: 'Today’s feed till' });
     assert.match(await asOf.getAttribute('class'), /sales-reporting-filters__chip--provenance/, 'ice-blue provenance, never neutral grey');
     assert.equal((await styleOf(asOf, ['color'])).color, await token('--color-provenance'), 'the as-of chip is on the provenance token');
     check('desktop-1-10: filter card, one action row, icon-only Refresh, preset + authorized count, ice-blue as-of chip');
 
-    /* D-Main-Dashboard-mobile-39-11: one coverage note, naming the showroom,
-       with its counts and its codes from ONE read and its window named. */
+    /* D-Main-Dashboard-mobile-39-11, with the owner's batch-10 window: one
+       coverage note, its counts and its window from the ONE applied-range
+       read. PREMISE UPDATED 21-Sep-2026 — it used to assert the target month
+       and the code QA3; the owner overruled the window, and an applied-range
+       read carries no codes, so the gap is a count. */
     const note = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
     assert.equal(await note.count(), 1, 'exactly one coverage note');
-    const noteText = '2 of 3 open showrooms sent sales in Sep 2026. QA3 has no records and is not counted as zero.';
+    const noteText = '2 of 3 open showrooms sent sales in 01-Sep-2026 – 14-Sep-2026 · IST. 1 showroom has no records and is not counted as zero.';
     assert.equal(await text(note), noteText);
+    assert.doesNotMatch(noteText, /QA3|Sep 2026\./, 'the target month and its codes never reach this note');
     const noteStyle = await styleOf(note, ['color', 'background-color']);
     assert.equal(noteStyle.color, await token('--color-warning'), 'the note is on the warning token');
     assert.equal(noteStyle['background-color'], await token('--color-warning-soft', 'background-color'));
-    check('mobile-39-11: one warning note naming QA3 and its month, on the warning tokens, in place of two chips');
+    check('mobile-39-11: one warning note stating the applied range and its gap, on the warning tokens, in place of two chips');
 
-    /* Same note under a ONE-DAY applied range, whose pulse reports a different
-       gap (1 of 3 observed, 2 without a sync record): the sentence keeps the
-       target month's own counts beside its own codes, and the applied range
-       keeps its independently derived chip instead of losing it. */
+    /* THE OWNER'S TEST (OWNER_DECISIONS batch 10): change the filter and the
+       note must follow it. A ONE-DAY applied range whose pulse reports 1 of 3
+       observed must give a DIFFERENT sentence and a DIFFERENT window — under
+       the old target-month rule this sentence did not move at all. The chip is
+       dropped here too, because the note states that same gap. */
     await open(1440, `?from=${TODAY}&to=${TODAY}`);
     const dayNote = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
-    assert.equal(await text(dayNote), noteText, 'the note never mixes the applied range with the target month');
+    const dayNoteText = await text(dayNote);
+    report.measurements.oneDayRangeNote = dayNoteText;
+    assert.equal(dayNoteText, '1 of 3 open showrooms sent sales in 14-Sep-2026 – 14-Sep-2026 · IST. 2 showrooms have no records and are not counted as zero.',
+        'the note speaks for the applied filter window and changes with it');
+    assert.notEqual(dayNoteText, noteText, 'the sentence really did move with the filter');
     const dayChips = await text(page.locator('.sales-reporting-filters__chips'));
     report.measurements.oneDayRangeChips = dayChips;
-    match(dayChips, /2 of 3 open showrooms without a sync record in this window/,
-        'the applied range keeps its own gap when the note counts another window');
+    assert.doesNotMatch(dayChips, /without a sync record in this window/,
+        'and the chip is not repeated beside a note that already states that gap');
     match(await text(page.locator('.sales-reporting-filters__summary')), /Applied: Today · 14-Sep-2026 – 14-Sep-2026/);
-    check('mobile-39-11: the note counts ONE read (target month) and the applied range keeps its own gap chip');
+    check('mobile-39-11: the note follows the APPLIED filter window (owner batch 10) and the gap chip is not repeated');
     await open(1440);
 
     /* D-Main-Dashboard-desktop-1-7: the toolbar does not stick over the rows. */

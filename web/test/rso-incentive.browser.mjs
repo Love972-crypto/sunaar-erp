@@ -355,7 +355,7 @@ try {
 
     // Empty/error/loading region and retry; no real target configuration is queried.
     data = { ...seed(), slabs: {}, tagBonuses: [], gates: [], specialTags: [] }; await page.goto(url); await edit().waitFor();
-    await special().getByText('No Special Tags Configured', { exact: true }).waitFor(); await noOverflow('Empty configuration overflow');
+    await special().getByText('No special tags configured', { exact: true }).waitFor(); await noOverflow('Empty configuration overflow');
     mode = 'slow'; waiting = new Promise((resolve) => { release = resolve; }); await page.reload();
     const state = page.locator('.rso-incentive-state'); await state.waitFor(); const loadingHeight = (await state.boundingBox()).height;
     mode = 'error'; release(); await page.getByRole('heading', { name: 'Could not load incentive configuration', exact: true }).waitFor();

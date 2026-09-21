@@ -100,7 +100,7 @@ test('AppDataTable loading with no rows: the pager count is unknown, never 0', (
 
 test('AppDataTable error: unknown pager, retry is the only working control', () => {
     const html = table({ error: 'Synthetic outage.', onRetry: () => {}, rows: [], pagination: { page: 1, pageCount: 2, totalRecords: 20, onChange: () => {} } });
-    assert.match(html, /Could Not Load Records/);
+    assert.match(html, /Could not load records/);
     assert.match(html, /Synthetic outage\./);
     const footer = text(footerOf(html));
     assert.match(footer, /Total pages: — \| Records: —/, 'a failed load never shows a count');

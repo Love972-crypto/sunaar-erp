@@ -109,17 +109,17 @@ try {
     for (const width of [360, 1440]) {
         await page.setViewportSize({ width, height: 900 }); mode = 'slow'; waitRead = new Promise((resolve) => { release = resolve; }); await page.goto(activityUrl);
         await activity().locator('.is-loading').waitFor(); const loadingBox = await tableState().boundingBox();
-        mode = 'error'; release(); await activity().getByText('Could Not Load Records', { exact: true }).waitFor(); const errorBox = await tableState().boundingBox();
+        mode = 'error'; release(); await activity().getByText('Could not load records', { exact: true }).waitFor(); const errorBox = await tableState().boundingBox();
         mode = 'empty'; await activity().getByRole('button', { name: 'Try again', exact: true }).click();
-        await activity().getByText('No Recorded Logins In This Range', { exact: true }).waitFor(); const emptyBox = await tableState().boundingBox();
+        await activity().getByText('No recorded logins in this range', { exact: true }).waitFor(); const emptyBox = await tableState().boundingBox();
         assert.ok(Math.abs(loadingBox.height - errorBox.height) <= 2); assert.ok(Math.abs(errorBox.height - emptyBox.height) <= 2);
         assert.ok(Math.abs(loadingBox.y - errorBox.y) <= 2); assert.ok(Math.abs(errorBox.y - emptyBox.y) <= 2);
         await noOverflow(`Organization activity states overflow ${width}`);
         mode = 'slow'; waitRead = new Promise((resolve) => { release = resolve; }); await page.goto(`${base}/org/dashboard`);
         const snapshot = page.locator('#org-report-snapshot .app-data-table__content'); await page.locator('#org-report-snapshot .is-loading').waitFor(); const dashLoading = await snapshot.boundingBox();
-        mode = 'error'; release(); await page.locator('#org-report-snapshot').getByText('Could Not Load Records', { exact: true }).waitFor(); const dashError = await snapshot.boundingBox();
+        mode = 'error'; release(); await page.locator('#org-report-snapshot').getByText('Could not load records', { exact: true }).waitFor(); const dashError = await snapshot.boundingBox();
         mode = 'empty'; await page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click();
-        await page.getByText('No Account Snapshots Yet', { exact: true }).waitFor(); const dashEmpty = await snapshot.boundingBox();
+        await page.getByText('No account snapshots yet', { exact: true }).waitFor(); const dashEmpty = await snapshot.boundingBox();
         assert.ok(Math.abs(dashLoading.height - dashError.height) <= 2); assert.ok(Math.abs(dashError.height - dashEmpty.height) <= 2);
         assert.ok(Math.abs(dashLoading.y - dashError.y) <= 2); assert.ok(Math.abs(dashError.y - dashEmpty.y) <= 2);
         report.checks.push({ width, stableActivity: { loadingBox, errorBox, emptyBox }, stableDashboard: { dashLoading, dashError, dashEmpty }, emptyAndErrorRetry: 'pass' });

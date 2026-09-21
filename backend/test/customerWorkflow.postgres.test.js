@@ -94,6 +94,14 @@ const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE
     CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,emp_code TEXT,is_active BOOLEAN,role TEXT,branch_id INTEGER,branch_ids INTEGER[]);
     CREATE TABLE crm.customers(id BIGINT PRIMARY KEY,branch_id INTEGER,cust_id TEXT,unique_customer_id TEXT,name TEXT,mobile TEXT,rso_emp_code INTEGER,
         rso_name TEXT, birthday DATE, anniversary DATE, corrected_birthday DATE, corrected_anniversary DATE, last_synced_at TIMESTAMPTZ DEFAULT NOW(),
+        -- FIXTURE CORRECTED 21-Sep-2026: crm.customers.created_date (production
+        -- crm-schema.sql) and its projection on crm.v_customers below were
+        -- missing here. OB-30 gave the calling context a "Customer since"
+        -- line, which reads created_date, so every Follow-ups billing context
+        -- part failed with 42703 on this fixture and the detail silently lost
+        -- its bill. The suite had not been re-run since. The fixture now
+        -- matches production; no assertion is relaxed.
+        created_date DATE,
         -- The approved opt-out columns (OQ-04) and all three CHECKs, as
         -- backend/db/crm-schema.sql defines them (the shape CHECK included, so
         -- an incomplete restriction record fails here as it would in production).
@@ -127,7 +135,7 @@ const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE
                 FALSE)));
     CREATE VIEW crm.v_customers AS
         SELECT c.id, c.branch_id, b.code AS branch_code, b.name AS branch_name, c.cust_id AS customer_id, c.name AS customer_name,
-               c.unique_customer_id, c.mobile, c.rso_name, c.rso_emp_code, c.last_synced_at
+               c.unique_customer_id, c.mobile, c.rso_name, c.rso_emp_code, c.created_date, c.last_synced_at
           FROM crm.customers c LEFT JOIN core.branches b ON b.id = c.branch_id;
     CREATE OR REPLACE FUNCTION crm.occurrence_on(occasion_date DATE, occasion_year INTEGER)
     RETURNS DATE LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $occurrence_on$

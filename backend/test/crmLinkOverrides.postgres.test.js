@@ -183,7 +183,13 @@ test('migration: registered after the customer master and workflows, schema-qual
         /(?<!DISTINCT )(?:FROM|JOIN) ([\w.]+)/g, /COMMENT ON (?:TABLE|VIEW) ([\w.]+)/g, /EXECUTE FUNCTION ([\w.]+)/g]
         .flatMap((pattern) => [...code.matchAll(pattern)].map((match) => match[1]));
     assert.ok(relations.length >= 20, 'every DDL target was inspected');
-    for (const relation of relations) assert.match(relation, /^crm\.[a-z_]+$/, `${relation} is schema-qualified`);
+    /* Premise updated 21-Sep-2026 with the re-runnability repair: the file's
+       entity_type CHECK is now re-added only when a later migration has not
+       already widened it, and deciding that needs one READ of the system
+       catalog. Every relation must still be fully schema-qualified; the only
+       new allowance is pg_catalog, which is read-only and never a DDL target. */
+    for (const relation of relations) assert.match(relation, /^(crm|pg_catalog)\.[a-z_]+$/, `${relation} is schema-qualified`);
+    assert.match(code, /pg_catalog\.pg_constraint/, 'the guard reads the catalog by its schema-qualified name');
 });
 
 test('readers: missing override storage reruns once on source links and is remembered; other errors propagate', async () => {
@@ -295,7 +301,18 @@ const SEED_SQL = `
     UPDATE core.branches SET opened_on = '2022-04-01';
     INSERT INTO crm.customers (branch_id, cust_id, name, mobile, rso_name, rso_emp_code, created_date) VALUES
         (7, '0012', 'Asha Synthetic', '9000000001', 'Synthetic RSO', 77, '2024-04-02'),
-        (7, '12', 'Asha Synthetic', '9000000001', 'Synthetic RSO', 77, '2024-04-02'),
+        /* FIXTURE CORRECTED 21-Sep-2026, openly: 7/12 used to carry the SAME
+           mobile as 7/0012. Since OB-23 (owner decision 20-Sep-2026, batch 12)
+           that makes them ONE PERSON and Customer 360 totals them together -
+           which would leave this suite, whose whole subject is the per-RECORD
+           bill and Kitty link overrides, reading one merged list for two
+           records and asserting nothing about overrides at all. They get
+           their own numbers here so the subject stays testable. The identity
+           rollup itself is proved, on this same production DDL, in
+           backend/test/crmCustomer.postgres.test.js ("OB-23: Customer 360
+           totals cover the linked identity..."), which keeps the shared
+           mobile deliberately. No assertion in this file is relaxed. */
+        (7, '12', 'Asha Synthetic', '9000000002', 'Synthetic RSO', 77, '2024-04-02'),
         (7, '99', 'Ravi Synthetic', '9000000099', 'Other RSO', 88, '2024-04-03'),
         (8, '0012', 'Delhi Synthetic', '9000000081', 'Delhi RSO', 66, '2024-04-04'),
         (12, '0040', 'Closed Synthetic', '9000000040', 'Closed RSO', 44, '2023-04-04');

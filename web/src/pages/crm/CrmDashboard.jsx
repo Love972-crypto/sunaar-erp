@@ -64,7 +64,8 @@ import {
     NO_DATA, known, countText, pctOf, pctText, knownOr,
 } from './components/CrmShared.jsx';
 import {
-    useWalkinMetrics, walkinBasisSentence, walkinRowsById, WalkinKpiCard, WalkinShowroomMetrics,
+    useWalkinMetrics, walkinBasisSentence, walkinCoverage, walkinRowsById, walkinShowroom, WALKIN_BASIS,
+    WalkinKpiCard, WalkinShowroomMetrics,
 } from './components/CrmWalkins.jsx';
 import '../../styles/crm-pages.css';
 
@@ -77,6 +78,14 @@ const REGISTERED_LABEL = 'Customer IDs registered';
    and the walk-in sentence come from RegistrationBasisNote and
    walkinBasisSentence (U260). */
 const BASIS_SUBJECT = 'Customer IDs registered counts CRM customer IDs created in the window, not showroom visits.';
+/* OB-20: the Walk-ins column's own label, so the narrow "Walk-ins" head still
+   says what the figure is and where it comes from. */
+const WALKIN_COLUMN_TITLE = 'Walk-ins — reception register visits, counted separately and never added to customer IDs';
+/* walkinShowroom answers with a figure or with one of these words. They are
+   NOT figures, and none of them may ever be read as 0: a showroom with no
+   reception register rows says "No data", a register read still in flight says
+   "Loading" and a failed one says "Could not load". */
+const WALKIN_NON_FIGURES = new Set(['No data', 'Loading', 'Could not load', 'Partial']);
 
 /* ─── Missing-data presentation ─────────────────────────────────────── */
 
@@ -112,6 +121,40 @@ const NumCell = ({ missing, className = '', title, children }) => (
         {missing ? NO_DATA : children}
     </span>
 );
+
+/* OB-20: the walk-in cell says exactly what walkinShowroom answered, and
+   nothing else. A figure is a figure; every other answer is that answer's own
+   words in quiet muted text, with the import state it rests on in the title.
+   It deliberately does NOT go through NumCell, whose `missing` substitutes
+   "No data" for whatever it was given — that would turn "Loading" and "Could
+   not load" into "No data", which is a different claim. */
+/* OB-20: the Walk-ins column's TOTAL row. It follows the walk-in card's own
+   coverage rule (U260) and is NEVER a sum of the rows: with a partial import
+   there is no honest total, so the cell reads "Partial" and not a number. */
+const walkinTotalOf = (query) => {
+    if (query.error) return { value: 'Could not load', state: 'Reception register figures are unavailable' };
+    if (!query.data) return { value: 'Loading', state: 'Loading' };
+    const coverage = walkinCoverage(query.data);
+    if (coverage === 'complete') {
+        const visits = query.data.kpis?.walkin_visits;
+        return known(visits)
+            ? { value: fmtN(visits), state: 'Register visits · not customer IDs' }
+            : { value: 'No data', state: 'No walk-in total reported' };
+    }
+    if (coverage === 'partial') return { value: 'Partial', state: 'Only part of the period is imported, so no total is shown' };
+    return { value: 'No data', state: 'No reception register imported for this period' };
+};
+
+const WalkinCell = ({ walkin }) => {
+    const figure = !WALKIN_NON_FIGURES.has(walkin.value);
+    return (
+        <span className={['num', 'hide-md', figure ? '' : 'sov-muted'].filter(Boolean).join(' ')}
+            role="cell" data-walkin-basis={WALKIN_BASIS}
+            title={figure ? `${WALKIN_COLUMN_TITLE} · ${walkin.state}` : walkin.state}>
+            {walkin.value}
+        </span>
+    );
+};
 
 const TOTAL_KEYS = ['walked_in', 'converted', 'kitty_count', 'bills', 'gross_value', 'return_value', 'net_value'];
 
@@ -439,6 +482,15 @@ export default function CrmDashboard() {
                         {/* Customer IDs registered: the full label is the title and accessible
                            name; the 48-52px phone track only fits "IDs reg.". */}
                         <span role="columnheader" className="num" title={REGISTERED_LABEL} aria-label={REGISTERED_LABEL}>IDs reg.</span>
+                        {/* OB-20 (owner decision, 20-Sep-2026): walk-ins per showroom
+                           in the table, not only in the expanded row. It is a
+                           RECEPTION REGISTER figure and never a customer ID, so it
+                           keeps its own label and its own basis; a showroom with no
+                           register rows reads "No data", never 0. hide-md, like the
+                           other secondary counts, so the phone template is unchanged
+                           and the figure stays reachable in the expanded row. */}
+                        <span role="columnheader" className="num hide-md" data-walkin-basis={WALKIN_BASIS}
+                            title={WALKIN_COLUMN_TITLE} aria-label={WALKIN_COLUMN_TITLE}>Walk-ins</span>
                         <span role="columnheader" className="num hide-sm">Conv</span>
                         <span role="columnheader" className="num">Conv %</span>
                         <span role="columnheader" className="num hide-md">Kitty</span>
@@ -461,6 +513,13 @@ export default function CrmDashboard() {
                         const convPct = knownOr(row.conversion_pct, pctOf(converted, registered));
                         const retPct = knownOr(row.return_pct, pctOf(row.return_value, row.gross_value));
                         const coverage = COVERAGE_LABEL[row.coverage_state] || 'Coverage not reported';
+                        /* OB-20: the showroom's walk-in figure and the state it
+                           rests on. walkinShowroom answers "No data" (never 0) for
+                           a showroom with no reception register rows, "Loading"
+                           while the metrics are in flight and "Could not load" when
+                           that read failed - each of them a non-figure, so the cell
+                           is marked missing and reads as quiet muted text. */
+                        const walkin = walkinShowroom(walkins, walkinRows, row.branch_id);
                         const open = !!openBranches[key];
                         return (
                             <Fragment key={key}>
@@ -477,6 +536,9 @@ export default function CrmDashboard() {
                                         <span className="sov-entity__name">{label}</span>
                                     </span>
                                     <NumCell missing={!known(registered)}>{fmtN(registered)}</NumCell>
+                                    {/* The same helper the expanded row uses, so the
+                                       cell and the detail can never disagree. */}
+                                    <WalkinCell walkin={walkin} />
                                     <NumCell missing={!known(converted)} className="hide-sm">{fmtN(converted)}</NumCell>
                                     <NumCell missing={convPct === null}>
                                         <ShareBar pct={convPct} />
@@ -537,6 +599,11 @@ export default function CrmDashboard() {
                         <div className="sov-tr crx-total" role="row">
                             <span className="crx-total__label" role="cell">Total · {branchPager.filtered.length} showrooms</span>
                             <NumCell missing={!known(totals.walked_in)}>{fmtN(totals.walked_in)}</NumCell>
+                            {/* OB-20: the total row carries the Walk-ins cell too, or the
+                                eleven-track grid would shift every figure after it one
+                                column left. Its value is the register's own total, never
+                                a sum of the rows. */}
+                            <WalkinCell walkin={walkinTotalOf(walkins)} />
                             <NumCell missing={!known(totals.converted)} className="hide-sm">{fmtN(totals.converted)}</NumCell>
                             <NumCell missing={totalConvPct === null}>{pctText(totalConvPct)}</NumCell>
                             <NumCell missing={!known(totals.kitty_count)} className="hide-md">{fmtN(totals.kitty_count)}</NumCell>

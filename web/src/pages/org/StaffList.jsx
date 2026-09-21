@@ -18,6 +18,7 @@ import { businessToday } from '../../utils/salesReporting.js';
 import { orgCount, orgFullCount } from './orgReportModel.js';
 import { STAFF_ROLE_OPTIONS, STAFF_STATUS_OPTIONS, staffRole, staffStatus, staffBranch, staffForm, staffFingerprint, staffRecordFingerprint, staffPayload, validateStaffForm, staffFilters, staffFilterParams, emptyStaffDraft, sanitizeStaffDraft } from './staffModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
+import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
 import '../../styles/org-pages.css';
 
 
@@ -201,7 +202,7 @@ function StaffDirectory({ actorKey }) {
                 actions={actions} getRowId={(row) => row.id} mobileCard={(row) => <MobileDataCard title={row.full_name || 'Not recorded'} meta={row.emp_code || 'Code not recorded'} fields={[
                     { label: 'Role', value: staffRole(row.staff_role) }, { label: 'Showroom', value: staffBranch(row) }, { label: 'Status', value: staffStatus(row.is_active) },
                 ]} />}
-                emptyTitle={activeFilters.length ? 'No Staff Match These Filters' : 'No Staff Yet'} emptyMessage="Change the filters or add non-login staff. Login accounts are managed under Users."
+                emptyTitle={activeFilters.length ? 'No staff match these filters' : 'No staff yet'} emptyMessage="Change the filters or add non-login staff. Login accounts are managed under Users."
                 pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
         </SectionCard>
         <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit staff' : 'Add staff'} sub="Legacy roles remain available for existing records. Status controls staff roster inclusion."
@@ -223,6 +224,10 @@ function StaffDirectory({ actorKey }) {
                 <p className="org-report-note">Inactive staff are excluded from the staff incentive roster. Existing Floor Manager role values are retained.</p>
                 {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
             </form>
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this record and when, from audit.entity_change_events. The panel
+                repeats this screen's admin scope itself, so it can only ever narrow it. */}
+            {drawer.editing && <EntityHistoryPanel entityType="staff" entityId={drawer.editing.id} recordLabel="this staff record" />}
         </FormDrawer>
         <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard staff changes?" message="Your unsaved staff changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
             onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />

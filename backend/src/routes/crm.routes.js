@@ -144,6 +144,11 @@ router.post('/customers/links',          allowLinkManage, ctrl.postCustomerLink)
 /* Customer-level do not contact (W9-02): the Customer 360 roles; the service
    applies OQ-06 (any staff sets, branch_manager and above clear) and scope. */
 router.patch('/customers/contact-restriction', allowCustomerRead, ctrl.patchCustomerContactRestriction);
+/* Customer WhatsApp consent (OB-19): the same Customer 360 roles. Consent is
+   ASSUMED YES and never recorded; this endpoint records only the exception,
+   and the service applies the OQ-06 shape (any staff records a "No",
+   branch_manager and above clear it) and the viewer's scope. */
+router.patch('/customers/whatsapp-consent', allowCustomerRead, ctrl.patchCustomerWhatsappConsent);
 router.get('/non-conversion',            allowRead, ctrl.getNonConversion);
 router.get('/returns',                   allowRead, ctrl.getReturns);
 router.get('/conversion',                allowRead, ctrl.getConversion);

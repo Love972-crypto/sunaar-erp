@@ -763,8 +763,32 @@ const failedPurchaseHistory = () => ({
     status: 'failed', basis: 'observed_qualifying_mis_definition', as_of: todayIst(),
     eligible_bill_count: null, eligible_net: null, average_bill_value: null, last_bill: null,
 });
+/* OB-30 (owner decision 20-Sep-2026, batch 13): the calling context also
+   carries "Customer since" — the creation date of that showroom's customer ID,
+   with the OLDEST linked showroom's date leading (crmCustomer.linkedIdentity,
+   in the viewer's own customer scope). The Calling workspace's meta line reads
+   it; an absent one shows "Not available", never a zero. */
+const identityLinkRow = () => ({
+    id: 501, unique_customer_id: '7/0012', customer_id: '0012', customer_name: 'Synthetic customer',
+    branch_id: 7, branch_code: 'CHK', branch_name: 'Synthetic showroom seven', created_date: '2024-04-02',
+    rso_name: 'Synthetic RSO', rso_emp_code: 77, link_method: 'self',
+    my_override_action: null, my_override_reason: null, my_override_actor_name: null, my_override_at: null,
+});
+const expectedCustomerSince = () => ({
+    date: '2024-04-02', unique_customer_id: '7/0012', branch_code: 'CHK', branch_name: 'Synthetic showroom seven',
+    basis: 'oldest_showroom_customer_id_creation_date_across_linked_ids',
+});
 const expectedContext = (accessScope) => ({
     identity: { customer_name: 'Synthetic customer', customer_id: '0012', branch_code: 'CHK', rso_name: 'Synthetic RSO' },
+    customer_since: expectedCustomerSince(),
+    customer_since_status: 'ok',
+    /* OB-23 (owner decision 20-Sep-2026, batch 12): the Calling workspace and
+       Customer 360 total the SAME linked identity, so this screen states which
+       identity its figures cover and how many linked IDs the viewer cannot
+       open - an RSO on a call and a manager on the profile must never be
+       handed two different lifetime values for one person. This fixture has
+       one record, so the set is that one. */
+    rollup: { basis: 'linked_showroom_customer_ids_in_viewer_scope', records: 1, records_outside_scope: 0 },
     lifetime: expectedLifetime(),
     lifetime_status: 'ok',
     link_basis: 'source_links_then_current_manual_overrides',
@@ -783,6 +807,8 @@ const isLifetimeQuery = (sql) => /AS total_bills/i.test(sql) && /payments\.v_bil
 /* customerPurchaseSummarySql (aggregates only) and readBillNetFreshness. */
 const isPurchaseSummaryQuery = (sql) => /key_bill_states/i.test(sql) && /AS eligible_bill_count/i.test(sql);
 const isFreshnessQuery = (sql) => /FROM payments\.system_flags WHERE flag = \$1/i.test(sql);
+/* OB-30: the linked-identity read behind "Customer since" (its link_mobile CTE). */
+const isLinkedIdentityQuery = (sql) => /AS link_mobile/i.test(sql);
 /* The Customer 360 category mix (CATEGORY_MIX_SQL) is the one sales read
    that must never run here; the eligible summary aggregates sales too. */
 const isCategoryMixQuery = (sql) => /_main_category/i.test(sql);
@@ -794,6 +820,9 @@ const summaryParts = (sql, params, { purchaseFails = false } = {}) => {
         return { rows: [purchaseSummaryRow()] };
     }
     if (isFreshnessQuery(sql)) return { rows: [{ note: JSON.stringify({ ok: true, last_success_at: BILLS_REFRESHED_AT }) }] };
+    /* OB-30: this customer's mobile is the 9000000000 placeholder, so no other
+       showroom ID is linked to it and only its own record comes back. */
+    if (isLinkedIdentityQuery(sql)) return { rows: [identityLinkRow()] };
     return null;
 };
 
@@ -874,7 +903,11 @@ test('scheme detail carries only scoped identity and linked-bill totals for RSOs
             assert.deepEqual(identityCall.params.slice(0, identityParams.length), identityParams);
             const lifetimeCalls = calls.filter(({ sql }) => isLifetimeQuery(sql));
             assert.equal(lifetimeCalls.length, 1);
-            assert.deepEqual(lifetimeCalls[0].params, ['7/0012']);
+            /* PREMISE UPDATED 21-Sep-2026 (OWNER_DECISIONS batch 12, OB-23):
+               the linked-bill total takes a KEY SET, so the linked identity can
+               be totalled on Customer 360. The Calling workspace answers for
+               THIS showroom record, so it passes a one-key set. */
+            assert.deepEqual(lifetimeCalls[0].params, [['7/0012']]);
             if (user.role === 'user') {
                 assert.match(taskCall.sql, /t\.rso_emp_code=\$2/);
                 assert.match(identityCall.sql, /c\.branch_id = ANY\(\$2::int\[\]\)/);
@@ -1063,13 +1096,16 @@ const createSchemeFixture = async (db, { migrate = true } = {}) => {
             id BIGSERIAL PRIMARY KEY, branch_id INTEGER NOT NULL REFERENCES core.branches(id),
             cust_id TEXT NOT NULL, unique_customer_id TEXT NOT NULL, name TEXT, address TEXT,
             mobile TEXT, email TEXT, gst_no TEXT, marital_status TEXT,
-            rso_name TEXT, rso_emp_code INTEGER, last_synced_at TIMESTAMPTZ
+            rso_name TEXT, rso_emp_code INTEGER, last_synced_at TIMESTAMPTZ,
+            /* created_date: production has it (crm-schema.sql:48) and crm.v_customers
+               exposes it (:247); the calling path reads it for "customer since". */
+            created_date DATE
         );
         CREATE VIEW crm.v_customers AS
             SELECT c.id, c.branch_id, b.code AS branch_code, b.name AS branch_name,
                    c.cust_id AS customer_id, c.name AS customer_name, c.unique_customer_id,
                    c.address, c.mobile, c.email, c.gst_no, c.marital_status,
-                   c.rso_name, c.rso_emp_code, c.last_synced_at
+                   c.rso_name, c.rso_emp_code, c.last_synced_at, c.created_date
               FROM crm.customers c LEFT JOIN core.branches b ON b.id = c.branch_id;
         CREATE TABLE crm.scheme_call_tasks (
             id BIGSERIAL PRIMARY KEY,
@@ -1128,6 +1164,12 @@ const createSchemeFixture = async (db, { migrate = true } = {}) => {
             (9, '0012', '9/0012', 'Synthetic other-showroom customer', 'Synthetic street 2', '9000000002', 'other@example.invalid', 'GSTSYNTHETIC2', 'single', 'CRM RSO', 42, NOW()),
             (7, '0055', '7/0055', 'Synthetic own customer', NULL, NULL, NULL, NULL, NULL, 'Scheme RSO', 42, NOW()),
             (7, '0066', '7/0066', 'Synthetic unrelated customer', NULL, NULL, NULL, NULL, NULL, 'CRM RSO', 77, NOW());
+        /* Creation dates, oldest first, so "customer since" reads a real date. The
+           two 0012 records are the SAME person at two showrooms: the older leads. */
+        UPDATE crm.customers SET created_date = DATE '2021-06-14' WHERE unique_customer_id = '7/0012';
+        UPDATE crm.customers SET created_date = DATE '2023-02-09' WHERE unique_customer_id = '9/0012';
+        UPDATE crm.customers SET created_date = DATE '2022-08-30' WHERE unique_customer_id = '7/0055';
+        UPDATE crm.customers SET created_date = DATE '2025-01-17' WHERE unique_customer_id = '7/0066';
         INSERT INTO kitty.scheme_customer_accounts (source_record_key, _branch_id, branch_code, customer_id, scheme_group_id, scheme_account_no, is_actionable)
             VALUES ('7/0012/G1/A1', 7, 'CHK', '0012', 'G1', 'A1', TRUE);
         INSERT INTO payments.bill_facts VALUES
@@ -1188,6 +1230,23 @@ test('disposable PostgreSQL: scheme detail sends only scoped identity and linked
             link_basis: 'source_links_only',
             history_basis: 'all_available_linked_records',
             access_scope: accessScope,
+            /* OB-30 (OWNER_DECISIONS batch 13): the Calling workspace meta line
+               carries "Customer since" - the date that showroom's customer ID was
+               created, and with linked IDs the OLDEST date leads (batch 10). This
+               fixture now seeds crm.customers.created_date (production has the
+               column: crm-schema.sql:48, exposed by crm.v_customers at :247), so
+               the field reads a real date instead of the query failing. 7/0012 and
+               9/0012 carry DIFFERENT mobiles, so they are not one person: the
+               rollup is this single record and nothing sits outside the scope. */
+            customer_since: {
+                basis: 'oldest_showroom_customer_id_creation_date_across_linked_ids',
+                branch_code: 'CHK',
+                branch_name: 'Synthetic showroom',
+                date: '2021-06-14',
+                unique_customer_id: '7/0012',
+            },
+            customer_since_status: 'ok',
+            rollup: { basis: 'linked_showroom_customer_ids_in_viewer_scope', records: 1, records_outside_scope: 0 },
             purchase_history: failedPurchaseHistory(),
             bills_as_of: null,
             stale: true,

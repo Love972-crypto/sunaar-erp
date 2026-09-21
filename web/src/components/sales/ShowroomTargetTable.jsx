@@ -701,13 +701,34 @@ const PeriodsBlock = ({ row, periods, branchCodes }) => {
     );
 };
 
-/** Drill down as quiet text links with chevrons (canvas). */
-const DrillLinks = ({ row, month, actualWindow, branchCodes, navigate, canEditTargets }) => {
+/** Drill down as quiet text links with chevrons (canvas).
+ *
+ *  OB-15 (owner batch 10, D-Main-Dashboard-desktop-1-6): the FIRST link opens
+ *  this showroom's MTD bills, landing straight on the Bills section of the
+ *  showroom report with the showroom and the MTD window already in the URL.
+ *  The count in its label is the one PeriodsBlock has already fetched - the
+ *  SAME React Query key and the same query function - so React Query serves it
+ *  from cache and no second request is made. While the count is unknown (still
+ *  loading, failed, or this row has no MTD window) the link says "Open MTD
+ *  bills" rather than inventing a number. */
+const DrillLinks = ({ row, month, actualWindow, branchCodes, navigate, canEditTargets, periods = null }) => {
     const range = actualRange(month, actualWindow);
+    const mtd = periods?.mtd?.from && periods?.mtd?.to ? periods.mtd : null;
+    const billsQ = useApiQuery(['sales', 'branch-detail', row.code, { from: mtd?.from, to: mtd?.to, branchCodes }],
+        () => salesApi.branchDetail(row.code, { from: mtd?.from, to: mtd?.to }),
+        { staleTime: 60_000, retry: 0, enabled: Boolean(mtd) && row.code !== '—' });
+    const mtdBills = billsQ.data?.totals?.bills;
     return (
         <section className="showroom-perf-detail__block" aria-label={`${row.code} drill down`}>
             <p className="showroom-perf-detail__label">Drill down</p>
             <div className="showroom-perf-detail__links">
+                <AppButton variant="ghost" size="sm" iconRight={<IconChevR size={13} />} data-drill="mtd-bills"
+                    disabled={!mtd || row.code === '—'}
+                    aria-label={`Open MTD bills for ${row.code}`}
+                    title={mtd ? `Bills invoiced ${rangeText(mtd)}` : 'MTD bills open once the month has started'}
+                    onClick={() => mtd && navigate(`${showroomDetailLink(row.code, { ...mtd, branchCodes: branchCodes || [] })}#branch-bills`)}>
+                    {isCount(mtdBills) ? `Open ${fullN(mtdBills)} MTD bills` : 'Open MTD bills'}
+                </AppButton>
                 <AppButton variant="ghost" size="sm" iconRight={<IconChevR size={13} />} disabled={!range || row.code === '—'}
                     aria-label={`Showroom sales report for ${row.code}`}
                     title={range ? `Showroom sales for ${rangeText(range)}` : 'Showroom sales open once the month has started'}
@@ -749,9 +770,10 @@ const PerformanceDetail = (props) => (
 /** Phones: one compact card (categories with head achievement inline, Kitty
  *  gross new, share of selection) and the drill buttons. Tier and source
  *  detail stay in title attributes. */
-const CompactDetail = ({ row, month, actualWindow, branchCodes, navigate }) => {
+const CompactDetail = ({ row, month, actualWindow, branchCodes, navigate, periods = null }) => {
     const heads = row.store.heads || {};
     const range = actualRange(month, actualWindow);
+    const mtd = periods?.mtd?.from && periods?.mtd?.to ? periods.mtd : null;
     const unclassified = row.buckets.unclassified;
     const fields = [
         { key: 'gold_plain', label: 'Gold Plain', value: <Money value={row.buckets.gold_plain} /> },
@@ -775,6 +797,18 @@ const CompactDetail = ({ row, month, actualWindow, branchCodes, navigate }) => {
         <div className="showroom-target-detail--compact">
             <MobileDataCard className="showroom-target-detail__card"
                 title={`${row.code} · ${range ? rangeText(range) : 'actual window not available'}`} fields={fields} />
+            {/* OB-15: the same MTD bills drill the desktop expanded row carries,
+                so a phone reaches the Bills section too. The count is not read
+                here - the compact card makes no period request - so the link is
+                named without a figure rather than with a guessed one. */}
+            {mtd && (
+                <AppButton variant="secondary" fullWidth data-drill="mtd-bills"
+                    disabled={row.code === '—'}
+                    aria-label={`Open MTD bills for ${row.code}`}
+                    onClick={() => navigate(`${showroomDetailLink(row.code, { ...mtd, branchCodes: branchCodes || [] })}#branch-bills`)}>
+                    Open MTD bills
+                </AppButton>
+            )}
             <AppButton variant="secondary" fullWidth disabled={!range || row.code === '—'}
                 aria-label={`Open showroom ${row.code}`}
                 onClick={() => range && navigate(showroomDetailLink(row.code, { ...range, branchCodes: branchCodes || [] }))}>
@@ -1060,7 +1094,7 @@ export const ShowroomTargetTable = ({
                 className={performance ? 'showroom-perf-table' : ''}
                 loading={initialLoading} refreshing={loading && list.length > 0}
                 error={tableError} onRetry={onRetry} retryLabel="Retry targets"
-                emptyTitle={filtering ? 'No Matching Showrooms' : 'No Authorized Showrooms'}
+                emptyTitle={filtering ? 'No matching showrooms' : 'No authorized showrooms'}
                 emptyMessage={filtering ? 'Clear the showroom search to see every showroom.' : 'No showroom is available for this selection and month.'}
                 getRowId={(row) => row.id} expanded={expanded} onExpandedChange={setExpanded}
                 isRowExpandable={(row) => !row.notTrading}

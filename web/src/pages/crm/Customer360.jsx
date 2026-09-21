@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -7,6 +8,10 @@ import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { AppButton, AppDataTable, AppDatePicker, KpiCard, MobileDataCard, PageContainer, ResponsiveGrid, SectionCard } from '../../components/shared/index.js';
 import { useClientPager } from '../../components/shared/useClientPager.js';
 import { IconArrowL, IconCake, IconChevR, IconGift, IconHeart, IconLock, IconPhone, IconPlus, IconRefresh } from '../../components/ui/Icons.jsx';
+/* The audited unlink takes a mandatory reason, in the app's one reason dialog.
+   A native browser confirm is forbidden here (AGENTS.md). */
+import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
+import { getApiErrorMessage } from '../../utils/errorText.js';
 import {
     customerCalendarDate, customerCount, customerDate, customerDayMonth, customerMoney, customerMoneyExact, customerMoneyFull, customerOverdueDays,
     customerShortStamp, customerStatus,
@@ -42,6 +47,41 @@ const ALL_BILL_RECORDS = 'All available bill records';
 /* OQ-05: phone and email are masked below manager, except on the RSO's own
    assigned tasks. */
 const MASKED_CONTACT_NOTE = 'Masked for your role · full value on your assigned calls';
+/* OB-23 (owner decision 20-Sep-2026, batch 12): a customer's showroom IDs are
+   linked across showrooms AUTOMATICALLY on the mobile number alone. The profile
+   must SAY so, because a shared family number can put two people into one
+   profile, and it must offer an administrator the unlink. Only super_admin and
+   admin may record one (LINK_OVERRIDE_ROLES); the server checks again, and
+   linked_identity.can_unlink is the server's own answer. */
+const IDENTITY_LINK_ENTITY = 'customer_identity';
+const AUTO_LINK_NOTICE = 'These showroom customer IDs were linked automatically from the mobile number, not by a person.';
+const IDENTITY_LINK_LABELS = {
+    self: 'This showroom',
+    mobile: 'Linked automatically from the mobile number',
+    manual: 'Linked by an administrator',
+};
+/* Why a customer can never auto-link, in the owner's own terms. */
+const NOT_LINKABLE_REASONS = {
+    blank: 'No mobile number is recorded, so this ID never links to another showroom.',
+    shorter_than_10_digits: 'The mobile number has fewer than 10 digits, so this ID never links to another showroom.',
+    does_not_start_6_to_9: 'The mobile number is not an Indian mobile number, so this ID never links to another showroom.',
+    all_same_digit: 'The mobile number is a placeholder (every digit the same), so this ID never links to another showroom.',
+    straight_run: 'The mobile number is a straight run of digits, so this ID never links to another showroom.',
+};
+/* OB-18 (3): the relationship owner moves with the most recent contact. */
+const RELATIONSHIP_SOURCE_LABELS = { sale_bill: 'most recent sale bill', kitty_enrolment: 'most recent Kitty enrolment' };
+const RELATIONSHIP_NOTE = 'The RSO of the most recent contact, not permanent ownership.';
+/* crypto.randomUUID needs a secure context (HTTPS or localhost); over plain
+   HTTP on the showroom LAN only getRandomValues exists. Both forms match the
+   server's request-key pattern, as in the Customer Directory. */
+const newRequestKey = () => {
+    const cryptoApi = globalThis.crypto;
+    if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
+    const bytes = new Uint8Array(16);
+    cryptoApi.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+};
+
 /* Owner decision OQ-14 (U209): only real sale bills count as bills. */
 const SALE_BILLS_ONLY = 'Sale bills only · advance and booking payments are under Payments';
 const TIMELINE_ERROR = 'These customer records could not load. Try again.';
@@ -50,6 +90,16 @@ const TIMELINE_ERROR = 'These customer records could not load. Try again.';
    manager or above. The profile shows the state, its reason and where it was
    recorded (contact_preference). */
 const CONTACT_PREFERENCE_LABELS = { unknown: 'No restriction recorded', allowed: 'Contact allowed', do_not_call: 'Do not call', do_not_contact: 'Do not contact' };
+/* WhatsApp consent (OB-19, owner decision 20-Sep-2026): consent is ASSUMED
+   YES for every customer. Nothing was ever asked and nothing was ever
+   recorded, so the assumed state must READ as an assumption and never as a
+   recorded consent — "Assumed yes", with the assumption spelled out beside
+   it. The only state that IS recorded is the exception: a customer who said
+   no. Do-not-contact is a separate rule and still blocks contact regardless. */
+const WHATSAPP_ASSUMED_LABEL = 'Assumed yes';
+const WHATSAPP_NO_LABEL = 'No';
+const WHATSAPP_ASSUMED_NOTE = 'Assumed, not recorded · no consent was ever collected for this customer';
+const WHATSAPP_BLOCKED_NOTE = 'Do not contact applies regardless · no WhatsApp may be sent';
 const CONTACT_SOURCE_LABELS = { call_disposition: "a follow-up call's answer", follow_up_action: 'a follow-up action', customer_profile: 'the customer record' };
 const INACTIVITY_LABELS = {
     within_3: 'Purchased within 3 months',
@@ -167,6 +217,7 @@ const FIELD_LABELS = {
     anniversary: 'anniversary',
     follow_up_assignee: 'follow-up assignee',
     contact_preference: 'contact preference (do not contact)',
+    whatsapp_consent: 'WhatsApp consent (opt-out only)',
     bills: 'bills',
     payments: 'payments',
     kitty_accounts: 'Kitty accounts',
@@ -435,19 +486,19 @@ function BillDetail({ customerId, billId, recorded }) {
             <p className="customer360-note"><strong>Items</strong></p>
             <AppDataTable caption={`Items on bill ${invoice}`} columns={lineColumns} rows={itemsPager.pageRows} getRowId={lineId}
                 error={linesFailed} onRetry={() => query.refetch()} minRows={2}
-                emptyTitle="No Sale Lines" emptyMessage="No positive sale line is recorded for this bill in its financial year."
+                emptyTitle="No sale lines" emptyMessage="No positive sale line is recorded for this bill in its financial year."
                 mobileCard={lineCard} pagination={pagerTable(itemsPager, `Items on bill ${invoice} pagination`)} />
             <p className="customer360-note"><strong>Return lines</strong></p>
             <AppDataTable caption={`Return lines on bill ${invoice}`} columns={lineColumns} rows={returnsPager.pageRows} getRowId={lineId}
                 error={linesFailed} onRetry={() => query.refetch()} minRows={2}
-                emptyTitle="No Return Lines" emptyMessage="No return line is recorded against this bill in its financial year."
+                emptyTitle="No return lines" emptyMessage="No return line is recorded against this bill in its financial year."
                 mobileCard={lineCard} pagination={pagerTable(returnsPager, `Return lines on bill ${invoice} pagination`)} />
             <p className="customer360-note"><strong>Payment documents</strong> · recorded documents, not an allocation ledger; negative values are reversals or returns.</p>
             {recorded && <p className="customer360-note">Bill totals by mode: {modeSummary(recorded)}</p>}
             <AppDataTable caption={`Payment documents for bill ${invoice}`} columns={documentColumns} rows={documentsPager.pageRows}
                 getRowId={(row, index) => `${row.invoice_date}|${row.source_code}|${row.doc_id}|${index}`}
                 error={parts.documents === 'failed' ? 'Payment documents could not load. Try again.' : null} onRetry={() => query.refetch()} minRows={2}
-                emptyTitle="No Payment Documents" emptyMessage="No payment document is recorded for this invoice in its financial year."
+                emptyTitle="No payment documents" emptyMessage="No payment document is recorded for this invoice in its financial year."
                 mobileCard={(row) => <MobileDataCard title={`Document ${row.doc_id}`} meta={`${calendarDate(row.invoice_date)} · ${row.source_code || 'Source not set'}`} fields={[
                     { label: 'Amount', value: money(row.invoice_amt) },
                     { label: 'Modes', value: modeSummary(row) },
@@ -536,7 +587,7 @@ function RelatedRecords({ customerId, section, config: configFor, onResult, open
         <AppDataTable caption={config.caption} columns={config.columns} rows={rows} getRowId={config.getId}
             loading={query.loading && !query.error} refreshing={query.isFetching && Boolean(result)}
             error={query.error ? 'These customer records could not load. Try again.' : null} onRetry={() => query.refetch()}
-            emptyTitle={storageMissing ? 'Follow-up Storage Not Set Up' : config.emptyTitle}
+            emptyTitle={storageMissing ? 'Follow-up storage not set up' : config.emptyTitle}
             emptyMessage={storageMissing ? 'The approved follow-up tables are not set up on this server yet. Scheme calling activity still appears under calls.' : config.emptyMessage}
             mobileCard={config.mobile}
             expanded={config.expand ? expanded : undefined} onExpandedChange={config.expand ? setExpanded : undefined}
@@ -656,6 +707,17 @@ function Customer360Profile({ uniqueCustomerId }) {
     const sharedMobileToggle = useRef(null);
     /* The Overview's Recent bills open one bill's detail in the Bills tab. */
     const [billOpenRequest, setBillOpenRequest] = useState(null);
+    /* OB-23: the administrator's unlink of this showroom ID from the profile
+       the mobile number built. */
+    const [unlinkOpen, setUnlinkOpen] = useState(false);
+    const [unlinking, setUnlinking] = useState(false);
+    const [unlinkError, setUnlinkError] = useState('');
+    /* OB-19: recording that a customer does not want WhatsApp, or putting it
+       back to the assumption. Both take a mandatory reason in the app's one
+       reason dialog; `whatsappNext` is which of the two is being asked. */
+    const [whatsappNext, setWhatsappNext] = useState(null);
+    const [whatsappBusy, setWhatsappBusy] = useState(false);
+    const [whatsappError, setWhatsappError] = useState('');
 
     const data = profile.data;
     const identity = data?.identity || {};
@@ -670,6 +732,35 @@ function Customer360Profile({ uniqueCustomerId }) {
     const followUp = summary.follow_up || {};
     const segments = summary.segments || {};
     const identifiers = summary.identifiers || {};
+    /* OB-23: the showroom IDs that make up this person and how each got here.
+       A failed part is an explicit state, never a silent "one showroom". */
+    const linkedIdentity = data?.linked_identity || null;
+    const identityFailed = sections.linked_identity === 'failed';
+    const linkedRecords = Array.isArray(linkedIdentity?.records) ? linkedIdentity.records : [];
+    const otherRecords = linkedRecords.filter((record) => !record.is_self);
+    const customerSince = linkedIdentity?.customer_since || null;
+    /* OB-23 (owner decision 20-Sep-2026, OWNER_DECISIONS batch 12): WHAT the
+       money figures on this profile cover. The server decides and says so;
+       this only reads it. `records_outside_scope` is how many linked showroom
+       IDs this viewer cannot open: their figures are NOT in the totals, and
+       the reader is told so rather than handed a part as the whole. */
+    const rollup = summary.rollup || null;
+    const rollupIsLinked = rollup?.basis === 'linked_showroom_customer_ids_in_viewer_scope';
+    const rollupRecords = Number(rollup?.records);
+    const rollupHidden = Number(rollup?.records_outside_scope);
+    const rollupCovers = rollup && rollupIsLinked && Number.isFinite(rollupRecords) && rollupRecords > 1
+        ? `Totals below cover ${rollupRecords} linked showroom customer IDs, counted once each.`
+        : 'Totals below cover this showroom customer ID.';
+    /* The WHOLE clause agrees, not just its first verb: this is the one
+       sentence the OB-23 scope promise rests on, and "1 more linked showroom
+       ID is outside your access and are NOT included" would undermine it. */
+    const rollupOutOfScope = Number.isFinite(rollupHidden) && rollupHidden > 0
+        ? (rollupHidden === 1
+            ? '1 more linked showroom ID is outside your access and is NOT included in these figures.'
+            : `${rollupHidden} more linked showroom IDs are outside your access and are NOT included in these figures.`)
+        : null;
+    /* OB-18 (3): the RSO of the most recent sale or Kitty enrolment. */
+    const relationshipOwner = summary.relationship_owner || {};
     const occasions = summary.occasions || {};
     const dates = summary.dates || {};
     const firstLoad = profile.loading && !profile.error;
@@ -679,6 +770,17 @@ function Customer360Profile({ uniqueCustomerId }) {
     const contactMasked = data?.contact_masked === true;
     const contactPreference = data?.contact_preference || null;
     const contactRestricted = contactPreference?.restricted === true;
+    /* OB-19: the WhatsApp consent block. `recorded` is true only for a stored
+       "No"; the assumed yes is never a recorded consent. */
+    const whatsappConsent = data?.whatsapp_consent || null;
+    const whatsappOptedOut = whatsappConsent?.opted_out === true;
+    const whatsappConfigured = whatsappConsent?.storage === 'configured';
+    const canSetWhatsappNo = whatsappConfigured && !whatsappOptedOut;
+    /* Clearing it back to the assumption is a branch_manager-and-above act,
+       exactly as for do-not-contact (OQ-06). The server checks this again and
+       a branch manager may clear only their own showrooms. */
+    const canClearWhatsappNo = whatsappConfigured && whatsappOptedOut
+        && ['super_admin', 'admin', 'branch_manager'].includes(user?.role);
     usePageHeaderSet({ label: 'CRM', title: 'Customer 360', tag: 'Customer history, current follow-ups and source records.' });
 
     /* The Overview reads the first page of the timeline, Kitty and bills,
@@ -688,6 +790,49 @@ function Customer360Profile({ uniqueCustomerId }) {
     const recentKitty = useFirstRecordsPage(uniqueCustomerId, 'kitty', Boolean(data));
     const recentBills = useFirstRecordsPage(uniqueCustomerId, 'bills', Boolean(data));
     const logCallReasonId = `${useId()}-log-call-reason`;
+
+    /* OB-23: one appended, audited unlink. The reason is mandatory, as for
+       every other link override, and the request key makes a retry a replay. */
+    const submitUnlink = async (reason) => {
+        setUnlinking(true);
+        setUnlinkError('');
+        try {
+            await crmApi.changeCustomerLink({
+                entityType: IDENTITY_LINK_ENTITY,
+                entityKey: uniqueCustomerId,
+                action: 'unlink',
+                reason,
+                requestKey: newRequestKey(),
+            });
+            setUnlinkOpen(false);
+            toast.success('This showroom ID no longer shares a profile with the other showrooms.');
+            profile.refetch();
+        } catch (error) {
+            setUnlinkError(getApiErrorMessage(error, 'The unlink could not be recorded.'));
+        } finally {
+            setUnlinking(false);
+        }
+    };
+
+    /* OB-19: one audited WhatsApp consent change. The reason is mandatory, as
+       for do-not-contact, and the change is audited in the same transaction
+       under the entity type customer_whatsapp_consent. */
+    const submitWhatsapp = async (reason) => {
+        setWhatsappBusy(true);
+        setWhatsappError('');
+        try {
+            await crmApi.changeCustomerWhatsappConsent({ customerId: uniqueCustomerId, next: whatsappNext, reason });
+            setWhatsappNext(null);
+            toast.success(whatsappNext === 'no'
+                ? 'Recorded: this customer does not want WhatsApp.'
+                : 'WhatsApp is back to the assumed yes for this customer.');
+            profile.refetch();
+        } catch (error) {
+            setWhatsappError(getApiErrorMessage(error, 'The WhatsApp consent change could not be recorded.'));
+        } finally {
+            setWhatsappBusy(false);
+        }
+    };
 
     const selectTab = (key) => {
         setTab(key);
@@ -879,6 +1024,30 @@ function Customer360Profile({ uniqueCustomerId }) {
             </span>
         );
     } else if (contactPreference) contactPreferenceValue = CONTACT_PREFERENCE_LABELS.unknown;
+    /* OB-19: WhatsApp consent. The assumed yes says that it is an assumption;
+       a recorded "No" carries its reason and who recorded it and when. A
+       do-not-contact customer is told plainly that the restriction applies
+       regardless, so nothing here can read as permission to message. */
+    let whatsappConsentValue = data ? '—' : '—';
+    if (whatsappConsent?.storage === 'not_configured') whatsappConsentValue = 'Not set up yet on this server';
+    else if (whatsappConsent) {
+        const recorded = [whatsappConsent.by_name ? `by ${whatsappConsent.by_name}` : '',
+            whatsappConsent.at ? `on ${istStamp(whatsappConsent.at)}` : ''].filter(Boolean).join(' ');
+        whatsappConsentValue = (
+            <span className="customer360-cell" data-whatsapp-consent={whatsappConsent.consent}>
+                <span>{whatsappOptedOut
+                    ? <StatusChip tone="is-bad">{WHATSAPP_NO_LABEL}</StatusChip>
+                    : WHATSAPP_ASSUMED_LABEL}</span>
+                {whatsappOptedOut
+                    ? <>
+                        {whatsappConsent.reason && <small>{whatsappConsent.reason}</small>}
+                        {recorded && <small>Recorded {recorded}</small>}
+                    </>
+                    : <small>{WHATSAPP_ASSUMED_NOTE}</small>}
+                {contactRestricted && <small>{WHATSAPP_BLOCKED_NOTE}</small>}
+            </span>
+        );
+    }
     /* OQ-05: below manager the server sends masked values only. */
     const contactValue = (value, { restrictedNote = false } = {}) => {
         if (!value) return 'Not set';
@@ -1015,7 +1184,7 @@ function Customer360Profile({ uniqueCustomerId }) {
         /* Only bill events have detail, so the bill reference opens it; other
            rows get no dead expansion control. */
         timeline: (detail) => ({
-            caption: 'Customer activity timeline', emptyTitle: 'No Recorded Activity',
+            caption: 'Customer activity timeline', emptyTitle: 'No recorded activity',
             emptyMessage: 'No purchase, payment, Kitty, call or sync event is recorded for this customer.',
             getId: (row) => row.event_id,
             columns: [
@@ -1040,7 +1209,7 @@ function Customer360Profile({ uniqueCustomerId }) {
         }),
         /* Owner decision OQ-14 (U209): real sale bills only. */
         bills: {
-            caption: SALE_BILLS_ONLY, emptyTitle: 'No Sale Bills',
+            caption: SALE_BILLS_ONLY, emptyTitle: 'No sale bills',
             emptyMessage: `No sale bill is linked to this customer in the available records. ${SALE_BILLS_ONLY}. This does not establish that the customer has never purchased.`,
             getId: (row) => row.unique_bill_id,
             columns: [
@@ -1064,7 +1233,7 @@ function Customer360Profile({ uniqueCustomerId }) {
             },
         },
         payments: {
-            caption: 'Recorded payment documents', emptyTitle: 'No Payment Documents',
+            caption: 'Recorded payment documents', emptyTitle: 'No payment documents',
             emptyMessage: 'No payment document carries this customer code at this showroom in the available records.',
             getId: (row) => `${row.invoice_date}|${row.source_branch_code}|${row.doc_id}`,
             columns: [
@@ -1087,7 +1256,7 @@ function Customer360Profile({ uniqueCustomerId }) {
             ]} />,
         },
         kitty: {
-            caption: 'Linked Kitty account snapshots', emptyTitle: 'No Linked Kitty Accounts',
+            caption: 'Linked Kitty account snapshots', emptyTitle: 'No linked Kitty accounts',
             emptyMessage: 'No account snapshot is linked to this customer. Collection, redemption and installment-allocation ledgers are not available here.',
             getId: (row) => row.source_record_key,
             columns: [
@@ -1126,7 +1295,7 @@ function Customer360Profile({ uniqueCustomerId }) {
             ]} />,
         },
         tasks: {
-            caption: 'General follow-up tasks', emptyTitle: 'No Follow-up Tasks',
+            caption: 'General follow-up tasks', emptyTitle: 'No follow-up tasks',
             emptyMessage: 'No general follow-up task is recorded for this customer. Use Add follow-up to create one.',
             getId: (row) => String(row.id),
             columns: [
@@ -1144,7 +1313,7 @@ function Customer360Profile({ uniqueCustomerId }) {
             ]} />,
         },
         calls: {
-            caption: 'Recorded call attempts', emptyTitle: 'No Recorded Calls',
+            caption: 'Recorded call attempts', emptyTitle: 'No recorded calls',
             emptyMessage: 'Calls saved in Scheme Calling, Follow-ups and Celebrations will appear here. Live connection, duration and recording evidence are not available.',
             getId: (row) => row.event_id,
             columns: [
@@ -1174,7 +1343,7 @@ function Customer360Profile({ uniqueCustomerId }) {
             /* A handful of rows at most: the compact frame, never the
                operational seven-row minimum (D-Customer-360-profile-web-14). */
             shortList: true,
-            caption: 'Possible related records — not merged', emptyTitle: 'No Other Record Shares This Mobile',
+            caption: 'Possible related records — not merged', emptyTitle: 'No other record shares this mobile',
             emptyMessage: 'No other customer record you can open has the same last 10 mobile digits.',
             getId: (row) => row.unique_customer_id,
             columns: [
@@ -1228,7 +1397,7 @@ function Customer360Profile({ uniqueCustomerId }) {
                         </div>
                     ) : recentRows.length === 0 ? (
                         <div className="sov-card__state sov-card__state--empty" role="status">
-                            <div className="sov-card__state-copy"><strong>No Recorded Activity</strong><span>No purchase, payment, Kitty, call or sync event is recorded for this customer.</span></div>
+                            <div className="sov-card__state-copy"><strong>No recorded activity</strong><span>No purchase, payment, Kitty, call or sync event is recorded for this customer.</span></div>
                         </div>
                     ) : (
                         <ol className="customer360-activity__list" aria-label={`Latest ${plural(recentRows.length, 'event')}`}>
@@ -1295,15 +1464,31 @@ function Customer360Profile({ uniqueCustomerId }) {
                             ) : <p className="customer360-side__state">Celebration calls are logged on the Celebrations register.</p>}
                         </>}
                     </section>
-                    {/* Owner decision (D-Customer-360-profile-web-5, 19-Sep): only the
-                        Kitty facts the source supports. No paid-to-date, amount due,
-                        overdue installment or redeemed-into-bill figure until the
-                        owner confirms what the Kitty amount fields mean. */}
+                    {/* Owner decision (D-Customer-360-profile-web-5, 19-Sep) held back
+                        every Kitty amount "until the owner confirms what the Kitty amount
+                        fields mean". OB-18 (1), 20-Sep-2026, is that confirmation for ONE
+                        of them: "Kitty paid to date" = installment amount x paid
+                        installments, shown with the sub-line "calculated from
+                        installments" so it is never read as a source figure. Amount due,
+                        overdue installments and redeemed-into-bill stay held back. */}
                     <SideCard title="Kitty accounts" query={recentKitty} emptyText="No Kitty account snapshot is linked to this customer."
                         footer={present(kittyCount) && kittyCount > 0 && (
                             <AppButton variant="text" className="customer360-link" onClick={() => openTab('kitty')}>All Kitty accounts · {customerCount(kittyCount)}</AppButton>
                         )}>
-                        {(rows) => (
+                        {(rows) => (<>
+                            <dl className="customer360-side__facts">
+                                <div><dt>Kitty paid to date</dt><dd><span className="customer360-cell">
+                                    <span>{kitty.status === 'ok' && kitty.paid_to_date !== null && kitty.paid_to_date !== undefined
+                                        ? money(kitty.paid_to_date) : 'Not available'}</span>
+                                    <small>{kitty.status !== 'ok'
+                                        ? 'Kitty figures could not load.'
+                                        : (kitty.paid_to_date === null || kitty.paid_to_date === undefined
+                                            ? 'No account records both an installment amount and paid installments.'
+                                            : `Calculated from installments${present(kitty.paid_to_date_accounts) && present(kitty.accounts_total)
+                                                && kitty.paid_to_date_accounts < kitty.accounts_total
+                                                ? ` · ${customerCount(kitty.paid_to_date_accounts)} of ${customerCount(kitty.accounts_total)} accounts` : ''}`)}</small>
+                                </span></dd></div>
+                            </dl>
                             <ul className="customer360-side__list">
                                 {rows.slice(0, OVERVIEW_KITTY_LIMIT).map((row) => {
                                     const state = kittyState(row);
@@ -1320,7 +1505,7 @@ function Customer360Profile({ uniqueCustomerId }) {
                                     );
                                 })}
                             </ul>
-                        )}
+                        </>)}
                     </SideCard>
                     <SideCard title="Recent bills" query={recentBills} emptyText={`No sale bill is linked. ${SALE_BILLS_ONLY}.`}
                         footer={present(billsCount) && billsCount > 0 && (
@@ -1393,7 +1578,7 @@ function Customer360Profile({ uniqueCustomerId }) {
                         { key: 'pieces', label: 'Pieces', align: 'right', render: (row) => customerCount(row.pieces) },
                         { key: 'gross_value', label: 'Gross', align: 'right', render: (row) => money(row.gross_value) },
                         { key: 'return_value', label: 'Returns', align: 'right', render: (row) => money(negativeOf(row.return_value)) },
-                    ]} emptyTitle="No Linked Category Records" emptyMessage="Linked sales lines will appear after source records become available." />
+                    ]} emptyTitle="No linked category records" emptyMessage="Linked sales lines will appear after source records become available." />
             </SectionCard>
             <SectionCard key={`${uniqueCustomerId}-shared-mobile`} id="customer360-shared-mobile" title="Possible Related Records"
                 open={sharedMobileOpen} onOpenChange={setSharedMobileOpen} toggleRef={sharedMobileToggle}
@@ -1585,15 +1770,119 @@ function Customer360Profile({ uniqueCustomerId }) {
                             <div><dt>Mobile</dt><dd>{contactValue(identity.mobile, { restrictedNote: true })}</dd></div>
                             <div><dt>Email</dt><dd>{contactValue(identity.email)}</dd></div>
                             <div><dt>Showroom</dt><dd><span className="customer360-cell"><span>{[identity.branch_code, identity.branch_name].filter(Boolean).join(' · ') || 'Not set'}</span><small>Customer ID namespace · not merged with other showrooms</small></span></dd></div>
-                            {/* A display label only: the source RSO's name and employee code. */}
-                            <div><dt>Relationship owner</dt><dd><span className="customer360-cell"><span>{identity.rso_name ? `${identity.rso_name}${identity.rso_emp_code ? ` · RSO ${identity.rso_emp_code}` : ''}` : 'Not assigned'}</span><small>Source RSO · follow-up assignee {followUp.current_assignee_name || (tasksState === 'ok' ? 'none' : 'not loaded')}</small></span></dd></div>
+{/* OB-18 (3), owner decision 20-Sep-2026: the relationship owner is the
+                                RSO of the MOST RECENT sale bill or Kitty enrolment, shown as
+                                "<name> · since <that date>". The RSO can change from bill to
+                                bill, so the sub-line says it is the latest contact and never
+                                permanent ownership. A customer with no dated sale or
+                                enrolment has none: "Not recorded", never the master's RSO and
+                                never a blank passed off as an owner. */}
+                            <div><dt>Relationship owner</dt><dd><span className="customer360-cell">
+                                <span>{relationshipOwner.rso_name
+                                    ? `${relationshipOwner.rso_name}${relationshipOwner.rso_emp_code ? ` · RSO ${relationshipOwner.rso_emp_code}` : ''} · since ${calendarDate(relationshipOwner.since)}`
+                                    : (relationshipOwner.status === 'ok' ? 'Not recorded' : 'Could not load')}</span>
+                                <small>{relationshipOwner.rso_name
+                                    ? `${RELATIONSHIP_NOTE} From the ${RELATIONSHIP_SOURCE_LABELS[relationshipOwner.source] || 'most recent contact'}.`
+                                    : (relationshipOwner.status === 'ok' ? 'No sale bill or Kitty enrolment carries an RSO and a date.' : 'Retry the profile to load it.')}</small>
+                                <small>Follow-up assignee {followUp.current_assignee_name || (tasksState === 'ok' ? 'none' : 'not loaded')}</small>
+                            </span></dd></div>
                             <div><dt>Contact preference</dt><dd>{contactPreferenceValue}</dd></div>
-                            <div><dt>Customer created</dt><dd><span className="customer360-cell"><span>{calendarDate(identity.created_date)}</span><small>Not a purchase date</small></span></dd></div>
+                            {/* OB-19 (owner decision 20-Sep-2026): WhatsApp consent is
+                                ASSUMED YES and is never shown as a recorded consent; staff
+                                can record the exception when a customer objects. */}
+                            <div><dt>WhatsApp consent</dt><dd>{whatsappConsentValue}</dd></div>
+{/* OB-18 (2), owner decision 20-Sep-2026: "Customer since" is the date
+                                that showroom's customer ID was created — the customer's first
+                                visit to that showroom. IDs are per showroom, so when several
+                                are linked the OLDEST date leads here and every showroom's own
+                                ID and date is listed in the identity block below. */}
+                            <div><dt>Customer since</dt><dd><span className="customer360-cell">
+                                <span>{calendarDate(customerSince?.date ?? (identityFailed ? null : identity.created_date))}</span>
+                                <small>{customerSince && customerSince.unique_customer_id !== identity.unique_customer_id
+                                    ? `Oldest linked showroom ID · ${customerSince.branch_code || 'showroom not set'} ${customerSince.unique_customer_id.split('/')[1]}`
+                                    : 'Customer ID creation date · not a purchase date'}</small>
+                                {identityFailed && <small>Linked showroom IDs could not load, so this is this showroom only.</small>}
+                            </span></dd></div>
                             <div><dt>First qualifying purchase</dt><dd><span className="customer360-cell"><span>{historyFailed ? '—' : calendarDate(history?.first_qualifying_purchase)}</span><small>{historyFailed ? 'Could not load' : (firstBill ? `Bill ${firstBill.invoice_no} · ${fyLabel(billParts(firstBill.unique_bill_id)?.fy)}` : 'Within available history')}</small></span></dd></div>
                             <div><dt>Last qualifying purchase</dt><dd><span className="customer360-cell"><span>{historyFailed ? '—' : calendarDate(lastPurchase)}</span><small>{historyFailed ? 'Could not load' : (lastBill ? `Bill ${lastBill.invoice_no} · ${fyLabel(billParts(lastBill.unique_bill_id)?.fy)}` : noBillText)}</small></span></dd></div>
                             <div><dt>Birthday</dt><dd>{occasionValue('birthday')}</dd></div>
                             <div><dt>Anniversary</dt><dd>{occasionValue('anniversary')}</dd></div>
                         </dl>
+                        {/* OB-23 (4), owner decision 20-Sep-2026: the profile SAYS that the
+                            showroom IDs were linked automatically from the mobile number,
+                            lists every linked showroom with its own ID and date, and offers
+                            an administrator the unlink — a shared family number can put two
+                            people into one profile. Every listed record is already inside
+                            this viewer's Customer 360 scope. */}
+                        <section className="customer360-identity" aria-label="Linked showroom customer IDs">
+                            {/* OB-23 (owner decision, batch 12): the totals say which
+                                identity they cover, and name what they leave out. A figure
+                                that silently covered a showroom the reader cannot open would
+                                break the C360 role scope; one that silently dropped a linked
+                                ID would present a part as the whole. */}
+                            <p className="customer360-identity__only" data-rollup-basis={rollup?.basis || 'unknown'}>
+                                {rollupCovers}
+                                {rollupOutOfScope ? ` ${rollupOutOfScope}` : ''}
+                            </p>
+                            {identityFailed ? (
+                                <p className="customer360-note" role="status">
+                                    Linked showroom customer IDs could not load, so this profile shows this showroom only. {retryButton('Retry linked IDs')}
+                                </p>
+                            ) : <>
+                                {linkedIdentity?.auto_linked && (
+                                    <p className="customer360-note" role="status">{AUTO_LINK_NOTICE}</p>
+                                )}
+                                {!otherRecords.length && linkedIdentity && (
+                                    <p className="customer360-identity__only">
+                                        {/* A scope-limited viewer is NOT told "none": the identity
+                                            read lists only records inside their own Customer 360
+                                            scope, so a branch manager of one showroom can see a
+                                            single ID for a customer who really has three linked.
+                                            Saying "none" there would be missing-because-out-of-scope
+                                            presented as an answer. */}
+                                        {linkedIdentity.mobile_linkable === false
+                                            ? (NOT_LINKABLE_REASONS[linkedIdentity.not_linkable_reason]
+                                                || 'This mobile number cannot link this ID to another showroom.')
+                                            : (withinAccess
+                                                ? 'No other showroom customer ID is linked to this profile that you can open.'
+                                                : 'No other showroom customer ID is linked to this profile.')}
+                                    </p>
+                                )}
+                                {otherRecords.length > 0 && (
+                                    <ul className="customer360-identity__list">
+                                        {linkedRecords.map((record) => (
+                                            <li key={record.unique_customer_id}>
+                                                <span className="customer360-cell">
+                                                    <span>{[record.branch_code, record.branch_name].filter(Boolean).join(' · ') || 'Showroom not set'} · ID {record.customer_id}</span>
+                                                    <small>{`Customer since ${calendarDate(record.created_date)} · ${IDENTITY_LINK_LABELS[record.link_method] || 'Linked'}`}</small>
+                                                </span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {linkedIdentity?.override && (
+                                    <p className="customer360-identity__only">
+                                        {linkedIdentity.override.action === 'unlink'
+                                            ? 'An administrator unlinked this showroom ID from the other showrooms.'
+                                            : 'An administrator linked this showroom ID to another showroom record.'}
+                                        {linkedIdentity.override.actor_name ? ` ${linkedIdentity.override.actor_name}:` : ''}
+                                        {linkedIdentity.override.reason ? ` ${linkedIdentity.override.reason}` : ''}
+                                    </p>
+                                )}
+                                {linkedIdentity?.can_unlink && otherRecords.length > 0 && !linkedIdentity.override && (
+                                    <div className="customer360-identity__actions">
+                                        <AppButton variant="secondary" size="sm" onClick={() => { setUnlinkError(''); setUnlinkOpen(true); }}>
+                                            Unlink this showroom ID
+                                        </AppButton>
+                                    </div>
+                                )}
+                                {linkedIdentity?.status === 'storage_not_configured' && (
+                                    <p className="customer360-identity__only">
+                                        Link corrections are not set up on this server, so only the automatic mobile link applies.
+                                    </p>
+                                )}
+                            </>}
+                        </section>
                         <div className="customer360-ownership">
                             {/* D-Customer-360-profile-web-10: sync and as-of stamps are ice
                                 provenance chips; a stale feed keeps its warning chip beside them. */}
@@ -1616,9 +1905,31 @@ function Customer360Profile({ uniqueCustomerId }) {
                                     state={identity.branch_id && identity.customer_id ? { correctDatesFor } : undefined}>Correct date</Link>}
                                 <Link className="customer360-link" to="/crm/follow-ups" state={{ customerId: uniqueCustomerId, createFollowUp: true }}>Add follow-up</Link>
                                 {contactPreference?.storage === 'configured' && <Link className="customer360-link" to="/crm/follow-ups" state={followUpState}>Open follow-ups</Link>}
+                                {/* OB-19: any staff member with customer access may record
+                                    a "No"; only branch_manager and above may put it back to
+                                    the assumption (the server checks both again). */}
+                                {canSetWhatsappNo && (
+                                    <AppButton variant="ghost" size="sm" data-whatsapp-action="no"
+                                        onClick={() => { setWhatsappError(''); setWhatsappNext('no'); }}>
+                                        Record WhatsApp opt-out
+                                    </AppButton>
+                                )}
+                                {canClearWhatsappNo && (
+                                    <AppButton variant="ghost" size="sm" data-whatsapp-action="assumed_yes"
+                                        onClick={() => { setWhatsappError(''); setWhatsappNext('assumed_yes'); }}>
+                                        Clear WhatsApp opt-out
+                                    </AppButton>
+                                )}
                             </div>
                             {contactPreference?.storage === 'configured' && (
                                 <p className="customer360-ownership__line">Do not contact is recorded or cleared from one of this customer&apos;s follow-ups; clearing needs a branch manager or above.</p>
+                            )}
+                            {whatsappConfigured && (
+                                <p className="customer360-ownership__line">
+                                    WhatsApp consent is assumed for every customer and is never recorded as a yes. Only an
+                                    objection is stored; clearing it again needs a branch manager or above, and do not contact
+                                    blocks contact either way.
+                                </p>
                             )}
                         </div>
                     </>}
@@ -1709,6 +2020,47 @@ function Customer360Profile({ uniqueCustomerId }) {
                     ))}
                 </section>
             </>}
+
+            {/* OB-23: the administrator's unlink. A mandatory reason, one
+                appended audited row, and the app's one reason dialog — a native
+                browser confirm is forbidden here (AGENTS.md). */}
+            {/* OB-19: recording or clearing the WhatsApp opt-out. The app's one
+                reason dialog again - the reason is mandatory and the change is
+                audited; a native browser confirm is forbidden here. */}
+            <ConfirmWithReasonDialog
+                open={whatsappNext !== null}
+                title={whatsappNext === 'no' ? 'Record that this customer does not want WhatsApp?' : 'Clear the WhatsApp opt-out?'}
+                message={whatsappNext === 'no'
+                    ? 'WhatsApp consent is assumed for every customer, never recorded. This records the exception: this customer asked not to receive WhatsApp. Do not contact still applies separately, and the change is audited.'
+                    : 'This customer goes back to the assumed yes. Nothing is recorded as a consent - only the objection is removed. The change is audited.'}
+                reasonLabel="Why (required)"
+                placeholder={whatsappNext === 'no' ? 'For example: the customer asked on a call not to be messaged.' : 'For example: the customer asked to receive offers again.'}
+                maxLength={1000}
+                error={whatsappError || undefined}
+                confirmLabel={whatsappNext === 'no' ? 'Record opt-out' : 'Clear opt-out'}
+                cancelLabel="Cancel"
+                tone={whatsappNext === 'no' ? 'danger' : 'primary'}
+                busy={whatsappBusy}
+                onConfirm={submitWhatsapp}
+                onCancel={() => { setWhatsappNext(null); setWhatsappError(''); }}
+            />
+
+            <ConfirmWithReasonDialog
+                open={unlinkOpen}
+                title="Unlink this showroom customer ID?"
+                message={`${identity.branch_code || 'This showroom'} ID ${identity.customer_id || ''} will stop sharing a profile with the other showroom IDs the mobile number linked. `
+                    + 'Customer records are never merged or deleted, and the change is audited and reversible.'}
+                reasonLabel="Why (required)"
+                placeholder="For example: mother and daughter share one number."
+                maxLength={1000}
+                error={unlinkError || undefined}
+                confirmLabel="Unlink"
+                cancelLabel="Keep linked"
+                tone="danger"
+                busy={unlinking}
+                onConfirm={submitUnlink}
+                onCancel={() => { setUnlinkOpen(false); setUnlinkError(''); }}
+            />
         </PageContainer>
     );
 }

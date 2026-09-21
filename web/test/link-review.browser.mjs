@@ -8,8 +8,10 @@
  * note that eligible purchases still count source links only, the Link review
  * tab's aria-controls wiring (no dangling id before its panel mounts), the
  * confirmed (no longer provisional) link policy line, the link drawer's dirty
- * guard, unlink, the Kitty tab, an RSO's refusal, and a link request key built
- * without crypto.randomUUID (an unsecured LAN origin).
+ * guard, unlink, the Kitty tab, the Customer records tab (OB-23 (4): the admin
+ * review list of profiles auto-linked by mobile where the names differ), an
+ * RSO's refusal, and a link request key built without crypto.randomUUID (an
+ * unsecured LAN origin).
  *
  *   SUNAAR_QA_BASE=http://127.0.0.1:5470 node web/test/link-review.browser.mjs
  * Optional SUNAAR_QA_EVIDENCE_DIR writes link-review-browser.json and, on a
@@ -70,11 +72,28 @@ const policy = { roles: ['super_admin', 'admin'], provisional: false, second_app
 const review = (params) => {
     const type = params.get('type') || 'bill';
     const state = params.get('state') || 'open';
-    const summary = type === 'bill'
-        ? { open: { ambiguous: 1, blank_customer: 1, customer_not_in_master: 0 }, resolved: { ambiguous: 0, blank_customer: 0, customer_not_in_master: 0, source_linked: 1 }, open_total: 2, resolved_total: 1 }
-        : { open: { customer_not_in_master: 1 }, resolved: { customer_not_in_master: 0, source_linked: 0 }, open_total: 1, resolved_total: 0 };
+    let summary;
+    if (type === 'bill') {
+        summary = { open: { ambiguous: 1, blank_customer: 1, customer_not_in_master: 0 }, resolved: { ambiguous: 0, blank_customer: 0, customer_not_in_master: 0, source_linked: 1 }, open_total: 2, resolved_total: 1 };
+    } else if (type === 'customer_identity') {
+        summary = { open: { name_differs: 2 }, resolved: { name_differs: 0, source_linked: 1 }, open_total: 2, resolved_total: 1 };
+    } else {
+        summary = { open: { customer_not_in_master: 1 }, resolved: { customer_not_in_master: 0, source_linked: 0 }, open_total: 1, resolved_total: 0 };
+    }
     let rows;
-    if (type === 'kitty_account') {
+    if (type === 'customer_identity') {
+        /* OB-23 (4). Two records one real mobile put in one profile under
+           clearly different names, plus one already corrected. A corrected
+           record has LEFT the automatic group, so the API sends
+           group_records: null - the cell must say so, never "0 records". */
+        rows = [identityRow('7/0960', '0960', 'Vipin Kumar', '9811112222', '2024-06-01', 'CHK'),
+            identityRow('8/0961', '0961', 'Sunita Devi', '9811112222', '2024-06-02', 'DLK'),
+            identityRow('9/0962', '0962', 'Corrected Synthetic', '9833334444', '2024-06-03', 'NRB', {
+                reason: 'source_linked', group_records: null, link_method: 'manual',
+                current: { link_method: 'unlinked', customer: null },
+                override: { id: '7', action: 'unlink', reason: 'Mother and daughter share one number', actor_name: 'Synthetic admin', created_at: '2026-09-20T06:00:00.000Z' },
+            })];
+    } else if (type === 'kitty_account') {
         rows = [{ entity_type: 'kitty_account', entity_key: '7/0555/G9/00091/2025-01-01', branch_id: 7, branch_code: 'CHK', branch_name: 'Synthetic showroom seven',
             scheme_account_no: '00091', scheme_group_id: 'G9', enrollment_date: '2025-01-01', account_close_date: null, group_status: 'Active', seen_now: true,
             is_actionable: true, reason: 'customer_not_in_master', current: { link_method: 'none', customer: null }, override: null,
@@ -94,6 +113,16 @@ const review = (params) => {
     return { rows, total: rows.length, page: 1, perPage: 15, pages: 1, type, filters: {}, summary, sections: { candidates: 'ok' }, policy,
         roster_basis: 'active_showrooms_only', contact_masked: false, bills_as_of: '2026-09-19T02:00:00.000Z', stale: false };
 };
+/* One showroom customer record in the auto-linked-by-mobile review list. */
+const identityRow = (key, code, name, mobile, created, branchCode, extra = {}) => ({
+    entity_type: 'customer_identity', entity_key: key, branch_id: Number(key.split('/')[0]), branch_code: branchCode,
+    branch_name: `Synthetic showroom ${branchCode}`, reason: 'name_differs',
+    current: { link_method: 'direct', customer: { unique_customer_id: key, customer_id: code, customer_name: name } },
+    override: null,
+    source_customer: { unique_customer_id: key, customer_id: code, customer_name: name, mobile, created_date: created, in_master: true },
+    group_records: 2, link_method: 'mobile', candidates: [], ...extra,
+});
+
 const history = { rows: [
     { id: '2', action: 'unlink', customer: null, previous: { link_method: 'manual', customer: { unique_customer_id: '7/0012', customer_id: '0012', customer_name: 'Asha Synthetic' } },
         reason: 'Hold until confirmed', actor_name: 'Synthetic owner', created_at: '2026-09-18T07:00:00.000Z' },
@@ -254,9 +283,51 @@ try {
     await page.getByText('Kitty A/C 00091', { exact: true }).first().waitFor();
     await page.getByText(/ID 0555 · Kitty only synthetic/).first().waitFor();
     assert.ok(report.reviewRequests.some((entry) => entry.type === 'kitty_account'));
+
+    /* 4b. OB-23 (4): the auto-linked-by-mobile list is reachable in the app.
+       Before this it existed only in the API: the Record type control offered
+       Bills and Kitty accounts alone, and an identity row reaching the drawer
+       would have been titled "Kitty A/C undefined". */
+    const linksPanel = page.locator('#customer-directory-panel-links');
+    await linksPanel.getByRole('combobox', { name: 'Record type', exact: true }).click();
+    await page.getByRole('option', { name: 'Customer records', exact: true }).click();
+    await page.getByText('Customer ID 0960', { exact: true }).first().waitFor();
+    assert.ok(report.reviewRequests.some((entry) => entry.type === 'customer_identity'), 'the page asks for the identity list');
+    assert.equal(await page.getByText(/Kitty A\/C undefined/).count(), 0, 'an identity row is never titled as a Kitty account');
+    const identityTable = linksPanel.locator('table').first();
+    const vipinRow = identityTable.locator('tbody tr', { hasText: 'Customer ID 0960' }).first();
+    const vipinText = (await vipinRow.innerText()).replace(/\s+/g, ' ');
+    assert.match(vipinText, /Vipin Kumar/, `the name on the record is shown: ${vipinText}`);
+    assert.match(vipinText, /2 records on this mobile/, `the group size is shown: ${vipinText}`);
+    assert.match(vipinText, /Auto-linked by mobile, names differ clearly/, `the reason reads in words: ${vipinText}`);
+    assert.match(vipinText, /Linked by mobile/, `the current state is said in identity words: ${vipinText}`);
+    /* A corrected record has left the automatic group: a missing figure, never 0. */
+    const correctedText = (await identityTable.locator('tbody tr', { hasText: 'Customer ID 0962' }).first().innerText()).replace(/\s+/g, ' ');
+    assert.match(correctedText, /Not in an automatic group/, `a corrected record says so: ${correctedText}`);
+    assert.doesNotMatch(correctedText, /0 records on this mobile/, `never a zero group: ${correctedText}`);
+    /* The list splits nothing by itself: an admin does it, with a reason, in
+       the shared drawer - and an identity link is cross-showroom on purpose. */
+    await vipinRow.getByRole('button', { name: 'Unlink Customer ID 0960', exact: true }).click();
+    const identityDrawer = page.getByRole('dialog', { name: 'Unlink Customer ID 0960', exact: true });
+    await identityDrawer.waitFor();
+    await identityDrawer.getByText('Mobile group', { exact: true }).waitFor();
+    await identityDrawer.getByText(/This customer record then stands on its own/).waitFor();
+    assert.equal(await identityDrawer.getByText(/A record links only to a customer of its own showroom/).count(), 0,
+        'the same-showroom rule is not claimed for an identity link');
+    const writesBeforeIdentity = report.writes.length;
+    await identityDrawer.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await identityDrawer.waitFor({ state: 'hidden' });
+    assert.equal(report.writes.length, writesBeforeIdentity, 'opening and cancelling writes nothing');
+    await page.getByText(/A customer record may be linked to a record of ANY showroom/).first().waitFor();
+    report.checks.push({ step: 'customer records: the auto-linked-by-mobile review list', status: 'pass' });
+
+    /* Back to Kitty accounts for the not-configured state below. */
+    await linksPanel.getByRole('combobox', { name: 'Record type', exact: true }).click();
+    await page.getByRole('option', { name: 'Kitty accounts', exact: true }).click();
+    await page.getByText('Kitty A/C 00091', { exact: true }).first().waitFor();
     await page.locator('#customer-directory-panel-links').getByRole('textbox', { name: 'Find record', exact: true }).fill('nocfg');
     await page.getByText(/Link corrections are not configured on this database yet/).waitFor();
-    await page.getByText('Link Corrections Not Configured', { exact: true }).first().waitFor();
+    await page.getByText('Link corrections not configured', { exact: true }).first().waitFor();
     report.checks.push({ step: 'Kitty accounts and the not-configured state', status: 'pass' });
 
     /* 5. Back to customers keeps the list; the unlinked notice opens the review with the invoice. */

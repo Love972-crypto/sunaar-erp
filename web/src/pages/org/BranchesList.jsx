@@ -18,6 +18,7 @@ import { businessToday } from '../../utils/salesReporting.js';
 import { orgCount, orgFullCount } from './orgReportModel.js';
 import { BRANCH_STATUS_OPTIONS, branchStatus, branchTitle, branchForm, branchFingerprint, branchRecordFingerprint, branchPayload, validateBranchForm, branchFilters, branchFilterParams, branchMapUrl, branchLinkingNotice, emptyBranchDraft, sanitizeBranchDraft } from './branchModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
+import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
 import '../../styles/org-pages.css';
 
 const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
@@ -203,7 +204,7 @@ function BranchDirectory({ actorKey }) {
                     { label: 'Location', value: row.location || 'Not recorded' }, { label: 'City', value: row.city || 'Not recorded' }, { label: 'State', value: row.state || 'Not recorded' }, { label: 'Status', value: branchStatus(row.is_active) },
                 ]} />}
                 expanded={expanded} onExpandedChange={setExpanded} expandLabel={(row) => `${row.code || 'showroom'} details`} renderExpandedRow={(row) => <dl className="org-branches-details"><div><dt>Address</dt><dd>{row.address || 'Not recorded'}</dd></div><div><dt>Map</dt><dd>{mapLink(row.gmap_link)}</dd></div></dl>}
-                emptyTitle={activeFilters.length ? 'No Showrooms Match These Filters' : 'No Showrooms Yet'} emptyMessage="Change the filters or add a showroom to the registry."
+                emptyTitle={activeFilters.length ? 'No showrooms match these filters' : 'No showrooms yet'} emptyMessage="Change the filters or add a showroom to the registry."
                 pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
         </SectionCard>
         <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit showroom' : 'Add showroom'} sub="Keep address details current. Active status controls operational roster inclusion."
@@ -226,6 +227,10 @@ function BranchDirectory({ actorKey }) {
                 <p className="org-report-note">{drawer.editing ? 'Inactive showrooms remain in this registry and are excluded from operational showroom lists. Unrecorded status stays unchanged unless you select a status.' : 'New showrooms join the active roster. Registration does not establish a trading date.'}</p>
                 {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
             </form>
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this record and when, from audit.entity_change_events. The panel
+                repeats this screen's admin scope itself, so it can only ever narrow it. */}
+            {drawer.editing && <EntityHistoryPanel entityType="branch" entityId={drawer.editing.id} recordLabel="this showroom" />}
         </FormDrawer>
         <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard showroom changes?" message="Your unsaved showroom changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
             onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />

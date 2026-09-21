@@ -262,7 +262,11 @@ const dashboardStub = ({ kpiRows, gridRows, rsoRows = [] }) => {
         calls.push({ sql, params });
         if (GRID_SQL.test(sql)) return { rows: gridRows };
         if (/AS bills_fully_returned/.test(sql)) return { rows: kpiRows };
-        if (/LIMIT 10\b/.test(sql)) return { rows: rsoRows };
+        /* PREMISE CHANGED (owner decision 20-Sep-2026, batch 14): the RSO board
+           lists EVERY salesperson with a true roll-up underneath, so the
+           statement that used to end in LIMIT 10 is now one GROUPING SETS read
+           over the rso_bills CTE. It is routed on that CTE instead. */
+        if (/FROM rso_bills/.test(sql)) return { rows: rsoRows };
         throw new Error(`Unexpected SQL in CRM dashboard test: ${sql}`);
     };
     return { calls, query };
@@ -287,8 +291,15 @@ test('CRM dashboard: a manager-scoped statement binds exactly 3 params and an em
                 walked_in: null, converted: null, kitty_count: null, bills: null, gross_value: null, net_value: null,
                 return_value: null, bills_with_return: null, coverage_state: 'no_observed_source' },
         ],
-        rsoRows: [{ rso_name: 'Synthetic RSO', rso_emp_code: '90001', bills: 2, customers: 1,
-            net_value: '900.00', return_value: '100.00', bills_with_return: 1 }],
+        /* roll_level 0 is one salesperson; roll_level 1 is the roll-up of
+           every non-ADMIN row, which is where the board's own total comes
+           from (never the sum of the listed rows: customers is DISTINCT). */
+        rsoRows: [
+            { roll_level: 0, is_admin: false, rso_name: 'Synthetic RSO', rso_emp_code: '90001', rso_count: 1,
+                bills: 2, customers: 1, net_value: '900.00', return_value: '100.00', bills_with_return: 1 },
+            { roll_level: 1, is_admin: false, rso_name: null, rso_emp_code: null, rso_count: 1,
+                bills: 2, customers: 1, net_value: '900.00', return_value: '100.00', bills_with_return: 1 },
+        ],
     });
 
     const data = await withQueries(stub.query, () => dashboardOverview({ user: manager, ...RANGE }));
@@ -318,8 +329,12 @@ test('CRM dashboard: a manager-scoped statement binds exactly 3 params and an em
 
     const kpi = stub.calls.find(({ sql }) => /AS bills_fully_returned/.test(sql));
     assert.match(kpi.sql, /b\._branch_id = ANY\(\$3::int\[\]\)/, 'KPI bills follow the same showroom scope');
-    const rso = stub.calls.find(({ sql }) => /LIMIT 10\b/.test(sql));
-    assert.match(rso.sql, /COUNT\(DISTINCT b\.linked_unique_customer_id\)::int\s+AS customers/);
+    const rso = stub.calls.find(({ sql }) => /FROM rso_bills/.test(sql));
+    /* The CTE projects the linked key; the aggregate counts it DISTINCT, so a
+       shopper billed by several salespeople counts once in the roll-up. */
+    assert.match(rso.sql, /b\.linked_unique_customer_id,/);
+    assert.match(rso.sql, /COUNT\(DISTINCT linked_unique_customer_id\)::int\s+AS customers/);
+    assert.doesNotMatch(rso.sql, /\bLIMIT\b/, 'every salesperson who billed in the window is listed');
 
     assert.deepEqual(data.branches.map((row) => row.branch_id), [1, 18]);
     const [observed, empty] = data.branches;
@@ -341,6 +356,12 @@ test('CRM dashboard: a manager-scoped statement binds exactly 3 params and an em
     assert.equal(data.kpis.return_pct, null);
     assert.deepEqual(data.rsos[0], { rso_name: 'Synthetic RSO', rso_emp_code: '90001', bills: 2, customers: 1,
         net_value: '900.00', return_value: '100.00', bills_with_return: 1 });
+    assert.equal(data.rsos.length, 1, 'the roll-up row is never listed as a salesperson');
+    assert.deepEqual(data.rso_totals, { rsos: 1, bills: 2, customers: 1,
+        net_value: '900.00', return_value: '100.00', bills_with_return: 1 });
+    /* Missing is not zero: ADMIN billed nothing in this window, so the counter
+       line is null rather than a row of zeros. */
+    assert.equal(data.rso_admin_counter, null);
     /* U261 (OQ-03): the response names what its registration figures rest on. */
     assert.equal(REGISTRATION_BASIS, 'crm_customer_created_date');
     assert.equal(data.basis, 'crm_customer_created_date');

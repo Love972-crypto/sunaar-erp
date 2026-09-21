@@ -20,7 +20,13 @@
  * roster showroom missing from the build gets the "Built for X of Y
  * showrooms · missing" notice above the totals, a "No data for this date"
  * row (never zeros) and a "no data" dropdown entry, at 360 and 1440; picking
- * it shows the "No data for this date" state. U095: the showroom and
+ * it shows the "No data for this date" state.
+ * OB-13 (owner decision 20-Sep-2026): a CLOSED showroom keeps its historical
+ * ledger rows, so for a PAST date the Showroom dropdown offers it labelled
+ * "<code> - <name> - Closed showroom" and its rows stay reachable; for today
+ * or a future date it is not offered at all, and a closed showroom left
+ * selected falls back to All showrooms instead of leaving a dangling chip.
+ * A closed showroom never gains ordering scope (the server reads the roster). U095: the showroom and
  * anomalies heads are the shared DisclosureButton (.app-disclosure), their
  * aria-expanded toggles, and the no-issues head carries no aria-expanded.
  * Writes: only POST
@@ -77,6 +83,18 @@ const BRANCHES = [
 let ledgerMode = 'ok';          // ok | hold | fail500 | unauth401
 let anomalyMode = 'missing';    // missing | issues
 let coverageMode = 'complete';  // complete | missing (D04 is on the roster, open, and the build missed it)
+/* OB-13: E05 is CLOSED (core.branches.is_active = FALSE). The server offers it
+   in branch_options only for a date already past, carrying closed: true; for
+   today or later it is left out entirely. */
+let closedMode = false;
+const CLOSED_BRANCH = { _branch_id: 5, branch_code: 'E05', branch_name: 'Epsilon', cats: ['gold-plain'] };
+/* Today in IST, exactly as the page computes it, so "past" means the same on
+   both sides of the fixture whatever day this runs on. */
+const istToday = () => {
+    const ist = new Date(Date.now() + (5 * 60 + 30) * 60 * 1000);
+    return `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(ist.getUTCDate()).padStart(2, '0')}`;
+};
+const closedOffered = (date) => closedMode && String(date) < istToday();
 const MISSING_ROSTER = [{ id: 4, code: 'D04', name: 'Delta' }];
 const unexpectedWrites = [];
 let verification = true;
@@ -100,7 +118,10 @@ const ledgerBody = (url) => {
     const branchId = Number(url.searchParams.get('branchId')) || null;
     const mainCategory = url.searchParams.get('mainCategory') || null;
     const q = (url.searchParams.get('q') || '').toLowerCase();
-    const all = BRANCHES.filter((b) => !branchId || b._branch_id === branchId).map((b, i) => ({
+    /* A closed showroom keeps its historical rows, so it is in the register
+       for a past date exactly like any other showroom with rows. */
+    const dated = closedOffered(url.searchParams.get('date')) ? [...BRANCHES, CLOSED_BRANCH] : BRANCHES;
+    const all = dated.filter((b) => !branchId || b._branch_id === branchId).map((b, i) => ({
         _branch_id: b._branch_id, branch_code: b.branch_code, branch_name: b.branch_name,
         open_pcs: 40, close_pcs: 44, open_net_weight: 20, close_net_weight: 24,
         recon_status: i === 1 ? 'WARN' : 'OK',
@@ -137,17 +158,20 @@ const ledgerBody = (url) => {
         branch_total: all.length, filters: { branchId, mainCategory, q: q || null }, totals,
         receipt_verification: { available: verification, basis: 'synthetic' },
         branches: matching,
-        branch_options: branchOptions(),
+        branch_options: branchOptions(url.searchParams.get('date')),
         coverage: coverageOf(branchId),
         anomalies, computed_at: COMPUTED,
     };
 };
 
 /* Every showroom with rows for the date plus the missing roster showroom,
-   whatever the filters (as the server sends them). */
-const branchOptions = () => [
-    ...BRANCHES.map(({ _branch_id, branch_code, branch_name }) => ({ _branch_id, branch_code, branch_name, no_data: false })),
-    ...(coverageMode === 'missing' ? MISSING_ROSTER : []).map((m) => ({ _branch_id: m.id, branch_code: m.code, branch_name: m.name, no_data: true })),
+   whatever the filters (as the server sends them). Every entry carries the
+   OB-13 `closed` flag, as ledger.controller.js does. */
+const branchOptions = (date) => [
+    ...BRANCHES.map(({ _branch_id, branch_code, branch_name }) => ({ _branch_id, branch_code, branch_name, no_data: false, closed: false })),
+    ...(closedOffered(date) ? [{ _branch_id: CLOSED_BRANCH._branch_id, branch_code: CLOSED_BRANCH.branch_code,
+        branch_name: CLOSED_BRANCH.branch_name, no_data: false, closed: true }] : []),
+    ...(coverageMode === 'missing' ? MISSING_ROSTER : []).map((m) => ({ _branch_id: m.id, branch_code: m.code, branch_name: m.name, no_data: true, closed: false })),
 ];
 const coverageOf = (branchId) => {
     const expected = [...BRANCHES.map((b) => b._branch_id), ...(coverageMode === 'missing' ? MISSING_ROSTER.map((m) => m.id) : [])]
@@ -193,7 +217,7 @@ try {
                 return route.fulfill({ status: 404, json: {
                     error: 'No ledger rows match the showroom or category filter for this date', date: url.searchParams.get('date'),
                     ledger_built: true, filters: { branchId: 4, mainCategory: url.searchParams.get('mainCategory') },
-                    coverage: coverageOf(4), branch_options: branchOptions(),
+                    coverage: coverageOf(4), branch_options: branchOptions(url.searchParams.get('date')),
                 } });
             }
             if (ledgerMode === 'filtered404' && (url.searchParams.get('branchId') || url.searchParams.get('mainCategory'))) {
@@ -645,7 +669,60 @@ try {
     coverageMode = 'complete';
     check('a roster showroom the build missed: "Built for 3 of 4 showrooms · missing: D04" above the totals, one "No data for this date" row with no figures, a "no data" dropdown entry whose 404 reads "No data for this date", at 360 and 1440');
 
-    /* ─── 10. A 401 signs the user out through the shared client ─────── */
+    /* ─── 10. OB-13: a closed showroom, past dates only ─────────── */
+    /* Owner decision 20-Sep-2026: "a closed showroom is shown in the dropdown
+       for past dates labelled Closed showroom, never for today or a future
+       date, and it never gets new ordering scope." The backend contract
+       (ledger.controller.js: b.is_active on both branch reads, closed on every
+       branch_options entry, offered only when the date is strictly before
+       today IST) is covered by ledgerPagination; this is the visible half. */
+    closedMode = true;
+    await freshPage();
+    await open();
+    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
+    await desktopBar().getByRole('combobox', { name: 'Showroom' }).click();
+    const closedOption = page.getByRole('option', { name: 'E05 · Epsilon · Closed showroom', exact: true });
+    await closedOption.waitFor();
+    assert.equal(await closedOption.count(), 1, 'A closed showroom is offered for a past date, labelled "Closed showroom".');
+    /* The wording is the label, not a second "no data" note, and no OTHER
+       showroom picked it up. */
+    const pastOptionLabels = await page.getByRole('option').allInnerTexts();
+    report.measurements.closedShowroomOptions = pastOptionLabels;
+    assert.equal(pastOptionLabels.filter((label) => label.includes('Closed showroom')).length, 1,
+        `Exactly one option carries the closed label: ${JSON.stringify(pastOptionLabels)}`);
+    assert.ok(pastOptionLabels.some((label) => label.trim() === 'A01 · Alpha'), 'An open showroom keeps its plain label.');
+    /* Its historical rows stay reachable: picking it asks for branchId=5. */
+    await Promise.all([
+        waitForLedger((url) => url.searchParams.get('branchId') === '5'),
+        closedOption.click(),
+    ]);
+    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
+    assert.match(await desktopBar().getByRole('combobox', { name: 'Showroom' }).innerText(), /E05 · Epsilon · Closed showroom/,
+        'The control keeps the closed label while the closed showroom is selected.');
+    assert.match(await ledgerPage().locator('.ledger-total__label').innerText(), /E05 · Epsilon · Closed showroom/,
+        'and the figures on screen say which showroom they answer for.');
+
+    /* TODAY: the server does not offer it, and the page must not carry it over
+       from the remembered list — nothing current may be filed against a closed
+       showroom. The dangling selection falls back to All showrooms. */
+    await page.goto(`${base}/stock/daily-ledger?date=${istToday()}`, { waitUntil: 'domcontentloaded' });
+    await ledgerPage().getByText('Verified inward', { exact: true }).waitFor();
+    await desktopBar().getByRole('combobox', { name: 'Showroom' }).click();
+    await page.getByRole('option', { name: 'A01 · Alpha', exact: true }).waitFor();
+    const todayOptionLabels = await page.getByRole('option').allInnerTexts();
+    report.measurements.closedShowroomOptionsToday = todayOptionLabels;
+    assert.equal(todayOptionLabels.filter((label) => label.includes('Closed showroom')).length, 0,
+        `A closed showroom is never offered for today: ${JSON.stringify(todayOptionLabels)}`);
+    assert.equal(todayOptionLabels.filter((label) => label.includes('E05')).length, 0,
+        'not even unlabelled, and not from the remembered list');
+    await page.keyboard.press('Escape');
+    assert.match(await desktopBar().getByRole('combobox', { name: 'Showroom' }).innerText(), /All showrooms/,
+        'A closed showroom left selected falls back to All showrooms, never a dangling "Showroom 5" chip.');
+    assert.doesNotMatch(await ledgerPage().innerText(), /Showroom 5/, 'and no fallback id leaks into the page.');
+    closedMode = false;
+    check('OB-13: a closed showroom is offered for a PAST date labelled "Closed showroom" with its rows reachable, is not offered for today, and a stale selection falls back to All showrooms');
+
+    /* ─── 11. A 401 signs the user out through the shared client ───── */
     ledgerMode = 'unauth401';
     await freshPage();
     await open();

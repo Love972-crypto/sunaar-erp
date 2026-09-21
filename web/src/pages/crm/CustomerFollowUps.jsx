@@ -544,7 +544,7 @@ function PreviousRemarks({ detailQ, dispositions }) {
         loading={detailQ.loading && !detailQ.error} onRetry={() => detailQ.refetch()}
         error={detailQ.error || allMissing ? 'Earlier remarks could not load.' : null}
         empty={Boolean(context) && remarks.length === 0 && missing.length === 0}
-        emptyTitle="No Earlier Remarks" emptyMessage="Calls from this customer's other follow-ups and scheme calling appear here.">
+        emptyTitle="No earlier remarks" emptyMessage="Calls from this customer's other follow-ups and scheme calling appear here.">
         {/* D-Calling-workspace-mobile-12: a coverage notice wears the provenance
             ice, so it reads as "part of this list is missing" and not as one
             more grey explanation. */}
@@ -1096,7 +1096,7 @@ function TaskDetail({ row, onSaved, initialAction = null, layout = 'panel', foot
                 { key: 'reason', label: 'Remark / Reason', render: (item) => <span className="customer360-remark">{item.remark || item.reason || 'No remark'}</span> },
                 { key: 'change', label: 'Change', render: (item) => <span className="customer360-remark">{historyChange(item)}</span> },
                 { key: 'after_state', label: 'Task State', render: historyTaskState },
-            ]} emptyTitle="No Activity Records" emptyMessage="New actions append an actor-attributed history record."
+            ]} emptyTitle="No activity records" emptyMessage="New actions append an actor-attributed history record."
             mobileCard={(item) => <MobileDataCard title={historyLabel(item)} meta={`${customerDate(item.created_at, true)} · ${item.actor_name || 'Not recorded'}`} fields={[
                 { label: 'Outcome', value: item.business_outcome ? [labelOf(OUTCOME_LABELS, item.business_outcome), dispositionLabel(item.disposition, dispositionNames)].filter(Boolean).join(' · ') : '—' },
                 { label: 'Remark', value: item.remark || item.reason || 'No remark' }, { label: 'Change', value: historyChange(item) },
@@ -1374,7 +1374,7 @@ function ThankYouBackfill({ showroomOptions, onClose, onGenerated }) {
                             { key: 'already_tasked', label: 'Already tasked', align: 'right', render: (row) => (row.coverage ? customerCount(row.already_tasked) : 'No data') },
                             { key: 'excluded', label: 'Excluded', align: 'right', render: (row) => (row.coverage ? customerCount(excludedTotal(row.excluded)) : 'No data') },
                         ]}
-                        emptyTitle="No Showrooms" emptyMessage="No active showroom is in this preview."
+                        emptyTitle="No showrooms" emptyMessage="No active showroom is in this preview."
                         mobileCard={(row) => <MobileDataCard title={row.code} meta={row.name} fields={[
                             { label: 'To create', value: row.coverage ? customerCount(row.candidates) : 'No data' },
                             { label: 'Already tasked', value: row.coverage ? customerCount(row.already_tasked) : 'No data' },
@@ -1388,7 +1388,7 @@ function ThankYouBackfill({ showroomOptions, onClose, onGenerated }) {
                             { key: 'assignee_name', label: 'Assigned to', render: (row) => row.assignee_name || 'Open for the showroom' },
                             { key: 'due_at', label: 'Due · IST', render: (row) => <div className="customer360-cell"><span>{stamp(row.due_at)}</span>{row.overdue_on_creation && <small className="customer360-error">Past due on creation</small>}</div> },
                         ]}
-                        emptyTitle="Nothing To Create" emptyMessage="Every purchase and new Kitty account in this range already has a task or is excluded."
+                        emptyTitle="Nothing to create" emptyMessage="Every purchase and new Kitty account in this range already has a task or is excluded."
                         pagination={{ page: preview.page || page, pageCount: preview.pages || 0, totalRecords: preview.total || 0, onChange: setPage, loading: previewQ.isFetching }}
                         mobileCard={(row) => <MobileDataCard title={row.customer_name || row.customer_code} meta={`${row.branch_code} · ${calendarLabel(row.event_date)}`} fields={[
                             { label: 'Source', value: THANK_YOU_SOURCE_LABELS[row.source_type] || customerStatus(row.source_type) },
@@ -1590,7 +1590,7 @@ function FollowUpMis({ filters, showroomOptions, assigneeLabel }) {
             { key: 'attempts', label: 'Attempts', align: 'right', render: (row) => customerCount(row.attempts) },
         ]} rows={Object.entries(data?.outcomes || {}).map(([outcome, attempts]) => ({ outcome, attempts }))}
             getRowId={(row) => row.outcome} loading={busy} error={query.error ? 'Outcomes could not load.' : null} onRetry={() => query.refetch()}
-            emptyTitle="No Attempts In This Period" emptyMessage="No call was logged in the applied window."
+            emptyTitle="No attempts in this period" emptyMessage="No call was logged in the applied window."
             mobileCard={(row) => <MobileDataCard title={labelOf(OUTCOME_LABELS, row.outcome)} fields={[{ label: 'Attempts', value: customerCount(row.attempts) }]} />} />
         <AppDataTable caption="Agent workload in the period" columns={[
             { key: 'name', label: 'Agent', render: (row) => <div className="customer360-cell"><span>{row.name}</span><small>{ACTOR_LABELS[row.actor_type] || 'Not recorded'}</small></div> },
@@ -1601,7 +1601,7 @@ function FollowUpMis({ filters, showroomOptions, assigneeLabel }) {
             { key: 'unique_customers', label: 'Customers', align: 'right', render: (row) => customerCount(row.unique_customers) },
         ]} rows={agents.slice((agentPage - 1) * 15, agentPage * 15)} getRowId={(row) => row.key}
             loading={busy} error={query.error ? 'Agent workload could not load.' : null} onRetry={() => query.refetch()}
-            emptyTitle="No Agents In This Period" emptyMessage="No task or attempt is recorded for the applied filters."
+            emptyTitle="No agents in this period" emptyMessage="No task or attempt is recorded for the applied filters."
             pagination={{ page: agentPage, pageCount: Math.ceil(agents.length / 15), totalRecords: agents.length, onChange: setAgentPage }}
             mobileCard={(row) => <MobileDataCard title={row.name} meta={ACTOR_LABELS[row.actor_type] || 'Not recorded'} fields={[
                 { label: 'Open', value: customerCount(row.open_active) }, { label: 'Overdue', value: customerCount(row.overdue) },
@@ -1620,7 +1620,7 @@ function FollowUpMis({ filters, showroomOptions, assigneeLabel }) {
             { key: 'attempts', label: 'Attempts', align: 'right', render: (row) => customerCount(row.attempts) },
         ]} rows={queues} getRowId={(row) => row.workflow}
             loading={busy} error={query.error ? 'Queues could not load.' : null} onRetry={() => query.refetch()}
-            emptyTitle="No Queues In This Period" emptyMessage="No follow-up queue has work in the applied filters."
+            emptyTitle="No queues in this period" emptyMessage="No follow-up queue has work in the applied filters."
             mobileCard={(row) => <MobileDataCard title={workflowLabel(row.workflow)} meta={row.tasks_counted === false ? 'Calls only · worked on Celebrations' : undefined} fields={[
                 { label: 'Open', value: queueTaskCount(row, 'open_active') }, { label: 'Overdue', value: queueTaskCount(row, 'overdue') },
                 { label: 'Attempts', value: customerCount(row.attempts) },
@@ -1787,7 +1787,7 @@ function DispositionAdmin({ workflowNames, onSaved }) {
                         { key: 'workflows', label: 'Workflows', render: (row) => dispositionWorkflowsText(row.workflows) },
                         { key: 'active', label: 'Status', render: (row) => (row.active === false ? 'Retired' : 'Active') },
                     ]}
-                    emptyTitle="No Added Call Answers" emptyMessage="Every workflow offers the standard eight answers."
+                    emptyTitle="No added call answers" emptyMessage="Every workflow offers the standard eight answers."
                     pagination={{ page, pageCount, totalRecords: additions.length, onChange: setPage }}
                     mobileCard={(row) => <MobileDataCard title={row.label} meta={`Code ${row.value}`} fields={[
                         { label: 'Workflows', value: dispositionWorkflowsText(row.workflows) },
@@ -1801,7 +1801,7 @@ function DispositionAdmin({ workflowNames, onSaved }) {
                 { key: 'label', label: 'Label' },
                 { key: 'standard', label: 'Workflows', render: () => 'All workflows · fixed' },
             ]}
-            emptyTitle="No Standard Answers" emptyMessage="The standard answers could not be shown."
+            emptyTitle="No standard answers" emptyMessage="The standard answers could not be shown."
             mobileCard={(row) => <MobileDataCard title={row.label} meta={`Code ${row.value}`} fields={[{ label: 'Workflows', value: 'All workflows · fixed' }]} />} />
         <p className="customer360-note">The owner&apos;s standard eight answers are offered on every workflow and cannot be edited here.</p>
         {editing && data && <DispositionEditor config={data} workflowNames={workflowNames} onClose={() => setEditing(false)} onSaved={saved} reload={reload} />}
@@ -2200,7 +2200,7 @@ export default function CustomerFollowUps() {
                                 </div>
                             ) : rows.length === 0 ? (
                                 <div className="sov-card__state sov-card__state--empty" role="status">
-                                    <div className="sov-card__state-copy"><strong>No Follow-ups In This Queue</strong><span>Choose another queue, clear a filter or add an internal follow-up.</span></div>
+                                    <div className="sov-card__state-copy"><strong>No follow-ups in this queue</strong><span>Choose another queue, clear a filter or add an internal follow-up.</span></div>
                                 </div>
                             ) : <QueueList rows={rows} selectedId={selectedTaskId} onSelect={selectTask} user={user} leaseMinutes={leaseMinutes} metaText={lastOutcomeText} />}
                         </div>
@@ -2261,7 +2261,7 @@ export default function CustomerFollowUps() {
                         <AppDataTable caption="Today's work queue" columns={workColumns} rows={workData?.rows || []} getRowId={(row) => `${row.source}:${row.source_id}`}
                             loading={workQ.loading && !workQ.error} error={workQ.error ? 'Work queue could not load.' : null} onRetry={() => workQ.refetch()}
                             refreshing={workQ.isFetching && Boolean(workData)}
-                            emptyTitle={workView === 'today' ? 'Nothing Due Today' : 'Nothing Overdue'}
+                            emptyTitle={workView === 'today' ? 'Nothing due today' : 'Nothing overdue'}
                             emptyMessage={workView === 'today' ? 'No follow-up, Kitty callback or occasion is due today in your access.' : 'No follow-up or Kitty callback is past its due day in your access.'}
                             pagination={{ page: workData?.page || workPage, pageCount: workData?.pages || 0, totalRecords: workData?.total || 0, onChange: setWorkPage, loading: workQ.isFetching }}
                             mobileCard={(row) => <MobileDataCard title={row.customer_name || `Customer ${row.customer_code}`} meta={`${WORK_SOURCE_LABELS[row.source] || row.source} · ${row.branch_code}`} fields={[

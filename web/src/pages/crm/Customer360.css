@@ -362,3 +362,13 @@
     .customer360-page .sov-card__toggle { flex-wrap: wrap; }
     .customer360-page .sov-card__sub { flex-basis: 100%; padding-inline-start: var(--space-6); }
 }
+
+/* OB-23 (owner 20-Sep-2026): the linked showroom customer IDs, under the
+   identity facts. Ice-blue is provenance in this app, so the automatic-link
+   notice reuses .customer360-note; the list itself is plain record text. */
+.customer360-identity { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.customer360-identity__list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.customer360-identity__list > li { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
+.customer360-identity__only { margin: 0; color: var(--text-soft); font-size: var(--fs-caption); }
+.customer360-identity__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.customer360-identity__actions .app-btn { min-height: 44px; }

@@ -48,8 +48,8 @@ try {
   const boxes = () => page.locator('.org-report-breakdown .app-data-table__content').evaluateAll(nodes => nodes.map(node => ({ y: node.getBoundingClientRect().y, height: node.getBoundingClientRect().height })));
   await page.locator('#org-report-roles .is-loading').waitFor(); const loading = await boxes(); console.log('Loading measured; releasing503');
   const response = page.waitForResponse(value => value.url().includes('/api/org/dashboard') && value.status() === 503, { timeout: 30000 }); mode = 'error'; release(); await response;
-  await page.locator('#org-report-roles').getByText('Could Not Load Records', { exact: true }).waitFor(); const error = await boxes(); console.log('Error measured; retryingempty');
-  mode = 'empty'; await page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click(); await page.getByRole('strong').filter({ hasText: 'No Employee Users Yet' }).waitFor(); const empty = await boxes();
+  await page.locator('#org-report-roles').getByText('Could not load records', { exact: true }).waitFor(); const error = await boxes(); console.log('Error measured; retryingempty');
+  mode = 'empty'; await page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click(); await page.getByRole('strong').filter({ hasText: 'No employee users yet' }).waitFor(); const empty = await boxes();
   for(let i=0;i<loading.length;i++) { assert.ok(Math.abs(loading[i].height-error[i].height)<=2); assert.ok(Math.abs(error[i].height-empty[i].height)<=2); assert.ok(Math.abs(loading[i].y-error[i].y)<=2); assert.ok(Math.abs(error[i].y-empty[i].y)<=2); }
   report.checks.push({ width, compactStates: { loading, error, empty } });
  }

@@ -112,7 +112,7 @@ try{
     await section.getByText(/pcs still committed/).waitFor();
     assert.equal(await section.getByRole('button',{name:'Record receipt',exact:true}).isDisabled(),true,'pending_approval orders cannot record receipts');
     orderStatus='completed';report.flows.push('Record receipt is disabled until the order is sent to the vendor.');
-    mode='empty';await page.reload();await page.getByRole('table',{name:'Order receipts'}).getByText('No Receipts Recorded').waitFor();report.flows.push('Empty state retains receipt table and pager.');
+    mode='empty';await page.reload();await page.getByRole('table',{name:'Order receipts'}).getByText('No receipts recorded').waitFor();report.flows.push('Empty state retains receipt table and pager.');
     mode='error';await page.reload();await page.getByText('Receipt controls are temporarily unavailable.').waitFor();report.flows.push('Load error presents source message and retry in receipt region.');
     assert.deepEqual(report.failures,[]);
 }finally{await browser.close();await fs.writeFile(path.join(output,'receipts-browser.json'),JSON.stringify(report,null,2));}

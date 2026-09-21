@@ -1250,7 +1250,13 @@ pgTest('overdue view on real rows: IST-day boundaries, outstanding pieces, summa
 
         const summary = await summarizeOrderExceptions(normalizeExceptionFilters({ overdue: 'true' }), ADMIN, { now: NOW });
         const counts = Object.fromEntries(summary.types.map((type) => [type.type, [type.count, type.overdue]]));
-        assert.deepEqual(counts, { receipt_awaiting_verification: [1, 1], vendor_confirmation_overdue: [3, 3], vendor_dispatch_overdue: [1, 1] });
+        /* Four SLA-bearing types since GAP-01 part 2 (OWNER_DECISIONS batch 15,
+           21-Sep): receipt_awaiting_stock_proof gained STOCK_PROOF_SLA_DAYS, so
+           ?overdue=true now summarises it too. This fixture has no verified
+           receipt still awaiting stock proof, so it is present at zero — the
+           summary lists every SLA-bearing type, and a type at zero is not the
+           same as a missing type. */
+        assert.deepEqual(counts, { receipt_awaiting_verification: [1, 1], receipt_awaiting_stock_proof: [0, 0], vendor_confirmation_overdue: [3, 3], vendor_dispatch_overdue: [1, 1] });
         assert.equal(summary.overdue_total, 5);
 
         /* The ageing grid counts the same overdue orders for the same stages. */

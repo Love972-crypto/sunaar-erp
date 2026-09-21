@@ -112,17 +112,17 @@ try {
         const stage = page.locator('.training-library-stage');
         await stage.locator('.training-card-skeleton-grid').waitFor();
         const loadingHeight = await stage.evaluate(node => node.getBoundingClientRect().height);
-        mode = 'error'; releaseRead(); await page.getByRole('heading', { name: 'Could Not Load Resources' }).waitFor();
+        mode = 'error'; releaseRead(); await page.getByRole('heading', { name: 'Could not load resources' }).waitFor();
         const errorHeight = await stage.evaluate(node => node.getBoundingClientRect().height);
         mode = 'empty'; await page.getByRole('button', { name: 'Try again', exact: true }).click();
-        await page.getByRole('heading', { name: 'No Matching Resources' }).waitFor();
+        await page.getByRole('heading', { name: 'No matching resources' }).waitFor();
         const emptyHeight = await stage.evaluate(node => node.getBoundingClientRect().height);
         assert.equal(errorHeight, loadingHeight); assert.equal(emptyHeight, loadingHeight);
         report.checks.push({ name: 'stable-loading-error-empty', width, height: loadingHeight });
     }
     mode = 'malformed'; await page.goto(`${base}/training?q=malformed`);
-    await page.getByRole('heading', { name: 'Could Not Load Resources' }).waitFor();
-    assert.equal(await page.getByRole('heading', { name: 'No Matching Resources' }).count(), 0);
+    await page.getByRole('heading', { name: 'Could not load resources' }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'No matching resources' }).count(), 0);
     mode = 'success'; await page.getByRole('button', { name: 'Try again', exact: true }).click(); await ready();
     await openFilters();
     await page.getByRole('button', { name: 'Clear search', exact: true }).filter({ visible: true }).click();

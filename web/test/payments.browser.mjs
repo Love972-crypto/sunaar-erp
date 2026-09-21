@@ -245,7 +245,7 @@ try {
             await page.goto(`${base}/payments/others?from=2026-08-01&to=2026-08-31`);
             vouchers = page.getByRole('region', { name: 'Other Amount Voucher Records', exact: true });
             await vouchers.getByRole('button', { name: /Voucher Records/ }).click();
-            await vouchers.getByText('Could Not Load Records', { exact: true }).waitFor();
+            await vouchers.getByText('Could not load records', { exact: true }).waitFor();
             heights.push((await vouchers.locator('.app-data-table').boundingBox()).height);
             assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, `Voucher state height at ${width}`);
             transactionMode = 'success';
@@ -255,7 +255,7 @@ try {
             issuedMode = 'error';
             await page.goto(`${base}/payments/gep?from=2026-08-01&to=2026-08-31`);
             const issued = page.getByRole('region', { name: 'GEP Issued vs Applied', exact: true });
-            await issued.getByText('Could Not Load Records', { exact: true }).waitFor();
+            await issued.getByText('Could not load records', { exact: true }).waitFor();
             issuedMode = 'success';
             await issued.getByRole('button', { name: 'Try again', exact: true }).click();
             await issued.getByText('Source unavailable', { exact: false }).waitFor();

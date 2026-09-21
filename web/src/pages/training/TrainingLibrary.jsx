@@ -263,7 +263,7 @@ function TrainingCatalogue({ actorKey, user }) {
                     {error ? (
                         <section className="training-state glass" role="alert">
                             <IconFile size={24} aria-hidden />
-                            <h2>Could Not Load Resources</h2>
+                            <h2>Could not load resources</h2>
                             <p>{error || 'Could not load training resources. Try again.'}</p>
                             <AppButton variant="secondary" onClick={() => query.refetch()}>
                                 Try again
@@ -272,7 +272,7 @@ function TrainingCatalogue({ actorKey, user }) {
                     ) : result && result.data.length === 0 ? (
                         <section className="training-state glass">
                             <IconBookOpen size={24} aria-hidden />
-                            <h2>{activeFilterCount ? 'No Matching Resources' : 'No Resources Published Yet'}</h2>
+                            <h2>{activeFilterCount ? 'No matching resources' : 'No resources published yet'}</h2>
                             <p>
                                 {activeFilterCount
                                     ? 'Try a shorter search or clear the current filters.'

@@ -41,7 +41,7 @@ import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmWithReasonDialog } from '../../components/ui/ConfirmWithReasonDialog.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    IconBox, IconCheck, IconClock, IconEye, IconRefresh, IconRotate,
+    IconBox, IconCheck, IconClock, IconDownload, IconEye, IconRefresh, IconRotate,
     IconShield, IconTruck, IconX,
 } from '../../components/ui/Icons.jsx';
 import { compactN, fullN } from '../../utils/numberFormat.js';
@@ -50,6 +50,7 @@ import { useRealTimeEvents } from '../../realtime/useRealTimeEvents.js';
 import { OrderPeekDrawer } from '../../components/vendor/OrderPeekDrawer.jsx';
 import { SafeProductImg } from '../../components/vendor/SafeProductImg.jsx';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { downloadBlob, readBlobError } from '../../utils/workbookDownload.js';
 import { isShowroomOrderRole } from '../../utils/permissions.js';
 
 import '../../styles/vendors-pages.css';
@@ -396,6 +397,10 @@ export const VendorOrdersList = () => {
     const [awaitingReceipt, setAwaitingReceipt] = useState(!isVendor && seed.current.outstanding);
     const [page, setPage]           = useState(1);
     const [peekId, setPeekId]       = useState(null);
+    /* Download XLSX (owner decision, thirteenth batch, ref CLEANUP-R4-G1-FU1).
+       The ref is the single-flight guard: `exporting` only paints the button. */
+    const [exporting, setExporting] = useState(false);
+    const exportingRef              = useRef(false);
 
     /* ─── Selection and bulk cancellation ─── */
     const [selected, setSelected] = useState(() => new Set());
@@ -515,6 +520,45 @@ export const VendorOrdersList = () => {
     const awaitingReceiptCount = statsQ.data?.receipts?.completed_awaiting_receipt ?? null;
 
     const load = useCallback(() => { listQ.refetch(); statsQ.refetch(); }, [listQ.refetch, statsQ.refetch]);
+
+    /* ─── Download XLSX (staff only) ────────────────────────────────────
+       Owner decision, thirteenth batch, ref CLEANUP-R4-G1-FU1: the staff
+       order export (GET /api/vendors/orders/export.xlsx) was only offered on
+       /vendors/dashboard, which branch managers, managers and floor managers
+       cannot open — though exportPolicy's staffVendorOrders already admits
+       them. It now sits on this toolbar.
+
+       STAFF MODE ONLY, on the page's own `isVendor` check — never a new role
+       list. A vendor's own export lives on their dashboard (U253) and their
+       list must not offer a staff sheet.
+
+       The sheet is exactly what is on screen: the SAME filters the list query
+       sends, minus page and perPage (the export is the whole window, not a
+       page). The server re-applies its own scope, so nothing widens here. */
+    const exportParams = useMemo(() => {
+        const { page: _page, perPage: _perPage, ...rest } = listParams;
+        return rest;
+    }, [listParams]);
+
+    const exportOrders = async () => {
+        if (exportingRef.current) return;
+        exportingRef.current = true;
+        setExporting(true);
+        const toastId = toast.loading('Preparing the order export…');
+        try {
+            const blob = await vendorOrderApi.exportList(exportParams);
+            downloadBlob(blob, `vendor-orders-${todayIst()}.xlsx`);
+            toast.success('Order export downloaded.', { id: toastId });
+        } catch (error) {
+            /* A refused blob export carries its reason INSIDE the downloaded
+               body (GAP-11), so it is decoded before it is read out. */
+            toast.error(getApiErrorMessage(await readBlobError(error), 'Download failed.'), { id: toastId });
+        } finally {
+            exportingRef.current = false;
+            setExporting(false);
+        }
+    };
+
 
     /* ── Live order events ──────────────────────────────────────────────
        A short toast for the events that matter to this role, then a silent
@@ -1009,15 +1053,28 @@ export const VendorOrdersList = () => {
                 onReset={hasFilters ? resetFilters : undefined}
                 onApply={() => setPage(1)}
                 actions={(
-                    <AppButton
-                        variant="secondary"
-                        size="sm"
-                        icon={<IconRefresh size={13} />}
-                        loading={busy}
-                        onClick={load}
-                    >
-                        Reload
-                    </AppButton>
+                    <>
+                        {!isVendor && (
+                            <AppButton
+                                variant="secondary"
+                                size="sm"
+                                icon={<IconDownload size={16} />}
+                                loading={exporting}
+                                onClick={exportOrders}
+                            >
+                                Download XLSX
+                            </AppButton>
+                        )}
+                        <AppButton
+                            variant="secondary"
+                            size="sm"
+                            icon={<IconRefresh size={13} />}
+                            loading={busy}
+                            onClick={load}
+                        >
+                            Reload
+                        </AppButton>
+                    </>
                 )}
             >
                 <AppSearchBar

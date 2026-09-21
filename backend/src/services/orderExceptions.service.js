@@ -12,7 +12,7 @@
      completed_unreceived            completed order with outstanding pieces        → receipts reflected in stock
      receipt_exception               receipt in state 'exception'                   → verify, reject or resolve
      receipt_awaiting_verification   receipt 'recorded'                             → verify or reject
-     receipt_awaiting_stock_proof    receipt 'verified', pieces not yet reflected   → stock proof reconciles it
+     receipt_awaiting_stock_proof    receipt 'verified', pieces not yet reflected   → stock proof reconciles it (overdue after 2 days from verified_at)
      legacy_commitment_missing       obligation-holding order line with no commitment → legacy review
      commitment_scope_drift          outstanding commitment on a changed norm scope → scope remap
      cap_rejection                   order_capacity_rejected audit events           (last 90 days)
@@ -23,18 +23,25 @@
    Overdue view (W10-07, owner decision OQ-17): an order is overdue when it is
    not confirmed within 2 days of sending, not delivered (dispatched) within
    15 days of confirmation, or its receipt is not verified within 2 days of
-   arrival. The thresholds are ORDER_AGEING_SLA_DAYS (vendorOrder.rules.js),
-   the constant the ageing grids use, compared the same way: whole IST
-   calendar days since the basis time, overdue when the age is GREATER than
-   the SLA. Every row of a type with an SLA carries sla { days, overdue } and
+   arrival. Those three thresholds are ORDER_AGEING_SLA_DAYS
+   (vendorOrder.rules.js), the constant the ageing grids use. A fourth
+   deadline joined them on 21-Sep (GAP-01 part 2, OWNER_DECISIONS batch 15): a
+   VERIFIED receipt whose pieces are still not reflected in stock is overdue
+   after 2 whole IST days measured from verified_at, held in the local
+   STOCK_PROOF_SLA_DAYS and deliberately kept OUT of ORDER_AGEING_SLA_DAYS,
+   because the ageing grid's single sent_at rule is a 19-Sep owner answer and
+   keeps its three stages. Every one of them is compared the same way: whole
+   IST calendar days since the basis time, overdue when the age is GREATER
+   than the SLA. Every row of a type with an SLA carries sla { days, overdue } and
    the summary counts overdue rows per type. Two more types exist only for
    the overdue view, because a sent or confirmed order is normal pipeline
    work until it passes its SLA:
      vendor_confirmation_overdue     sent order not confirmed within the SLA        → vendor confirms, or head office cancels
      vendor_dispatch_overdue         confirmed order not dispatched within the SLA  → vendor dispatches, or head office completes
    ?overdue=true with no type lists every SLA-bearing type (these two plus
-   receipts awaiting verification) and keeps only overdue rows; either type
-   can also be asked for by name. The default queue is unchanged.
+   receipts awaiting verification and receipts awaiting stock proof) and keeps
+   only overdue rows; any of them can also be asked for by name. The default
+   queue is unchanged.
 
    Owner-facing names (owner answer D-Order-exceptions-VendorO-7, 19-Sep):
    every type belongs to one tab, and the tab's name is the type's label in
@@ -104,6 +111,15 @@ export const ALL_EXCEPTION_TYPES = Object.freeze([...EXCEPTION_TYPES, ...EXCEPTI
 const CONFIRM_SLA_DAYS = ORDER_AGEING_SLA_DAYS.confirm_after_send;
 const DISPATCH_SLA_DAYS = ORDER_AGEING_SLA_DAYS.deliver_after_confirm;
 const VERIFY_SLA_DAYS = ORDER_AGEING_SLA_DAYS.verify_after_arrival;
+/* Receipt stock proof (GAP-01 part 2; owner decision relayed 21-Sep-2026, and
+   recorded as batch 15 in OWNER_DECISIONS_2026-09-14.md): 2 whole IST days
+   measured from the receipt's verified_at, which is already this type's
+   basis_at. Deliberately a LOCAL constant and NOT a fourth entry in
+   ORDER_AGEING_SLA_DAYS: the ageing grid's single sent_at rule is a 19-Sep
+   owner answer and must keep its three stages. The ground for two days is
+   mechanical, not an owner ageing figure: the stock fetch runs daily, so two
+   days means at least two fetches have passed without the tag appearing. */
+const STOCK_PROOF_SLA_DAYS = 2;
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /* source: which tables a type reads (see readSources). requires: a column
@@ -134,7 +150,7 @@ export const EXCEPTION_TYPE_META = Object.freeze({
     completed_unreceived:          typeMeta('no_verified_receipt', { detail: 'Completed, not received', source: 'commitments', ownerRole: 'inventory', windowDays: null, slaDays: null }),
     receipt_exception:             typeMeta('receipt_issues', { detail: 'Receipt exception', source: 'receipts', ownerRole: 'inventory', windowDays: null, slaDays: null }),
     receipt_awaiting_verification: typeMeta('receipt_issues', { detail: 'Receipt awaiting verification', source: 'receipts', ownerRole: 'inventory', windowDays: null, slaDays: VERIFY_SLA_DAYS }),
-    receipt_awaiting_stock_proof:  typeMeta('waiting_for_stock_fetch', { detail: 'Receipt awaiting stock proof', source: 'receipts', ownerRole: 'inventory', windowDays: null, slaDays: null }),
+    receipt_awaiting_stock_proof:  typeMeta('waiting_for_stock_fetch', { detail: 'Receipt awaiting stock proof', source: 'receipts', ownerRole: 'inventory', windowDays: null, slaDays: STOCK_PROOF_SLA_DAYS }),
     legacy_commitment_missing:     typeMeta('old_orders_to_review', { detail: 'Order lines without commitments', source: 'commitments', ownerRole: 'inventory', windowDays: null, slaDays: null }),
     commitment_scope_drift:        typeMeta('mapping_issues', { detail: 'Commitments on a changed norm scope', source: 'scopes', ownerRole: 'inventory', windowDays: null, slaDays: null }),
     cap_rejection:                 typeMeta('cap_rejections', { detail: 'Capacity rejection', source: 'events', ownerRole: 'inventory', windowDays: EXCEPTION_EVENT_WINDOW_DAYS, slaDays: null }),

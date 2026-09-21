@@ -18,6 +18,7 @@ import {
     reasonRefusal, scoringFieldForServerError, scoringFingerprint, seedScoring, useLeaveGuard, useReasonPrompt,
 } from './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
+import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
@@ -589,6 +590,11 @@ function ScoringEditor({ month, staffClass, onMonthChange, onClassChange }) {
                 onConfirm={() => { const action = confirm?.action; setConfirm(null); action?.(); }}
             />
             <ConfirmWithReasonDialog {...reasonPrompt.dialogProps} busy={busy} />
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this month's figures and when, from audit.entity_change_events.
+                Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
+                again itself and shows nothing while the month has no saved record. */}
+            <EntityHistoryPanel entityType="scoring_config" entityId={scheme?.id} recordLabel="this month’s scoring scheme" />
         </PageContainer>
     );
 }

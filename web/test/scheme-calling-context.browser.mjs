@@ -2,6 +2,8 @@
  *
  * The expanded scheme profile shows the customer's purchases from the
  * calling context (crmInsights callingContext):
+ * The block is headed "Purchases and linked records" (OB-03, owner 20-Sep-2026),
+ * because it carries both halves:
  *   - "Eligible purchases": eligible sale bills only (count · net · last
  *     eligible bill date), beside the "Linked invoice records" facts, which
  *     come from payment documents and so include advance and booking records;
@@ -51,6 +53,12 @@ const CONTEXTS = {
         history_basis: 'all_available_linked_records', access_scope: 'full_business',
         purchase_history: { status: 'ok', basis: 'observed_qualifying_mis_definition', as_of: istDay(), eligible_bill_count: 2, eligible_net: '110000.00',
             average_bill_value: '55000.00', last_bill: { unique_bill_id: '2026/999/000077', invoice_no: '000077', purchase_date: '2026-08-12', net: '60000.00' } },
+        /* OB-30 (owner 20-Sep-2026, batch 13): "Customer since" is the creation
+           date of that showroom's customer ID, with the OLDEST linked
+           showroom's date leading. Here the customer is also known at QB. */
+        customer_since: { date: '2021-06-15', unique_customer_id: '998/00077', branch_code: 'QB', branch_name: 'Synthetic showroom two',
+            basis: 'oldest_showroom_customer_id_creation_date_across_linked_ids' },
+        customer_since_status: 'ok',
         bills_as_of: '2026-09-17T02:30:00Z', stale: true, stale_reason: 'refresh_failed',
     },
     failed: {
@@ -59,6 +67,9 @@ const CONTEXTS = {
         history_basis: 'all_available_linked_records', access_scope: 'full_business',
         purchase_history: { status: 'failed', basis: 'observed_qualifying_mis_definition', as_of: istDay(), eligible_bill_count: null, eligible_net: null,
             average_bill_value: null, last_bill: null },
+        /* OB-30, the missing-data case: BOTH figures absent. The meta line must
+           read "Not available" for each, never 0 and never a blank. */
+        customer_since: null, customer_since_status: 'failed',
         bills_as_of: '2026-09-19T02:30:00Z', stale: false, stale_reason: null,
     },
     none: {
@@ -67,6 +78,11 @@ const CONTEXTS = {
         link_basis: 'source_links_then_current_manual_overrides', history_basis: 'all_available_linked_records', access_scope: 'full_business',
         purchase_history: { status: 'ok', basis: 'observed_qualifying_mis_definition', as_of: istDay(), eligible_bill_count: 0, eligible_net: null,
             average_bill_value: null, last_bill: null },
+        /* Zero eligible bills is a real 0 here, and this ID is known at one
+           showroom only, so its own creation date leads. */
+        customer_since: { date: '2024-05-01', unique_customer_id: '999/000041', branch_code: 'QA', branch_name: 'Synthetic showroom',
+            basis: 'oldest_showroom_customer_id_creation_date_across_linked_ids' },
+        customer_since_status: 'ok',
         bills_as_of: '2026-09-19T02:30:00Z', stale: false, stale_reason: null,
     },
 };
@@ -121,21 +137,29 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/crm/scheme-calling`);
         await main().getByRole('button', { name: `Show ${row.customer_name} scheme profile`, exact: true }).first().click();
-        const block = main().getByRole('region', { name: 'Linked invoice records', exact: true }).first();
+        const block = main().getByRole('region', { name: 'Purchases and linked records', exact: true }).first();
         await block.waitFor();
         return block;
     };
+    /* OB-30: the richer meta line under the customer name, in the profile's
+       identity header (not the Customer 360 block). */
+    const metaLine = async () => (await main().locator('.scheme-call-profile__meta').first().innerText()).replace(/\s+/g, ' ').trim();
     for (const width of [360, 1440]) {
         contextMode = 'stale';
         let block = await openContext(width);
         let text = await block.innerText();
         /* Eligible sale bills: count · net · last eligible bill date. */
         assert.match(text, /Eligible purchases\s+2 bills · .+ · last 12 Aug 2026/i, `eligible purchases at ${width}: ${text}`);
+        /* OB-03: the block heading names both halves. */
+        assert.match(text, /Purchases and linked records/, `block heading at ${width}: ${text}`);
         /* The linked-record facts stay, labelled as records, not bills. */
         assert.match(text, /Linked invoice records\s+3/i);
         assert.match(text, /Latest linked record\s+20 Aug 2026/i);
         assert.match(text, /Bill figures last refreshed .+ and may be out of date\./, 'a stale notice names bills_as_of');
         assert.match(text, /Eligible purchases count sale bills only/);
+        /* OB-30: the eligible-bill count (the same field the block renders
+           below) and "Customer since", DD-Mon-YYYY like the rest of the app. */
+        assert.equal(await metaLine(), '2 eligible bills Customer since 15-Jun-2021 · QB', `meta line at ${width}`);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `overflow at ${width}`);
         await block.screenshot({ path: path.join(output, `scheme-calling-context-stale-${width}.png`) });
 
@@ -146,13 +170,19 @@ try {
         assert.match(text, /Linked invoice totals are unavailable right now\./);
         assert.doesNotMatch(text, /Eligible purchases\s+0\b/);
         assert.doesNotMatch(text, /may be out of date/, 'fresh figures carry no stale notice');
+        /* OB-30, the missing-data case: each absent figure reads "Not
+           available" — never 0, never a blank. */
+        assert.equal(await metaLine(), 'Eligible bills not available Customer since not available', `missing meta line at ${width}`);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `overflow with the missing meta line at ${width}`);
 
         contextMode = 'none';
         block = await openContext(width);
         text = await block.innerText();
         assert.match(text, /Eligible purchases\s+No eligible sale bill/i, 'a linked advance record is not a purchase');
         assert.match(text, /Linked invoice records\s+1/i);
-        report.checks.push({ width, eligiblePurchases: 'pass', staleNotice: 'pass', failedPartUnavailable: 'pass', noEligibleBill: 'pass' });
+        /* Zero eligible bills is a real zero, so it is shown as one. */
+        assert.equal(await metaLine(), '0 eligible bills Customer since 01-May-2024 · QA', `zero meta line at ${width}`);
+        report.checks.push({ width, eligiblePurchases: 'pass', staleNotice: 'pass', failedPartUnavailable: 'pass', noEligibleBill: 'pass', metaLine: 'pass' });
     }
     assert.ok(report.detailReads >= 6, 'each profile read its calling context');
     assert.deepEqual(report.pageErrors, []);

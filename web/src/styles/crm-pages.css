@@ -157,10 +157,15 @@
 
 /* ---------- Table column templates ---------- */
 
-/* CRM Overview — showroom pulse (expandable) */
+/* CRM Overview — showroom pulse (expandable)
+   OB-20 (owner decision, 20-Sep-2026): a Walk-ins column sits right after
+   "IDs reg." at desktop width, so one extra 64px track was added there. The
+   ≤1100px and ≤760px templates below need no change: the column carries
+   hide-md, which is display:none from that width down, and its figures stay
+   in the expanded row (WalkinShowroomMetrics) at every width. */
 .crx .sov-table--crmshowrooms .sov-tr {
     grid-template-columns:
-        minmax(150px, 1.4fr) 64px 64px minmax(86px, 1fr) 56px 70px 56px 92px 60px 22px;
+        minmax(150px, 1.4fr) 64px 64px 64px minmax(86px, 1fr) 56px 70px 56px 92px 60px 22px;
 }
 
 /* CRM Overview — RSO pulse (expandable) */

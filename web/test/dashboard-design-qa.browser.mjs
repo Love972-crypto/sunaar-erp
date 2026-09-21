@@ -180,6 +180,8 @@ try {
             data = targetsFor(url.searchParams.get('month'));
         }
         if (endpoint === '/sales/branches-trend') data = trend();
+        /* OB-21: the founder figures on their own endpoint. */
+        if (endpoint === '/sales/founder-insights') data = trend().founderFlows;
         return route.fulfill({ status: 200, json: data });
     });
     page = await context.newPage();

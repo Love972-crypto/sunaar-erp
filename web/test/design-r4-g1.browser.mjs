@@ -80,11 +80,12 @@ const BUCKETS = [
 ];
 /* The applied-range coverage /sales/pulse reports. It is deliberately DIVERGENT
    from the target-month coverage targetsFor() derives from STORES (2 observed,
-   1 without records), exactly as the round-3 fixture models it: the pulse counts
-   the applied filter range, /targets/dashboard counts the whole target month, so
-   a Today or financial-year range makes the two disagree. Only the "About these
-   figures" line may carry these numbers, labelled with the applied range; the
-   coverage note's sentence AND its title must both come from the target read. */
+   1 without records): the pulse counts the applied filter range,
+   /targets/dashboard counts the whole target month, so a Today or
+   financial-year range makes the two disagree. PREMISE UPDATED 21-Sep-2026
+   (OWNER_DECISIONS batch 10): the coverage note's sentence AND its title must
+   now both come from THIS applied-range read and name this window - the rule
+   "one read, one window" is unchanged; the read it points at was overruled. */
 const APPLIED_COVERAGE = { showrooms: 4, eligibleShowrooms: 3, observedShowrooms: 0, missingShowrooms: 3, registeredShowrooms: 0, notOpenShowrooms: 1 };
 const pad = n => String(n).padStart(2, '0');
 const shiftMonths = (ymd, months) => {
@@ -171,6 +172,8 @@ try {
         }
         if (endpoint.startsWith('/sales/branch/')) data = { totals: { value: 900, bills: 3, avgTicket: 300, coverage: true } };
         if (endpoint === '/sales/branches-trend') data = trend();
+        /* OB-21: the founder figures on their own endpoint. */
+        if (endpoint === '/sales/founder-insights') data = trend().founderFlows;
         return route.fulfill({ status: 200, json: data });
     };
     const context = await browser.newContext({ timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce' });
@@ -238,33 +241,42 @@ try {
     assert.equal(await about.isVisible(), false, 'it closes again');
     check('desktop-1-14 / mobile-39-16: both long notes sit behind one closed "About these figures" disclosure');
 
-    /* The coverage note: sentence and tooltip from ONE read and ONE window.
-       The pulse above reports 0 observed / 3 without records over the applied
-       range; the note speaks for the target month, so neither half may say
-       that. */
+    /* The coverage note: sentence and tooltip from ONE read and ONE window,
+       and since OWNER_DECISIONS batch 10 that read is the APPLIED-RANGE pulse.
+       The target month reports 2 observed / 1 without records and names QA3;
+       neither half of this note may say any of that. */
     const coverageNote = page.locator('.dbx-note--warn[data-coverage-note="missing"]');
     assert.equal(await coverageNote.count(), 1, 'one coverage note');
     const noteText = await text(coverageNote);
     const noteTitle = await coverageNote.getAttribute('title');
     report.measurements.coverageNote = { text: noteText, title: noteTitle };
-    const sent = /(\d+) of (\d+) open showrooms? sent sales in ([A-Za-z]+ \d{4})\./.exec(noteText);
+    const appliedEligible = APPLIED_COVERAGE.showrooms - APPLIED_COVERAGE.registeredShowrooms - APPLIED_COVERAGE.notOpenShowrooms;
+    const appliedGap = appliedEligible - APPLIED_COVERAGE.observedShowrooms;
+    const sent = /(\d+) of (\d+) open showrooms? sent sales in (.+?) · IST\./.exec(noteText);
     assert.ok(sent, `the note states its window (${noteText})`);
-    const [, observed, eligible, monthName] = sent;
-    const gap = Number(eligible) - Number(observed);
-    assert.ok(noteTitle.includes(`${observed} with records`),
-        `the title's observed count agrees with the sentence (${noteTitle})`);
-    assert.ok(noteTitle.includes(`${gap} without records`),
-        `and so does the gap it states (${gap} expected in "${noteTitle}")`);
-    assert.ok(noteTitle.includes(`showroom records for ${monthName}`), 'the title names the same month');
-    assert.doesNotMatch(noteTitle, /with sales records/,
-        'the applied-range breakdown is not pasted into this tooltip');
-    assert.notEqual(gap, APPLIED_COVERAGE.missingShowrooms, 'the fixture really does model two different windows');
-    assert.ok(!noteTitle.includes(`${APPLIED_COVERAGE.missingShowrooms} without records`),
-        `the pulse's applied-range gap never reaches the title (${noteTitle})`);
-    assert.ok(!noteTitle.includes(`${APPLIED_COVERAGE.observedShowrooms} with records`),
-        `and neither does its observed count (${noteTitle})`);
-    match(noteText, /QA3 has no records and is not counted as zero\./, 'and the named showroom is the gap');
-    check('desktop-1-14: the coverage note\'s title and sentence come from one read of one window');
+    const [, observed, eligible, window] = sent;
+    assert.equal(Number(observed), APPLIED_COVERAGE.observedShowrooms, 'the sentence counts the applied range');
+    assert.equal(Number(eligible), appliedEligible, 'over the applied range own eligible showrooms');
+    match(window, /^\d{2}-Sep-2026 – \d{2}-Sep-2026$/, `and names the applied window (${window})`);
+    match(noteText, new RegExp(`${appliedGap} showrooms? (has|have) no records and (is|are) not counted as zero\\.`),
+        'the gap is stated as a count, because the applied-range read carries no showroom codes');
+    assert.doesNotMatch(noteText, /QA3/, 'the target month codes never reach an applied-range note');
+    /* The title is the applied-range breakdown, naming the same window. */
+    assert.ok(noteTitle.includes(`${observed} with sales records`),
+        `the title observed count agrees with the sentence (${noteTitle})`);
+    assert.ok(noteTitle.includes(`${APPLIED_COVERAGE.missingShowrooms} without records`),
+        `and so does the gap it states (${noteTitle})`);
+    assert.ok(noteTitle.includes(`applied range ${window}`), `the title names the same window (${noteTitle})`);
+    assert.ok(!noteTitle.includes('showroom records for'), 'the overruled target-month tooltip copy is gone');
+    /* The fixture really does model two different windows, and the target
+       month figures reach neither half. */
+    const targetObserved = STORES.filter(row => row.coverage).length;
+    const targetNotOpen = STORES.filter(row => row.coverage_state === 'not_open').length;
+    assert.notEqual(appliedGap, STORES.length - targetObserved - targetNotOpen,
+        'the fixture really does model two different windows');
+    assert.ok(!noteTitle.includes(`${targetObserved} with sales records`),
+        `the target month observed count never reaches the title (${noteTitle})`);
+    check('desktop-1-14: the coverage note title and sentence come from one read of one window - the applied range (owner batch 10)');
 
     /* The target window and achievement rule are stated once, under the table. */
     const headsFootnote = await text(page.locator('#dbx-heads .dbx-headgrid__note'));

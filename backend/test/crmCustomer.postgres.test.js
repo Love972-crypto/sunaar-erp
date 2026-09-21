@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import {
-    buildCustomerScope, customerBill, customerCoverage, directory, directoryClock, directoryOptions, INACTIVE_SHOWROOM_MESSAGE, relatedRecords,
+    buildCustomerScope, buildDirectoryIdentityStatement, customerBill, customerCoverage, customerScope, directory, directoryClock,
+    directoryOptions, INACTIVE_SHOWROOM_MESSAGE, relatedRecords,
 } from '../src/services/crmCustomer.service.js';
 import {
     callingContext, customerProfile, CUSTOMER_FINANCIAL_SUMMARY_ROLES, CUSTOMER_FINANCIAL_SUMMARY_SCOPES,
@@ -16,7 +17,7 @@ import {
     BILL_NET_REFRESH_FLAG, BILL_NET_STALE_AFTER_MS, billNetFreshnessFromNote, refreshAnalyticsCache,
 } from '../src/services/paymentsStorage.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
-import { resetLinkOverrideCache } from '../src/services/crmLinkOverrides.service.js';
+import { changeLink, resetLinkOverrideCache } from '../src/services/crmLinkOverrides.service.js';
 
 const owner = { role: 'super_admin' };
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field]]));
@@ -90,6 +91,16 @@ test('a failing category query leaves the profile loaded with sections.category_
             if (/AS sale_bills_total/.test(sql)) return { rows: [{ sale_bills_total: 1 }] };
             if (/AS documents_total/.test(sql)) return { rows: [{ documents_total: 2 }] };
             if (/AS shared_mobile_records/.test(sql)) return { rows: [{ shared_mobile_records: 0 }] };
+            /* OB-18 (3): the RSO of the most recent sale bill or Kitty enrolment. */
+            if (/WITH events AS/.test(sql)) return { rows: [] };
+            /* OB-23: the linked-identity part, recognised by its link_mobile CTE.
+               This stub is a customer nobody else shares a mobile with. */
+            if (/AS link_mobile/.test(sql)) {
+                return { rows: [{ id: 501, unique_customer_id: '7/0012', customer_id: '0012', customer_name: 'Synthetic customer',
+                    branch_id: 7, branch_code: 'CHK', branch_name: 'Synthetic showroom seven', created_date: '2024-04-02',
+                    rso_name: null, rso_emp_code: null, link_method: 'self',
+                    my_override_action: null, my_override_reason: null, my_override_actor_name: null, my_override_at: null }] };
+            }
             throw new Error(`Unexpected query: ${sql}`);
         }, () => customerProfile({ user: owner, uniqueCustomerId: '7/0012' }));
     } finally {
@@ -97,7 +108,7 @@ test('a failing category query leaves the profile loaded with sections.category_
     }
     assert.deepEqual(profile.sections, {
         lifetime: 'ok', purchase_history: 'ok', category_mix: 'failed', kitty: 'ok', follow_up: 'ok', segments: 'ok', occasions: 'ok',
-        bills: 'ok', payments: 'ok', shared_mobile: 'ok',
+        bills: 'ok', payments: 'ok', shared_mobile: 'ok', linked_identity: 'ok', relationship_owner: 'ok',
     });
     assert.equal(profile.category_mix, null, 'a failed section is null, never an empty list or zero');
     assert.equal(profile.lifetime.lifetime_net, '100.10');
@@ -109,7 +120,11 @@ test('a failing category query leaves the profile loaded with sections.category_
     /* U202: with link storage the totals, the category mix and the eligible
        summary read the Bills section's effective set: source links without an
        override, plus current manual links. */
-    const effective = /FROM payments\.v_bill_net v\s+WHERE v\.linked_unique_customer_id = \$1\s+AND NOT EXISTS \(SELECT 1 FROM crm\.customer_link_overrides ov[\s\S]+UNION ALL[\s\S]+FROM crm\.v_customer_link_current lo\s+JOIN payments\.v_bill_net v ON v\.unique_bill_id = lo\.entity_key\s+WHERE lo\.entity_type = 'bill' AND lo\.action = 'link' AND lo\.unique_customer_id = \$1/;
+    /* PREMISE UPDATED 21-Sep-2026, owner-approved (OWNER_DECISIONS batch 12,
+       OB-23): the effective bill set takes a KEY SET, so the linked identity
+       can be totalled - "the linked profile is what Customer 360 totals use".
+       Both arms bind the same $1 array, so no bill reaches two keys. */
+    const effective = /FROM payments\.v_bill_net v\s+WHERE v\.linked_unique_customer_id = ANY\(\$1::text\[\]\)\s+AND NOT EXISTS \(SELECT 1 FROM crm\.customer_link_overrides ov[\s\S]+UNION ALL[\s\S]+FROM crm\.v_customer_link_current lo\s+JOIN payments\.v_bill_net v ON v\.unique_bill_id = lo\.entity_key\s+WHERE lo\.entity_type = 'bill' AND lo\.action = 'link' AND lo\.unique_customer_id = ANY\(\$1::text\[\]\)/;
     const lifetimeSql = calls.find(({ sql }) => /AS total_bills/.test(sql)).sql;
     assert.match(lifetimeSql, effective);
     assert.doesNotMatch(calls.map(({ sql }) => sql).join('\n'), /::float/);
@@ -126,7 +141,7 @@ test('linked-bill totals follow the Customer 360 role scope, including open assi
     assert.ok(Object.isFrozen(CUSTOMER_FINANCIAL_SUMMARY_SCOPES));
     assert.deepEqual([...CUSTOMER_FINANCIAL_SUMMARY_ROLES], Object.keys(CUSTOMER_FINANCIAL_SUMMARY_SCOPES));
 
-    const identityRow = { customer_name: 'Synthetic customer', customer_id: '0012', branch_code: 'CHK', rso_name: 'Synthetic RSO' };
+    const identityRow = { id: 501, customer_name: 'Synthetic customer', customer_id: '0012', branch_code: 'CHK', rso_name: 'Synthetic RSO' };
     const totalsRow = { total_bills: 1, lifetime_gross: '10.10', lifetime_return: '0.00', lifetime_net: '10.10', first_purchase: '2025-05-10', last_purchase: '2025-05-10' };
     const run = async (user, { tasksMissing = false } = {}) => {
         const calls = [];
@@ -142,6 +157,16 @@ test('linked-bill totals follow the Customer 360 role scope, including open assi
             /* U275: the eligible sale-bill summary and the freshness note. */
             if (/key_bill_states/.test(sql)) return { rows: [{ unique_customer_id: '7/0012', eligible_bill_count: 1, eligible_net: '10.10', last_qualifying_bill_id: null }] };
             if (/FROM payments\.system_flags/.test(sql)) return { rows: [] };
+            /* OB-30: "Customer since" comes from the SAME linked-identity read
+               the profile uses (recognised by its link_mobile CTE). Answered
+               here so the calling context's customer_since is really executed;
+               without it the part degraded to 'failed' and nothing noticed. */
+            if (/AS link_mobile/.test(sql)) {
+                return { rows: [{ id: 501, unique_customer_id: '7/0012', customer_id: '0012', customer_name: 'Synthetic customer',
+                    branch_id: 7, branch_code: 'CHK', branch_name: 'Synthetic showroom seven', created_date: '2024-04-02',
+                    rso_name: 'Synthetic RSO', rso_emp_code: 77, link_method: 'self',
+                    my_override_action: null, my_override_reason: null, my_override_actor_name: null, my_override_at: null }] };
+            }
             throw new Error(`Unexpected query: ${sql}`);
         }, () => callingContext({ user, uniqueCustomerId: '7/0012' }));
         return { calls, result };
@@ -155,6 +180,13 @@ test('linked-bill totals follow the Customer 360 role scope, including open assi
     assert.deepEqual(pick(assigned.result.purchase_history, ['status', 'eligible_bill_count', 'eligible_net', 'last_bill']),
         { status: 'ok', eligible_bill_count: 1, eligible_net: '10.10', last_bill: null });
     assert.deepEqual([assigned.result.stale, assigned.result.stale_reason], [true, 'never_recorded']);
+    /* OB-30: the meta line's "Customer since" is the oldest linked showroom ID
+       creation date, with its own basis, and it says so rather than failing. */
+    assert.equal(assigned.result.customer_since_status, 'ok');
+    assert.deepEqual(assigned.result.customer_since, {
+        date: '2024-04-02', unique_customer_id: '7/0012', branch_code: 'CHK', branch_name: 'Synthetic showroom seven',
+        basis: 'oldest_showroom_customer_id_creation_date_across_linked_ids',
+    });
     assert.deepEqual(assigned.calls[0].params, ['7/0012', [7], 31]);
     assert.match(assigned.calls[0].sql, /ct\.customer_id = c\.id\s+AND ct\.assigned_employee_id = \$3::int\s+AND ct\.task_state NOT IN \('completed', 'cancelled'\)/);
     assert.doesNotMatch(assigned.calls[0].sql, /rso_emp_code/);
@@ -223,14 +255,25 @@ test('directory search, linked totals and the bills section read the determinist
         assert.equal(result.rows[0].matched_bills[0].fy, 2025);
         assert.deepEqual(pick(result.rows[1], PURCHASE_SUMMARY_FIELDS), Object.fromEntries(PURCHASE_SUMMARY_FIELDS.map((field) => [field, null])));
         assert.equal(result.rows[1].inactivity_bucket, null, 'no purchase summary: inactivity is unavailable, never guessed');
-        assert.deepEqual(result.sections, { linked_bills: 'ok', purchase_history: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
+        assert.deepEqual(result.sections, { linked_bills: 'ok', purchase_history: 'ok', cohort_identity: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
         assert.equal(result.purchase_history_basis, 'observed_qualifying_mis_definition');
         assert.equal(result.stale, false);
 
         calls.length = 0;
         const bills = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'bills' });
-        assert.match(calls[1].sql, /WHERE b\.linked_unique_customer_id=\$1/);
-        assert.match(calls[2].sql, /WHERE b\.linked_unique_customer_id=\$1/);
+        /* PREMISE UPDATED 21-Sep-2026, owner-approved (OB-23): the Bills list
+           covers the linked identity, so it binds a key set - and the section
+           now resolves that identity first, so the count and the page are
+           found by their own shape rather than by position. */
+        const billStatements = calls.filter(({ sql }) => /linked_unique_customer_id=ANY/.test(sql));
+        assert.equal(billStatements.length, 2, 'the count and the page');
+        for (const { sql } of billStatements) assert.match(sql, /WHERE b\.linked_unique_customer_id=ANY\(\$1::text\[\]\)/);
+        /* This stub answers the identity read with no rows, so the rollup
+           falls back to THIS record - which is the guarantee that matters: a
+           failed or empty identity read can only ever narrow a list, and the
+           payload says which identity it answered for. */
+        assert.equal(bills.covers, 'this_showroom_customer_id_only');
+        assert.equal(bills.rollup_records, 1);
         assert.equal(bills.stale, false);
         calls.length = 0;
         const kitty = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'kitty' });
@@ -245,7 +288,7 @@ test('directory search, linked totals and the bills section read the determinist
     try {
         await withQueries(respond(true), async () => {
             const degraded = await directory({ user: owner, q: 'Asha' });
-            assert.deepEqual(degraded.sections, { linked_bills: 'ok', purchase_history: 'failed', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
+            assert.deepEqual(degraded.sections, { linked_bills: 'ok', purchase_history: 'failed', cohort_identity: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
             assert.equal(degraded.rows[0].inactivity_bucket, null, 'a failed purchase summary leaves inactivity unavailable');
             assert.equal(degraded.rows[0].bill_count, 2);
             assert.equal(degraded.rows[0].eligible_net, null);
@@ -474,8 +517,16 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
                Customer 360 Bills tab; the payment-only document c stays in the
                linked amounts, as in Customer 360's "Linked records net". */
             assert.equal(asha.bill_count, 3, 'sale bills a, b, d: not the payment-only c, not the ambiguous 1949');
-            assert.equal(asha.bill_count, (await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'bills' })).total,
-                'the directory bill count equals the Bills tab list');
+            /* PREMISE UPDATED 21-Sep-2026, owner-approved (OB-23): the
+               DIRECTORY is a list of RECORDS and its count is this record's
+               own; the Customer 360 Bills tab covers the LINKED IDENTITY and
+               is the sum over the records it covers. ONE definition of "a
+               sale bill", two sets - so the invariant asserted here is that
+               sum, and each record's own count is still asserted below. */
+            const ashaBills = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'bills' });
+            assert.equal(ashaBills.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+            assert.equal(asha.bill_count + row['7/12'].bill_count, ashaBills.total,
+                'the Bills tab list is the directory counts of the records it covers');
             assert.equal(row['7/99'].bill_count, 0);
             assert.equal(row['7/12'].bill_count, 1);
             assert.equal(row['8/0012'].bill_count, 1);
@@ -499,7 +550,7 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             assert.equal(row['7/12'].eligible_net, '4500.00');
             assert.equal(row['7/12'].ambiguous_bill_count, 0);
             assert.equal(row['8/0012'].eligible_net, '2500.00');
-            assert.deepEqual(everyone.sections, { linked_bills: 'ok', purchase_history: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
+            assert.deepEqual(everyone.sections, { linked_bills: 'ok', purchase_history: 'ok', cohort_identity: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
             assert.equal(everyone.access_scope, 'full_business');
             assert.equal(everyone.stale, false);
             assert.ok(Date.parse(everyone.bills_as_of));
@@ -515,22 +566,75 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
         let profile;
         await t.test('profile: explicit identity, NUMERIC strings, totals equal to the bills section, calling context and the MIS', async () => {
             profile = await customerProfile({ user: owner, uniqueCustomerId: '7/0012' });
+            /* OB-23 (owner 20-Sep-2026): the profile gained a fourteenth part,
+               the identity linked across showrooms by the mobile number.
+               Premise corrected 21-Sep-2026: this fixture applies
+               migrations/2026_09_21_customer_link_overrides.sql only in the LAST
+               subtest (the override history is append-only), so up to that point
+               crm.customer_link_overrides does not exist and the honest status of
+               this part is 'storage_not_configured' - the automatic mobile link
+               still applies, the corrections simply are not set up. The earlier
+               'ok' here was written without the suite ever being run. The same
+               part IS asserted 'ok' once the migration is applied, at the end of
+               this file. */
             assert.deepEqual(profile.sections, {
                 lifetime: 'ok', purchase_history: 'ok', category_mix: 'ok', kitty: 'ok', follow_up: 'ok', segments: 'ok', occasions: 'ok',
-                bills: 'ok', payments: 'ok', shared_mobile: 'ok',
+                bills: 'ok', payments: 'ok', shared_mobile: 'ok', linked_identity: 'storage_not_configured', relationship_owner: 'ok',
             });
+            assert.ok(profile.linked_identity.showrooms >= 1, 'the automatic mobile link still answers without the override storage');
+            assert.equal(profile.linked_identity.status, 'storage_not_configured');
             assert.equal(profile.access_scope, 'full_business');
             assert.equal(profile.identity.customer_id, '0012');
             assert.equal(profile.identity.created_date, '2024-04-02');
             assert.equal(profile.identity.birthday, '1985-03-10');
             for (const hidden of ['address', 'gst_no', 'marital_status', 'raw_row']) assert.equal(Object.hasOwn(profile.identity, hidden), false, hidden);
+            /* PREMISE UPDATED 21-Sep-2026, owner-approved behaviour change
+               (OWNER_DECISIONS_2026-09-14.md batch 12, OB-23): "the linked
+               profile is what Customer 360 totals use". 7/0012 and 7/12 are
+               ONE PERSON in this fixture - the same name, the same creation
+               date and the same real mobile 9000000001, one of them a
+               leading-zero duplicate of the other - so the profile now totals
+               both IDs. The figures below are the record's own four bills
+               (gross 21000) PLUS 7/12's FY-2024 invoice 1949 (4500), and the
+               first purchase moves back to that bill's date. This is the
+               change the owner asked for; it is asserted as arithmetic, not
+               as a constant, two assertions down. */
+            assert.deepEqual(profile.summary.rollup.covers.lifetime, 'linked_showroom_customer_ids_in_viewer_scope');
+            assert.deepEqual(profile.linked_identity.rollup.keys.slice().sort(), ['7/0012', '7/12']);
+            assert.equal(profile.summary.rollup.records, 2);
+            assert.equal(profile.summary.rollup.records_outside_scope, 0, 'the owner can open both');
             assert.deepEqual(profile.lifetime, {
-                total_bills: 4, lifetime_gross: '21000.00', lifetime_return: '4000.00', lifetime_net: '17000.00',
-                bills_with_return: 2, bills_fully_returned: 1, first_purchase: '2025-05-10', last_purchase: '2025-08-01',
+                total_bills: 5, lifetime_gross: '25500.00', lifetime_return: '4000.00', lifetime_net: '21500.00',
+                bills_with_return: 2, bills_fully_returned: 1, first_purchase: '2024-11-11', last_purchase: '2025-08-01',
             });
-            assert.deepEqual(profile.purchase_history, { basis: 'observed_qualifying_mis_definition', as_of: today, ...pick(asha, PURCHASE_SUMMARY_FIELDS) });
+            /* NO BILL IS COUNTED TWICE: the rolled-up total equals the number
+               of DISTINCT bills the two records hold between them, counted in
+               the database, not the sum of two overlapping reads. */
+            const distinctLinked = (await db.query(
+                `SELECT COUNT(*)::int AS bills, SUM(gross_invoice_amt)::text AS gross FROM payments.v_bill_net
+                  WHERE linked_unique_customer_id = ANY($1::text[])`, [profile.linked_identity.rollup.keys])).rows[0];
+            assert.equal(profile.lifetime.total_bills, distinctLinked.bills, 'every linked bill counted exactly once');
+            assert.equal(cents(profile.lifetime.lifetime_gross), cents(distinctLinked.gross));
+            /* The DIRECTORY is a list of RECORDS and stays per record, so its
+               row for 7/0012 is the record's own figure. The profile's is the
+               person's. ONE definition, two sets: the profile's eligible net
+               is exactly the sum of the directory rows of the records it
+               covers. */
+            const directoryRows = await directory({ user: owner, q: 'Asha', sort: 'name' });
+            const linkedRows = profile.linked_identity.rollup.keys
+                .map((linkedKey) => directoryRows.rows.find((row) => row.unique_customer_id === linkedKey));
+            assert.equal(linkedRows.filter(Boolean).length, 2, 'both records are in the directory, each on its own');
+            assert.equal(profile.purchase_history.eligible_bill_count,
+                linkedRows.reduce((sum, row) => sum + Number(row.eligible_bill_count), 0));
+            assert.equal(cents(profile.purchase_history.eligible_net),
+                linkedRows.reduce((sum, row) => sum + cents(row.eligible_net), 0));
+            assert.equal(profile.purchase_history.basis, 'observed_qualifying_mis_definition');
+            assert.equal(profile.purchase_history.as_of, today);
+            assert.equal(asha.eligible_net, pick(asha, PURCHASE_SUMMARY_FIELDS).eligible_net, 'the directory row is unchanged');
             assert.equal(Object.hasOwn(profile, 'bills'), false);
-            assert.deepEqual(profile.category_mix.find((line) => line.cat === 'gold-plain'), { cat: 'gold-plain', pieces: 2, gross_value: '8000.00', return_value: '5000.00' });
+            /* OB-23: the category mix covers the linked identity too, so
+               7/12's FY-2024 gold-plain bill (1 piece, 4500) is in it. */
+            assert.deepEqual(profile.category_mix.find((line) => line.cat === 'gold-plain'), { cat: 'gold-plain', pieces: 3, gross_value: '12500.00', return_value: '5000.00' });
             assert.deepEqual(profile.category_mix.find((line) => line.cat === 'pjws'), { cat: 'pjws', pieces: 1, gross_value: '1000.00', return_value: '1000.00' });
             assert.equal(profile.stale, false);
 
@@ -539,11 +643,17 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
                sale line): it is a linked invoice record, listed under Payments,
                never under Bills. The Bills tab count is the list's own total. */
             const bills = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'bills' });
-            assert.deepEqual(bills.rows.map((row) => row.invoice_no).sort(), ['1001', '1002', '1004']);
-            assert.equal(bills.total, 3);
+            /* OB-23: the Bills LIST follows the Bills tab count onto the
+               linked identity, so 7/12's invoice 1949 is listed here too -
+               with its own showroom code on the row, so nothing is hidden. */
+            assert.deepEqual(bills.rows.map((row) => row.invoice_no).sort(), ['1001', '1002', '1004', '1949']);
+            assert.equal(bills.total, 4);
+            assert.equal(bills.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+            assert.equal(bills.rollup_records, 2);
+            assert.equal(bills.rollup_records_outside_scope, 0);
             assert.equal(profile.summary.bills.sale_bills_total, bills.total, 'the Bills tab count matches the list');
             assert.equal(profile.summary.bills.status, 'ok');
-            assert.equal(profile.lifetime.total_bills, 4, 'linked invoice records still include the payment-only document');
+            assert.equal(profile.lifetime.total_bills, 5, 'linked invoice records still include the payment-only document');
             const paymentOnly = (await db.query(`SELECT gross_invoice_amt, sales_return_value, sale_net_qty FROM payments.v_bill_net WHERE unique_bill_id = '2025/7/1003'`)).rows[0];
             assert.deepEqual(paymentOnly, { gross_invoice_amt: '2000.00', sales_return_value: '0.00', sale_net_qty: null });
             assert.equal(bills.rows.reduce((sum, row) => sum + cents(row.gross_amt), 0), cents(profile.lifetime.lifetime_gross) - cents(paymentOnly.gross_invoice_amt));
@@ -561,15 +671,29 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             assert.deepEqual(context.purchase_history, profile.summary.purchase, 'Scheme Calling shows the identical eligible figures');
             assert.deepEqual(pick(context, ['bills_as_of', 'stale', 'stale_reason']), pick(profile, ['bills_as_of', 'stale', 'stale_reason']));
 
-            // Acceptance: profile eligible_net equals the MIS period_net for the same customer and window.
-            const mis = await customerMis({ user: owner, from: '2024-04-01', to: today, q: '0012' });
-            const misRow = mis.rows.find((row) => row.unique_customer_id === '7/0012');
-            assert.equal(misRow.period_net, profile.purchase_history.eligible_net);
-            assert.equal(misRow.period_gross, profile.purchase_history.eligible_gross);
-            assert.equal(misRow.period_returns, profile.purchase_history.eligible_returns);
-            assert.equal(misRow.period_bill_count, profile.purchase_history.eligible_bill_count);
-            assert.equal(misRow.first_observed_purchase, profile.purchase_history.first_qualifying_purchase);
-            assert.equal(misRow.last_observed_purchase, profile.purchase_history.last_qualifying_purchase);
+            /* Acceptance, PREMISE UPDATED 21-Sep-2026 (owner-approved, OB-23):
+               the Customer MIS is a report over RECORDS and stays per record;
+               Customer 360 totals the PERSON. The acceptance that matters is
+               therefore that there is ONE definition and two sets: the
+               profile's figure is EXACTLY the sum of the MIS rows of the
+               records the profile covers, and the first and last dates are
+               the earliest and latest of those rows. */
+            /* Both linked records by name, so each one's own MIS row is read. */
+            const mis = await customerMis({ user: owner, from: '2024-04-01', to: today, q: 'Asha' });
+            const misRows = profile.linked_identity.rollup.keys
+                .map((linkedKey) => mis.rows.find((row) => row.unique_customer_id === linkedKey));
+            assert.equal(misRows.filter(Boolean).length, profile.linked_identity.rollup.keys.length, 'every linked record is its own MIS row');
+            const sumCents = (field) => misRows.reduce((total, row) => total + cents(row[field]), 0);
+            assert.equal(cents(profile.purchase_history.eligible_net), sumCents('period_net'));
+            assert.equal(cents(profile.purchase_history.eligible_gross), sumCents('period_gross'));
+            assert.equal(cents(profile.purchase_history.eligible_returns), sumCents('period_returns'));
+            assert.equal(profile.purchase_history.eligible_bill_count,
+                misRows.reduce((total, row) => total + Number(row.period_bill_count), 0));
+            assert.equal(profile.purchase_history.first_qualifying_purchase,
+                misRows.map((row) => row.first_observed_purchase).filter(Boolean).sort()[0]);
+            assert.equal(profile.purchase_history.last_qualifying_purchase,
+                misRows.map((row) => row.last_observed_purchase).filter(Boolean).sort().at(-1));
+            const misRow = misRows[0];
 
             const all = await customerMis({ user: owner, from: '2024-04-01', to: today });
             assert.equal(all.summary.ambiguous_bills, 1);
@@ -595,10 +719,18 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
 
         await t.test('Kitty history matches the exact branch and customer code, including retained snapshots and source amounts', async () => {
             const kitty = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'kitty' });
-            assert.equal(kitty.total, 3);
+            /* PREMISE UPDATED 21-Sep-2026, owner-approved (OB-23): the Kitty
+               list covers the LINKED IDENTITY, so 7/12's account 00053 is
+               here too - and opening the profile from either ID gives the
+               same list, which is the point. The pair predicate is what keeps
+               a code from being read at the wrong showroom. */
+            assert.equal(kitty.total, 4);
+            assert.equal(kitty.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+            assert.ok(kitty.rows.some((row) => row.scheme_account_no === '00053'), "the linked record's account is listed");
             assert.equal(kitty.rows.filter((row) => row.seen_now === false).length, 1);
             const other = await relatedRecords({ user: owner, uniqueCustomerId: '7/12', section: 'kitty' });
-            assert.deepEqual(other.rows.map((row) => row.scheme_account_no), ['00053']);
+            assert.deepEqual(other.rows.map((row) => row.scheme_account_no).sort(), kitty.rows.map((row) => row.scheme_account_no).sort(),
+                'one person, one Kitty list, whichever ID it is opened from');
             const meera = await relatedRecords({ user: owner, uniqueCustomerId: '7/0077', section: 'kitty' });
             assert.deepEqual(meera.rows.map((row) => pick(row, ['scheme_account_no', 'scheme_amount', 'enrollment_date', 'account_close_date', 'last_payment_date', 'is_actionable'])), [
                 { scheme_account_no: '00071', scheme_amount: '60000.00', enrollment_date: '2025-04-01', account_close_date: null, last_payment_date: '2026-08-05', is_actionable: true },
@@ -806,9 +938,11 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
 
         await t.test('profile summary: eligible bills, average, last bill, Kitty counts, follow-ups, segments, identifiers, corrected dates and a period', async () => {
             const meera = await customerProfile({ user: owner, uniqueCustomerId: '7/0077' });
+            /* 'storage_not_configured' for the same reason as above: the link
+               override migration is applied only by the last subtest. */
             assert.deepEqual(meera.sections, {
                 lifetime: 'ok', purchase_history: 'ok', category_mix: 'ok', kitty: 'ok', follow_up: 'ok', segments: 'ok', occasions: 'ok',
-                bills: 'ok', payments: 'ok', shared_mobile: 'ok',
+                bills: 'ok', payments: 'ok', shared_mobile: 'ok', linked_identity: 'storage_not_configured', relationship_owner: 'ok',
             });
             const { summary } = meera;
             assert.deepEqual(summary.purchase, {
@@ -878,9 +1012,14 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             assert.deepEqual(ashaProfile.summary.dates.birthday, { source: '1985-03-10', effective: '1985-03-10', corrected: false });
             assert.equal(ashaProfile.summary.dates.corrected_by_name, null, 'no correction, no corrector');
             assert.equal(ashaProfile.field_ownership.birthday, 'source');
-            assert.deepEqual(pick(ashaProfile.summary.kitty, ['accounts_total', 'accounts_active', 'accounts_closed']), { accounts_total: 3, accounts_active: 0, accounts_closed: 0 });
-            assert.equal(ashaProfile.summary.purchase.average_bill_value, '6500.00');
-            assert.equal(ashaProfile.summary.purchase.last_bill.unique_bill_id, '2025/7/1004');
+            /* OB-23: the Kitty counts cover the linked identity, so 7/12's
+               account G3 is in them; the average is the summed net over the
+               summed count, never an average of averages. */
+            assert.deepEqual(pick(ashaProfile.summary.kitty, ['accounts_total', 'accounts_active', 'accounts_closed']), { accounts_total: 4, accounts_active: 0, accounts_closed: 0 });
+            assert.equal(ashaProfile.summary.purchase.average_bill_value,
+                (cents(ashaProfile.summary.purchase.eligible_net) / ashaProfile.summary.purchase.eligible_bill_count / 100).toFixed(2));
+            assert.equal(ashaProfile.summary.purchase.last_bill.unique_bill_id, '2025/7/1004',
+                'the latest qualifying bill across the linked IDs, carried whole');
             assert.deepEqual(pick(ashaProfile.summary.follow_up, ['open_tasks', 'overdue_tasks', 'next_task_due_at', 'current_assignee_name']),
                 { open_tasks: 0, overdue_tasks: 0, next_task_due_at: null, current_assignee_name: null });
         });
@@ -1448,7 +1587,12 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             await override(3, 'bill', '2025/7/1949', ashaId, null, 'none', 'Synthetic: ambiguous bill reviewed');
 
             /* U220: the profile counts run over each list's own effective set. */
-            for (const [key, kittyTotal, billTotal] of [['7/0012', 4, 5], ['7/12', 0, 0]]) {
+            /* PREMISE UPDATED 21-Sep-2026, owner-approved (OB-23): these two
+               IDs are ONE PERSON (the same mobile), so BOTH profiles show the
+               same totals now - which is the point of the owner's decision.
+               The invariant this subtest exists for is unchanged and still
+               asserted: each profile's count equals ITS OWN list. */
+            for (const [key, kittyTotal, billTotal] of [['7/0012', 4, 5], ['7/12', 4, 5]]) {
                 const profile = await customerProfile({ user: owner, uniqueCustomerId: key });
                 const kitty = await relatedRecords({ user: owner, uniqueCustomerId: key, section: 'kitty' });
                 assert.equal(kitty.link_overrides, 'ok');
@@ -1495,6 +1639,26 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             const meeraTimeline = await relatedRecords({ user: owner, uniqueCustomerId: '7/0077', section: 'timeline' });
             assert.deepEqual(meeraTimeline.sources.link_overrides, { status: 'ok', total: 0 });
 
+            /* OB-18 (3) and OB-23, asserted ONLY here because only here does
+               crm.customer_link_overrides exist: both parts then run their
+               WITH-LINK-OVERRIDES SQL, over EFFECTIVE_BILLS_FROM. That query
+               read b.rso_emp_code from a subquery whose projection did not
+               carry it, so PostgreSQL raised 42703, Promise.allSettled
+               swallowed it and "Relationship owner" read "Could not load" for
+               EVERY customer on every database with the override storage
+               applied. Nothing executed the SQL, so nothing caught it. These
+               three assertions are that execution. */
+            const linkedProfile = await customerProfile({ user: owner, uniqueCustomerId: '7/0012' });
+            assert.equal(linkedProfile.sections.relationship_owner, 'ok',
+                'the relationship owner runs over the effective bill set, not "failed"');
+            assert.equal(linkedProfile.sections.linked_identity, 'ok', 'the identity part reads the override storage');
+            assert.ok(linkedProfile.summary.relationship_owner.rso_name,
+                'a customer with dated sale bills has a named relationship owner');
+            assert.match(linkedProfile.summary.relationship_owner.since, /^\d{4}-\d{2}-\d{2}$/,
+                'the owner is shown "since" the date of that contact');
+            assert.ok(['sale_bill', 'kitty_enrolment'].includes(linkedProfile.summary.relationship_owner.source));
+            assert.equal(linkedProfile.summary.relationship_owner.permanent, false, 'never presented as permanent ownership');
+
             /* U205 (C360-06): link coverage counts the current manual corrections per showroom. */
             const linkCoverage = await customerCoverage({ user: owner, branchIds: '7,9' });
             assert.equal(linkCoverage.sections.manual_links, 'ok');
@@ -1504,6 +1668,425 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             assert.deepEqual(pick(nine, ['bills_manually_linked', 'kitty_manually_linked']), { bills_manually_linked: 0, kitty_manually_linked: 0 },
                 'a showroom without corrections reads observed zeros once the part loaded');
             assert.equal(linkCoverage.totals.bills_manually_linked, 2);
+            resetLinkOverrideCache();
+        });
+
+        /* OB-23, the TOTALS ROLLUP (owner decision 20-Sep-2026,
+           OWNER_DECISIONS_2026-09-14.md batch 12): "the linked profile is what
+           'New to Sunaar', Customer 360 totals, the C360 role scope and
+           masking all use."
+
+           This subtest is the proof, on a real database:
+             1. a LINKED PAIR (7/0012 and 7/12, one person, one real mobile)
+                totals as one profile, and the same totals whichever ID it is
+                opened from;
+             2. NO RECORD IS COUNTED TWICE: every figure equals what the
+                database reports for the DISTINCT rows of the linked set, not
+                the sum of two overlapping reads;
+             3. an ADMIN UNLINK splits them again and both profiles fall back
+                to their own record - the override wins over the mobile;
+             4. the C360 ROLE SCOPE still binds: a branch manager who can open
+                only one of the two showrooms gets the total of what they can
+                open, and is TOLD how many linked IDs they cannot - never
+                shown one silently and never dropped one silently;
+             5. MASKING is untouched: the rollup reads no contact field.
+           It runs last, after the override storage exists, and cleans up its
+           own override so nothing after it inherits the split. */
+        await t.test('OB-23: Customer 360 totals cover the linked identity, count nothing twice, and stay inside the role scope', async () => {
+            await db.query(await sqlFile('../db/migrations/2026_09_25_customer_identity_links.sql'));
+            resetLinkOverrideCache();
+            const branchManagerSeven = { role: 'branch_manager', account_type: 'employee', sub: 31, branch_ids: [7] };
+
+            /* 1 + 2. The linked pair. */
+            const asha = await customerProfile({ user: owner, uniqueCustomerId: '7/0012' });
+            const twelve = await customerProfile({ user: owner, uniqueCustomerId: '7/12' });
+            assert.equal(asha.sections.linked_identity, 'ok');
+            assert.deepEqual(asha.linked_identity.rollup.keys.slice().sort(), ['7/0012', '7/12']);
+            assert.deepEqual(twelve.linked_identity.rollup.keys.slice().sort(), ['7/0012', '7/12'],
+                'the identity is the same opened from either ID');
+            assert.deepEqual(asha.lifetime, twelve.lifetime, 'one person, one set of totals');
+            assert.deepEqual(asha.summary.purchase, twelve.summary.purchase);
+            assert.deepEqual(asha.summary.kitty, twelve.summary.kitty);
+            assert.equal(asha.summary.bills.sale_bills_total, twelve.summary.bills.sale_bills_total);
+            assert.deepEqual(asha.category_mix, twelve.category_mix);
+            assert.equal(asha.summary.rollup.basis, 'linked_showroom_customer_ids_in_viewer_scope');
+            assert.equal(asha.summary.rollup.records, 2);
+            assert.equal(asha.summary.rollup.records_outside_scope, 0);
+
+            /* NOTHING COUNTED TWICE. By this point the fixture also carries
+               manual bill and Kitty overrides, so the honest check is over
+               the EFFECTIVE sets the screens read, not over the raw source
+               links: every listed bill and Kitty account is distinct, the tab
+               counts equal their own lists, and - at the end of this subtest
+               - the two records' own totals add up to exactly the linked
+               total, which is what "counted once" means. */
+            const billsList = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'bills' });
+            assert.equal(billsList.total, asha.summary.bills.sale_bills_total, 'the Bills tab count is its own list');
+            assert.equal(new Set(billsList.rows.map((row) => row.unique_bill_id)).size, billsList.rows.length,
+                'no bill appears twice in the list');
+            const kittyList = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'kitty' });
+            assert.equal(kittyList.total, asha.summary.kitty.accounts_total, 'the Kitty count is its own list');
+            assert.equal(new Set(kittyList.rows.map((row) => row.source_record_key)).size, kittyList.rows.length,
+                'no Kitty account appears twice in the list');
+            /* And the pair predicate really is a PAIR: a code read at the
+               wrong showroom would add an account that belongs to nobody
+               here. Every listed account's (showroom, code) is one of the
+               profile's own pairs. */
+            const pairs = new Set(asha.linked_identity.rollup.branch_ids
+                .map((branchId, index) => `${branchId}/${asha.linked_identity.rollup.codes[index]}`));
+            for (const row of kittyList.rows) {
+                assert.ok(pairs.has(`${row.branch_id ?? 7}/${row.source_customer_id ?? row.customer_id}`) || row.link_method === 'manual',
+                    `a listed Kitty account belongs to one of the profile's own pairs: ${row.source_record_key}`);
+            }
+            /* The average is the summed net over the summed count, not an
+               average of the two records' averages. */
+            assert.equal(asha.summary.purchase.average_bill_value,
+                (cents(asha.summary.purchase.eligible_net) / asha.summary.purchase.eligible_bill_count / 100).toFixed(2));
+
+            /* 4. The role scope. A branch manager of showroom 7 can open both
+               records (both live at 7), so widen the case: read 8/0012, whose
+               mobile is its own, and then the manager of 8 on a linked pair. */
+            const managerEight = { role: 'branch_manager', account_type: 'employee', sub: 32, branch_ids: [8] };
+            await db.query("UPDATE crm.customers SET mobile = '9000000001' WHERE unique_customer_id = '8/0012'");
+            const ownerThree = await customerProfile({ user: owner, uniqueCustomerId: '7/0012' });
+            assert.equal(ownerThree.summary.rollup.records, 3, 'the owner sees all three records of the person');
+            assert.equal(ownerThree.summary.rollup.records_outside_scope, 0);
+            const scoped = await customerProfile({ user: managerEight, uniqueCustomerId: '8/0012' });
+            assert.deepEqual(scoped.linked_identity.rollup.keys, ['8/0012'], 'only the record this manager can open');
+            assert.equal(scoped.summary.rollup.records, 1);
+            assert.equal(scoped.summary.rollup.records_outside_scope, 2,
+                'and the profile SAYS how many linked IDs are outside their scope, rather than dropping them in silence');
+            const scopedBills = (await db.query(
+                `SELECT COUNT(*)::int AS n FROM payments.v_bill_net WHERE linked_unique_customer_id = '8/0012'`)).rows[0].n;
+            assert.equal(scoped.lifetime.total_bills, scopedBills,
+                'the total covers exactly the records the viewer could open on their own - never a showroom they could not');
+            /* Masking is untouched: a branch manager still sees contact in
+               full and the rollup read no contact field at all. */
+            assert.equal(scoped.contact_masked, false);
+            await db.query("UPDATE crm.customers SET mobile = '9000000081' WHERE unique_customer_id = '8/0012'");
+
+            /* 3. The admin unlink: the override wins over the mobile. */
+            const unlink = await changeLink({
+                user: { ...owner, account_type: 'admin', sub: 1, full_name: 'Synthetic admin' },
+                entityType: 'customer_identity', entityKey: '7/12', action: 'unlink',
+                reason: 'Synthetic: these are two different people after all',
+                requestKey: 'ob23-rollup-unlink-0001',
+            });
+            assert.equal(unlink.replayed, false);
+            assert.equal(unlink.link_method, 'unlinked');
+            const splitAsha = await customerProfile({ user: owner, uniqueCustomerId: '7/0012' });
+            const splitTwelve = await customerProfile({ user: owner, uniqueCustomerId: '7/12' });
+            assert.deepEqual(splitAsha.linked_identity.rollup.keys, ['7/0012'], 'the unlinked record left the group');
+            assert.deepEqual(splitTwelve.linked_identity.rollup.keys, ['7/12'], 'and stands on its own');
+            assert.equal(splitAsha.summary.rollup.records, 1);
+            assert.equal(splitAsha.summary.rollup.records_outside_scope, 0);
+            /* The override can only ever NARROW a total. In this fixture the
+               earlier manual bill and Kitty overrides had already moved
+               7/12's records onto 7/0012, so 7/0012 loses nothing here and
+               7/12 is the side that narrows - which is the same fact from the
+               other end. */
+            assert.ok(splitAsha.lifetime.total_bills <= asha.lifetime.total_bills,
+                'an identity override never widens a total');
+            assert.ok(splitTwelve.lifetime.total_bills < asha.lifetime.total_bills,
+                'the totals narrowed to its own record when the admin split the identity');
+            assert.ok(splitTwelve.summary.kitty.accounts_total < asha.summary.kitty.accounts_total,
+                'and so did the Kitty counts');
+            assert.equal(splitAsha.lifetime.total_bills + splitTwelve.lifetime.total_bills, asha.lifetime.total_bills,
+                'and the two halves are exactly the whole: nothing was lost and nothing doubled');
+            const splitKitty = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'kitty' });
+            assert.equal(splitKitty.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+            assert.equal(splitKitty.total, splitAsha.summary.kitty.accounts_total, 'the Kitty count still equals its list');
+            resetLinkOverrideCache();
+        });
+
+        /* OB-23, THE CROSS-PRODUCT TRAP, proved rather than asserted.
+
+           Customer codes are PER SHOWROOM (crm.customers is UNIQUE
+           (branch_id, cust_id)), so a linked identity of two records has two
+           showrooms AND two codes - and reading them as two independent sets
+           (`branch = ANY($2) AND code = ANY($3)`) also matches the two
+           SWAPPED combinations, which belong to DIFFERENT REAL PEOPLE.
+
+           The owner's own words: a customer is 350 at showroom A and 4002 at
+           showroom B; the cross product also matches A's 4002 and B's 350.
+           Because relationshipOwnerSql orders by date and takes ONE row, a
+           stranger's Kitty enrolment could be shown on this profile as
+           "Relationship owner - <name> - since <date>".
+
+           This fixture carries BOTH decoys, each with a LATER enrolment than
+           either real one, so a cross product would name a decoy every time.
+           The last block executes the cross-product predicate directly, so
+           the day somebody edits the decoys away the proof fails loudly
+           instead of passing on an empty fixture. */
+        await t.test('OB-23: a stranger carrying the linked partner code at this person showroom cannot decide the relationship owner', async () => {
+            resetLinkOverrideCache();
+            await db.query(`
+                INSERT INTO crm.customers (branch_id, cust_id, name, mobile, created_date) VALUES
+                    -- ONE person: 350 at showroom 7, 4002 at showroom 8, one real mobile.
+                    (7, '350',  'Pair Subject Synthetic', '9000000350', '2024-05-01'),
+                    (8, '4002', 'Pair Subject Synthetic', '9000000350', '2024-05-02'),
+                    -- TWO strangers, each carrying the OTHER record's code at this
+                    -- person's other showroom. Their own mobiles link them to nobody.
+                    (7, '4002', 'Decoy Seven Synthetic', '9000000471', '2024-05-03'),
+                    (8, '350',  'Decoy Eight Synthetic', '9000000481', '2024-05-04');
+                INSERT INTO kitty.scheme_customer_accounts
+                    (source_record_key, _branch_id, branch_code, customer_id, scheme_group_id, scheme_account_no,
+                     enrollment_date, rso_name, seen_now, is_actionable) VALUES
+                    ('7/350/GX/00090/2025-01-05',  7, 'CHK', '350',  'GX', '00090', '2025-01-05', 'Real RSO Seven',  TRUE, TRUE),
+                    ('8/4002/GX/00091/2025-02-05', 8, 'DLK', '4002', 'GX', '00091', '2025-02-05', 'Real RSO Eight',  TRUE, TRUE),
+                    -- The decoys are LATER, so under a cross product they would win.
+                    ('7/4002/GX/00092/2026-08-20', 7, 'CHK', '4002', 'GX', '00092', '2026-08-20', 'Decoy RSO Seven', TRUE, TRUE),
+                    ('8/350/GX/00093/2026-08-21',  8, 'DLK', '350',  'GX', '00093', '2026-08-21', 'Decoy RSO Eight', TRUE, TRUE);`);
+
+            const subject = await customerProfile({ user: owner, uniqueCustomerId: '7/350' });
+            assert.equal(subject.sections.linked_identity, 'ok');
+            assert.deepEqual(subject.linked_identity.rollup.keys.slice().sort(), ['7/350', '8/4002'],
+                'the two IDs of ONE person are the identity - the strangers are not in it');
+            assert.deepEqual(subject.linked_identity.rollup.branch_ids.slice().sort(), [7, 8]);
+            assert.deepEqual(subject.linked_identity.rollup.codes.slice().sort(), ['350', '4002']);
+
+            assert.equal(subject.sections.relationship_owner, 'ok');
+            assert.equal(subject.summary.relationship_owner.rso_name, 'Real RSO Eight',
+                'the relationship owner is the latest enrolment of THIS person, not the later one of a stranger');
+            assert.equal(subject.summary.relationship_owner.since, '2025-02-05');
+            assert.equal(subject.summary.relationship_owner.source, 'kitty_enrolment');
+            for (const stranger of ['Decoy RSO Seven', 'Decoy RSO Eight']) {
+                assert.notEqual(subject.summary.relationship_owner.rso_name, stranger,
+                    `a stranger Kitty enrolment never names this profile relationship owner (${stranger})`);
+            }
+            /* The same answer opened from the other ID. */
+            const fromEight = await customerProfile({ user: owner, uniqueCustomerId: '8/4002' });
+            assert.deepEqual(fromEight.summary.relationship_owner, subject.summary.relationship_owner,
+                'one person, one relationship owner, whichever ID it is opened from');
+
+            /* And no stranger's ACCOUNT is counted either: exactly the two real ones. */
+            assert.equal(subject.summary.kitty.accounts_total, 2, 'two accounts, one per real record');
+            const subjectKitty = await relatedRecords({ user: owner, uniqueCustomerId: '7/350', section: 'kitty' });
+            assert.deepEqual(subjectKitty.rows.map((row) => row.source_record_key).sort(),
+                ['7/350/GX/00090/2025-01-05', '8/4002/GX/00091/2025-02-05']);
+
+            /* The strangers keep their own answers - nothing was taken from them. */
+            const decoySeven = await customerProfile({ user: owner, uniqueCustomerId: '7/4002' });
+            assert.deepEqual(decoySeven.linked_identity.rollup.keys, ['7/4002'], 'the stranger is one record on their own');
+            assert.equal(decoySeven.summary.relationship_owner.rso_name, 'Decoy RSO Seven');
+            const decoyEight = await customerProfile({ user: owner, uniqueCustomerId: '8/350' });
+            assert.equal(decoyEight.summary.relationship_owner.rso_name, 'Decoy RSO Eight');
+
+            /* THE PROOF THE FIXTURE STILL HAS TEETH. The shipped predicate is a
+               positional pair; the rejected one is the cross product. Run both
+               against this database and show they disagree, and that the
+               cross product is the one that hands over a stranger. */
+            const pairRows = (await db.query(`
+                SELECT k.rso_name FROM kitty.scheme_customer_accounts k
+                 WHERE (k._branch_id, k.customer_id) IN (SELECT p.b, p.c FROM unnest($1::int[], $2::text[]) AS p(b, c))
+                 ORDER BY k.enrollment_date DESC`, [subject.linked_identity.rollup.branch_ids, subject.linked_identity.rollup.codes])).rows;
+            assert.deepEqual(pairRows.map((row) => row.rso_name), ['Real RSO Eight', 'Real RSO Seven'],
+                'the pair predicate reads exactly this person');
+            const crossRows = (await db.query(`
+                SELECT k.rso_name FROM kitty.scheme_customer_accounts k
+                 WHERE k._branch_id = ANY($1::int[]) AND k.customer_id = ANY($2::text[])
+                 ORDER BY k.enrollment_date DESC`, [subject.linked_identity.rollup.branch_ids, subject.linked_identity.rollup.codes])).rows;
+            assert.equal(crossRows.length, 4, 'the cross product reads two strangers as well');
+            assert.equal(crossRows[0].rso_name, 'Decoy RSO Eight',
+                'and the most recent row it returns - the one LIMIT 1 would take - belongs to somebody else entirely');
+
+            /* SAME SET, BOTH HALVES (review follow-up, 21-Sep-2026). The
+               inactivity segment reads a ROLLED-UP last purchase, so its
+               completeness test covers the SAME records and the WEAKEST record
+               decides - the rule crmCustomerMis.newVsExistingSummary already
+               applies, so the two screens cannot disagree about one person.
+               This person has no bill at either showroom; the only question is
+               whether "Never purchased" may be asserted as fact. */
+            process.env.SALES_HISTORY_START = '2022-04-01';
+            try {
+                const clean = await customerProfile({ user: owner, uniqueCustomerId: '7/350' });
+                assert.equal(clean.summary.rollup.covers.segments, 'linked_showroom_customer_ids_in_viewer_scope',
+                    'the payload says which records the segment rests on');
+                assert.equal(clean.summary.segments.coverage_records, 2, 'the completeness test covered BOTH records');
+                assert.equal(clean.summary.segments.inactivity_bucket, 'never_purchased');
+                assert.equal(clean.summary.segments.coverage_complete, true);
+
+                /* An unresolved sales gap at the LINKED showroom only (DLK,
+                   showroom 8). This profile's own showroom (CHK) is spotless,
+                   so the old per-record test still said "Never purchased" - a
+                   fact the data cannot support once the total covers DLK too. */
+                await db.query("INSERT INTO sales.branch_heal_queue (sale_date, branch_code, status) VALUES ('2025-06-01', 'DLK', 'pending')");
+                const elsewhere = await customerProfile({ user: owner, uniqueCustomerId: '7/350' });
+                assert.equal(elsewhere.summary.segments.inactivity_bucket, 'history_unknown');
+                assert.equal(elsewhere.summary.segments.inactivity_reason, 'coverage_incomplete');
+                assert.equal(elsewhere.summary.segments.coverage_complete, false);
+                /* A customer with no linked ID at showroom 8 is untouched: the
+                   gap only reaches the people whose totals cover that showroom. */
+                assert.equal((await customerProfile({ user: owner, uniqueCustomerId: '7/4002' })).summary.segments.inactivity_bucket,
+                    'never_purchased', 'the stranger at showroom 7 alone is unaffected by a showroom 8 gap');
+                await db.query("UPDATE sales.branch_heal_queue SET status = 'healed' WHERE branch_code = 'DLK'");
+                assert.equal((await customerProfile({ user: owner, uniqueCustomerId: '7/350' })).summary.segments.inactivity_bucket, 'never_purchased',
+                    'and the claim returns once the gap is healed');
+            } finally {
+                delete process.env.SALES_HISTORY_START;
+                await db.query("DELETE FROM sales.branch_heal_queue WHERE branch_code = 'DLK'");
+            }
+            resetLinkOverrideCache();
+        });
+
+        /* OB-23 clause 5, THE LAST OPEN CLAUSE: "the Customer directory ...
+           uses the linked identity". The directory is a list of RECORDS, so its
+           money stays per record - one person's total on two rows would invite
+           a reader to add them - but the COHORT is a fact about the PERSON:
+           somebody who bought at another showroom last year is not "first
+           observed" here this year.
+
+           This subtest proves it on a real database, and proves the two things
+           that make it honest:
+             1. the cohort follows the linked identity, and the same answer
+                comes back whichever of the person's rows you read;
+             2. the cohort the page FILTERS on is the cohort the row DISPLAYS;
+             3. a viewer who cannot open a linked showroom is TOLD - the row
+                carries the count - and is never shown that showroom's history;
+             4. the directory's identity group IS crmCustomer.linkedIdentity's
+                answer, for every customer in the fixture, so the one rule the
+                whole of OB-23 rests on cannot drift between the two screens. */
+        await t.test('OB-23: the Customer Directory cohort follows the linked identity and says which basis each column uses', async () => {
+            resetLinkOverrideCache();
+            /* The person 7/350 + 8/4002 has NO purchase at showroom 7 and one
+               at showroom 8 in a PAST financial year. Read per record, the
+               showroom-7 row is "unknown"; read as a person, plainly existing. */
+            await db.query(`
+                INSERT INTO sales.transactions (sale_date, code, invno, tagid, qty, finalsalepricewithtax, _branch_id, _main_category, rsoname) VALUES
+                    ('2025-02-10', 'DLK', '4410', 'T-PAIR', 1, 7000, 8, 'gold-plain', 'Delhi RSO-66');
+                INSERT INTO payments.collections (invoice_date, code, invoice_no, doc_id, customer_id, cut_name, rso_name, invoice_amt, cash, _branch_id) VALUES
+                    ('2025-02-10', 'DLK', '4410', 'D-PAIR', '4002', 'Pair Subject Synthetic', 'Delhi RSO-66', 7000, 7000, 8);`);
+            await refreshAnalyticsCache({ force: true });
+
+            const listed = await directory({ user: owner, q: 'Pair Subject' });
+            const byKey = Object.fromEntries(listed.rows.map((row) => [row.unique_customer_id, row]));
+            assert.deepEqual(Object.keys(byKey).sort(), ['7/350', '8/4002'], 'both of the person\'s records are listed, as records');
+            assert.equal(listed.sections.cohort_identity, 'ok');
+            for (const key of ['7/350', '8/4002']) {
+                assert.equal(byKey[key].cohort, 'existing', `${key}: the person bought before this financial year`);
+                assert.equal(byKey[key].cohort_covers, 'linked_showroom_customer_ids_in_viewer_scope', key);
+                assert.equal(byKey[key].cohort_records, 2, `${key}: over both linked IDs`);
+                assert.equal(byKey[key].cohort_records_outside_scope, 0, key);
+            }
+            /* The MONEY on the same rows is still this showroom record's, and
+               the payload says so rather than leaving a reader to assume. */
+            assert.equal(byKey['7/350'].eligible_bill_count, 0, 'showroom 7 has no bill of its own');
+            assert.equal(byKey['8/4002'].eligible_bill_count, 1);
+            assert.deepEqual(listed.directory_basis, {
+                money: 'this_showroom_customer_id_only',
+                inactivity: 'this_showroom_customer_id_only',
+                cohort: 'linked_showroom_customer_ids_in_viewer_scope',
+                note: 'Figures in this list are for this showroom\u2019s customer ID. '
+                    + 'The cohort follows the linked identity, and Customer 360 totals every linked ID you can open.',
+            });
+            assert.equal(listed.cohort_period.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+
+            /* 2. THE FILTER AGREES WITH THE ROW. A cohort filter runs the
+               population-wide statement, which builds its own identity groups
+               from the SAME rule; a row the filter returns must be a row that
+               displays that cohort, or the screen contradicts itself. */
+            const existing = await directory({ user: owner, q: 'Pair Subject', cohort: 'existing' });
+            assert.deepEqual(existing.rows.map((row) => row.unique_customer_id).sort(), ['7/350', '8/4002'],
+                'the filter finds the person by their linked history, not by this showroom\'s');
+            for (const row of existing.rows) assert.equal(row.cohort, 'existing');
+            const firstObserved = await directory({ user: owner, q: 'Pair Subject', cohort: 'first_observed' });
+            assert.deepEqual(firstObserved.rows, [], 'and does not also claim them as first observed');
+
+            /* 3. THE ROLE SCOPE. A branch manager of showroom 7 may not see
+               showroom 8 - so they are not shown its purchase, they are not
+               told the person is "existing" on the strength of it, and they ARE
+               told that one linked ID is outside their access. */
+            const managerSeven = { role: 'branch_manager', account_type: 'employee', sub: 31, branch_ids: [7] };
+            const scoped = await directory({ user: managerSeven, q: 'Pair Subject' });
+            assert.deepEqual(scoped.rows.map((row) => row.unique_customer_id), ['7/350'], 'only the record they can open');
+            assert.equal(scoped.rows[0].cohort_records, 1);
+            assert.equal(scoped.rows[0].cohort_records_outside_scope, 1,
+                'the row SAYS one linked ID is outside their access, rather than dropping it in silence');
+            assert.equal(scoped.rows[0].cohort, 'unknown',
+                'and they are never handed a cohort built on a showroom they cannot open');
+
+            /* 4. ONE RULE. The directory's identity group must be exactly what
+               crmCustomer.linkedIdentity answers for the same viewer - including
+               the admin unlink recorded earlier in this file. Asserted for EVERY
+               customer in the fixture, so neither side can drift. */
+            const everyKey = (await db.query('SELECT unique_customer_id FROM crm.customers ORDER BY 1')).rows
+                .map((row) => row.unique_customer_id);
+            const scope = customerScope(owner, { alias: 'c', start: 2 });
+            const statement = buildDirectoryIdentityStatement({
+                rows: everyKey.map((key) => ({ unique_customer_id: key })), scope, linkOverrides: true,
+            });
+            const groups = new Map((await pool.query(statement.sql, statement.params)).rows.map((row) => [row.row_key, row]));
+            assert.equal(groups.size, everyKey.length, 'every record has a person');
+            let linkedPairs = 0;
+            for (const key of everyKey) {
+                const profile = await customerProfile({ user: owner, uniqueCustomerId: key });
+                const expected = profile.linked_identity.records.map((record) => record.unique_customer_id).slice().sort();
+                const actual = (groups.get(key)?.member_keys ?? []).slice().sort();
+                assert.deepEqual(actual, expected, `the directory's identity for ${key} is linkedIdentity's answer`);
+                assert.equal(groups.get(key).members_in_scope, expected.length, key);
+                if (expected.length > 1) linkedPairs += 1;
+            }
+            assert.ok(linkedPairs >= 2, `the fixture really exercises linked identities (${linkedPairs})`);
+            resetLinkOverrideCache();
+        });
+
+        /* U220 + OB-18 (3): the relationship owner reads the SAME EFFECTIVE
+           Kitty set as the Kitty counts and the Kitty list. It used to read the
+           raw source table whatever the link storage said, so an account an
+           admin had moved AWAY from this customer could still name their
+           "Relationship owner - since <date>", and one moved TO them could not.
+           Three reads of one fact must not disagree about which accounts belong
+           to the person. Runs last: it records one manual Kitty link and leaves
+           it, so nothing after it inherits the change. */
+        await t.test('OB-18: an admin Kitty link moves the relationship owner with the Kitty counts, not only the list', async () => {
+            resetLinkOverrideCache();
+            const before = await customerProfile({ user: owner, uniqueCustomerId: '7/350' });
+            /* The Directory subtest above gave this person a showroom-8 sale
+               bill on 2025-02-10, which is later than either Kitty enrolment,
+               so the most recent contact is that bill. */
+            assert.equal(before.summary.relationship_owner.source, 'sale_bill');
+            assert.equal(before.summary.relationship_owner.since, '2025-02-10');
+            assert.equal(before.summary.kitty.accounts_total, 2);
+
+            /* A LATER enrolment that belongs, in the source, to the stranger at
+               showroom 7 - so only an admin's link can bring it here. */
+            await db.query(`
+                INSERT INTO kitty.scheme_customer_accounts
+                    (source_record_key, _branch_id, branch_code, customer_id, scheme_group_id, scheme_account_no,
+                     enrollment_date, rso_name, rso_emp_code, seen_now, is_actionable) VALUES
+                    ('7/4002/GX/00094/2026-09-01', 7, 'CHK', '4002', 'GX', '00094', '2026-09-01', 'Moved RSO Seven', 44, TRUE, TRUE);`);
+            const untouched = await customerProfile({ user: owner, uniqueCustomerId: '7/350' });
+            assert.equal(untouched.summary.relationship_owner.since, '2025-02-10',
+                'the source still gives that account to the stranger, so nothing moved');
+            assert.equal(untouched.summary.kitty.accounts_total, 2);
+
+            const moved = await changeLink({
+                user: { ...owner, account_type: 'admin', sub: 1, full_name: 'Synthetic admin' },
+                entityType: 'kitty_account', entityKey: '7/4002/GX/00094/2026-09-01', action: 'link',
+                customerId: '7/350', reason: 'Synthetic: the account was opened under the wrong customer code',
+                requestKey: 'ob18-kitty-link-0001',
+            });
+            assert.equal(moved.replayed, false);
+            assert.equal(moved.link_method, 'manual');
+            resetLinkOverrideCache();
+
+            const after = await customerProfile({ user: owner, uniqueCustomerId: '7/350' });
+            assert.equal(after.summary.kitty.accounts_total, 3, 'the Kitty count takes the linked account');
+            const list = await relatedRecords({ user: owner, uniqueCustomerId: '7/350', section: 'kitty' });
+            assert.equal(list.total, after.summary.kitty.accounts_total, 'the count still equals its own list');
+            assert.ok(list.rows.some((row) => row.source_record_key === '7/4002/GX/00094/2026-09-01'));
+            assert.equal(after.summary.relationship_owner.rso_name, 'Moved RSO Seven',
+                'and the relationship owner reads the same effective set, not the raw source table');
+            assert.equal(after.summary.relationship_owner.since, '2026-09-01');
+            assert.equal(after.summary.relationship_owner.source, 'kitty_enrolment');
+
+            /* The stranger LOSES it, from all three reads at once. */
+            const stranger = await customerProfile({ user: owner, uniqueCustomerId: '7/4002' });
+            assert.equal(stranger.summary.relationship_owner.rso_name, 'Decoy RSO Seven',
+                'the account an override moved away stops deciding the stranger\'s relationship owner too');
+            const strangerList = await relatedRecords({ user: owner, uniqueCustomerId: '7/4002', section: 'kitty' });
+            assert.equal(strangerList.rows.some((row) => row.source_record_key === '7/4002/GX/00094/2026-09-01'), false);
+            assert.equal(strangerList.total, stranger.summary.kitty.accounts_total);
             resetLinkOverrideCache();
         });
     } finally {

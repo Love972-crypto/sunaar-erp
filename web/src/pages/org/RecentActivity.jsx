@@ -136,7 +136,7 @@ export const RecentActivity = () => {
             sub={result && !error ? `${orgFullCount(pg?.total)} matching accounts` : error ? 'Count unavailable' : 'Loading matching accounts'}>
             <AppDataTable caption="Account activity" rows={error ? [] : rows} columns={columns} getRowId={(row) => `${row.account_type}-${row.id}`}
                 loading={!invalidApplied && activityQ.loading && !error} refreshing={busy && Boolean(result)} error={error} onRetry={!invalidApplied ? activityQ.refetch : undefined}
-                emptyTitle={isLogged ? 'No Recorded Logins In This Range' : 'No Accounts Match This Range'} emptyMessage="Try a wider date range or clear the account search."
+                emptyTitle={isLogged ? 'No recorded logins in this range' : 'No accounts match this range'} emptyMessage="Try a wider date range or clear the account search."
                 mobileCard={(row) => <MobileDataCard title={row.full_name || 'Name not recorded'} meta={row.emp_code || row.email || 'ID not recorded'} fields={[
                     { label: 'Role', value: row.role_display || row.role || 'Not recorded' }, { label: 'Primary showroom', value: row.branch_code || (row.account_type === 'admin' ? 'Admin account' : 'Not assigned') },
                     { label: 'Created · IST', value: orgDate(row.created_at, true) }, { label: 'Latest login · IST', value: row.last_login_at ? orgDate(row.last_login_at, true) : 'No recorded login' },

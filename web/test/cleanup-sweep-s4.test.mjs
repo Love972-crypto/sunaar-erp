@@ -22,8 +22,14 @@
  *   DESIGN-R1-G5-FU10   training-pages.css names no --emerald alias; the dead
  *                       BranchesList.css link in docs/redesign-branches.md is
  *                       unlinked and says where the styles went.
- *   DESIGN-R4-G4-FU2    the inert phone picker scrim carries the scrim token,
- *                       not the retired rgba() literal.
+ *   DESIGN-R4-G4-FU2    the phone picker scrim carries the scrim token, not
+ *                       the retired rgba() literal.
+ *   OB-09 / DESIGN-R4-G4-FU1  the owner settled the open call on 20-Sep
+ *                       (OWNER_DECISIONS batch 10: 'the phone picker gets a
+ *                       scrim'), so the blanket `content: none !important`
+ *                       suppression is now SCOPED and the /stock/norms
+ *                       pickers are exempt. The FU2 premise below changed
+ *                       with it: that scrim is no longer inert on phones.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -215,14 +221,26 @@ test('DESIGN-R1-G5-FU10: no emerald left in training-pages.css, and the dead Bra
     assert.equal(fs.existsSync(new URL('../src/pages/org/BranchesList.css', import.meta.url)), false);
 });
 
-test('DESIGN-R4-G4-FU2: the inert phone picker scrim carries the scrim token, not the retired literal', () => {
+test('DESIGN-R4-G4-FU2 / OB-09: the phone picker scrim carries the scrim token, and the suppression is scoped', () => {
     const globals = code(read('src/styles/globals.css'));
-    const scrim = [...globals.matchAll(/\.ss\.is-open::before\s*\{([^}]*)\}/g)].map((m) => m[1]);
-    assert.equal(scrim.length, 2, 'the bottom-sheet rule and the later suppression');
-    assert.match(scrim[0], /background:\s*color-mix\(in srgb, var\(--color-neutral-950\) 50%, transparent\)/,
+    const scrim = [...globals.matchAll(/([^{}]*)\.ss\.is-open::before\s*\{([^}]*)\}/g)];
+    assert.equal(scrim.length, 3,
+        'the bottom-sheet rule, the later suppression, and the OB-09 scoped exemption');
+    assert.match(scrim[0][2], /background:\s*color-mix\(in srgb, var\(--color-neutral-950\) 50%, transparent\)/,
         'the same recipe .drawer-scrim.is-open paints');
-    assert.doesNotMatch(scrim[0], /rgba\(/, 'the pre-Pearl literal is gone');
-    assert.match(scrim[1], /content:\s*none !important/, 'the later generation still suppresses it (DESIGN-R4-G4-FU1 is open)');
+    assert.doesNotMatch(scrim[0][2], /rgba\(/, 'the pre-Pearl literal is gone');
+    /* The blanket suppression still applies to an ordinary .ss dropdown: the
+       owner asked for a scrim behind the PICKER, not behind every select. */
+    assert.match(scrim[1][1].trim(), /^$/, 'the suppression is still the unscoped .ss.is-open rule');
+    assert.match(scrim[1][2], /content:\s*none !important/, 'an ordinary phone dropdown still has no scrim');
+    /* OWNER_DECISIONS batch 10 settled DESIGN-R4-G4-FU1: the /stock/norms
+       product and branch pickers are exempt, so the shared.css scrim reaches
+       every phone width instead of only the 721-767px band. */
+    assert.match(scrim[2][1], /\.stock-matrix-page \.mobile-product-picker/, 'the exemption names the product picker');
+    assert.match(scrim[2][1], /\.stock-matrix-page \.mobile-branch-switch/, 'the exemption names the branch switch');
+    assert.match(scrim[2][2], /content:\s*""\s*!important/, 'and it puts the scrim back');
+    assert.ok(globals.indexOf(scrim[1][0]) < globals.indexOf(scrim[2][0]),
+        'the exemption comes after the suppression it overrides');
     const shared = code(read('src/components/shared/shared.css'));
     assert.match(shared, /color-mix\(in srgb, var\(--color-neutral-950\) 50%, transparent\)/,
         'and it matches the one scrim recipe, which is the point of the change');

@@ -531,7 +531,7 @@ try {
         await queuePanel.locator('.sov-card__state--loading').waitFor({ timeout: 45000 });
         const loadingHeight = (await queuePanel.boundingBox()).height;
         listMode = 'empty'; releaseList();
-        await queuePanel.getByText('No Follow-ups In This Queue', { exact: true }).waitFor();
+        await queuePanel.getByText('No follow-ups in this queue', { exact: true }).waitFor();
         const emptyHeight = (await queuePanel.boundingBox()).height;
         listMode = 'error';
         await page.reload();

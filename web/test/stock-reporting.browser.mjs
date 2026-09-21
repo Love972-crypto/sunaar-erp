@@ -197,7 +197,7 @@ try{
   const loadingFrames=await frames();stateMode='empty';releaseReads();
   await page.getByText('No category observations',{exact:true}).waitFor();await page.getByText('No showrooms match',{exact:true}).waitFor();await page.getByText('No vendor observations',{exact:true}).waitFor();
   const emptyFrames=await frames();stateMode='error';await navigate('/stock/dashboard');
-  await page.locator('.stock-dashboard-page .app-data-table').nth(2).getByText('Could Not Load Records',{exact:true}).waitFor();
+  await page.locator('.stock-dashboard-page .app-data-table').nth(2).getByText('Could not load records',{exact:true}).waitFor();
   const errorFrames=await frames();
   loadingFrames.forEach((frame,i)=>{assert.ok(Math.abs(frame.height-emptyFrames[i].height)<2,`Loading/empty frame ${i} at ${width}`);assert.ok(Math.abs(frame.height-errorFrames[i].height)<2,`Loading/error frame ${i} at ${width}`);if(i>0)assert.ok(Math.abs(errorFrames[i].footer)<2,'Pager stays at frame bottom.');});
   stateMode='';await page.locator('#stx-cats').getByRole('button',{name:'Try again',exact:true}).click();await page.locator('[title="Missing showroom"]').waitFor();
@@ -214,7 +214,7 @@ try{
   await page.getByText('No age observations',{exact:true}).waitFor();await page.getByText('No matching dead-stock observations',{exact:true}).waitFor();
   assert.ok(!(await page.locator('#stx-dead').innerText()).includes('healthy result'));
   const categoryEmpty=await categoryFrames();stateMode='error';await navigate('/stock/gold-plain');
-  await page.locator('#stx-dead').getByText('Could Not Load Records',{exact:true}).waitFor();
+  await page.locator('#stx-dead').getByText('Could not load records',{exact:true}).waitFor();
   const categoryError=await categoryFrames();categoryLoading.forEach((height,i)=>{
    assert.ok(Math.abs(height-categoryEmpty[i])<2,'Category loading/empty '+categoryTableIds[i]+' at '+width);
    assert.ok(Math.abs(height-categoryError[i])<2,'Category loading/error '+categoryTableIds[i]+' at '+width);

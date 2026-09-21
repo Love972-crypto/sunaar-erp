@@ -21,7 +21,17 @@ const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [] };
 
 const user = { id: 999998, role: 'super_admin', account_type: 'admin', full_name: 'Directory QA Fixture', role_display: 'Super Admin' };
 const emptyEnvelope = { rows: [], data: [], count: 0, total: 0, pages: 0, page: 1, perPage: 15, status: 'ok', resources: [], pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
-const SECTIONS = { linked_bills: 'ok', purchase_history: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'not_requested' };
+const SECTIONS = { linked_bills: 'ok', purchase_history: 'ok', cohort_identity: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'not_requested' };
+/* OB-23 (owner batch 12, clause 5): the cohort covers the LINKED identity
+   while the money beside it covers this showroom customer ID, so the payload
+   carries the basis of each and the page prints it. */
+const DIRECTORY_BASIS = {
+    money: 'this_showroom_customer_id_only',
+    inactivity: 'this_showroom_customer_id_only',
+    cohort: 'linked_showroom_customer_ids_in_viewer_scope',
+    note: 'Figures in this list are for this showroom\u2019s customer ID. '
+        + 'The cohort follows the linked identity, and Customer 360 totals every linked ID you can open.',
+};
 
 const row = (n, extra = {}) => ({
     unique_customer_id: `7/${String(n).padStart(5, '0')}`, customer_id: String(n).padStart(5, '0'), customer_name: `Synthetic Customer ${n}`,
@@ -39,11 +49,14 @@ const row = (n, extra = {}) => ({
     last_qualifying_invoice_no: '0418', last_qualifying_net: '112000.00', excluded_bill_count: 0, ambiguous_bill_count: 0, payment_document_count: 2,
     match_rank: null, match_type: null, cohort: 'existing', inactivity_bucket: 'months_3_6', inactivity_reason: 'last_qualifying_purchase',
     history_start: null, coverage_complete: true,
+    cohort_covers: 'linked_showroom_customer_ids_in_viewer_scope', cohort_records: 1, cohort_records_outside_scope: 0,
     ...extra,
 });
 const envelope = (rows, { page = 1, total = rows.length, sections = {}, ...extra } = {}) => ({
     rows, total, page, perPage: 15, pages: Math.ceil(total / 15), access_scope: 'full_business', exact_match_count: null,
-    unlinked_bill_matches: null, purchase_history_as_of: '2026-09-15', cohort_period: { from: '2026-04-01', to: '2026-09-15' },
+    unlinked_bill_matches: null, purchase_history_as_of: '2026-09-15',
+    cohort_period: { from: '2026-04-01', to: '2026-09-15', covers: 'linked_showroom_customer_ids_in_viewer_scope' },
+    directory_basis: DIRECTORY_BASIS,
     callback_source: 'ok', sections: { ...SECTIONS, ...sections }, bills_as_of: '2026-09-15T02:00:00.000Z', stale: false, stale_reason: null,
     ...extra,
 });
@@ -70,6 +83,20 @@ const directoryResponse = (params) => {
         return envelope([row(104, { open_tasks: null, overdue_tasks: null, callback_state: 'none', next_callback_at: null, next_callback_source: null, last_outcome: null })],
             { callback_source: 'storage_not_configured', sections: { callbacks: 'storage_not_configured', last_outcome: 'storage_not_configured', unlinked_bill_matches: 'ok' },
                 exact_match_count: 0, unlinked_bill_matches: { status: 'ok', count: 0, bills: [] } });
+    }
+    /* A viewer who cannot open one of the person's linked showrooms: the
+       cohort covers only what they CAN open, and the page says how many IDs
+       it left out rather than passing a part off as the whole. */
+    if (q === 'scopedcohort') {
+        return envelope([row(106, { cohort: 'unknown', cohort_records: 1, cohort_records_outside_scope: 2 })],
+            { sections: { unlinked_bill_matches: 'ok' }, exact_match_count: 0, unlinked_bill_matches: { status: 'ok', count: 0, bills: [] } });
+    }
+    /* The identity read itself failed: the rows fall back to their own
+       showroom record and SAY so; they never guess a link. */
+    if (q === 'failedidentity') {
+        return envelope([row(107, { cohort_covers: 'this_showroom_customer_id_only', cohort_records: 1, cohort_records_outside_scope: null })],
+            { sections: { cohort_identity: 'failed', unlinked_bill_matches: 'ok' }, exact_match_count: 0,
+                unlinked_bill_matches: { status: 'ok', count: 0, bills: [] } });
     }
     if (q === 'failedpurchase') {
         return envelope([row(105, { eligible_bill_count: null, eligible_net: null, last_qualifying_purchase: null, inactivity_bucket: null, cohort: null })],
@@ -273,7 +300,7 @@ try {
     await search().press('Enter');
     await applied;
     await page.getByText(/Bill 5555 found but not linked to a customer: FY 2025-26 · NRB \(sale lines without a payment document\)/).waitFor();
-    await page.getByText('No Matching Customers', { exact: true }).first().waitFor();
+    await page.getByText('No matching customers', { exact: true }).first().waitFor();
     report.checks.push({ step: 'match context, open profile, unlinked bill notice', status: 'pass' });
 
     /* 5. Partial storage and a failed purchase summary are labelled, never zero. */
@@ -290,6 +317,39 @@ try {
     await page.getByText(/Eligible purchase figures could not load/).waitFor();
     assert.ok(await page.locator('.app-data-table').getByText('Unavailable', { exact: true }).count() >= 2, 'eligible figures and inactivity show as unavailable');
     report.checks.push({ step: 'storage_not_configured and failed purchase states', status: 'pass' });
+
+    /* 5b. OB-23 (clause 5): the two bases in one list, said out loud. The
+       cohort follows the linked identity while the money beside it stays this
+       showroom customer ID's, and the page NAMES both rather than leaving a
+       reader to assume - the Customer 360 profile and this list must never
+       read as a contradiction. A linked ID the viewer cannot open is counted
+       and stated, never silently included and never silently dropped. */
+    await page.getByRole('button', { name: 'Clear customer search', exact: true }).click();
+    await page.getByRole('link', { name: 'Synthetic Customer 2', exact: true }).waitFor();
+    const basisNote = page.locator('[data-directory-basis="linked_showroom_customer_ids_in_viewer_scope"]');
+    await basisNote.waitFor();
+    const basisText = (await basisNote.innerText()).replace(/\s+/g, ' ');
+    assert.match(basisText, /Figures in this list are for this showroom\u2019s customer ID\./, basisText);
+    assert.match(basisText, /The cohort follows the linked identity, and Customer 360 totals every linked ID you can open\./, basisText);
+    assert.doesNotMatch(basisText, /outside your access/, 'nothing is hidden from this viewer, so nothing is claimed to be');
+
+    applied = listRequest((params) => params.get('q') === 'scopedcohort');
+    await search().fill('scopedcohort');
+    await search().press('Enter');
+    await applied;
+    await page.getByRole('link', { name: 'Synthetic Customer 106', exact: true }).waitFor();
+    const scopedText = (await basisNote.innerText()).replace(/\s+/g, ' ');
+    assert.match(scopedText, /1 customer on this page has linked showroom IDs outside your access; those IDs are NOT included in the cohort\./, scopedText);
+
+    applied = listRequest((params) => params.get('q') === 'failedidentity');
+    await search().fill('failedidentity');
+    await search().press('Enter');
+    await applied;
+    await page.getByRole('link', { name: 'Synthetic Customer 107', exact: true }).waitFor();
+    const failedText = (await basisNote.innerText()).replace(/\s+/g, ' ');
+    assert.match(failedText, /The linked identity could not be read for this page, so the cohort covers this showroom customer ID only\./, failedText);
+    assert.doesNotMatch(failedText, /outside your access/, 'a failed identity read is never reported as a hidden showroom');
+    report.checks.push({ step: 'OB-23 directory basis: cohort covers the linked identity, money stays per record, hidden IDs stated', status: 'pass' });
 
     /* 6. Link coverage loads only when its section is opened. */
     await page.getByRole('button', { name: 'Clear customer search', exact: true }).click();

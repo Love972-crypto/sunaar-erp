@@ -42,9 +42,25 @@ import { pool } from '../config/db.js';
 import { operationalPagination, PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { contactMasked, maskMobile } from './contactPrivacy.service.js';
 import { isCustomerKey } from './customerPurchaseHistory.service.js';
+import { linkableMobileSql, linkableMobileValueSql } from './mobileIdentity.service.js';
 import { readBillNetFreshness } from './paymentsStorage.service.js';
 
-export const LINK_ENTITY_TYPES = Object.freeze(['bill', 'kitty_account']);
+/* OB-23 (owner, 20-Sep-2026, batch 12): the third entity type. A
+   'customer_identity' row is an admin's correction of WHICH PERSON a showroom
+   customer record belongs to, on top of the automatic cross-showroom link that
+   crmCustomer.linkedIdentity computes from the mobile number:
+     entity_key = crm.customers.unique_customer_id of the showroom record
+     'unlink'   it stands on its own whatever the mobile says
+     'link'     it belongs with the named customer (a link the mobile does not
+                give); deliberately NOT restricted to one showroom, unlike a
+                bill or a Kitty account — linking across showrooms is the point.
+   Storage is migrations/2026_09_25_customer_identity_links.sql, which only
+   widens the approved crm.customer_link_overrides CHECK. */
+export const IDENTITY_LINK_ENTITY = 'customer_identity';
+export const LINK_ENTITY_TYPES = Object.freeze(['bill', 'kitty_account', IDENTITY_LINK_ENTITY]);
+/* A record's own showroom binds a bill or a Kitty account (OQ-05), never an
+   identity link. */
+export const SAME_SHOWROOM_ENTITY_TYPES = Object.freeze(['bill', 'kitty_account']);
 export const LINK_ACTIONS = Object.freeze(['link', 'unlink']);
 /* OQ-05 (owner decision, 19-Sep-2026): who may link, unlink and open the
    review queue. Confirmed in the eighth batch (U207); role strings unchanged. */
@@ -66,10 +82,81 @@ export const STORAGE_NOT_CONFIGURED = 'storage_not_configured';
 export const REVIEW_REASONS = Object.freeze({
     bill: Object.freeze(['ambiguous', 'blank_customer', 'customer_not_in_master', 'source_linked']),
     kitty_account: Object.freeze(['customer_not_in_master', 'source_linked']),
+    /* OB-23 (4): the admin review list of profiles the MOBILE auto-linked
+       where the names differ clearly. A list only — nothing is split
+       automatically, because a married name, an initial or a spelling is not
+       proof of two people. 'name_differs' is the listed case; 'source_linked'
+       keeps the shared meaning "listed only because an override applies". */
+    [IDENTITY_LINK_ENTITY]: Object.freeze(['name_differs', 'source_linked']),
 });
 /* open = no override yet; resolved = a current link or unlink applies. */
 export const REVIEW_STATES = Object.freeze(['open', 'resolved', 'all']);
 export const REVIEW_MAX_SHOWROOMS = 100;
+
+/* ─── OB-23: the linked identity of a WHOLE POPULATION, as SQL ────────────
+   crmCustomer.linkedIdentity answers "who is this person?" for ONE profile,
+   one row at a time. Two reads need the same answer for a whole population -
+   the Customer MIS "New to Sunaar" basis (OB-22) and the Customer Directory's
+   cohort column (OB-23 clause 5) - and a second copy of the rule is exactly
+   what OB-23 set out to remove. This is the one copy; both callers build
+   their CTEs from it.
+
+   THE RULE, identical to crmCustomer.linkedIdentity:
+     - a record with ANY identity override leaves the automatic mobile group;
+     - 'link' joins the ANCHOR's group (the anchor's own mobile group, or the
+       anchor alone when it has no linkable mobile);
+     - 'unlink' stands alone;
+     - otherwise a LINKABLE mobile groups the record, junk never does;
+     - anything else stands alone.
+   Deliberately ONE HOP: a manually linked member's own mobile group is never
+   followed. Merging two real people is the catastrophic failure, so an
+   overridden record is never a bridge.
+
+   `where` narrows the POPULATION, never the rule: the Directory passes the
+   viewer's own customer scope there, so a person's group can never contain a
+   showroom record the viewer could not open on their own.
+
+   `perRecordSql` is a SQL boolean that, when true, makes the person key the
+   RECORD itself - the MIS "New to this showroom" basis. It is caller-built
+   SQL (a placeholder comparison), never request text.
+
+   Returns the two CTE bodies, comma-joined, WITHOUT a leading WITH. */
+export const identityGroupCtes = ({
+    baseName = 'identity_base', name = 'identity_group', source = 'crm.customers c',
+    columns = [], where = null, perRecordSql = 'FALSE', linkOverrides = true,
+    linkableMobileValue,
+} = {}) => {
+    const identifier = /^[a-z_][a-z0-9_]*$/;
+    for (const [label, value] of [['baseName', baseName], ['name', name]]) {
+        if (!identifier.test(String(value))) throw new Error(`identityGroupCtes: ${label} must be a CTE name.`);
+    }
+    for (const column of columns) {
+        if (!identifier.test(String(column))) throw new Error('identityGroupCtes: columns must be column names.');
+    }
+    if (typeof linkableMobileValue !== 'function') throw new Error('identityGroupCtes: linkableMobileValue is required.');
+    if (where !== null && typeof where !== 'string') throw new Error('identityGroupCtes: where must be SQL text or null.');
+    if (typeof perRecordSql !== 'string' || !perRecordSql) throw new Error('identityGroupCtes: perRecordSql must be SQL text.');
+    const carried = ['unique_customer_id', 'branch_id', ...columns];
+    return `${baseName} AS (
+        SELECT c.id, ${carried.map((column) => `c.${column}`).join(', ')},
+            ${linkableMobileValue('c.mobile')} AS link_mobile${linkOverrides ? `,
+            ov.action AS override_action, ov.customer_id AS anchor_id` : `,
+            NULL::text AS override_action, NULL::bigint AS anchor_id`}
+        FROM ${source}${linkOverrides ? `
+        LEFT JOIN crm.v_customer_link_current ov
+               ON ov.entity_type='${IDENTITY_LINK_ENTITY}' AND ov.entity_key=c.unique_customer_id` : ''}${where ? `
+        WHERE ${where}` : ''}
+    ), ${name} AS (
+        SELECT b.id, ${carried.map((column) => `b.${column}`).join(', ')},
+            CASE WHEN ${perRecordSql} THEN 'S:'||b.unique_customer_id
+                 WHEN b.override_action='link' AND a.id IS NOT NULL
+                     THEN COALESCE('M:'||a.link_mobile, 'C:'||a.id::text)
+                 WHEN b.override_action IS NOT NULL THEN 'C:'||b.id::text
+                 WHEN b.link_mobile IS NOT NULL THEN 'M:'||b.link_mobile
+                 ELSE 'C:'||b.id::text END AS person_key
+        FROM ${baseName} b LEFT JOIN ${baseName} a ON a.id = b.anchor_id
+    )`;
+};
 
 const failure = (message, status = 400, extra = {}) => Object.assign(new Error(message), { status }, extra);
 const fail = (message, status = 400, extra = {}) => { throw failure(message, status, extra); };
@@ -218,14 +305,22 @@ const oneOf = (value, allowed, fallback, message, field) => {
     return value;
 };
 
-const entityTypeOf = (value, field = 'type') => oneOf(value, LINK_ENTITY_TYPES, null, 'Choose bills or Kitty accounts.', field)
-    ?? fail('Choose bills or Kitty accounts.', 400, { field });
+const ENTITY_TYPE_MESSAGE = 'Choose bills, Kitty accounts or customer records.';
+const entityTypeOf = (value, field = 'type') => oneOf(value, LINK_ENTITY_TYPES, null, ENTITY_TYPE_MESSAGE, field)
+    ?? fail(ENTITY_TYPE_MESSAGE, 400, { field });
 
+const KEY_MESSAGE = Object.freeze({
+    bill: 'A valid bill reference is required.',
+    kitty_account: 'A valid Kitty account reference is required.',
+    [IDENTITY_LINK_ENTITY]: 'A valid customer record is required.',
+});
 const entityKeyOf = (entityType, value) => {
     if (typeof value !== 'string' || !value.length || value.length > LINK_KEY_MAX || value.trim() !== value) {
-        fail(entityType === 'bill' ? 'A valid bill reference is required.' : 'A valid Kitty account reference is required.', 400, { field: 'entityKey' });
+        fail(KEY_MESSAGE[entityType] ?? KEY_MESSAGE.bill, 400, { field: 'entityKey' });
     }
-    if (entityType === 'bill' && !parseBillKey(value)) fail('A valid bill reference is required.', 400, { field: 'entityKey' });
+    if (entityType === 'bill' && !parseBillKey(value)) fail(KEY_MESSAGE.bill, 400, { field: 'entityKey' });
+    /* An identity key is a customer key: '<branch_id>/<cust_id>'. */
+    if (entityType === IDENTITY_LINK_ENTITY && !isCustomerKey(value)) fail(KEY_MESSAGE[IDENTITY_LINK_ENTITY], 400, { field: 'entityKey' });
     return value;
 };
 
@@ -243,7 +338,7 @@ const parseShowroomIds = (source) => {
 
 /** Normalised, whitelisted review filters. Throws 400 before any query. */
 export const parseReviewFilters = (input = {}) => {
-    const type = oneOf(input.type, LINK_ENTITY_TYPES, 'bill', 'Choose bills or Kitty accounts.', 'type');
+    const type = oneOf(input.type, LINK_ENTITY_TYPES, 'bill', ENTITY_TYPE_MESSAGE, 'type');
     if (input.q !== undefined && input.q !== null && typeof input.q !== 'string') fail('Search with text.', 400, { field: 'q' });
     return {
         type,
@@ -296,6 +391,61 @@ const KITTY_CANDIDATES_SQL = `WITH ${ROSTER_CTE}, candidates AS (
          WHERE ($2::text IS NULL OR k.scheme_account_no = $2::text OR k.source_record_key = $2::text)
     )`;
 
+/* OB-23 (4): the admin review list of profiles the MOBILE auto-linked where
+   the NAMES DIFFER CLEARLY. A list only — nothing is ever split
+   automatically, because a married name, an initial or a different spelling
+   is not proof of two people. "Clearly" means: after upper-casing and
+   dropping everything but letters, two members are listed only when NEITHER
+   name contains the other, so "VIPIN" beside "VIPIN KUMAR" is not listed
+   while "VIPIN KUMAR" beside "ASHA DEVI" is. The mobile rule is the shared
+   one (mobileIdentity.service.js), so a placeholder such as 9999999999 never
+   forms a group at all. $1 showrooms, $2 exact search (NULL = none). */
+const IDENTITY_NORM_NAME = "upper(regexp_replace(COALESCE(c.name, ''), '[^A-Za-z]', '', 'g'))";
+/* `linkable` deliberately reads every customer: the list's question is "which
+   MOBILES group two records", which no index answers — idx_customers_mobile_last10
+   serves an equality lookup, not "starts 6-9 and is not junk". That is inherent
+   to an admin review screen run on demand, and unlike the identity READ (which
+   this same rule powers on every Customer 360 open, and which uses the indexed
+   equality — see crmCustomer.linkedIdentitySql) it is not on any hot path. */
+const IDENTITY_CANDIDATES_SQL = `WITH ${ROSTER_CTE}, linkable AS (
+        SELECT c.id, c.unique_customer_id, c.branch_id, c.cust_id, c.name, c.mobile, c.created_date,
+               ${linkableMobileValueSql('c.mobile')} AS link_mobile, ${IDENTITY_NORM_NAME} AS norm_name
+          FROM crm.customers c
+         WHERE ${linkableMobileSql('c.mobile')}
+           AND NOT EXISTS (SELECT 1 FROM crm.v_customer_link_current lo
+                            WHERE lo.entity_type = '${IDENTITY_LINK_ENTITY}' AND lo.entity_key = c.unique_customer_id)
+    ), differing AS (
+        SELECT DISTINCT a.link_mobile
+          FROM linkable a
+          JOIN linkable b ON b.link_mobile = a.link_mobile AND b.id > a.id
+         WHERE a.norm_name <> '' AND b.norm_name <> ''
+           AND position(a.norm_name IN b.norm_name) = 0
+           AND position(b.norm_name IN a.norm_name) = 0
+    ), candidates AS (
+        SELECT c.unique_customer_id AS entity_key, c.branch_id, r.code AS branch_code, r.name AS branch_name,
+               c.cust_id AS source_customer_code, c.name AS source_customer_name, c.mobile AS source_mobile,
+               c.created_date, c.id AS direct_customer_id,
+               /* How many records the mobile still groups. A RESOLVED record is
+                  not in the linkable CTE at all (its override took it out), so
+                  l.link_mobile is NULL there and a plain COUNT would read 0 —
+                  a figure that does not exist, shown as a zero. NULL instead,
+                  and the caller passes NULL through. */
+               CASE WHEN l.link_mobile IS NOT NULL
+                    THEN (SELECT COUNT(*)::int FROM linkable g WHERE g.link_mobile = l.link_mobile) END AS group_records,
+               CASE WHEN d.link_mobile IS NOT NULL THEN 'name_differs' ELSE 'source_linked' END AS reason,
+               lo.id AS override_id, lo.action AS override_action, lo.customer_id AS override_customer_id,
+               lo.reason AS override_reason, lo.actor_name AS override_actor_name, lo.created_at AS override_at
+          FROM crm.customers c
+          JOIN roster r ON r.id = c.branch_id
+          LEFT JOIN linkable l ON l.id = c.id
+          LEFT JOIN differing d ON d.link_mobile = l.link_mobile
+          LEFT JOIN crm.v_customer_link_current lo
+                 ON lo.entity_type = '${IDENTITY_LINK_ENTITY}' AND lo.entity_key = c.unique_customer_id
+         WHERE (d.link_mobile IS NOT NULL OR lo.id IS NOT NULL)
+           AND ($2::text IS NULL OR c.cust_id = $2::text OR c.unique_customer_id = $2::text
+                OR ${linkableMobileValueSql('c.mobile')} = right(regexp_replace($2::text, '\\D', '', 'g'), 10))
+    )`;
+
 /* Listed: every record the source does not link to a customer record, plus
    every record with a current override. */
 const LISTED = "(c.reason <> 'source_linked' OR c.override_id IS NOT NULL)";
@@ -337,6 +487,19 @@ const KITTY_PAGE_SQL = `${KITTY_CANDIDATES_SQL}
       LEFT JOIN crm.customers oc ON oc.id = c.override_customer_id
      WHERE ${PAGE_FILTER}
      ORDER BY c.enrollment_date DESC NULLS LAST, c.entity_key DESC
+     LIMIT $5 OFFSET $6`;
+
+const IDENTITY_PAGE_SQL = `${IDENTITY_CANDIDATES_SQL}
+    SELECT c.entity_key, c.branch_id, c.branch_code, c.branch_name, c.source_customer_code, c.source_customer_name,
+           c.source_mobile, c.created_date::text AS created_date, c.group_records, c.reason,
+           dc.unique_customer_id AS direct_unique_customer_id, dc.cust_id AS direct_customer_code, dc.name AS direct_customer_name,
+           c.override_id, c.override_action, c.override_reason, c.override_actor_name, c.override_at,
+           oc.unique_customer_id AS override_unique_customer_id, oc.cust_id AS override_customer_code, oc.name AS override_customer_name
+      FROM candidates c
+      LEFT JOIN crm.customers dc ON dc.id = c.direct_customer_id
+      LEFT JOIN crm.customers oc ON oc.id = c.override_customer_id
+     WHERE ${PAGE_FILTER}
+     ORDER BY c.source_mobile, c.created_date NULLS LAST, c.entity_key
      LIMIT $5 OFFSET $6`;
 
 /* The customer IDs on each listed bill's payment documents, read by branch +
@@ -407,19 +570,23 @@ export const linkReview = async ({ user, page: requestedPage, ...input } = {}) =
     assertLinkManager(user);
     const filters = parseReviewFilters(input);
     const bill = filters.type === 'bill';
+    /* OB-23 (4): the auto-linked-by-mobile review list, a list only. */
+    const identity = filters.type === IDENTITY_LINK_ENTITY;
+    const candidatesSql = bill ? BILL_CANDIDATES_SQL : (identity ? IDENTITY_CANDIDATES_SQL : KITTY_CANDIDATES_SQL);
+    const pageSql = bill ? BILL_PAGE_SQL : (identity ? IDENTITY_PAGE_SQL : KITTY_PAGE_SQL);
     const base = [filters.branchIds, filters.q || null];
     if (filters.branchIds.length) {
         const { rows } = await pool.query(`SELECT id FROM core.v_active_branches
              WHERE is_active = TRUE AND id = ANY($1::int[])`, [filters.branchIds]);
         if (rows.length !== filters.branchIds.length) fail('Choose active showrooms only.', 400, { field: 'branchIds' });
     }
-    const { rows: summaryRows } = await pool.query(SUMMARY_SQL(bill ? BILL_CANDIDATES_SQL : KITTY_CANDIDATES_SQL), base);
+    const { rows: summaryRows } = await pool.query(SUMMARY_SQL(candidatesSql), base);
     resetLinkOverrideCache();
     const summary = summaryOf(summaryRows, filters.type);
     const total = totalFor(summary, filters);
     const page = clampPage(total, operationalPagination({ page: requestedPage }).page);
     const { rows } = total
-        ? await pool.query(bill ? BILL_PAGE_SQL : KITTY_PAGE_SQL,
+        ? await pool.query(pageSql,
             [...base, filters.state, filters.reason, PAGINATION_PAGE_SIZE, (page - 1) * PAGINATION_PAGE_SIZE])
         : { rows: [] };
 
@@ -457,6 +624,25 @@ export const linkReview = async ({ user, page: requestedPage, ...input } = {}) =
             current: effectiveLinkOf(row),
             override: overrideOf(row),
         };
+        if (identity) {
+            /* One showroom customer record in an auto-linked group whose names
+               differ. The mobile is masked for a masked viewer, exactly as in
+               the Kitty queue; nothing here is split automatically. */
+            return {
+                ...common,
+                source_customer: {
+                    unique_customer_id: row.entity_key,
+                    customer_id: row.source_customer_code,
+                    customer_name: row.source_customer_name ?? null,
+                    mobile: masked ? maskMobile(row.source_mobile) : (row.source_mobile ?? null),
+                    created_date: row.created_date ?? null,
+                    in_master: true,
+                },
+                group_records: row.group_records === null || row.group_records === undefined ? null : Number(row.group_records),
+                link_method: row.override_id ? 'manual' : 'mobile',
+                candidates: [],
+            };
+        }
         if (bill) {
             return {
                 ...common,
@@ -627,6 +813,43 @@ const KITTY_RECORD_SQL = `
       LEFT JOIN crm.customers cu ON cu.branch_id = k._branch_id AND cu.cust_id = k.customer_id
      WHERE k.source_record_key = $1`;
 
+/* OB-23: the customer record an identity override is recorded on, plus the
+   automatic link it would replace — the OLDEST OTHER showroom record with the
+   same linkable mobile and no override of its own. That record is the
+   `direct` previous link the append-only row must name, and it is also why an
+   unlink of a record that is not auto-linked to anybody is refused as
+   "nothing to unlink" rather than written as an empty change. */
+const IDENTITY_RECORD_SQL = `
+    SELECT c.unique_customer_id AS entity_key, c.branch_id, r.code AS branch_code, c.id AS record_customer_id,
+           (SELECT o.id FROM crm.customers o
+             WHERE o.id <> c.id
+               AND ${linkableMobileValueSql('o.mobile')} IS NOT NULL
+               AND ${linkableMobileValueSql('o.mobile')} = ${linkableMobileValueSql('c.mobile')}
+               AND NOT EXISTS (SELECT 1 FROM crm.v_customer_link_current lo
+                                WHERE lo.entity_type = '${IDENTITY_LINK_ENTITY}' AND lo.entity_key = o.unique_customer_id)
+             ORDER BY o.created_date NULLS LAST, o.id
+             LIMIT 1) AS direct_customer_id
+      FROM crm.customers c
+      -- HISTORICAL lookup (no is_active filter): a closed showroom's customer record still names its showroom.
+      LEFT JOIN core.v_active_branches r ON r.id = c.branch_id
+     WHERE c.unique_customer_id = $1`;
+
+const RECORD_SQL = Object.freeze({
+    bill: BILL_RECORD_SQL,
+    kitty_account: KITTY_RECORD_SQL,
+    [IDENTITY_LINK_ENTITY]: IDENTITY_RECORD_SQL,
+});
+const RECORD_NOT_FOUND = Object.freeze({
+    bill: 'Bill not found. Only a bill with a payment document can be linked; a new bill appears after the next bill refresh.',
+    kitty_account: 'Kitty account not found.',
+    [IDENTITY_LINK_ENTITY]: 'Customer record not found.',
+});
+const RECORD_WITHOUT_SHOWROOM = Object.freeze({
+    bill: 'This bill has no mapped showroom, so it cannot be linked to a customer record.',
+    kitty_account: 'This Kitty account has no mapped showroom, so it cannot be linked to a customer record.',
+    [IDENTITY_LINK_ENTITY]: 'This customer record has no mapped showroom, so its identity cannot be corrected.',
+});
+
 const CURRENT_SQL = `SELECT id, action, customer_id FROM crm.v_customer_link_current WHERE entity_type = $1 AND entity_key = $2`;
 
 /* The event id and time are taken first so the stored result (what a replay
@@ -689,17 +912,11 @@ export const changeLink = async ({ user, ...payload } = {}) => {
         }
         /* One writer per record at a time: the before-state is exactly the one this change replaces. */
         await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`crm-link:${change.entityType}:${change.entityKey}`]);
-        const { rows: records } = await db.query(change.entityType === 'bill' ? BILL_RECORD_SQL : KITTY_RECORD_SQL, [change.entityKey]);
+        const { rows: records } = await db.query(RECORD_SQL[change.entityType], [change.entityKey]);
         const record = records[0];
-        if (!record) {
-            fail(change.entityType === 'bill'
-                ? 'Bill not found. Only a bill with a payment document can be linked; a new bill appears after the next bill refresh.'
-                : 'Kitty account not found.', 404, { errorCode: 'record_not_found' });
-        }
+        if (!record) fail(RECORD_NOT_FOUND[change.entityType], 404, { errorCode: 'record_not_found' });
         if (record.branch_id === null || record.branch_id === undefined) {
-            fail(change.entityType === 'bill'
-                ? 'This bill has no mapped showroom, so it cannot be linked to a customer record.'
-                : 'This Kitty account has no mapped showroom, so it cannot be linked to a customer record.', 409, { errorCode: 'record_without_showroom' });
+            fail(RECORD_WITHOUT_SHOWROOM[change.entityType], 409, { errorCode: 'record_without_showroom' });
         }
         const { rows: currentRows } = await db.query(CURRENT_SQL, [change.entityType, change.entityKey]);
         const current = currentRows[0] ?? null;
@@ -718,7 +935,16 @@ export const changeLink = async ({ user, ...payload } = {}) => {
                   FROM crm.customers WHERE unique_customer_id = $1`, [change.customerKey]);
             target = customers[0];
             if (!target) fail('Customer not found. Choose a customer record from the directory.', 404, { errorCode: 'customer_not_found', field: 'customerId' });
-            if (Number(target.branch_id) !== Number(record.branch_id)) {
+            /* OB-23: a record is never linked to itself — that is not a
+               correction. The rule is here, not a CHECK, because it compares
+               the entity key with crm.customers.unique_customer_id. */
+            if (change.entityType === IDENTITY_LINK_ENTITY && String(target.unique_customer_id) === String(change.entityKey)) {
+                fail('A customer record cannot be linked to itself.', 409, { errorCode: 'identity_self_link', field: 'customerId' });
+            }
+            /* Only a bill or a Kitty account is bound to its own showroom
+               (OQ-05). Linking a customer record ACROSS showrooms is the whole
+               purpose of an identity link, so the rule does not apply to it. */
+            if (SAME_SHOWROOM_ENTITY_TYPES.includes(change.entityType) && Number(target.branch_id) !== Number(record.branch_id)) {
                 fail(`Link this record only to a customer of its own showroom (${record.branch_code || `showroom ${record.branch_id}`}). Customer IDs are per showroom.`,
                     409, { errorCode: 'customer_other_showroom', field: 'customerId' });
             }
@@ -726,7 +952,9 @@ export const changeLink = async ({ user, ...payload } = {}) => {
                 fail('This record already counts for that customer. Nothing was changed.', 409, { errorCode: 'link_unchanged' });
             }
         } else if (previousCustomerId === null) {
-            fail('This record does not count for any customer, so there is nothing to unlink.', 409, { errorCode: 'link_unchanged' });
+            fail(change.entityType === IDENTITY_LINK_ENTITY
+                ? 'This customer record is not linked to any other showroom record, so there is nothing to unlink.'
+                : 'This record does not count for any customer, so there is nothing to unlink.', 409, { errorCode: 'link_unchanged' });
         }
         const previousKey = await customerKeyById(db, previousCustomerId);
         const { rows: next } = await db.query(NEXT_EVENT_SQL);

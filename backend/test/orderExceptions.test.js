@@ -880,7 +880,15 @@ test('verification: an item outside the reviewed scopes raises RECEIPT_ITEM_UNMA
 
 const sorted = (values) => [...values].sort();
 
-test('overdue follows the owner SLA constant: greater than 2, 15 and 2 whole IST days', () => {
+test('overdue follows the owner SLA constants: 2, 15 and 2 from the ageing constant, plus the stock-proof 2 held apart from it', () => {
+    /* PREMISE CHANGE (GAP-01 part 2, 21-Sep-2026): receipt_awaiting_stock_proof
+       now carries an SLA of 2 whole IST days measured from its verified_at
+       basis. This test used to assert there were exactly THREE SLA-bearing
+       types and that ORDER_AGEING_SLA_DAYS held every threshold; both are now
+       asserted in their corrected form, and the separation is asserted harder
+       than before: the ageing constant and the ageing grid must NOT grow a
+       fourth stage, because their single sent_at rule is a 19-Sep owner
+       answer. */
     assert.deepEqual({ ...ORDER_AGEING_SLA_DAYS }, { confirm_after_send: 2, deliver_after_confirm: 15, verify_after_arrival: 2 });
     assert.equal(EXCEPTION_TYPE_META.vendor_confirmation_overdue.slaDays, ORDER_AGEING_SLA_DAYS.confirm_after_send);
     assert.equal(EXCEPTION_TYPE_META.vendor_dispatch_overdue.slaDays, ORDER_AGEING_SLA_DAYS.deliver_after_confirm);
@@ -891,13 +899,25 @@ test('overdue follows the owner SLA constant: greater than 2, 15 and 2 whole IST
     assert.equal(gridSla.confirmed_by_vendor, EXCEPTION_TYPE_META.vendor_dispatch_overdue.slaDays);
     assert.equal(gridSla.receipt_recorded, EXCEPTION_TYPE_META.receipt_awaiting_verification.slaDays);
 
+    /* The stock-proof deadline is its own local constant, never a fourth
+       ageing-grid stage and never an extra key on the shared constant. */
+    assert.equal(EXCEPTION_TYPE_META.receipt_awaiting_stock_proof.slaDays, 2, 'a verified receipt owes stock proof in 2 whole IST days');
+    assert.deepEqual(Object.keys(ORDER_AGEING_SLA_DAYS).sort(), ['confirm_after_send', 'deliver_after_confirm', 'verify_after_arrival'],
+        'the ageing constant keeps exactly its three owner thresholds');
+    assert.equal(ORDER_AGEING_STAGES.filter((stage) => stage.slaDays != null).length, 3, 'the ageing grid keeps exactly three SLA stages');
+    assert.equal(ORDER_AGEING_STAGES.some((stage) => stage.age_basis === 'verified_at'), false, 'the grid still ages every stage from its own basis, none from verified_at');
+
     assert.deepEqual(exceptionSla('receipt_awaiting_verification', 2), { days: 2, overdue: false });
     assert.deepEqual(exceptionSla('receipt_awaiting_verification', 3), { days: 2, overdue: true });
     assert.deepEqual(exceptionSla('vendor_dispatch_overdue', 15), { days: 15, overdue: false });
     assert.deepEqual(exceptionSla('vendor_dispatch_overdue', 16), { days: 15, overdue: true });
+    assert.deepEqual(exceptionSla('receipt_awaiting_stock_proof', 2), { days: 2, overdue: false }, 'two days from verification is still in time');
+    assert.deepEqual(exceptionSla('receipt_awaiting_stock_proof', 3), { days: 2, overdue: true }, 'a third day with no stock proof is overdue');
+    assert.deepEqual(exceptionSla('receipt_awaiting_stock_proof', null), { days: 2, overdue: false }, 'an unverified age is never overdue');
     assert.deepEqual(exceptionSla('receipt_awaiting_verification', null), { days: 2, overdue: false }, 'an unknown age is never overdue');
     assert.equal(exceptionSla('completed_unreceived', 90), null, 'no owner threshold, no flag');
-    assert.deepEqual(sorted(EXCEPTION_SLA_TYPES), sorted(['receipt_awaiting_verification', 'vendor_confirmation_overdue', 'vendor_dispatch_overdue']));
+    assert.deepEqual(sorted(EXCEPTION_SLA_TYPES),
+        sorted(['receipt_awaiting_verification', 'receipt_awaiting_stock_proof', 'vendor_confirmation_overdue', 'vendor_dispatch_overdue']));
 
     const view = { approver: true, branchIds: null, orderBranchIds: null };
     const row = toExceptionRow({ type: 'vendor_confirmation_overdue', entity_kind: 'order', entity_id: '70', entity_ref: 'VO-70', order_id: 70,
@@ -931,7 +951,10 @@ test('one statement for the overdue view: IST-day SLA predicates, one outstandin
     assert.match(statement.cte, /o\.status = 'sent_to_vendor' AND o\.sent_at IS NOT NULL\s+AND GREATEST\(0, \(\(\$1::timestamptz AT TIME ZONE 'Asia\/Kolkata'\)::date - \(o\.sent_at AT TIME ZONE 'Asia\/Kolkata'\)::date\)\) > 2/);
     assert.match(statement.cte, /o\.status = 'confirmed_by_vendor' AND o\.confirmed_at IS NOT NULL\s+AND GREATEST\(0, [\s\S]+?\(o\.confirmed_at AT TIME ZONE 'Asia\/Kolkata'\)::date\)\) > 15/);
     assert.equal((statement.cte.match(/order_outstanding AS \(/g) || []).length, 1);
-    assert.match(statement.cte, /CASE ex\.type WHEN 'receipt_awaiting_verification' THEN 2 WHEN 'vendor_confirmation_overdue' THEN 2 WHEN 'vendor_dispatch_overdue' THEN 15 END/);
+    /* PREMISE CHANGE (GAP-01 part 2): a fourth WHEN is emitted, in ALL_EXCEPTION_TYPES order. */
+    assert.match(statement.cte, /CASE ex\.type WHEN 'receipt_awaiting_verification' THEN 2 WHEN 'receipt_awaiting_stock_proof' THEN 2 WHEN 'vendor_confirmation_overdue' THEN 2 WHEN 'vendor_dispatch_overdue' THEN 15 END/);
+    assert.match(statement.cte, /'receipt_awaiting_stock_proof'::text AS type[\s\S]+?r\.verified_at AS basis_at/,
+        'the stock-proof part is in the overdue view and still ages from verified_at, never from the order’s sent date');
     assert.equal(statement.whereSql, 'WHERE q.age_days > q.sla_days');
     assert.doesNotMatch(statement.cte, /LATERAL/i);
     assert.deepEqual(statement.params, [NOW.toISOString()]);

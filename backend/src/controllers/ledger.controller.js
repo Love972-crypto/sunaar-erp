@@ -28,6 +28,15 @@
        never as zeros. A showroom that opens after the date is not expected.
        Closed showrooms are not expected either, but their historical rows
        for the date are still shown and named.
+     - Closed showrooms in the dropdown (OB-13, owner batch 10, 20-Sep):
+       a showroom that has been closed keeps its historical ledger rows, so
+       for a PAST date it stays in branch_options carrying closed: true, and
+       the screen and export label it "Closed showroom" - the same rule the
+       past-period Customer MIS uses. For today or a future date it is left
+       out: nothing current may be filed against a closed showroom. It is
+       never "expected" (rosterFor reads is_active = TRUE), so it never
+       counts in coverage, and it never becomes ordering scope, which reads
+       that same active roster.
 
    Movement taxonomy (RCPT-24, UNIFIED §20). One row per ledger_date ×
    branch × main_category satisfies
@@ -299,7 +308,10 @@ const RECEIPT_VERIFICATION_BASIS =
 const BUILT_BRANCHES_SQL = `
     SELECT built._branch_id,
            COALESCE(b.code, '—') AS branch_code,
-           COALESCE(b.name, '')  AS branch_name
+           COALESCE(b.name, '')  AS branch_name,
+           -- OB-13: the flag itself, so a closed showroom can be told apart from
+           -- one merely outside this user's roster scope. NULL = no branch row.
+           b.is_active           AS branch_is_active
       FROM (SELECT DISTINCT d._branch_id FROM analytics.daily_stock_ledger d WHERE d.ledger_date = $1) built
       -- HISTORICAL: names showrooms that already have ledger rows for this date; no is_active filter.
       LEFT JOIN core.branches b ON b.id = built._branch_id
@@ -313,7 +325,8 @@ const loadBuiltBranches = async ({ date, filtered, ledgerRows }) => {
         const seen = new Map();
         for (const r of ledgerRows) {
             if (r._branch_id === null || r._branch_id === undefined || seen.has(Number(r._branch_id))) continue;
-            seen.set(Number(r._branch_id), { _branch_id: r._branch_id, branch_code: r.branch_code, branch_name: r.branch_name });
+            seen.set(Number(r._branch_id), { _branch_id: r._branch_id, branch_code: r.branch_code, branch_name: r.branch_name,
+                branch_is_active: r.branch_is_active ?? null });
         }
         return [...seen.values()];
     }
@@ -331,10 +344,16 @@ const byCode = (a, b) => String(a.branch_code ?? '').localeCompare(String(b.bran
  *                showroom filter when there is one. missingShowrooms carry
  *                their roster code and name.
  * branchOptions  every showroom with ledger rows for the date (historical,
- *                closed ones included) plus every expected roster showroom
- *                without rows (no_data: true), whatever the filters, so the
+ *                closed ones included for a PAST date, carrying
+ *                closed: true) plus every expected roster showroom without
+ *                rows (no_data: true), whatever the filters, so the
  *                Showroom dropdown never shrinks to the selection. */
-const ledgerCoverage = ({ roster, built, date, branchFilter }) => {
+/* OB-13: is_active = FALSE on the showroom's own core.branches row. Only that
+   is "closed": a showroom absent from this user's roster may simply be out of
+   their scope, and a ledger row whose _branch_id matches no branch row (NULL)
+   is unknown, not closed. */
+const isClosedBranch = (b) => b?.branch_is_active === false;
+const ledgerCoverage = ({ roster, built, date, branchFilter, today = todayIstYmd() }) => {
     const builtIds = new Set(built.map((b) => Number(b._branch_id)));
     /* coverageFor now carries the roster name itself (CLEANUP-R1-G4-FU6); this
        only normalises the id to a number for the response contract. */
@@ -343,9 +362,16 @@ const ledgerCoverage = ({ roster, built, date, branchFilter }) => {
     const envelope = coverageFor(scoped, builtIds, date);
     const coverage = { ...envelope, missingShowrooms: named(envelope.missingShowrooms), basis: COVERAGE_BASIS };
     const everyMissing = named(coverageFor(roster, builtIds, date).missingShowrooms);
+    /* OB-13: a closed showroom is offered only for a date already past. On
+       today or a future date it is left out entirely, so no current work can
+       be filed against it; its rows for past dates stay reachable. */
+    const historical = String(date) < String(today);
     const branchOptions = [
-        ...built.map((b) => ({ _branch_id: b._branch_id, branch_code: b.branch_code, branch_name: b.branch_name, no_data: false })),
-        ...everyMissing.map((m) => ({ _branch_id: m.id, branch_code: m.code, branch_name: m.name || '', no_data: true })),
+        ...built
+            .filter((b) => historical || !isClosedBranch(b))
+            .map((b) => ({ _branch_id: b._branch_id, branch_code: b.branch_code, branch_name: b.branch_name,
+                no_data: false, closed: isClosedBranch(b) })),
+        ...everyMissing.map((m) => ({ _branch_id: m.id, branch_code: m.code, branch_name: m.name || '', no_data: true, closed: false })),
     ].sort(byCode);
     return { coverage, branchOptions };
 };
@@ -395,6 +421,7 @@ export const getLedger = async (req, res) => {
                     l._branch_id,
                     COALESCE(b.code, '—')              AS branch_code,
                     COALESCE(b.name, '')               AS branch_name,
+                    b.is_active                        AS branch_is_active,
                     l.main_category,
                     l.open_pcs,         l.open_net_weight,  l.open_carat,  l.open_value,
                     l.close_pcs,        l.close_net_weight, l.close_carat, l.close_value,

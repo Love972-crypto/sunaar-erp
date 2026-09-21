@@ -571,3 +571,22 @@
         align-items: flex-start;
     }
 }
+
+/* OB-30 (owner 20-Sep-2026, batch 13): the richer meta line under the customer
+   name in the Calling workspace. It wraps its parts instead of pushing the row
+   into a horizontal scroll at 390px, and the separator is drawn, not typed, so
+   a wrapped line never starts with a stray middot. */
+.scheme-call-profile__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    min-width: 0;
+}
+
+.scheme-call-profile__meta > span { overflow-wrap: anywhere; }
+
+.scheme-call-profile__meta > span + span::before {
+    content: '·';
+    margin-inline-end: var(--space-3);
+    color: var(--color-border-strong, var(--color-border));
+}

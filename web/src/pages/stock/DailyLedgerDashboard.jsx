@@ -67,18 +67,23 @@ import '../../styles/daily-ledger.css';
 
 /* ─── Local helpers ───────────────────────────────────────────────────── */
 
-/* Yesterday in IST, as YYYY-MM-DD. The ledger needs the D+1 snapshot
-   to produce trading-day D's closing, so the latest ledger date that
-   can possibly exist right now is yesterday. Defaulting to today
-   would always render an empty page until midnight. */
-const yesterdayIST_YMD = () => {
+/* A calendar date in IST, as YYYY-MM-DD, shifted by whole days. */
+const istYmd = (shiftDays = 0) => {
     /* Build "now" in IST regardless of the user's local TZ by adding
-       IST offset (+05:30) to UTC, then trimming back one day. */
-    const nowUtcMs = Date.now();
-    const istMs    = nowUtcMs + (5 * 60 + 30) * 60_000;
-    const ist      = new Date(istMs - 24 * 60 * 60_000);
+       IST offset (+05:30) to UTC, then shifting whole days. */
+    const istMs = Date.now() + (5 * 60 + 30) * 60_000;
+    const ist = new Date(istMs + shiftDays * 24 * 60 * 60_000);
     return `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, '0')}-${String(ist.getUTCDate()).padStart(2, '0')}`;
 };
+/* Yesterday in IST. The ledger needs the D+1 snapshot to produce trading-day
+   D's closing, so the latest ledger date that can possibly exist right now is
+   yesterday. Defaulting to today would always render an empty page until
+   midnight. */
+const yesterdayIST_YMD = () => istYmd(-1);
+/* Today in IST. OB-13: "past" is strictly before this date, the same
+   boundary backend/src/controllers/ledger.controller.js applies when it
+   decides whether to offer a closed showroom at all. */
+const todayIST_YMD = () => istYmd(0);
 
 /* A figure is known only when the ledger reported a finite number. */
 const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
@@ -146,10 +151,25 @@ const NO_DATA = 'No data for this date';
 const NO_DATA_REASON = 'The ledger build has no rows for this showroom';
 
 /* Showroom dropdown entry from branch_options; a roster showroom the build
-   missed says so in its label. */
+   missed says so in its label.
+
+   OB-13 (owner decision, 20-Sep-2026): a showroom that has been CLOSED keeps
+   its historical ledger rows, so for a PAST date the server still offers it,
+   carrying closed: true, and it is labelled "Closed showroom" here — the same
+   wording as Customer MIS and Capacity Review. The flag is carried on the
+   option itself so the page can drop it the moment the reader moves to today
+   or later, where nothing current may be filed against a closed showroom. A
+   closed showroom never gains ordering scope: that reads the roster
+   (is_active = TRUE) on the server and is untouched by this label. */
+const CLOSED_SHOWROOM_LABEL = 'Closed showroom';
 const branchOptionOf = (b) => {
     const base = b.branch_name ? `${b.branch_code} · ${b.branch_name}` : (b.branch_code || `Showroom ${b._branch_id}`);
-    return { value: String(b._branch_id), label: b.no_data ? `${base} · no data` : base };
+    const closed = b.closed === true;
+    return {
+        value: String(b._branch_id),
+        closed,
+        label: closed ? `${base} · ${CLOSED_SHOWROOM_LABEL}` : (b.no_data ? `${base} · no data` : base),
+    };
 };
 
 /* "Built for X of Y showrooms · missing: CODES", or null when the build
@@ -407,14 +427,31 @@ export const DailyLedgerDashboard = () => {
         setKnownBranches(responseOptions.map(branchOptionOf));
     }, [responseOptions]);
 
+    /* OB-13: the server only offers a closed showroom for a date already past,
+       but this list is REMEMBERED across dates, so a closed showroom picked up
+       on a past date must not survive a move to today or a future date. The
+       filter is applied to the list the reader sees, so the guarantee holds
+       whatever is remembered and whether or not the new date's build loaded. */
+    const shownDateIsPast = String(date) < todayIST_YMD();
     const branchOptions = useMemo(() => {
         const options = [...knownBranches];
         for (const b of responseOptions || []) {
             const option = branchOptionOf(b);
             if (!options.some((o) => o.value === option.value)) options.push(option);
         }
-        return [{ value: 'all', label: 'All showrooms' }, ...options];
-    }, [knownBranches, responseOptions]);
+        return [{ value: 'all', label: 'All showrooms' },
+            ...options.filter((option) => shownDateIsPast || !option.closed)];
+    }, [knownBranches, responseOptions, shownDateIsPast]);
+
+    /* A selection that the current date no longer offers (a closed showroom
+       the reader had picked on a past date, then moved to today) would leave
+       the control with a value that has no option and the chip reading
+       "Showroom 2". Fall back to All showrooms instead, so the filter chip,
+       the dropdown and the figures always agree. */
+    useEffect(() => {
+        if (branchFilter === 'all') return;
+        if (!branchOptions.some((option) => option.value === String(branchFilter))) setBranchFilter('all');
+    }, [branchOptions, branchFilter]);
 
     /* ─── Export — same date / showroom / category as the screen ─────── */
     const exportPending = useRef(false);

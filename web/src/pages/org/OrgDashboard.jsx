@@ -120,8 +120,8 @@ export const OrgDashboard = () => {
             {metricGrid()}
         </AsyncContentRegion>
         <ResponsiveGrid mobile={1} tablet={1} desktop={2}>
-            <SectionCard id="org-report-roles" title="Users by role" sub="Employee account groups">{distribution(roleRows, 'users_by_role', 'No Employee Users Yet')}</SectionCard>
-            <SectionCard id="org-report-categories" title="Categories by main" sub="Master groups">{distribution(categoryRows, 'categories_by_main', 'No Categories Yet')}</SectionCard>
+            <SectionCard id="org-report-roles" title="Users by role" sub="Employee account groups">{distribution(roleRows, 'users_by_role', 'No employee users yet')}</SectionCard>
+            <SectionCard id="org-report-categories" title="Categories by main" sub="Master groups">{distribution(categoryRows, 'categories_by_main', 'No categories yet')}</SectionCard>
         </ResponsiveGrid>
         <SectionCard id="org-report-snapshot" title="Recent account snapshots" sub="Latest 8 employee accounts · creation or latest login"
             right={<Link className="org-report-link" to="/org/activity">Open account activity <IconArrowR size={13} /></Link>}>
@@ -136,7 +136,7 @@ export const OrgDashboard = () => {
                 mobileCard={(row) => <MobileDataCard title={row.full_name || 'Name not recorded'} meta={row.email || 'Email not recorded'} fields={[
                     { label: 'Role', value: ROLE_PILL[row.role]?.label || row.role || 'Not recorded' }, { label: snapshot(row).label + ' · IST', value: orgDate(snapshot(row).time, true) },
                 ]} />}
-                emptyTitle="No Account Snapshots Yet" emptyMessage="Account creations and latest recorded logins appear here. This is not a full login-event history." />
+                emptyTitle="No account snapshots yet" emptyMessage="Account creations and latest recorded logins appear here. This is not a full login-event history." />
         </SectionCard>
     </PageContainer>;
 };

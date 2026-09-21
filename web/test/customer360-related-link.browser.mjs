@@ -231,7 +231,7 @@ try {
             assert.equal(await relatedLink().count(), 0, `${label}: no related-records link at ${width}`);
             assert.doesNotMatch(await identityCard().innerText(), /\b0 possible related records?\b/i, `${label}: never a zero count`);
             await relatedToggle().click();
-            await relatedCard().locator(`:text-is("${count > 0 ? 'Synthetic Family Member' : 'No Other Record Shares This Mobile'}"):visible`).first().waitFor();
+            await relatedCard().locator(`:text-is("${count > 0 ? 'Synthetic Family Member' : 'No other record shares this mobile'}"):visible`).first().waitFor();
             await noOverflow(`${label} ${width}`);
             report.checks.push({ width, state: label, headerLink: 'absent', sectionStillOpens: 'pass' });
         }

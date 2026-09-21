@@ -16,6 +16,8 @@ import {
     reviewKittyCutoffs, savedRowNotes, seedKittyCutoffs, useLeaveGuard, validateBackfillRange,
 } from './targetEditorModel.js';
 import { TargetMonthFilter } from './TargetMonthFilter.jsx';
+import { EntityHistoryPanel } from '../org/EntityHistoryPanel.jsx';
+import { kittyCutoffEntityId } from '../org/entityHistoryModel.js';
 import '../../styles/targets.css';
 import '../../styles/targets-pages.css';
 
@@ -431,6 +433,13 @@ function KittyEditor({ month, onMonthChange }) {
                 onCancel={() => { const current = confirm; setConfirm(null); current?.onCancel?.(); }}
                 onConfirm={() => { const action = confirm?.action; setConfirm(null); action?.(); }}
             />
+            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
+                changed this month's figures and when, from audit.entity_change_events.
+                Same admin scope as this screen (TARGET_SET_ROLES); the panel checks that
+                again itself and shows nothing while the month has no saved record. */}
+            {/* kitty_cutoff events are stored against year*100+month, not a scheme id
+                (backend/src/services/kittyStorage.service.js), so the month is the record. */}
+            <EntityHistoryPanel entityType="kitty_cutoff" entityId={kittyCutoffEntityId(month)} recordLabel="this month’s Kitty cut-offs" />
         </PageContainer>
     );
 }

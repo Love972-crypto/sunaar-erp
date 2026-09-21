@@ -1,0 +1,159 @@
+{
+  "fixtureOnly": true,
+  "checks": [
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/dashboard",
+      "width": 375,
+      "hiddenBefore": true,
+      "scrollLeft": 83,
+      "scrollWidth": 400,
+      "clientWidth": 317,
+      "overflowX": "auto",
+      "money": "₹46.11 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/returns",
+      "width": 375,
+      "hiddenBefore": true,
+      "scrollLeft": 89,
+      "scrollWidth": 406,
+      "clientWidth": 317,
+      "overflowX": "auto",
+      "money": "−₹2.85 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/dashboard",
+      "width": 390,
+      "hiddenBefore": true,
+      "scrollLeft": 68,
+      "scrollWidth": 400,
+      "clientWidth": 332,
+      "overflowX": "auto",
+      "money": "₹46.11 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/returns",
+      "width": 390,
+      "hiddenBefore": true,
+      "scrollLeft": 74,
+      "scrollWidth": 406,
+      "clientWidth": 332,
+      "overflowX": "auto",
+      "money": "−₹2.85 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/dashboard",
+      "width": 390,
+      "subject": "showroom detail panel",
+      "tableLeft": 29,
+      "panelLeft": 29,
+      "panelWidth": 328,
+      "scrollLeft": 68,
+      "scrollWidth": 400,
+      "clientWidth": 332,
+      "overflowX": "auto"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/dashboard",
+      "width": 393,
+      "hiddenBefore": true,
+      "scrollLeft": 65,
+      "scrollWidth": 400,
+      "clientWidth": 335,
+      "overflowX": "auto",
+      "money": "₹46.11 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/returns",
+      "width": 393,
+      "hiddenBefore": true,
+      "scrollLeft": 71,
+      "scrollWidth": 406,
+      "clientWidth": 335,
+      "overflowX": "auto",
+      "money": "−₹2.85 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/dashboard",
+      "width": 412,
+      "hiddenBefore": false,
+      "scrollLeft": 46,
+      "scrollWidth": 400,
+      "clientWidth": 354,
+      "overflowX": "auto",
+      "money": "₹46.11 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/returns",
+      "width": 412,
+      "hiddenBefore": true,
+      "scrollLeft": 52,
+      "scrollWidth": 406,
+      "clientWidth": 354,
+      "overflowX": "auto",
+      "money": "−₹2.85 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/dashboard",
+      "width": 430,
+      "hiddenBefore": false,
+      "scrollLeft": 28,
+      "scrollWidth": 400,
+      "clientWidth": 372,
+      "overflowX": "auto",
+      "money": "₹46.11 L"
+    },
+    {
+      "gap": "GAP-05",
+      "routePath": "/crm/returns",
+      "width": 430,
+      "hiddenBefore": true,
+      "scrollLeft": 34,
+      "scrollWidth": 406,
+      "clientWidth": 372,
+      "overflowX": "auto",
+      "money": "−₹2.85 L"
+    },
+    {
+      "gap": "GAP-14",
+      "routePath": "/crm/data-fill",
+      "width": 390,
+      "scrollLeft": 490,
+      "scrollWidth": 822,
+      "clientWidth": 332,
+      "overflowX": "auto",
+      "stripes": [
+        "rgb(255, 255, 255)",
+        "rgb(250, 250, 249)"
+      ],
+      "legend": "Not applicable — this field applies to no customer in this window"
+    },
+    {
+      "gap": "GAP-14",
+      "routePath": "/crm/data-fill",
+      "width": 1440,
+      "scrollLeft": 0,
+      "scrollWidth": 1090,
+      "clientWidth": 1090,
+      "overflowX": "auto",
+      "stripes": [
+        "rgb(255, 255, 255)",
+        "rgb(250, 250, 249)"
+      ],
+      "legend": "Not applicable — this field applies to no customer in this window"
+    }
+  ],
+  "pageErrors": [],
+  "unexpectedWrites": [],
+  "blockedExternal": []
+}

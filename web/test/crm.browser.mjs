@@ -193,7 +193,7 @@ try {
         assert.match(detailText, /Manual link[\s\S]*Manually linked by QA Link Reviewer/i, `The bill detail shows the manual link at ${width}`);
         await records.getByRole('tab', { name: /^Kitty\b/ }).click();
         const kitty = page.getByRole('tabpanel', { name: /^Kitty\b/ });
-        await kitty.locator('.app-data-table__empty:visible').getByText('No Linked Kitty Accounts', { exact: true }).waitFor();
+        await kitty.locator('.app-data-table__empty:visible').getByText('No linked Kitty accounts', { exact: true }).waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Profile sections overflow at ${width}`);
         report.checks.push({ width, directory: 'pass', profile: 'pass', paging: 'pass', missingKitty: 'pass', billDetail: 'pass', manualLinkBadge: 'pass', summaryLinkBasis: 'pass' });
     }
@@ -294,7 +294,7 @@ try {
         mode = 'empty'; releaseList();
         /* Each state is told apart by its copy and its structure: the empty
            directory has no alert and no retry; the error is an alert with one. */
-        await page.locator('.app-data-table__empty:visible').filter({ hasText: 'No Customer Records Yet' }).first().waitFor();
+        await page.locator('.app-data-table__empty:visible').filter({ hasText: 'No customer records yet' }).first().waitFor();
         assert.equal(await page.locator('.app-data-table [role="alert"]').count(), 0, `Empty directory is not rendered as an error at ${width}`);
         assert.equal(await region.getByRole('button', { name: 'Try again', exact: true }).count(), 0, `Empty directory offers no retry at ${width}`);
         const emptyHeight = (await region.boundingBox()).height;

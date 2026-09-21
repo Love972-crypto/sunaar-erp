@@ -17,8 +17,12 @@
  * note that follows the coverage; walk-in wording may appear only on
  * elements marked data-walkin-basis and in the basis note, the customer-ID
  * figures never change with the walk-in mode, and a showroom the register
- * does not cover reads "No data". U241: /crm/returns with every KPI null
- * reads "No data", never ₹0 or 0.0%.
+ * does not cover reads "No data". OB-20 (owner decision, 20-Sep-2026): the
+ * Overview showroom table carries its own Walk-ins column - eleven cells, the
+ * grid track list to match, shown from 1101px up and collapsed below like the
+ * other secondary counts, "No data" and never 0 where a showroom has no
+ * reception register rows, and the same figure still in the expanded row.
+ * U241: /crm/returns with every KPI null reads "No data", never ₹0 or 0.0%.
  *
  * Env: SUNAAR_CRM_SMOKE_ONLY / _POPULATED_ONLY / _FINAL_ONLY / _LABELS_ONLY
  * pick a subset. Evidence goes to the canonical evidence folder unless
@@ -29,7 +33,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
-import { clearStaleFailure } from './helpers/evidenceDir.mjs';
+import { clearStaleFailure } from './helpers/evidenceDir.mjs';
+
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -316,6 +321,41 @@ try {
         complete: { value: '97', foot: 'Register visits · not customer IDs' },
         error: { value: 'Could not load', foot: 'Reception register figures are unavailable · Refresh to retry' },
     };
+    /* OB-20 (owner decision, 20-Sep-2026): the CRM Overview showroom table
+       carries a Walk-ins column of its own. The one populated row is QA
+       (branch_id 999): no_import -> "No data" (NEVER 0), partial -> 7,
+       covered -> 57, a failed metrics read -> "Could not load". */
+    const WALKIN_COLUMN = { none: 'No data', partial: '7', complete: '57', error: 'Could not load' };
+    const checkWalkinColumn = async (label, walkin, width) => {
+        const head = page.locator('#crx-showrooms-table [role="columnheader"]').nth(2);
+        assert.equal(await head.evaluate((el) => el.textContent.trim()), 'Walk-ins', `${label}: the Walk-ins header is the third column`);
+        assert.equal(await head.getAttribute('data-walkin-basis'), 'reception_register_visits', `${label}: the header is a walk-in element`);
+        const cell = page.locator('#crx-showrooms-table button.sov-tr').first().locator('[data-walkin-basis]');
+        assert.equal(await cell.count(), 1, `${label}: one walk-in cell per showroom row`);
+        const shown = await cell.evaluate((el) => el.textContent.trim());
+        assert.equal(shown, WALKIN_COLUMN[walkin], `${label}: the showroom walk-in figure (${walkin})`);
+        assert.notEqual(shown, '0', `${label}: a showroom with no reception register rows never reads 0`);
+        /* hide-md: the column shows from 1101px up and collapses below, like
+           Kitty, Cold and Bills; the track list must match what is shown. */
+        const layout = await page.locator('#crx-showrooms-table .sov-tr--head').evaluate((row) => ({
+            tracks: getComputedStyle(row).gridTemplateColumns.split(' ').filter(Boolean).length,
+            headerShown: getComputedStyle(row.children[2]).display !== 'none',
+            cells: row.children.length,
+        }));
+        assert.equal(layout.cells, 11, `${label}: eleven header cells`);
+        assert.equal(layout.headerShown, width > 1100, `${label}: Walk-ins shows only from 1101px (${JSON.stringify(layout)})`);
+        assert.equal(layout.tracks, width > 1100 ? 11 : 5, `${label}: the grid track list matches the shown cells (${JSON.stringify(layout)})`);
+        /* The figure stays in the expanded row at every width (U260). */
+        const row = page.locator('#crx-showrooms-table button.sov-tr').first();
+        await row.click();
+        const expanded = page.locator('#crx-showrooms-table .crx-walkins');
+        await expanded.waitFor();
+        const detail = await expanded.evaluate((el) => el.textContent);
+        assert.ok(detail.includes(WALKIN_COLUMN[walkin]), `${label}: the expanded row keeps the same figure (${detail})`);
+        await row.click();
+        await expanded.waitFor({ state: 'detached' });
+        report.checks.push({ width, walkin, ob20WalkinColumn: 'pass', shown, tracks: layout.tracks });
+    };
     const checkWalkinCard = async (label, walkin) => {
         const card = walkinCard();
         assert.equal(await card.count(), 1, `${label}: one walk-in card`);
@@ -470,18 +510,46 @@ try {
         await rowFor('Newly opened showroom').waitFor();
         await noOverflow(`CRM dashboard no-data overflow ${width}`);
         const emptyRow = rowFor('Newly opened showroom');
-        /* Registered (1), Conv % (3) and Net (7) are visible at every width. */
-        for (const index of [1, 3, 7]) assert.equal(await cellText(emptyRow, index), 'No data', `no-data showroom cell ${index} at ${width}`);
+        /* CELL INDICES UPDATED 21-Sep-2026 (owner-approved, OB-20): the
+           showroom table gained a Walk-ins column at index 2, so Conv % moved
+           3 -> 4 and Net 7 -> 8. Registered (1), Conv % (4) and Net (8) are
+           still the three visible at every width. */
+        for (const index of [1, 4, 8]) assert.equal(await cellText(emptyRow, index), 'No data', `no-data showroom cell ${index} at ${width}`);
         assert.doesNotMatch(await emptyRow.innerText(), /0\.0%|₹0\b/, `no zero fill for the no-data showroom at ${width}`);
         const closed = rowFor('Closed showroom');
         assert.equal(await cellText(closed, 1), 'No data', `closed showroom registered IDs at ${width}`);
-        assert.equal(await cellText(closed, 7), '₹300', `closed showroom net at ${width}`);
+        assert.equal(await cellText(closed, 8), '₹300', `closed showroom net at ${width}`);
         const observed = rowFor('Observed showroom');
         assert.equal(await cellText(observed, 1), '4');
-        assert.equal(await cellText(observed, 3), '75.0%');
+        assert.equal(await cellText(observed, 4), '75.0%');
         const total = page.locator('#crx-showrooms-table .crx-total');
         assert.equal(await cellText(total, 1), '4', `total registered IDs add known rows at ${width}`);
-        assert.equal(await cellText(total, 3), '75.0%');
+        assert.equal(await cellText(total, 4), '75.0%');
+        /* OB-20: the TOTAL row carries a Walk-ins cell of its own, or the
+           eleven-track grid would shift every figure after it one column
+           left. It is the register's own total, never a sum of the rows, and
+           the walk-in mode here is 'none', so it reads "No data" and not 0.
+           Header and body must also agree on the number of cells. */
+        assert.equal(await cellText(total, 2), 'No data', `the total walk-in cell is honest at ${width}`);
+        const cellCounts = await page.evaluate(() => {
+            const table = document.querySelector('#crx-showrooms-table');
+            const count = (node) => node.querySelectorAll('[role="cell"], [role="columnheader"]').length;
+            return {
+                head: count(table.querySelector('.sov-tr--head')),
+                row: count(table.querySelector('button.sov-tr')),
+                total: count(table.querySelector('.crx-total')),
+                tracks: getComputedStyle(table.querySelector('.sov-tr--head')).gridTemplateColumns.split(' ').filter(Boolean).length,
+            };
+        });
+        assert.equal(cellCounts.head, 11, `eleven header cells at ${width}`);
+        assert.equal(cellCounts.row, 11, `eleven body cells at ${width}`);
+        assert.equal(cellCounts.total, 11, `eleven total cells at ${width}`);
+        /* Three templates: 11 tracks above 1100px, 7 from 761 to 1100 (hide-md
+           collapsed) and 5 at 760 and below (hide-sm collapsed too). The
+           Walk-ins column is hide-md, so only the first one changed. */
+        const expectedTracks = width > 1100 ? 11 : width > 760 ? 7 : 5;
+        assert.equal(cellCounts.tracks, expectedTracks,
+            `the grid track list matches what is shown at ${width}: ${JSON.stringify(cellCounts)}`);
         await page.getByText('3 showrooms · 1 with no data', { exact: false }).waitFor();
         await emptyRow.click();
         const detail = page.locator('#crx-showrooms-table .crx-exp');
@@ -528,6 +596,7 @@ try {
             await openCrm('/crm/dashboard');
             await page.locator('#crx-showrooms-table button.sov-tr').first().waitFor();
             await checkWalkinCard(`dashboard ${walkin} ${width}`, walkin);
+            await checkWalkinColumn(`dashboard walk-in column ${walkin} ${width}`, walkin, width);
             await basisNote(`dashboard ${walkin} ${width}`, walkin);
             assert.equal(await kpiCard(1).getAttribute('data-walkin-basis'), 'reception_register_visits', `dashboard walk-in card beside customer IDs ${width}`);
             assert.equal(await kpiCard(0).locator('.kpi__label').textContent(), 'Customer IDs registered');
@@ -600,10 +669,12 @@ try {
                 await rowFor(label).click();
                 await block.waitFor({ state: 'detached' });
             }
-            /* The customer-ID columns keep their own figures (4 registered, 75.0%). */
+            /* The customer-ID columns keep their own figures (4 registered,
+               75.0%), whatever the walk-in mode. Conv % is cell 4 since OB-20
+               added the Walk-ins column at 2. */
             const observed = rowFor('Observed showroom');
             assert.equal(await cellText(observed, 1), '4');
-            assert.equal(await cellText(observed, 3), '75.0%');
+            assert.equal(await cellText(observed, 4), '75.0%');
             assert.equal(await cellText(rowFor('Newly opened showroom'), 1), 'No data');
             assert.equal(await cellText(page.locator('#crx-showrooms-table .crx-total'), 1), '4', `total registered IDs exclude walk-ins (${walkin}) ${width}`);
             report.checks.push({ width, walkin, showroomWalkinRows: 'pass' });
@@ -630,7 +701,11 @@ try {
         assert.doesNotMatch(await fullReturns.innerText(), /largest ₹0/i, `largest return never ₹0 at ${width}`);
         /* An empty top-returners list is a real 0 customers, but its value is not a ₹0 figure. */
         const topSub = await page.locator('section.sov-card').filter({ has: page.locator('#crx-returners') }).locator('.sov-card__sub').textContent();
-        assert.match(topSub, /^0 customers · /, `top returners count at ${width}`);
+        /* GAP-04 (owner decision batch 14): the leaderboard is capped, so its
+           sub-line counts RETURNERS SHOWN, never "customers" — a capped list
+           must not be captioned as the whole returner base. With none, it
+           reads "0 returners". */
+        assert.match(topSub, /^0 returners · /, `top returners count at ${width}`);
         assert.doesNotMatch(topSub, /₹0\b/, `top returners never ₹0 returned at ${width}`);
         await noOverflow(`returns no-data overflow ${width}`);
         if (width === 360) await page.screenshot({ path: path.join(output, 'crm-returns-nodata-360.png'), fullPage: true });

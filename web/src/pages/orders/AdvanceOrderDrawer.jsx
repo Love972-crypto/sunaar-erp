@@ -680,7 +680,7 @@ export const AdvanceOrderDrawer = ({ order, user, onClose, onChanged }) => {
                     <DrawerSkeleton />
                 ) : detailQ.error ? (
                     <div className="aox-drawer-error" role="alert">
-                        <strong>Could Not Load Order</strong>
+                        <strong>Could not load order</strong>
                         <span>{detailQ.error}</span>
                         <AppButton variant="secondary" size="sm" onClick={() => detailQ.refetch()}>Try again</AppButton>
                     </div>

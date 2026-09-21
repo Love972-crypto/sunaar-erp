@@ -33,6 +33,7 @@ const NO_SERVER = new Set([
     'design-r4-g3.browser.mjs',
     'design-r4-g4-tokens.browser.mjs',
     'design-token-adoption.browser.mjs',
+    'owner-round-styles.browser.mjs',
 ]);
 
 const fixtures = fs.readdirSync(here).filter((name) => name.endsWith('.browser.mjs')).sort();

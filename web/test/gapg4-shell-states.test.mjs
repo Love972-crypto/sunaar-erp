@@ -171,15 +171,29 @@ test('a vendor order export refused for size shows the server’s row limit, not
 });
 
 test('the blob-carrying export handlers decode the body before formatting the toast', () => {
-    for (const [file, handler] of [
-        ['src/pages/vendors/VendorOrdersDashboard.jsx', 'Download failed.'],
-        ['src/pages/stock/components/BelowProductNormSection.jsx', 'config.exportError'],
+    /* GAP-11 leftovers, 21-Sep-2026: three more handlers joined the list -
+       the dashboard showroom export and both exports on the order-exception
+       queue. Each still shows its OWN fallback when the body is not JSON. */
+    for (const [file, fallbacks, decoded] of [
+        ['src/pages/vendors/VendorOrdersDashboard.jsx', ['Download failed.'], 1],
+        ['src/pages/stock/components/BelowProductNormSection.jsx', ['config.exportError'], 1],
+        ['src/pages/Dashboard.jsx', ['Could not export the dashboard. Try again.'], 1],
+        ['src/pages/vendors/VendorOrderExceptions.jsx',
+            ['Could not export the receipt register. Try again.', 'Could not export the exception queue. Try again.'], 2],
     ]) {
         const source = readSource(file);
-        assert.ok(source.includes(`getApiErrorMessage(await readBlobError(err`) || source.includes(`getApiErrorMessage(await readBlobError(error`),
-            `${file} must decode the blob body before the message`);
-        assert.ok(source.includes(handler), `${file} keeps its existing fallback string`);
+        const calls = (source.match(/getApiErrorMessage\(await readBlobError\((?:err|error|failure)/g) || []).length;
+        assert.equal(calls, decoded, `${file} decodes the blob body in every one of its export handlers`);
         assert.ok(/import \{ readBlobError \} from '[^']*workbookDownload\.js';/.test(source), `${file} imports the shared decoder`);
+        /* Each fallback keeps its wording AND sits in a call that decoded first,
+           so no download handler is left formatting an undecoded Blob. Other
+           (non-blob) reads in the same file rightly keep the raw error. */
+        for (const fallback of fallbacks) {
+            assert.ok(source.includes(fallback), `${file} keeps its existing fallback string: ${fallback}`);
+            const line = source.split(/\r?\n/).find((text) => text.includes(fallback) && text.includes('getApiErrorMessage'));
+            assert.ok(line && line.includes('await readBlobError('),
+                `${file}: the handler showing "${fallback}" must decode the blob body first`);
+        }
     }
 });
 

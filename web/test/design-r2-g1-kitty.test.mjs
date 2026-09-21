@@ -4,8 +4,15 @@
  * Reads source files only — no browser, no server, nothing written to disk:
  *   node --test web/test/design-r2-g1-kitty.test.mjs
  *
- * What is pinned here:
- *  - KittyOverview takes `compact` and, when it is true, renders ONE
+ * What is pinned here (RETARGETED 21-Sep-2026): the owner's OB-26 replaced the
+ * Sales Dashboard's own KittyOverview with the SHARED KittyMtd both dashboards
+ * mount, and step (3) of that decision deleted KittyOverview. Every assertion
+ * below therefore reads KittyMtd. Two had to change shape with it, and both say
+ * so in their own message: KittyMtd hoists the disclosure into a `const`
+ * outside the compact branch (so that branch holds ONE MobileDataCard, not
+ * two), and its desktop shape is four KpiCards rather than four MobileDataCards.
+ * Nothing was dropped.
+ *  - KittyMtd takes `compact` and, when it is true, renders ONE
  *    MobileDataCard `.dbx-kitty-card` with the gross-new headline, the
  *    achievement line and exactly four fields, with the JewelDB source fields
  *    behind the shared DisclosureButton.
@@ -30,28 +37,33 @@ const dashboard = code(read('src/pages/Dashboard.jsx'));
 const salesDashboard = code(read('src/pages/sales/SalesDashboard.jsx'));
 const dashboardCss = read('src/styles/dashboard.css');
 
-/** The body of KittyOverview, from its signature to the closing `\n};`. */
-const kittyOverview = () => {
-    const match = /export const KittyOverview = [\s\S]*?\n\};/.exec(parts);
-    assert.ok(match, 'KittyOverview exists in DashboardParts.jsx');
+/** The body of the SHARED KittyMtd, from its signature to the closing `\n};`. */
+const kittyMtd = () => {
+    const match = /export const KittyMtd = [\s\S]*?\n\};/.exec(parts);
+    assert.ok(match, 'KittyMtd exists in DashboardParts.jsx');
     return match[0];
 };
 /** Its `if (compact) { … }` branch only. */
 const compactBranch = () => {
-    const body = kittyOverview();
+    const body = kittyMtd();
     const start = body.indexOf('    if (compact) {');
-    assert.notEqual(start, -1, 'KittyOverview has a compact branch');
+    assert.notEqual(start, -1, 'KittyMtd has a compact branch');
     const end = body.indexOf('\n    return (', start);
     assert.notEqual(end, -1, 'the compact branch returns before the desktop return');
     return body.slice(start, end);
 };
 
-test('KittyOverview accepts `compact` and the Sales Dashboard passes it from the shared hook', () => {
-    assert.match(kittyOverview(), /^export const KittyOverview = \(\{ targets, kittyHead, month, compact = false \}\) => \{/,
+test('the phone Kitty card accepts `compact` and the Sales Dashboard passes it from the shared hook', () => {
+    /* OB-26 (owner batch 13, DESIGN-R2-G1-FU10) step (3): both dashboards mount
+       the SAME KittyMtd - one implementation, one figure - and KittyOverview is
+       GONE, so the old second card cannot come back by accident. */
+    assert.match(kittyMtd(), /^export const KittyMtd = \(\{ targets, kittyHead, compact = false \}\) => \{/,
         'compact is an explicit prop, defaulting to the desktop shape');
-
-    assert.match(salesDashboard, /<KittyOverview targets=\{targets\} kittyHead=\{kittyHead\} month=\{targetMonth\} compact=\{compact\} \/>/,
+    assert.doesNotMatch(parts, /KittyOverview/, 'the retired second Kitty card is deleted, not merely unmounted');
+    assert.match(salesDashboard, /<KittyMtd targets=\{targets\} kittyHead=\{kittyHead\} compact=\{compact\} \/>/,
         'the Sales Dashboard passes compact');
+    assert.match(dashboard, /<KittyMtd targets=\{tva\} kittyHead=\{kittySummary\} compact=\{compact\} \/>/,
+        'and the Main Dashboard mounts the very same component');
     assert.match(salesDashboard, /const compact = useCompactView\(\);/, 'from the shared viewport hook');
     assert.match(salesDashboard, /useCompactView,?\n\} from '\.\.\/\.\.\/components\/shared\/index\.js';/,
         'imported from the shared barrel, not redefined here');
@@ -63,8 +75,14 @@ test('the compact branch is ONE .dbx-kitty-card with the gross-new headline and 
     const branch = compactBranch();
 
     assert.match(branch, /<MobileDataCard className="dbx-kitty-card"/, 'one card, the shared Kitty card class');
-    assert.equal((branch.match(/<MobileDataCard\b/g) || []).length, 2,
-        'exactly two cards: the Kitty card and the disclosed source-fields card — never four stacked cards');
+    /* RETARGETED: KittyMtd builds the disclosure once, in a `const` shared by
+       both widths, so its compact branch holds exactly ONE MobileDataCard
+       (KittyOverview repeated the disclosed card inside the branch, which is
+       why this used to read 2). The disclosed source-fields card is asserted in
+       the disclosure test below. Still never four stacked cards. */
+    assert.equal((branch.match(/<MobileDataCard\b/g) || []).length, 1,
+        'one card in the branch — never four stacked cards');
+    assert.match(branch, /\{disclosure\}/, 'and the shared disclosure is rendered after it');
     assert.doesNotMatch(branch, /<ResponsiveGrid/, 'the phone shape is not a grid of cards');
 
     /* The headline: label and amount in the shared head/label/value trio. */
@@ -87,8 +105,16 @@ test('the compact branch is ONE .dbx-kitty-card with the gross-new headline and 
     assert.match(branch, /label: 'New accounts opened', value: countText\(summary\?\.newAccounts\)/);
     assert.match(branch, /label: 'Collection · collection_value', value: collectionValue/,
         'the unconfirmed field keeps its JewelDB source name');
-    assert.match(branch, /label: linkedLabel, value: linkedAvailable \? amount\(linked\.value\) : 'Source not configured'/,
-        'D-Main-Dashboard-mobile-39-7: the meaning is in the label and only when the source is available');
+    /* RETARGETED: the shared card states the meaning in `linkedLabel`, and only
+       when the API says the source is available, and carries the "already
+       counted in invoice sales" note with the amount — stricter than the old
+       bare amount, because a reader cannot add the figure to Total Sales twice. */
+    assert.match(branch, /label: linkedLabel,\n\s+value: linkedAvailable\n/,
+        'D-Main-Dashboard-mobile-39-7: the meaning is in the label');
+    assert.match(kittyMtd(), /const linkedLabel = linkedAvailable \? 'Redeemed into bills' : 'Linked invoice sales';/,
+        'and only when the source is available');
+    assert.match(branch, /\$\{moneyText\(linked\.value\)\} · \$\{linkedNote\}/, 'the provenance travels with the amount');
+    assert.match(branch, /: linkedValue \}/, 'and an unavailable source reads its own reason, never a figure');
     assert.match(branch, /label: 'Showrooms with Kitty records', value: showroomsText/);
 
     /* Nothing missing is shown as a zero. */
@@ -97,49 +123,73 @@ test('the compact branch is ONE .dbx-kitty-card with the gross-new headline and 
 
 test('the JewelDB source fields sit behind the shared DisclosureButton, closed', () => {
     const branch = compactBranch();
-    assert.match(branch, /<DisclosureButton className="dbx-disclosure" expanded=\{open\} controls="dbx-kitty-source"/,
+    /* RETARGETED: the disclosure is built once for both widths, so it is read
+       from the component body rather than from inside the compact branch. */
+    const body = kittyMtd();
+    assert.match(body, /<DisclosureButton className="dbx-disclosure" expanded=\{open\} controls="dbx-kitty-source"/,
         'the shared disclosure head, wired to the region it opens');
-    assert.match(branch, /\{open \? 'Hide Kitty source fields' : 'More Kitty fields'\}/,
+    assert.match(body, /\{open \? 'Hide Kitty source fields' : compact \? 'More Kitty fields' : 'Show Kitty source fields'\}/,
         'the phone label is "More Kitty fields", as the Main Dashboard says it');
-    assert.match(branch, /<div id="dbx-kitty-source" hidden=\{!open\}>/, 'the region is hidden until it is opened');
-    assert.match(kittyOverview(), /const \[open, setOpen\] = useState\(false\);/, 'and starts closed');
+    assert.match(body, /<div id="dbx-kitty-source" hidden=\{!open\}>/, 'the region is hidden until it is opened');
+    assert.match(body, /const \[open, setOpen\] = useState\(false\);/, 'and starts closed');
+    assert.match(branch, /\{disclosure\}/, 'and the compact branch renders it');
 
     /* The four unconfirmed source fields, plus the unattributed row only when there is one. */
-    const source = /const sourceFields = \[[\s\S]*?\n    \];/.exec(kittyOverview());
+    const source = /const sourceFields = \[[\s\S]*?\n    \];/.exec(kittyMtd());
     assert.ok(source, 'sourceFields exists');
     for (const field of ['pre_value_total', 'pre_acc_total', 'net_value_total', 'net_acc_total']) {
         assert.match(source[0], new RegExp(field.replace(/_/g, '_')), `${field} keeps its source field name`);
     }
     assert.match(source[0], /Number\(summary\.unattributedRows\) > 0/,
         '"Rows without a showroom" appears only when the payload reports some');
-    assert.doesNotMatch(source[0], /'Showrooms with Kitty records'/,
-        'the showroom count is on the card above, not repeated inside the disclosure');
+    /* RETARGETED: one sourceFields list now serves both widths, so the showroom
+       row is dropped from it ONLY on a phone, where the card above already
+       carries it. The rule is unchanged; it is now written as a guard. */
+    assert.match(source[0], /\.\.\.\(compact \? \[\] : \[\{ key: 'showrooms', label: 'Showrooms with Kitty records'/,
+        'on a phone the showroom count is on the card above, not repeated inside the disclosure');
 
     /* window.confirm is forbidden app-wide; the disclosure is a real button. */
     assert.doesNotMatch(compactBranch(), /window\.confirm|onClick=\{\(\) => \{\}\}/);
 });
 
-test('the desktop Kitty shape is unchanged: four cards in .dbx-kitty', () => {
-    const body = kittyOverview();
+test('the desktop Kitty shape is four cards in .dbx-kitty, and the chip renders at both widths', () => {
+    const body = kittyMtd();
     const desktop = body.slice(body.lastIndexOf('\n    return ('));
     assert.match(desktop, /<ResponsiveGrid mobile=\{1\} tablet=\{2\} desktop=\{4\} className="dbx-kitty">/);
-    assert.equal((desktop.match(/<MobileDataCard\b/g) || []).length, 4, 'the four desktop cards are still there');
-    for (const title of ['Gross new Kitty value', 'Accounts', 'Kitty amounts', 'Linked invoice sales']) {
-        assert.ok(desktop.includes(title), `${title} still renders on the desktop shape`);
+    /* RETARGETED: the shared card's four desktop cards are KpiCards (the Main
+       Dashboard's shape); the retired KittyOverview used MobileDataCards. Four
+       cards either way, and the count is still pinned. */
+    assert.equal((desktop.match(/<KpiCard\b/g) || []).length, 4, 'the four desktop cards are still there');
+    assert.equal((desktop.match(/<MobileDataCard\b/g) || []).length, 0, 'and none of them is a phone card');
+    for (const label of ['Gross new Kitty value', 'New accounts opened', 'Collection · collection_value', '{linkedLabel}']) {
+        assert.ok(desktop.includes(label), `${label} still renders on the desktop shape`);
     }
-    /* The intro note and the provenance chip render at BOTH widths. */
-    assert.equal((kittyOverview().match(/dbx-report-note/g) || []).length, 2,
-        'the "not included in Total Sales" note is on the phone card too');
-    assert.equal((kittyOverview().match(/data-kitty-synced=/g) || []).length, 2,
-        'and so is the Kitty provenance chip');
+    /* RETARGETED: the provenance chip is written ONCE now, in `const chips`,
+       and rendered by both branches — stronger than the old "twice in the
+       source" count, because two copies can no longer drift. The "not added to
+       Total Sales" note moved out of this component onto the two pages' Kitty
+       section headers, so it is pinned there instead of being lost. */
+    assert.equal((body.match(/data-kitty-synced=/g) || []).length, 1, 'the Kitty provenance chip is written once');
+    assert.equal((body.match(/\{chips\}/g) || []).length, 2, 'and rendered at both widths');
+    for (const page of [dashboard, salesDashboard]) {
+        assert.match(page, /right=\{<span className="dbx-chip">Not added to Total Sales<\/span>\}/,
+            'each dashboard states that Kitty is not added to Total Sales');
+    }
 });
 
 test('HeadTarget is defined once, in DashboardParts, and imported by the Main Dashboard', () => {
     assert.match(parts, /export const HeadTarget = \(\{ state, summary, configured, suffix = '' \}\) => \{/,
         'HeadTarget lives in the shared reporting parts');
     assert.doesNotMatch(dashboard, /const HeadTarget = /, 'the Main Dashboard keeps no private copy');
-    assert.match(dashboard, /HeadTarget,[\s\S]{0,200}\} from '\.\.\/components\/sales\/DashboardParts\.jsx';/,
-        'it imports the shared one');
+    assert.doesNotMatch(salesDashboard, /const HeadTarget = /, 'and neither does the Sales Dashboard');
+    /* OB-26 (owner batch 13): neither page renders HeadTarget directly any more.
+       The shared SalesHeadGrid and KittyMtd render it, in the same module that
+       defines it, so both dashboards read ONE target line. What is pinned is
+       that the shared parts render it and no page holds a copy. */
+    assert.match(parts, /<HeadTarget state=/, 'the shared parts render it');
+    for (const page of [dashboard, salesDashboard]) {
+        assert.doesNotMatch(page, /<HeadTarget\b/, 'no page renders a target line of its own');
+    }
     /* One definition across all of web/src. */
     const defs = [];
     const walk = (dir) => {

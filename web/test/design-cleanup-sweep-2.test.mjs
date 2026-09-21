@@ -16,7 +16,9 @@
  *                                  shared.css, not dashboard.css.
  *   DESIGN-R2-G1-FU8               .kpi__head wrapping and .kpi__status
  *                                  end-alignment are generic, not .dbx-scoped.
- *   DESIGN-R3-G1-FU1 / R4-G1-FU3   FtdKpiCard and TargetHeadKpi pass `missing`,
+ *   DESIGN-R3-G1-FU1 / R4-G1-FU3   FtdKpiCard and the shared head grid guard
+ *                                  their missing figures (TargetHeadKpi was
+ *                                  deleted by OB-26 step 3),
  *                                  so a reason never renders at figure size.
  *   CLEANUP-R2-G3-FU3              a non-figure headline wraps between words.
  */
@@ -140,7 +142,16 @@ test('DESIGN-R3-G1-FU1 / R4-G1-FU3: the shared FTD and head cards pass `missing`
     const source = jsx(dashboardParts);
     assert.match(source, /const NOT_A_FIGURE = \['No data', 'No observed sales', 'Not available'\];/);
     assert.match(source, /missing=\{NOT_A_FIGURE\.includes\(value\)\}/, 'FtdKpiCard marks a reason as missing');
-    assert.match(source, /missing=\{summary\.actual == null\}/, 'TargetHeadKpi marks its "No data" branch as missing');
+    /* RETARGETED 21-Sep-2026: OB-26 step (3) deleted TargetHeadKpi once both
+        dashboards moved onto the shared SalesHeadGrid. The rule it was pinning -
+        a head whose actual is unknown is drawn as MISSING, never as a figure -
+        now lives in SalesHeadGrid, where the same guard is asserted. */
+    assert.doesNotMatch(source, /TargetHeadKpi/, 'the retired head card is deleted, not merely unmounted');
+    const headGrid = /export const SalesHeadGrid = [\s\S]*?\n\};/.exec(source);
+    assert.ok(headGrid, 'the shared head grid exists');
+    assert.match(headGrid[0], /headAmount\(/, 'the head amount goes through the shared guarded formatter');
+    assert.match(headGrid[0], /const headAmount = \(value\) => \(observed \? moneyText\(value\) : hasReport \? 'No observed sales' : 'No data'\);/,
+        'and an unknown head actual reads its own reason, never a figure or 0');
     /* Every string FtdKpiCard can put in `value` other than money is covered. */
     for (const reason of ['Not available', 'No observed sales', 'No data']) {
         assert.ok(source.includes(`'${reason}'`), `FtdKpiCard still produces ${reason}`);

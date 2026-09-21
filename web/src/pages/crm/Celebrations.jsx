@@ -1073,7 +1073,7 @@ export default function Celebrations() {
                     ]} rows={rows} getRowId={rowKey}
                         loading={listQ.loading && !err} refreshing={busy && Boolean(data)}
                         error={err ? 'Celebrations could not load. Try again.' : null} onRetry={load}
-                        emptyTitle="No Celebrations In This Window" emptyMessage="Adjust the date range or clear filters to review another group."
+                        emptyTitle="No celebrations in this window" emptyMessage="Adjust the date range or clear filters to review another group."
                         pagination={{ page, pageCount: data ? totalPages : 0, totalRecords: data ? total : 0, onChange: setPage, loading: busy }}
                         mobileCard={(row) => <MobileDataCard title={customerCell(row)} meta={row.showroom_code || 'Showroom unavailable'} fields={[
                             { label: 'Occasion', value: occasionCell(row) },

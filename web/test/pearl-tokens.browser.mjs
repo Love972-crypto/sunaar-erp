@@ -221,9 +221,15 @@ try {
         assert.equal(tableFrame.backgroundColor, PEARL.surface, `${width}: AppDataTable surface`);
 
         if (width >= 768) {
-            const desktop = width > 1024;
-            const expectedCell = desktop ? 13 : 12.5;
-            const expectedHeader = desktop ? 11 : 10.5;
+            /* AppDataTable type is now a FLAT 13px cell / 11px header at every
+               width: responsive-system.css sets --fs-table-cell-compact
+               0.8125rem and --fs-table-header-compact 0.6875rem at :root and
+               the phone block restates the 13px, per owner decisions OQ-18 /
+               U044 / D-tokens-17 / D-Main-Dashboard-mobile-39-10. The old
+               width > 1024 step down to 12.5/10.5 came from the pre-14-Sep
+               0.72rem/0.608rem scale and no longer describes the design. */
+            const expectedCell = 13;
+            const expectedHeader = 11;
             const cell = await style(page, '[data-testid="table"] tbody td:nth-child(2)', ['fontSize', 'color']);
             const header = await style(page, '[data-testid="table"] thead th:nth-child(2)', ['fontSize', 'color', 'textTransform', 'letterSpacing']);
             const numeric = await style(page, '[data-testid="table"] tbody td.is-number', ['fontVariantNumeric', 'textAlign']);

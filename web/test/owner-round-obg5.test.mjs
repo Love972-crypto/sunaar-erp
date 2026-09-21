@@ -1,0 +1,422 @@
+/* Owner round, group OBG5 (org, targets, packages, change history).
+ *
+ * The owner's own decisions, OWNER_DECISIONS_2026-09-14.md tenth and
+ * thirteenth batches:
+ *   OB-17  remove the unused `three` dependency (nothing imports it).
+ *   OB-25  the U225 Month control stays on all eight target pages, and its
+ *          fixture helper and callers stay exactly as they are.
+ *   OB-28  build the admin "Change history" panel over GET /api/org/history.
+ *   OB-10  one source of truth for the compact breakpoint (its own guards
+ *          live in design-r4-g2.test.mjs, where the routed decision is; the
+ *          one check here is that OB-25's helper cannot drift from it).
+ *
+ * Pure file reads and pure model functions — no browser, no server, no
+ * database. The rendered halves are web/test/org-history.browser.mjs (the
+ * panel) and web/test/target-editors.browser.mjs (the Month control).
+ *
+ *   node --test web/test/owner-round-obg5.test.mjs
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { COMPACT_MAX_WIDTH } from './helpers/viewport.mjs';
+import {
+    NOT_AVAILABLE, NOT_RECORDED, historyActorAccount, historyActorName, historyActorRole,
+    historyChangedFields, historyEntityId, historyReason, historyScopeFields, historyScopeText,
+    historySource, historySummary, historyValueText, historyWhen, kittyCutoffEntityId,
+    maySeeEntityHistory,
+} from '../src/pages/org/entityHistoryModel.js';
+
+const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+/* ── OB-17: the unused `three` dependency is gone ─────────────────────── */
+
+test('OB-17: nothing in web/src imports three, and it is out of the manifest and the lockfile', () => {
+    const pkg = JSON.parse(read('package.json'));
+    assert.equal(pkg.dependencies.three, undefined, 'web/package.json no longer depends on three');
+    assert.equal(pkg.devDependencies.three, undefined);
+    const lock = JSON.parse(read('package-lock.json'));
+    assert.equal(lock.packages[''].dependencies.three, undefined, 'the lockfile root no longer asks for three');
+    assert.equal(lock.packages['node_modules/three'], undefined, 'and the resolved package is gone with it');
+    /* Nothing may have started importing it again. The 3D globe on the login
+       page is `cobe`, which stays. */
+    const sources = [];
+    const walk = (dir) => {
+        for (const entry of fs.readdirSync(new URL(`../src/${dir}`, import.meta.url), { withFileTypes: true })) {
+            const next = `${dir}${entry.name}`;
+            if (entry.isDirectory()) walk(`${next}/`);
+            else if (/\.(jsx?|css)$/.test(entry.name)) sources.push([next, read(`src/${next}`)]);
+        }
+    };
+    walk('');
+    const importers = sources.filter(([, text]) => /from\s+'three(\/[^']*)?'|require\('three(\/[^']*)?'\)|import\s+'three/.test(text));
+    assert.deepEqual(importers.map(([file]) => file), [], 'no module imports three');
+    assert.ok(sources.some(([, text]) => text.includes("from 'cobe'")), 'the globe still uses cobe');
+    /* The owner also refused eslint, vitest, React Testing Library and hosted CI. */
+    const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
+    for (const refused of ['eslint', 'vitest', '@testing-library/react', '@testing-library/dom']) {
+        assert.equal(allDeps[refused], undefined, `${refused} was refused by the owner and must not appear`);
+    }
+});
+
+/* ── OB-25: the U225 Month control stays, and the decision is recorded ── */
+
+test('OB-25: TargetMonthFilter records the owner decision and keeps the AppFilterBar control', () => {
+    const source = read('src/pages/targets/TargetMonthFilter.jsx');
+    assert.match(source, /OWNER DECISION, 20-Sep-2026 \(OWNER_DECISIONS_2026-09-14\.md, thirteenth/,
+        'the decision is recorded at the top of the file it is about');
+    assert.match(source, /ref CLEANUP-R4-G3-FU7/, 'and names the follow-up it closes, so a sweep does not re-raise it');
+    assert.match(source, /no revert/i);
+    /* The control itself is untouched: still the shared AppFilterBar with the
+       phone drawer, still handing a pick to the page's own onChange. */
+    assert.match(source, /<AppFilterBar className="tgx-month-filter" mobileTitle=\{`Month · \$\{prettyMonth\(month\)\}`\}/);
+    assert.match(source, /applyLabel="Apply month" onApply=\{apply\}/);
+    assert.match(source, /export function TargetMonthFilter\(\{ month, max, disabled = false, onChange \}\)/);
+});
+
+test('OB-25: the fixture helper and its two callers are left exactly as they are', () => {
+    const helper = read('test/helpers/targetMonthFilter.mjs');
+    assert.match(helper, /export const PHONE_MAX_WIDTH = 767;/, 'the helper still states its own widest phone width');
+    for (const member of ['openDrawer', 'closeDrawer', 'triggerName', 'async pick(value)', 'applied:', 'async disabled()']) {
+        assert.ok(helper.includes(member), `the helper still offers ${member}`);
+    }
+    for (const caller of ['test/target-editors.browser.mjs', 'test/rso-incentive.browser.mjs']) {
+        assert.match(read(caller), /from '\.\/helpers\/targetMonthFilter\.mjs'/, `${caller} still drives the shared helper`);
+    }
+    /* OB-10 beside OB-25: the owner said leave this helper alone, and the
+       owner's file wins, so its 767 is NOT rewritten to import the shared
+       value. It may never drift from it either — if the app's compact
+       breakpoint moves, this fails and names the helper. */
+    assert.equal(767, COMPACT_MAX_WIDTH,
+        'web/test/helpers/targetMonthFilter.mjs states PHONE_MAX_WIDTH = 767, which must stay the app’s compact width');
+});
+
+/* ── OB-24: Download XLSX on the Vendor Orders list ───────────────────── */
+
+test('OB-24: the orders list exports in STAFF mode only, on the page’s own vendor check', () => {
+    const list = read('src/pages/vendors/VendorOrdersList.jsx');
+    assert.match(list, /const isVendor = user\?\.role === 'vendor';/, 'the existing vendor-mode check, unchanged');
+    assert.match(list, /\{!isVendor && \(\s*<AppButton/, 'the button is gated on that check, never on a new role list');
+    assert.match(list, /icon=\{<IconDownload size=\{16\} \/>\}/);
+    assert.match(list, /loading=\{exporting\}/);
+    assert.match(list, /onClick=\{exportOrders\}/);
+    assert.match(list, />\s*Download XLSX\s*</);
+    /* The gate is the vendor check and nothing else: no role list was added
+       for the export. (The page's one pre-existing role list, canFilterVendors,
+       decides who may filter BY vendor and is untouched.) */
+    const button = /\{!isVendor && \([\s\S]*?\)\}/.exec(list)[0];
+    assert.doesNotMatch(button, /role|super_admin|branch_manager|floor_manager/,
+        'the export button names no role at all');
+    assert.equal((list.match(/const canFilterVendors = /g) || []).length, 1, 'the existing role list is untouched');
+
+    /* The existing API helper, with the SAME filters the list query sends,
+       minus the page and page size (the export is the whole window). */
+    assert.match(list, /const blob = await vendorOrderApi\.exportList\(exportParams\);/);
+    assert.match(list, /const \{ page: _page, perPage: _perPage, \.\.\.rest \} = listParams;/);
+    assert.match(read('src/api/vendorOrder.api.js'), /exportList:\s+\(params\)\s+=> blobGet\(`\/vendors\/orders\/export\.xlsx\$\{qs\(params\)\}`\),/,
+        'no new API helper was added');
+    /* Failures are read out with the app's own message helper, after the
+       refusal is decoded out of the blob body. */
+    assert.match(list, /getApiErrorMessage\(await readBlobError\(error\), 'Download failed\.'\)/);
+    /* A second click while one export runs is refused by the ref guard. */
+    assert.match(list, /if \(exportingRef\.current\) return;/);
+
+    /* The route and its roles were already correct: the middleware is not touched. */
+    const policy = fs.readFileSync(new URL('../../backend/src/middleware/exportPolicy.js', import.meta.url), 'utf8');
+    assert.match(policy, /staffVendorOrders: roles\(\.\.\.VENDOR_ORDER_VIEW\),/, 'exportPolicy.js is unchanged');
+    assert.match(policy, /const VENDOR_ORDER_VIEW = \['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory'\];/);
+});
+
+test('OB-24: the rendered twin proves the staff run and the vendor run', () => {
+    const fixture = read('test/vendor-filters.browser.mjs');
+    assert.match(fixture, /role:'branch_manager'/, 'a branch_manager run exists');
+    assert.match(fixture, /one click, one export request/, 'exactly one GET per click');
+    assert.match(fixture, /\/api\/vendors\/orders\/export\.xlsx/);
+    assert.match(fixture, /the sheet carries exactly the filters on screen/);
+    assert.match(fixture, /the vendor list offers no staff export/);
+    /* The premise change to the toolbar geometry is stated, not silently edited. */
+    assert.match(fixture, /PREMISE CHANGE, stated openly/);
+    assert.match(fixture, /geometry\.controls\.length,6/);
+});
+
+/* ── OB-28: the change-history panel ──────────────────────────────────── */
+
+test('OB-28: the history client sends the endpoint’s own query, and only that', () => {
+    const api = read('src/api/org.js');
+    assert.match(api, /entityHistory:\s+\(\{ entityType, entityId, page \} = \{\}\) =>/);
+    assert.match(api, /api\.get\(`\/org\/history\$\{qs\(\{ entity_type: entityType, entity_id: entityId, page \}\)\}`\)/,
+        'entity_type, entity_id and page are the parameters org.controller.js reads');
+    assert.match(api, /admin-only \(super_admin, admin\)/, 'and the helper records who may call it');
+});
+
+test('OB-28: role scope is the endpoint’s, and the panel can only narrow a screen', () => {
+    for (const entityType of ['branch', 'employee', 'staff', 'category', 'target_scheme', 'incentive_config', 'scoring_config', 'kitty_cutoff']) {
+        assert.equal(maySeeEntityHistory({ role: 'super_admin' }, entityType), true);
+        assert.equal(maySeeEntityHistory({ role: 'admin' }, entityType), true);
+        for (const role of ['branch_manager', 'manager', 'floor_manager', 'inventory', 'user', 'vendor', undefined]) {
+            assert.equal(maySeeEntityHistory({ role }, entityType), false, `${role} may not read a change`);
+        }
+    }
+    /* An admin account's history follows the Admins policy: super admin only,
+       exactly as org.controller.js getEntityHistory refuses it. */
+    assert.equal(maySeeEntityHistory({ role: 'super_admin' }, 'admin'), true);
+    assert.equal(maySeeEntityHistory({ role: 'admin' }, 'admin'), false);
+    assert.equal(maySeeEntityHistory(null, 'branch'), false);
+});
+
+test('OB-28: every screen the panel is mounted on is already admin-scoped', () => {
+    const app = read('src/App.jsx');
+    assert.match(app, /const PRIV_ROLES\s+= \['super_admin', 'admin'\];/);
+    assert.match(app, /const TARGET_SET_ROLES = \['super_admin', 'admin'\];/);
+    const mounted = [
+        ['pages/org/BranchesList.jsx', 'BranchesList', 'PRIV_ROLES'],
+        ['pages/org/UsersList.jsx', 'UsersList', 'PRIV_ROLES'],
+        ['pages/org/AdminsList.jsx', 'AdminsList', 'SUPER_ADMIN_ONLY'],
+        ['pages/org/StaffList.jsx', 'StaffList', 'PRIV_ROLES'],
+        ['pages/org/CategoriesList.jsx', 'CategoriesList', 'PRIV_ROLES'],
+        ['pages/targets/SetShowroomTargets.jsx', 'SetShowroomTargets', 'TARGET_SET_ROLES'],
+        ['pages/targets/SetRsoTargets.jsx', 'SetRsoTargets', 'TARGET_SET_ROLES'],
+        ['pages/targets/SetRsoIncentive.jsx', 'SetRsoIncentive', 'TARGET_SET_ROLES'],
+        ['pages/targets/SetStaffIncentive.jsx', 'SetStaffIncentive', 'TARGET_SET_ROLES'],
+        ['pages/targets/SetScoring.jsx', 'SetScoring', 'TARGET_SET_ROLES'],
+        ['pages/targets/KittySchemes.jsx', 'KittySchemes', 'TARGET_SET_ROLES'],
+    ];
+    for (const [file, component, roles] of mounted) {
+        assert.match(read(`src/${file}`), /<EntityHistoryPanel /, `${file} mounts the panel`);
+        assert.ok(app.includes(`<ProtectedRoute roles={${roles}}><${component} />`),
+            `${component} is routed behind ${roles}, so the panel never widens its audience`);
+    }
+    /* The screens a wider role can open must NOT carry it: the Target
+       dashboard and the incentive payout are CORE_STAFF_ROLES. */
+    for (const file of ['pages/targets/TargetDashboard.jsx', 'pages/targets/RsoIncentivePayout.jsx', 'pages/org/OrgDashboard.jsx', 'pages/org/RecentActivity.jsx']) {
+        assert.doesNotMatch(read(`src/${file}`), /EntityHistoryPanel/, `${file} must not carry the admin-only panel`);
+    }
+});
+
+test('OB-28: the panel is a SectionCard + the shared table, fixed 15, silent until opened', () => {
+    const panel = read('src/pages/org/EntityHistoryPanel.jsx');
+    assert.match(panel, /import \{ AppDataTable, MobileDataCard, SectionCard \} from '\.\.\/\.\.\/components\/shared\/index\.js';/,
+        'shared components only — no forked table, no one-off pagination');
+    assert.match(panel, /const \[open, setOpen\] = useState\(defaultOpen\);/);
+    /* PREMISE CHANGED (adversarial review, medium finding): the options now
+       also override the app-wide 60-second cache. `enabled: open` — the part
+       this test was written for — is unchanged and still asserted here; the
+       freshness half has its own test below. */
+    assert.match(panel, /\{ enabled: open, placeholderData: \(previous\) => previous, staleTime: 0, refetchOnMount: 'always' \}/,
+        'a closed section issues no request at all, and an open one never serves a cached trail');
+    assert.match(panel, /<SectionCard id=\{sectionId\} title=\{title\} sub=\{sub\} open=\{open\} onOpenChange=\{setOpen\}>/);
+    /* Loading, empty and error all render inside the one table container. */
+    assert.match(panel, /loading=\{historyQ\.loading && !historyQ\.error\}/);
+    assert.match(panel, /error=\{historyQ\.error\}/);
+    assert.match(panel, /onRetry=\{historyQ\.refetch\}/);
+    assert.match(panel, /emptyTitle="No recorded changes"/);
+    /* Pagination comes from the server's own page numbers; the page size is
+       the canonical constant, never a literal 15. */
+    assert.match(panel, /pageCount: pagination\?\.pages \?\? 0/);
+    assert.match(panel, /totalRecords: pagination\?\.total \?\? 0/);
+    assert.match(panel, /ENTITY_HISTORY_PAGE_SIZE = PAGINATION_PAGE_SIZE/);
+    assert.doesNotMatch(panel.replace(/\/\*[\s\S]*?\*\//g, ''), /\b15\b/, 'no page size is retyped in the panel');
+    /* It is read-only: no mutation helper is even imported. */
+    assert.doesNotMatch(panel, /api\.(post|put|delete)|orgApi\.(branch|user|admin|staff|category)(Create|Update|Delete)/,
+        'the panel never writes');
+});
+
+test('OB-28: missing data reads as words, never as blank or zero', () => {
+    const event = {
+        id: 1, action: 'update', actor_type: 'employee', actor_id: 7, actor_name: '  Asha  ',
+        actor_role: 'branch_manager', reason: '  Corrected the address  ', source_ref: 'PUT /api/org/branches/101',
+        created_at: '2026-09-20T04:30:00.000Z',
+        before_state: { code: 'QA1', is_active: true }, after_state: { code: 'QA1', is_active: false },
+    };
+    assert.equal(historyActorName(event), 'Asha');
+    assert.equal(historyActorRole(event), 'branch_manager', 'the stored role string, never renamed');
+    assert.equal(historyActorAccount(event), 'employee #7');
+    assert.equal(historyReason(event), 'Corrected the address');
+    assert.equal(historySource(event), 'PUT /api/org/branches/101');
+    assert.match(historyWhen(event), / IST$/);
+
+    const unrecorded = { id: 2, action: 'update', actor_name: null, actor_role: null, actor_type: null, actor_id: null, reason: null, source_ref: null, created_at: null };
+    assert.equal(historyActorName(unrecorded), NOT_AVAILABLE, 'an unknown actor reads "Not available"');
+    assert.equal(historyActorRole(unrecorded), NOT_AVAILABLE);
+    assert.equal(historyActorAccount(unrecorded), NOT_AVAILABLE);
+    assert.equal(historyWhen(unrecorded), NOT_AVAILABLE);
+    assert.equal(historyReason(unrecorded), NOT_RECORDED, 'a reason nobody typed reads "Not recorded"');
+    assert.equal(historySource(unrecorded), NOT_RECORDED);
+    /* Never a zero, never an empty string, for any of them. */
+    for (const text of [historyActorName(unrecorded), historyActorRole(unrecorded), historyWhen(unrecorded),
+        historyReason(unrecorded), historySource(unrecorded), historyActorAccount(unrecorded)]) {
+        assert.notEqual(text, '');
+        assert.notEqual(text, '0');
+        assert.notEqual(text, '—');
+    }
+    /* A value of 0 or false in a state is a real figure and stays one. */
+    assert.equal(historyValueText(0), '0');
+    assert.equal(historyValueText(false), 'false');
+    assert.equal(historyValueText(''), NOT_RECORDED);
+    assert.equal(historyValueText(null), NOT_RECORDED);
+    assert.equal(historyValueText(undefined), NOT_RECORDED);
+    /* PREMISE CHANGED (adversarial review, low finding): a stored LIST used to
+       print as one JSON string. The Target states are row arrays — every
+       store_targets row of every selected showroom (targets.service.js
+       readStoreTargetsState), whole slab/gate/tag lists for an RSO incentive —
+       so one expanded row printed the array twice as an unreadable wall inside
+       a FormDrawer-width column. It now leads with the count, which is the
+       fact an admin acts on, and shows the first entries. Scalars, 0 and false
+       are untouched above, and nothing is rounded or invented. */
+    assert.equal(historyValueText([1, 2]), '2 rows: 1, 2');
+    assert.equal(historyValueText([1]), '1 row: 1');
+    assert.equal(historyValueText([]), 'No rows', 'an empty stored list is empty, not "0"');
+    assert.equal(historyValueText([{ branch_id: 101 }, { branch_id: 102 }, { branch_id: 103 }, { branch_id: 104 }]),
+        '4 rows: {"branch_id":101}, {"branch_id":102} · and 2 more',
+        'the whole list’s length is stated, and the first rows are shown in full');
+    /* An object state is still printed as stored. */
+    assert.equal(historyValueText({ kitty_basis: 'gross' }), '{"kitty_basis":"gross"}');
+});
+
+test('OB-28: a row names WHICH record inside the entity it changed', () => {
+    /* backend/src/services/targets.service.js writes EVERY incentive_config
+       event of a month against the scheme id — the RSO scheme at :1430/:3263
+       and each staff class at :1570 — so one trail holds all four. The class
+       is identical in before and after, so it is not a "changed field"; it is
+       the record's identity, and the row has to say it. */
+    const staffEdit = (staffClass) => ({
+        action: 'update',
+        before_state: { period_month: '2026-09', staff_class: staffClass, slabs: [{ tier: 1, rate: 1 }] },
+        after_state: { period_month: '2026-09', staff_class: staffClass, slabs: [{ tier: 1, rate: 2 }] },
+    });
+    assert.equal(historySummary(staffEdit('store_manager')), 'slabs',
+        'the change itself is just "slabs" — identical on every class');
+    assert.equal(historyScopeText(staffEdit('store_manager')), 'period_month 2026-09 · staff_class store_manager');
+    assert.equal(historyScopeText(staffEdit('rso')), 'period_month 2026-09 · staff_class rso');
+    assert.notEqual(historyScopeText(staffEdit('rso')), historyScopeText(staffEdit('floor_manager')),
+        'two classes of the same scheme can never read identically');
+    assert.deepEqual(historyScopeFields(staffEdit('other_staff')), [
+        { field: 'period_month', value: '2026-09' },
+        { field: 'staff_class', value: 'other_staff' },
+    ], 'the stored keys, printed under the keys the writer used');
+
+    /* target_scheme likewise holds showroom targets AND RSO targets: `part`
+       and the selected ids are what tell them apart (readStoreTargetsState /
+       readRsoTargetsState). A scope id list is read out in full. */
+    const storeTargets = {
+        action: 'update',
+        before_state: { period_month: '2026-09', part: 'store_targets', branch_ids: [101, 102], store_targets: [] },
+        after_state: { period_month: '2026-09', part: 'store_targets', branch_ids: [101, 102], store_targets: [{ head_slug: 'sale' }] },
+    };
+    assert.equal(historyScopeText(storeTargets), 'period_month 2026-09 · part store_targets · branch_ids 101, 102');
+    assert.equal(historyScopeText({ ...storeTargets, before_state: { period_month: '2026-09', part: 'rso_targets', rso_keys: ['QA1|7'] }, after_state: null }),
+        'period_month 2026-09 · part rso_targets · rso_keys QA1|7');
+
+    /* An Organisation record IS the entity id, so it stores no identity key
+       and nothing is printed — no invented "Record" line. */
+    assert.equal(historyScopeText({ action: 'update', before_state: { code: 'QA1' }, after_state: { code: 'QA2' } }), null);
+    assert.equal(historyScopeText({ action: 'lock' }), null);
+    assert.deepEqual(historyScopeFields({ action: 'lock' }), []);
+    /* A create has no before state, so the identity is still unambiguous. */
+    assert.equal(historyScopeText({ action: 'create', before_state: null, after_state: { period_month: '2026-09', staff_class: 'rso', slabs: [] } }),
+        'period_month 2026-09 · staff_class rso');
+    /* If a key genuinely moved it is a CHANGE, not an identity, and it stays
+       in "What changed" rather than being asserted as this row's record. */
+    const moved = { action: 'update', before_state: { staff_class: 'rso' }, after_state: { staff_class: 'other_staff' } };
+    assert.equal(historyScopeText(moved), null);
+    assert.equal(historySummary(moved), 'staff_class');
+});
+
+test('OB-28: every screen that shares one audited id labels the trail as that record', () => {
+    /* The five Target editors sit on THREE audited ids, not six: both target
+       screens read target_scheme, both incentive screens read incentive_config.
+       A label naming one tab ("this month's staff incentive") would present the
+       other tabs' changes as that tab's. */
+    const label = (file) => /recordLabel="([^"]+)"/.exec(read(`src/pages/targets/${file}`))[1];
+    assert.equal(label('SetShowroomTargets.jsx'), 'this month’s target scheme');
+    assert.equal(label('SetRsoTargets.jsx'), 'this month’s target scheme');
+    assert.equal(label('SetRsoIncentive.jsx'), 'this month’s incentive scheme');
+    assert.equal(label('SetStaffIncentive.jsx'), 'this month’s incentive scheme');
+    assert.equal(label('SetScoring.jsx'), 'this month’s scoring scheme');
+    /* Kitty cut-offs really are audited per month, so that label stays. */
+    assert.equal(label('KittySchemes.jsx'), 'this month’s Kitty cut-offs');
+
+    const panel = read('src/pages/org/EntityHistoryPanel.jsx');
+    assert.match(panel, /\{ key: 'fields', label: 'What changed', render: \(row\) => scopedSummary\(row\) \}/,
+        'the row itself carries the record, not only the expanded detail');
+    assert.match(panel, /historyScopeText\(row\) \? \[\{ label: 'Record', value: historyScopeText\(row\) \}\] : \[\]/,
+        'and the phone card does too');
+    assert.match(panel, /\{scope && <div><dt>Record<\/dt><dd>\{scope\}<\/dd><\/div>\}/,
+        'and the expanded detail');
+});
+
+test('OB-28: the trail is never served from the 60-second cache', () => {
+    /* api/queryClient.js gives every query staleTime 60s, and nothing
+       invalidates ['org','history'] — the save mutations invalidate their own
+       lists only. Without an override, an admin who saves a record and reopens
+       its history within the minute is shown the trail WITHOUT the change just
+       made, and a trail missing its newest row is indistinguishable from a
+       complete one. */
+    const defaults = read('src/api/queryClient.js');
+    assert.match(defaults, /staleTime:\s+60_000/, 'the app-wide default this panel has to override');
+    const src = read('src/pages/org/EntityHistoryPanel.jsx');
+    assert.match(src, /enabled: open, placeholderData: \(previous\) => previous, staleTime: 0, refetchOnMount: 'always'/,
+        'the panel re-reads the trail every time it is opened or remounted');
+    /* Still nothing invalidates the key, which is exactly why the override is
+       the fix rather than an invalidation somewhere else. */
+    const invalidations = ['src/pages/org/BranchesList.jsx', 'src/pages/org/UsersList.jsx', 'src/pages/org/AdminsList.jsx',
+        'src/pages/org/StaffList.jsx', 'src/pages/org/CategoriesList.jsx']
+        .map((file) => read(file))
+        .filter((source) => /invalidateQueries\(\{ queryKey: \['org', 'history'/.test(source));
+    assert.deepEqual(invalidations, [], 'no save invalidates the history key — the panel refetches itself instead');
+});
+
+test('OB-28: what changed is read from the stored states, by their stored keys', () => {
+    const update = {
+        action: 'update',
+        before_state: { code: 'QA1', location: 'Old Street', is_active: true },
+        after_state: { code: 'QA1', location: 'New Street', is_active: false },
+    };
+    assert.deepEqual(historyChangedFields(update), [
+        { field: 'location', before: 'Old Street', after: 'New Street' },
+        { field: 'is_active', before: true, after: false },
+    ], 'only the fields that actually moved, under the keys the table stores');
+    assert.equal(historySummary(update), 'location, is_active');
+
+    assert.equal(historySummary({ action: 'create', before_state: null, after_state: { code: 'N18', is_active: true } }),
+        'Recorded: code, is_active');
+    assert.equal(historySummary({ action: 'delete', before_state: { code: 'N18' }, after_state: null }), 'Removed: code');
+    /* A command event (lock, copy, finalize) that stored no state at all says
+       so rather than showing an empty cell. */
+    assert.equal(historySummary({ action: 'lock' }), NOT_RECORDED);
+    assert.deepEqual(historyChangedFields({ action: 'lock' }), []);
+    /* A password change is recorded as a flag; the hash never is. */
+    assert.equal(historySummary({ action: 'update', before_state: { email: 'a@b.invalid' }, after_state: { email: 'a@b.invalid', password_changed: true } }),
+        'password_changed');
+});
+
+test('OB-28: a record id the endpoint would refuse means no panel at all', () => {
+    assert.equal(historyEntityId(101), 101);
+    assert.equal(historyEntityId('101'), 101);
+    for (const bad of [0, -1, 1.5, '', ' ', 'abc', '1a', null, undefined, {}, [], NaN]) {
+        assert.equal(historyEntityId(bad), null, `${JSON.stringify(bad)} is not a record`);
+    }
+    /* Kitty cut-offs are audited against year*100+month, as the writer stores
+       them (backend/src/services/kittyStorage.service.js). */
+    assert.equal(kittyCutoffEntityId('2026-09'), 202609);
+    assert.equal(kittyCutoffEntityId('2026-12'), 202612);
+    for (const bad of ['2026-13', '2026-00', '2026', '2026-9', '', null, undefined, '2026-09-01']) {
+        assert.equal(kittyCutoffEntityId(bad), null, `${JSON.stringify(bad)} is not a cut-off month`);
+    }
+});
+
+test('OB-28: the rendered twin exists and stays read-only', () => {
+    const fixture = read('test/org-history.browser.mjs');
+    assert.match(fixture, /clearStaleFailure\(output, 'org-history-failure\.png'\)/, 'U015: no stale failure screenshot');
+    assert.match(fixture, /answerLiveEvents\(route\)/, 'the realtime ticket is the one allowed write');
+    assert.match(fixture, /report\.unexpectedWrites\.push\(\{ method: req\.method\(\), endpoint \}\)/);
+    assert.match(fixture, /assert\.deepEqual\(report\.unexpectedWrites, \[\]/, 'and any other write fails the run');
+    assert.match(fixture, /Records: 18/, 'it pages 18 events at a fixed 15');
+    assert.match(fixture, /No recorded changes/, 'it proves the empty state');
+    assert.match(fixture, /Synthetic change history unavailable/, 'and the error state');
+    assert.match(fixture, /an admin gets NO history panel on an admin account/, 'and that the scope is never widened');
+    assert.match(fixture, /reopening the panel re-reads the trail instead of serving the 60-second cache/,
+        'and that a reopened panel goes back to the endpoint');
+    assert.match(fixture, /two records sharing one scheme id never read identically/,
+        'and that a shared scheme id names each record it holds');
+});

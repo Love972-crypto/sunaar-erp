@@ -147,7 +147,7 @@ const emptyCopy = (coverage, hasSearch, config) => {
 
     if (eligible === 0) {
         return {
-            title: 'No Product PCS norms configured',
+            title: 'No product PCS norms configured',
             message: config.noNormMessage,
         };
     }

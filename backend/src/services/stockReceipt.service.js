@@ -801,8 +801,58 @@ const recordOrderLineCancellationTx = async (client,{order,actor,reason,entries,
    the status stays. vendorOrder.service.js re-reads the locked order row and
    its lines and writes the status-history row when the order moves. Returns
    the outcome the response and the broadcast carry. */
+/* The order's pending post-confirmation cancellation request (W8-02), or null.
+   The order row is already locked FOR UPDATE by the settlement, so a plain read
+   is stable. A database without the four W8-02 columns cannot hold a request at
+   all: that one 42703 is unwound to the savepoint and read as "no request", the
+   way recordWholeCancelOnLinesTx tolerates a database without the W6-03 line
+   columns. Every other error is real and propagates. */
+const pendingCancellationRequestTx = async (client,orderId) => {
+    await client.query('SAVEPOINT receipt_close_cancel_request');
+    let found;
+    try {
+        found=await client.query(`SELECT cancellation_request,cancellation_requested_at,cancellation_requested_by_type,cancellation_requested_by_id
+            FROM vendors.orders WHERE id=$1 AND cancellation_request IS NOT NULL`,[orderId]);
+        await client.query('RELEASE SAVEPOINT receipt_close_cancel_request');
+    } catch(error) {
+        if(error?.code!=='42703') throw error;
+        await client.query('ROLLBACK TO SAVEPOINT receipt_close_cancel_request');
+        return null;
+    }
+    const row=found.rows[0];
+    // The same shape test as vendorOrder.rules.js hasPendingRequest: a half-written request is not one.
+    return row&&row.cancellation_request!=null&&typeof row.cancellation_request==='object'?row:null;
+};
+
+/* Owner decision (batch 10, 20-Sep): when a receipt settlement closes the order
+   as cancelled_by_manager, any pending post-confirmation cancellation request is
+   cleared in the SAME transaction and the clearing is audited. The request has
+   nothing left to decide - the pieces it named are already cancelled and the
+   order is closed - so leaving it would strand the order in the approver's
+   "Cancellation requests" queue for ever: decideCancellationRequest answers
+   STATUS_CHANGED on a closed order, so nobody could clear it by hand. All four
+   columns go together, as the request shape CHECK requires, and the request
+   itself stays in audit.stock_order_events exactly as a decision keeps it. */
+const clearPendingCancellationRequestTx = async (client,{order,actor,reason,reference,fromStatus}) => {
+    const pending=await pendingCancellationRequestTx(client,order.id);
+    if(!pending) return null;
+    const cleared=await client.query(`UPDATE vendors.orders SET cancellation_request=NULL,cancellation_requested_at=NULL,
+            cancellation_requested_by_type=NULL,cancellation_requested_by_id=NULL,updated_at=NOW()
+        WHERE id=$1 AND cancellation_request IS NOT NULL RETURNING id`,[order.id]);
+    if(!cleared.rowCount) throw capacityFailure('ORDER_CANCELLATION_REQUEST_CONFLICT','The cancellation request on this order changed. Refresh the order and try again.',{order_id:Number(order.id)});
+    await writeStockOrderEventTx(client,{event:'order_cancellation_request_cleared',actor,orderId:Number(order.id),reason,
+        before:pending.cancellation_request,
+        after:{cleared_because:'order_closed_by_receipt_settlement',from_status:fromStatus,to_status:'cancelled_by_manager',vendor_reference:reference??null,
+            request:{requested_at:pending.cancellation_requested_at instanceof Date?pending.cancellation_requested_at.toISOString():pending.cancellation_requested_at??null,
+                requested_by_type:pending.cancellation_requested_by_type??null,requested_by_id:pending.cancellation_requested_by_id??null}}});
+    return pending;
+};
+
 const settleOrderAfterReceiptCancellation = async (client,{order,actor,reason,reference,cancelledPcs}) => {
     const outcome=await settleOrderAfterReceiptCancellationTx(client,{orderId:order.id,actor,reason,vendorReference:reference??null,cancelledPcs});
+    // Owner decision (batch 10): a close as cancelled_by_manager leaves no pending request behind.
+    if(outcome.moved&&outcome.finalStatus==='cancelled_by_manager')
+        await clearPendingCancellationRequestTx(client,{order,actor,reason,reference:reference??null,fromStatus:outcome.fromStatus});
     return {from_status:outcome.fromStatus,final_status:outcome.finalStatus,moved:outcome.moved,
         order_completed:outcome.moved&&outcome.finalStatus==='completed',order_cancelled:outcome.moved&&outcome.finalStatus==='cancelled_by_manager'};
 };

@@ -35,7 +35,7 @@ import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAutoRefresh } from '../../hooks/useAutoRefresh.js';
 import { downloadCsv, fetchAllPages, istTimestamp, toReportCsv } from '../../utils/csv.js';
 import { cleanUiText, getApiErrorMessage } from '../../utils/errorText.js';
-import { compactRs, fullN, fullRs, prettyMonth } from '../../utils/numberFormat.js';
+import { compactRs, fullN, fullRs, prettyDate, prettyMonth } from '../../utils/numberFormat.js';
 
 import './SchemeCalling.css';
 
@@ -575,6 +575,27 @@ const SchemeCallingProfile = ({ row, onSaved, onDraftChange, getDraft }) => {
             : `${metricValue(purchase.eligible_bill_count)} ${eligibleCount === 1 ? 'bill' : 'bills'} · ${amountValue(purchase.eligible_net)}`
                 + `${purchase.last_bill?.purchase_date ? ` · last ${formatDate(purchase.last_bill.purchase_date)}` : ''}`;
     }
+    /* OB-30 (owner decision 20-Sep-2026, batch 13): the richer meta line under
+       the customer name. Both figures come from the calling-context payload
+       this profile already read — the eligible-bill count is the very field
+       rendered as "Eligible purchases" below, and "Customer since" is the
+       creation date of that showroom's customer ID, with the OLDEST linked
+       showroom's date leading (OWNER_DECISIONS batch 10, OB-18 (2)). Neither
+       adds a query. An absent figure reads "Not available": never a zero and
+       never a blank. Nothing here is outside the viewer's Customer 360 scope —
+       the whole calling context is already scoped, and the line carries no
+       contact detail, so masking is untouched. */
+    const eligibleBillsMeta = purchase?.status === 'ok' && hasValue(purchase.eligible_bill_count)
+        ? `${metricValue(purchase.eligible_bill_count)} eligible ${Number(purchase.eligible_bill_count) === 1 ? 'bill' : 'bills'}`
+        : 'Eligible bills not available';
+    const customerSince = customerContext?.customer_since || null;
+    /* OB-30 asks for DD-Mon-YYYY "like the rest of the app": that is the shared
+       prettyDate ("15-Jun-2021"). This page's own DATE_FORMATTER prints
+       "15 Jun 2021" everywhere else and is deliberately left alone — changing
+       every date on the Calling workspace is not this item's scope. */
+    const customerSinceMeta = customerSince?.date
+        ? `Customer since ${prettyDate(customerSince.date)}${customerSince.branch_code ? ` · ${customerSince.branch_code}` : ''}`
+        : 'Customer since not available';
     /* Totals are restricted to the viewer's access unless the server says the
        scope is the whole business — never label them as full lifetime. */
     const withinAccess = Boolean(customerContext) && customerContext.access_scope !== 'full_business';
@@ -825,6 +846,14 @@ const SchemeCallingProfile = ({ row, onSaved, onDraftChange, getDraft }) => {
                     <p>
                         ID {task.customer_id || '—'} · {task.showroom_code || 'Showroom not set'} · {task.mobile || 'Mobile not set'}
                     </p>
+                    {/* OB-30: the richer meta line. It wraps rather than pushing the
+                        row into a horizontal scroll at 390px. */}
+                    {customerContext && (
+                        <p className="scheme-call-profile__meta">
+                            <span>{eligibleBillsMeta}</span>
+                            <span>{customerSinceMeta}</span>
+                        </p>
+                    )}
                 </div>
                 <div className="scheme-call-profile__actions">
                     <StatusPill value={task.call_status} event={task} />
@@ -853,11 +882,18 @@ const SchemeCallingProfile = ({ row, onSaved, onDraftChange, getDraft }) => {
             </div>
 
             {customerContext && (
-                <section className="scheme-call-customer360" aria-label="Linked invoice records">
+                <section className="scheme-call-customer360" aria-label="Purchases and linked records">
                     <header>
                         <div>
                             <span className="scheme-call-eyebrow">CUSTOMER 360</span>
-                            <h4>Linked invoice records</h4>
+                            {/* OB-03 (owner, 20-Sep-2026): the block heading is
+                                "Purchases and linked records" — it carries both the
+                                eligible purchases and the linked payment-document
+                                records, so the old "Linked invoice records" title
+                                described only half of it. The accessible name follows
+                                the visible heading; the "Linked invoice records"
+                                metric below keeps its own, narrower label. */}
+                            <h4>Purchases and linked records</h4>
                         </div>
                         <div className="scheme-call-profile__actions">
                             {withinAccess && (

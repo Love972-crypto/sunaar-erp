@@ -172,4 +172,11 @@ export const crmApi = {
        'contact_restriction_endpoint_not_configured' until the audit lists name it. */
     changeCustomerContactRestriction: (body) =>
         api.patch('/crm/customers/contact-restriction', body, { timeout: 60_000 }).then(r => r.data),
+    /* WhatsApp consent (OB-19): { customerId, next: 'no' | 'assumed_yes',
+       reason }. Consent is ASSUMED YES and is never recorded, so 'no' is the
+       only thing this ever stores and 'assumed_yes' only removes it again.
+       409 code 'whatsapp_consent_not_configured' when the opt-out columns are
+       not applied to the server's database. */
+    changeCustomerWhatsappConsent: (body) =>
+        api.patch('/crm/customers/whatsapp-consent', body, { timeout: 60_000 }).then(r => r.data),
 };

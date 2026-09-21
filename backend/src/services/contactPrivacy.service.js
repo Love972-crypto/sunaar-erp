@@ -266,6 +266,184 @@ export const withContactColumns = async (work, { now = Date.now } = {}) => {
 /** Forget a remembered missing-column result (tests, or after applying crm-schema.sql by hand). */
 export const resetContactColumnCache = () => { columnsAbsentUntil = 0; };
 
+/* ─── WhatsApp consent (OB-19, owner decision 20-Sep-2026) ──────────
+   "WhatsApp consent is ASSUMED YES for every customer." There is no recorded
+   consent, so there is nothing to store for the ordinary case and no column
+   that could ever read "yes, recorded". The screens say "Assumed yes" and say
+   that it is an assumption. The only fact worth storing is the EXCEPTION — a
+   customer who objects — and the owner directed it onto the already-approved
+   crm.customers opt-out columns (OQ-04), not a new table.
+
+   Do-not-contact is unchanged and still wins: this flag only ever CLOSES the
+   WhatsApp channel, and can never re-open a channel do-not-contact closed.
+   isContactRestricted() is checked before contact exactly where it was
+   before, and nothing here touches it.
+
+   Roles mirror OQ-06, because the owner asked for the same shape: any staff
+   member with customer access may record a "No" (a customer objects on a
+   call, at the counter, by message), and only branch_manager and above may
+   put it back to the assumed yes — a branch manager for their own showrooms.
+   Every change is audited exactly like do-not-contact, in the same
+   transaction, under the audit entity type customer_whatsapp_consent. */
+
+export const WHATSAPP_CONSENT_STATES = Object.freeze(['assumed_yes', 'no']);
+export const WHATSAPP_ASSUMED_LABEL = 'Assumed yes';
+export const WHATSAPP_CONSENT_BASIS = 'assumed_yes_unless_the_customer_objected';
+export const WHATSAPP_NOT_CONFIGURED_MESSAGE = 'A WhatsApp opt-out cannot be saved yet: the opt-out columns are not applied to this database. Ask an administrator to apply crm-schema.sql.';
+
+/** Any staff member with customer access may record a "No" (the OQ-06 shape). */
+export const canSetWhatsappOptOut = (user) => CONTACT_RESTRICTION_SET_ROLES.includes(roleOf(user));
+/** Only branch_manager and above may clear it back to the assumed yes. */
+export const canClearWhatsappOptOut = (user) => CONTACT_RESTRICTION_CLEAR_ROLES.includes(roleOf(user));
+
+/** A missing-column error naming one of the WhatsApp opt-out columns. */
+export const isMissingWhatsappColumns = (error) => error?.code === '42703'
+    && /whatsapp_opt_out/.test(String(error?.message ?? ''));
+
+/** 409 for a WhatsApp opt-out write on a database without the columns. */
+export const whatsappNotConfiguredError = () => failure(WHATSAPP_NOT_CONFIGURED_MESSAGE, 409, { errorCode: 'whatsapp_consent_not_configured' });
+
+let whatsappAbsentUntil = 0;
+
+/**
+ * Run `work(columnsPresent)`, retrying once without the WhatsApp opt-out
+ * columns when they turn out to be missing. Same contract as
+ * withContactColumns: `work` must be safe to repeat.
+ * @template T
+ * @param {(columnsPresent: boolean) => Promise<T>} work
+ * @param {{now?: () => number}} [options] `now` is for tests only.
+ * @returns {Promise<T>}
+ */
+export const withWhatsappColumns = async (work, { now = Date.now } = {}) => {
+    const present = now() >= whatsappAbsentUntil;
+    try {
+        return await work(present);
+    } catch (error) {
+        if (!present || !isMissingWhatsappColumns(error)) throw error;
+        whatsappAbsentUntil = now() + ABSENT_RECHECK_MS;
+        console.warn('[contact-privacy] crm.customers has no WhatsApp opt-out columns yet; WhatsApp consent reads as not configured until crm-schema.sql is applied.');
+        return work(false);
+    }
+};
+
+/** Forget a remembered missing-column result (tests, or after applying crm-schema.sql by hand). */
+export const resetWhatsappColumnCache = () => { whatsappAbsentUntil = 0; };
+
+/**
+ * One JSONB column carrying the crm.customers row's WhatsApp opt-out state,
+ * for a SELECT list. Normalise it with whatsappConsentOf. NULL::jsonb when the
+ * columns are not applied.
+ */
+export const whatsappConsentJsonSql = (alias, columnsPresent = true) => {
+    if (!columnsPresent) return 'NULL::jsonb';
+    const a = aliasOf(alias);
+    return `jsonb_build_object('opted_out', ${a}.whatsapp_opt_out, 'reason', ${a}.whatsapp_opt_out_reason,
+        'at', ${a}.whatsapp_opt_out_at, 'by_name', ${a}.whatsapp_opt_out_by_name)`;
+};
+
+const WHATSAPP_ASSUMED = Object.freeze({
+    consent: 'assumed_yes', opted_out: false, recorded: false, reason: null, at: null, by_name: null,
+});
+
+/**
+ * The API shape of a customer's WhatsApp consent.
+ *
+ * `recorded` is FALSE for the assumed yes and TRUE only for a stored "No":
+ * there is no such thing here as a recorded yes, and no screen may present
+ * one. storage 'not_configured' means the approved columns are not applied
+ * yet — the assumption still holds, but no exception can be recorded.
+ *
+ * @param {object|null|undefined} raw  The JSONB from whatsappConsentJsonSql.
+ * @param {{configured?: boolean}} [options] false when the columns are not applied.
+ */
+export const whatsappConsentOf = (raw, { configured = true } = {}) => {
+    if (!configured) return { ...WHATSAPP_ASSUMED, basis: WHATSAPP_CONSENT_BASIS, storage: 'not_configured' };
+    if (!raw || raw.opted_out !== true) return { ...WHATSAPP_ASSUMED, basis: WHATSAPP_CONSENT_BASIS, storage: 'configured' };
+    return {
+        consent: 'no',
+        opted_out: true,
+        recorded: true,
+        reason: raw.reason ?? null,
+        at: raw.at ?? null,
+        by_name: raw.by_name ?? null,
+        basis: WHATSAPP_CONSENT_BASIS,
+        storage: 'configured',
+    };
+};
+
+const WHATSAPP_COLUMNS = 'whatsapp_opt_out, whatsapp_opt_out_reason, whatsapp_opt_out_at, whatsapp_opt_out_by_name';
+const whatsappStateOf = (row) => ({
+    opted_out: row.whatsapp_opt_out === true,
+    reason: row.whatsapp_opt_out_reason ?? null,
+    at: row.whatsapp_opt_out_at instanceof Date ? row.whatsapp_opt_out_at.toISOString() : (row.whatsapp_opt_out_at ?? null),
+    by_name: row.whatsapp_opt_out_by_name ?? null,
+});
+
+/**
+ * Record or clear one customer's WhatsApp opt-out inside the caller's
+ * transaction, audited in that same transaction — the same row lock, the same
+ * mandatory reason and the same shape as changeContactRestrictionTx.
+ *
+ * `next` is 'no' (the customer objected) or 'assumed_yes' (put it back to the
+ * assumption). There is deliberately no 'yes': a recorded consent is a claim
+ * this app has no data for.
+ *
+ * @param {import('pg').PoolClient} db
+ * @param {object} change
+ * @param {number|string} change.customerId  crm.customers.id
+ * @param {'no'|'assumed_yes'} change.next
+ * @param {string} change.reason  Mandatory, 1 to CONTACT_REASON_MAX characters.
+ * @param {object} change.user    The signed-in account.
+ * @param {(applied: object) => Promise<unknown>} change.audit
+ * @returns {Promise<{customer_id: string, branch_id: number, before: object, after: object, audit: unknown}>}
+ */
+export const changeWhatsappConsentTx = async (db, { customerId, next, reason, user, audit } = {}) => {
+    if (typeof audit !== 'function') throw new Error('A WhatsApp consent change must be audited in the same transaction.');
+    if (!WHATSAPP_CONSENT_STATES.includes(next)) throw new Error(`Unsupported WhatsApp consent state: ${next}`);
+    const optingOut = next === 'no';
+    if (optingOut ? !canSetWhatsappOptOut(user) : !canClearWhatsappOptOut(user)) {
+        throw failure(optingOut
+            ? 'Your role cannot record a WhatsApp opt-out.'
+            : 'Only a branch manager or above can clear a WhatsApp opt-out.', 403, { errorCode: 'whatsapp_consent_forbidden' });
+    }
+    const who = actorOf(user);
+    const note = String(reason ?? '').trim();
+    if (!note || note.length > CONTACT_REASON_MAX) {
+        throw failure(`Enter why, in 1 to ${CONTACT_REASON_MAX} characters.`, 400, { field: 'reason' });
+    }
+    const { rows } = await db.query(`SELECT id, branch_id, ${WHATSAPP_COLUMNS}
+          FROM crm.customers WHERE id=$1 FOR UPDATE`, [customerId]);
+    const current = rows[0];
+    if (!current) throw failure('Customer not found or outside your access.', 404);
+    if (!optingOut && !ALL_SHOWROOM_ROLES.has(roleOf(user)) && !branchIdsOf(user).includes(Number(current.branch_id))) {
+        throw failure('A branch manager can clear a WhatsApp opt-out only for their own showrooms.', 403, { errorCode: 'whatsapp_consent_forbidden' });
+    }
+    if ((current.whatsapp_opt_out === true) === optingOut) {
+        throw failure(optingOut
+            ? 'This customer is already recorded as not wanting WhatsApp.'
+            : 'This customer has no WhatsApp opt-out to clear.', 409, { errorCode: 'whatsapp_consent_unchanged' });
+    }
+    /* Cleared back to the assumption, the exception is erased whole: the row
+       must never keep half a record of a change that no longer applies. */
+    const { rows: updated } = await db.query(`UPDATE crm.customers
+           SET whatsapp_opt_out=$2,
+               whatsapp_opt_out_reason=CASE WHEN $2 THEN $3::text END,
+               whatsapp_opt_out_at=CASE WHEN $2 THEN NOW() END,
+               whatsapp_opt_out_by_type=CASE WHEN $2 THEN $4::text END,
+               whatsapp_opt_out_by_id=CASE WHEN $2 THEN $5::int END,
+               whatsapp_opt_out_by_name=CASE WHEN $2 THEN $6::text END
+         WHERE id=$1
+     RETURNING id, branch_id, ${WHATSAPP_COLUMNS}`,
+    [current.id, optingOut, note, who.type, who.id, who.name]);
+    const applied = {
+        customer_id: String(current.id),
+        branch_id: Number(current.branch_id),
+        before: whatsappStateOf(current),
+        after: whatsappStateOf(updated[0]),
+    };
+    return { ...applied, audit: await audit(applied) };
+};
+
 /* ─── The only writer ─────────────────────────────────────────────────── */
 
 const RESTRICTION_COLUMNS = `contact_restriction, contact_restriction_reason, contact_restriction_source,

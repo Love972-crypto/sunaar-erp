@@ -672,7 +672,7 @@ try {
 
         state.queueFail = true;
         await page.reload();
-        const frame = page.getByRole('alert').filter({ hasText: 'Could Not Load Records' });
+        const frame = page.getByRole('alert').filter({ hasText: 'Could not load records' });
         await frame.waitFor();
         assert.equal(await recordsZeroShown(page), false, `no "Records: 0" under the error frame at ${width}`);
         assert.equal(await page.getByRole('navigation', { name: 'Exception queue pagination' }).count(), 0, `no queue pager after a failed read at ${width}`);
@@ -909,8 +909,8 @@ try {
 
     state.queueFail = true;
     await page.goto(`${base}/vendors/order-exceptions`);
-    const failure = page.getByRole('alert').filter({ hasText: 'Could Not Load Records' });
-    await failure.getByText('Could Not Load Records').waitFor();
+    const failure = page.getByRole('alert').filter({ hasText: 'Could not load records' });
+    await failure.getByText('Could not load records').waitFor();
     state.queueFail = false;
     await failure.getByRole('button', { name: 'Try again' }).click();
     await page.getByRole('region', { name: 'Exception queue' }).getByText('VO-26-00733').first().waitFor();

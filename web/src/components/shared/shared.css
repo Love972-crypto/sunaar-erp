@@ -151,23 +151,43 @@
     border-color: var(--color-danger);
 }
 
-/* variant="text": an inline action such as a Retry link inside a sentence
-   (U109). No box and the gold action colour; it keeps AppButton's focus
-   ring, disabled state and phone touch-target height. The two-class
-   selector keeps the size modifiers from adding horizontal padding. Case
-   and tracking stay the base button's; a page may add its own label look
-   (vendors-pages.css). */
+/* variant="text": a box-less action in the gold action colour (U109). It
+   keeps AppButton's focus ring, disabled state and phone touch-target
+   height. The two-class selector keeps the size modifiers from setting the
+   side padding. Case and tracking stay the base button's; a page may add
+   its own label look (vendors-pages.css).
+
+   OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R1-G5-FU8): a STANDALONE
+   text action gets side padding so its hit area matches the other
+   controls. A text button used INSIDE A SENTENCE OR AN ALERT keeps the
+   old zero, because padding there would open a gap in the running text —
+   the exception rule below is exactly the owner's two cases, plus the
+   AppInput affix slot where the button is a clear ("×") glyph. */
 .app-button.app-button--text {
-    padding-inline: var(--space-0);
+    padding-inline: var(--app-space-2);
     border: 0;
     background: none;
     box-shadow: none;
     color: var(--color-accent-hover);
 }
 
+/* "Inside a sentence or an alert": a paragraph, a list item, small print
+   or a field hint (the running text), and role="alert" / role="status"
+   (the alert). Every inline text button in web/src sits in one of these.
+   The descendant selector out-specifies the base rule above, so a page
+   never has to undo it. */
+p .app-button.app-button--text,
+li .app-button.app-button--text,
+small .app-button.app-button--text,
+.app-field__hint .app-button.app-button--text,
+.app-input__affix .app-button.app-button--text,
+[role="alert"] .app-button.app-button--text,
+[role="status"] .app-button.app-button--text {
+    padding-inline: var(--space-0);
+}
+
 /* The hover stays box-less wherever a page's own .app-button:hover would
-   paint a fill (D-Norm-coverage-to-order-t-3). Padding stays zero: most
-   text buttons sit inside a sentence ("... could not load. Retry"). */
+   paint a fill (D-Norm-coverage-to-order-t-3). */
 .app-button.app-button--text:not(:disabled):hover {
     text-decoration: underline;
     background: none;
@@ -558,9 +578,9 @@
 }
 
 .app-pagination__btn:focus-visible {
-    outline: calc(var(--app-border-width) * 2) solid var(--gold);
+    outline: calc(var(--app-border-width) * 2) solid var(--color-focus);
     outline-offset: var(--space-1);
-    box-shadow: 0 0 0 calc(var(--app-border-width) * 4) var(--gold-glow);
+    box-shadow: 0 0 0 calc(var(--app-border-width) * 4) var(--color-focus-ring);
 }
 
 .app-pagination__btn:disabled {
@@ -1513,7 +1533,7 @@
 }
 
 .entity-filter__trigger:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
 }
 
@@ -1610,7 +1630,7 @@
 
 .entity-filter__close:focus-visible,
 .entity-filter__search-clear:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
 }
 
@@ -1742,7 +1762,7 @@
 }
 
 .entity-filter-chip:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
 }
 
@@ -2988,7 +3008,7 @@
 }
 
 .entity-card__head:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: -2px;
 }
 
@@ -3648,7 +3668,7 @@
 }
 
 .org-metric-card:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: 3px;
 }
 
@@ -3807,7 +3827,7 @@
 }
 
 .org-dashboard-link:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
 }
 
@@ -5808,7 +5828,11 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 /* Norm-weight confidence keeps its meaning in Pearl tokens: a high-
    confidence average (real sales / stock) reads as ink, a thin-data
    average stays soft, and the geometry fallback — an estimate the staff
-   should double-check — is the only one in the warning pair. */
+   should double-check — is the only one in the warning pair.
+   OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R2-G2-FU1) approved this
+   as a deliberate deviation from the design canvas, which tints is-high
+   with the warning tone: is-high stays INK, is-fallback keeps the warning
+   pair. Do not repaint is-high to match the canvas. */
 .stock-matrix-page .ng-stack-2col .ng-row-value.ng-norm-weight.is-high {
     color: var(--color-text);
 }
@@ -6752,8 +6776,21 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
     width: 100%;
 }
 
+/* The Sales pages keep the taller control, but NOT their own paint. The
+   scoped white surface that used to sit here — background: var(--surface),
+   the glass border and the inset rim — made one shared control read white
+   on /sales/* and platinum everywhere else.
+   OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R3-G2-FU6): 'the shared
+   date control is platinum, not white'. The base rule in globals.css
+   (.date-display-input-wrap, .sales-date-input-wrap) now owns the surface,
+   border and shadow on every route, and its :focus-visible ring is
+   untouched. .search-control keeps the glass look below: it is a search
+   field, not the shared date control. */
 .sales-page .date-display-input-wrap,
-.sales-page .sales-date-input-wrap,
+.sales-page .sales-date-input-wrap {
+    min-height: var(--control-height-lg);
+}
+
 .sales-page .search-control {
     min-height: var(--control-height-lg);
     background: var(--surface);
@@ -6838,10 +6875,20 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 }
 
 .sales-page .sales-sort-filter .entity-filter__trigger:hover,
-.sales-page .sales-sort-filter .entity-filter__trigger:focus-visible,
 .sales-page .sales-sort-filter .entity-filter__trigger.is-active {
     color: var(--text);
     border-color: color-mix(in srgb, var(--gold) 46%, var(--glass-border));
+    background: linear-gradient(180deg, var(--surface), var(--gold-soft));
+}
+
+/* OWNER_DECISIONS batch 13 (20-Sep-2026, CLEANUP-R2-G7-FU5): the focus ring
+   darkens to the --color-focus pair and NOTHING else moves. :focus-visible
+   was lifted out of the rule above so its line can take --color-focus while
+   :hover and .is-active keep var(--gold), which the owner required. The
+   gradient is a fill, so it stays on --gold-soft. */
+.sales-page .sales-sort-filter .entity-filter__trigger:focus-visible {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--color-focus) 46%, var(--glass-border));
     background: linear-gradient(180deg, var(--surface), var(--gold-soft));
 }
 
@@ -7257,7 +7304,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 }
 
 .sales-page .sales-trend-card:focus-visible {
-    box-shadow: 0 0 0 var(--app-focus-width) var(--gold-glow), var(--shadow-card);
+    box-shadow: 0 0 0 var(--app-focus-width) var(--color-focus-ring), var(--shadow-card);
 }
 
 .sales-page .sales-trend-card__head,
@@ -7421,7 +7468,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 }
 
 .sales-page .sales-daily-row__head:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: -2px;
 }
 
@@ -8043,7 +8090,7 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 }
 
 .sales-page .sales-trend-toggle:focus-visible {
-    outline: 2px solid var(--gold);
+    outline: 2px solid var(--color-focus);
     outline-offset: -2px;
 }
 
@@ -8396,15 +8443,25 @@ body .stock-matrix-page .norms-main-actions > .norms-date-picker {
 }
 
 .sales-page .sales-breakdown-card.is-clickable:hover,
-.sales-page .sales-breakdown-card.is-clickable:focus-visible,
 .sales-page .sales-drill-card.is-clickable:hover,
-.sales-page .sales-drill-card.is-clickable:focus-visible,
 .sales-page .sales-showroom-card:hover,
 .sales-page .sales-showroom-card:focus-within,
-.sales-page .sales-rso-card.is-clickable:hover,
-.sales-page .sales-rso-card.is-clickable:focus-visible {
+.sales-page .sales-rso-card.is-clickable:hover {
     border-color: color-mix(in srgb, var(--sales-card-accent) 42%, var(--glass-border));
     box-shadow: 0 0 0 var(--app-focus-width) var(--gold-glow), var(--shadow-card);
+    outline: none;
+}
+
+/* OWNER_DECISIONS batch 13 (20-Sep-2026, CLEANUP-R2-G7-FU5): keyboard focus
+   on these three cards takes the darker --color-focus-ring halo. The three
+   :focus-visible selectors were lifted out of the hover rule above so the
+   hover glow — a fill, which the owner kept — stays on --gold-glow. The
+   card accent border is unchanged. */
+.sales-page .sales-breakdown-card.is-clickable:focus-visible,
+.sales-page .sales-drill-card.is-clickable:focus-visible,
+.sales-page .sales-rso-card.is-clickable:focus-visible {
+    border-color: color-mix(in srgb, var(--sales-card-accent) 42%, var(--glass-border));
+    box-shadow: 0 0 0 var(--app-focus-width) var(--color-focus-ring), var(--shadow-card);
     outline: none;
 }
 

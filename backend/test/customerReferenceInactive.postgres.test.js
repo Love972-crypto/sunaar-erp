@@ -25,7 +25,27 @@ import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 const disposable = await requireDisposableUrl('CUSTOMER_REFERENCE_TEST_URL', /^sunaar_customer_reference_test_[a-z0-9_]+$/);
 after(() => disposable.close());
 
-const SCHEMA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'db', 'customer-reference-schema.sql');
+const DB_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'db');
+const SCHEMA_FILE = path.join(DB_DIR, 'customer-reference-schema.sql');
+/* OB-23: ingest_referral() now calls the ONE shared reachability rule
+   (crm.linkable_mobile / crm.junk_mobile) instead of hand-writing it, so this
+   suite applies the real migration that defines it. It creates no table and
+   is idempotent, so applying it twice with the schema below stays a no-op. */
+const MOBILE_RULE_FILE = path.join(DB_DIR, 'migrations', '2026_09_26_shared_mobile_rule.sql');
+const CRM_SCHEMA_FILE = path.join(DB_DIR, 'crm-schema.sql');
+
+/* ingest_referral() also applies the SEPARATE Data Fill Rate rule,
+   crm.valid_mobile(). It is taken from the REAL crm-schema.sql rather than
+   written into this fixture: applying that whole file would pull in the CRM
+   master, and a hand-copied function would prove nothing. */
+const validMobileDdl = async () => {
+    const schema = await fs.readFile(CRM_SCHEMA_FILE, 'utf8');
+    const start = schema.indexOf('CREATE OR REPLACE FUNCTION crm.valid_mobile(p TEXT)');
+    assert.ok(start >= 0, 'crm.valid_mobile is still defined in crm-schema.sql');
+    const end = schema.indexOf('$fn$;', start);
+    assert.ok(end > start, 'crm.valid_mobile has a closing $fn$;');
+    return schema.slice(start, end + '$fn$;'.length);
+};
 
 /* Production-shaped: the columns and constraints of backend/db/schema.sql
    that ingest_referral and its views read. One showroom is closed. */
@@ -70,7 +90,11 @@ const referralCount = async (db) => (await db.query('SELECT COUNT(*)::int AS n F
 test('ingest_referral refuses a deactivated showroom before any insert; an active one still inserts', { skip: disposable.skip }, async () => {
     const db = disposable.pool;
     const ddl = await fs.readFile(SCHEMA_FILE, 'utf8');
+    const mobileRule = await fs.readFile(MOBILE_RULE_FILE, 'utf8');
     await db.query(FIXTURE_SQL);
+    await db.query(mobileRule);
+    await db.query(mobileRule); // idempotent: CREATE SCHEMA IF NOT EXISTS + CREATE OR REPLACE
+    await db.query(await validMobileDdl());
     await db.query(ddl);
     await db.query(ddl); // CREATE OR REPLACE / IF NOT EXISTS: a re-run changes nothing
 

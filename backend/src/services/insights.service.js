@@ -420,7 +420,16 @@ const overviewInsightsRead = async ({ user, date }) => {
     const overallSql = `
         SELECT COUNT(*)::int                                         AS pieces,
                COUNT(DISTINCT ss._branch_id)::int                    AS branches,
-               COUNT(*) FILTER (WHERE ss._main_category IS NOT NULL AND ss._main_category NOT IN ('gold-plain','diamond-jewellery','pjws','others'))::int AS unclassified_pieces,
+               /* GAP-06 part (2). A piece "needs category mapping" when the SP
+                  gave it a category text that no categories row maps, so the
+                  re-link left _main_category blank and every reader then shows
+                  it as Others. The old FILTER only looked for a _main_category
+                  outside the four slugs, which the re-link can never write, so
+                  the "N pieces need category mapping" banner could never fire.
+                  A row with NO source category text at all stays out: that is
+                  not a mapping the owner can make. */
+               COUNT(*) FILTER (WHERE (ss._main_category IS NULL AND NULLIF(BTRIM(ss._category), '') IS NOT NULL)
+                                   OR (ss._main_category IS NOT NULL AND ss._main_category NOT IN ('gold-plain','diamond-jewellery','pjws','others')))::int AS unclassified_pieces,
                COUNT(DISTINCT ${vendorExpr()})::int                    AS vendors,
                AVG(${ageD})::numeric                      AS avg_age,
                ${stockSumSql(`${stkVal}`)}::numeric                    AS value_total,

@@ -33,6 +33,7 @@ export const ENTITY_TYPES = Object.freeze([
     'customer_date_correction', 'google_review_assignment',
     'rso_alert_status',   // U165: hide/restore an RSO in the "no target set" alert, entity_id = emp code
     'customer_contact_restriction', // U203: customer-level do not contact (OQ-06), entity_id = crm.customers.id
+    'customer_whatsapp_consent',    // OB-19: a customer's WhatsApp opt-out (consent is assumed yes), entity_id = crm.customers.id
 ]);
 /* lock, unlock, copy and finalize (U167) are a month's target commands
    (W9-01): each is recorded under its own name, and always, because it is

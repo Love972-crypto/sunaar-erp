@@ -95,6 +95,8 @@ test('VO-7: tabs fold the per-type summary with server sums; a partly configured
     assert.deepEqual([byKey.receipt_issues.overdue, byKey.receipt_issues.sla_days], [1, 2], 'the verify deadline is the tab’s only SLA');
     assert.equal(byKey.no_verified_receipt.overdue, null, 'no SLA: no overdue figure, never 0');
     assert.deepEqual([byKey.waiting_for_stock_fetch.count, byKey.waiting_for_stock_fetch.impact_pcs], [0, 0], 'a configured empty tab counts 0');
+    assert.deepEqual([byKey.waiting_for_stock_fetch.sla_days, byKey.waiting_for_stock_fetch.overdue], [2, 0],
+        'the stock-proof deadline reaches the tab, and an empty tab is 0 overdue rather than unknown');
     assert.deepEqual([byKey.cap_rejections.count, byKey.cap_rejections.impact_pcs, byKey.cap_rejections.window_days], [3, null, 90],
         'unknown pieces stay unknown');
     /* Advance orders: one part is not configured, so the tab reports no count rather than a partial one. */
@@ -105,13 +107,20 @@ test('VO-7: tabs fold the per-type summary with server sums; a partly configured
     const allMissing = exceptionTabsOf([summaryType('advance_direct_done', { available: false, count: null }), summaryType('advance_cancelled_after_ho', { available: false, count: null })]);
     assert.deepEqual([allMissing[0].available, allMissing[0].count], [false, null]);
 
-    /* The overdue view: Receipt issues holds only the verification type there. */
+    /* The overdue view: Receipt issues holds only the verification type there.
+       PREMISE CHANGE (GAP-01 part 2, 21-Sep-2026): receipt_awaiting_stock_proof
+       gained a 2-day SLA measured from verified_at, so Waiting for stock fetch
+       is now an overdue-view tab too. Its tab name is untouched (owner-approved,
+       OWNER_DECISIONS line 136) and it keeps its own type key. */
     const overdueTabs = exceptionTabsOf(EXCEPTION_SLA_TYPES.map((type) => summaryType(type, { count: 1, overdue: 1 })));
     assert.deepEqual(overdueTabs.map((tab) => [tab.key, tab.types, tab.count]), [
         ['receipt_issues', ['receipt_awaiting_verification'], 1],
+        ['waiting_for_stock_fetch', ['receipt_awaiting_stock_proof'], 1],
         ['vendor_confirmation_overdue', ['vendor_confirmation_overdue'], 1],
         ['vendor_dispatch_overdue', ['vendor_dispatch_overdue'], 1],
     ]);
+    assert.equal(overdueTabs.find((tab) => tab.key === 'waiting_for_stock_fetch').label, 'Waiting for stock fetch', 'the owner-approved tab name is unchanged');
+    assert.deepEqual(overdueTabs.map((tab) => tab.sla_days), [2, 2, 2, 15], 'every overdue-view tab reports one deadline');
 });
 
 /* ─── VO-8: order-line facts ───────────────────────────────────────────── */

@@ -70,6 +70,7 @@ import { vendorApi } from '../../api/vendor.api.js';
 import { orgApi } from '../../api/org.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
+import { readBlobError } from '../../utils/workbookDownload.js';
 import { fullN } from '../../utils/numberFormat.js';
 import { canApproveVendorOrders, isShowroomOrderRole } from '../../utils/permissions.js';
 
@@ -811,7 +812,8 @@ export const VendorOrderExceptions = () => {
             URL.revokeObjectURL(url);
             toast.success('Receipt register downloaded.', { id: toastId });
         } catch (error) {
-            toast.error(getApiErrorMessage(error, 'Could not export the receipt register. Try again.'), { id: toastId });
+            /* GAP-11: the refusal arrives as a Blob body; decode it so the server's own reason shows. */
+            toast.error(getApiErrorMessage(await readBlobError(error), 'Could not export the receipt register. Try again.'), { id: toastId });
         } finally {
             exportingReceiptsRef.current = false;
             setExportingReceipts(false);
@@ -837,7 +839,8 @@ export const VendorOrderExceptions = () => {
             URL.revokeObjectURL(url);
             toast.success('Exception export downloaded.', { id: toastId });
         } catch (error) {
-            toast.error(getApiErrorMessage(error, 'Could not export the exception queue. Try again.'), { id: toastId });
+            /* GAP-11: the refusal arrives as a Blob body; decode it so the server's own reason shows. */
+            toast.error(getApiErrorMessage(await readBlobError(error), 'Could not export the exception queue. Try again.'), { id: toastId });
         } finally {
             exportingRef.current = false;
             setExporting(false);

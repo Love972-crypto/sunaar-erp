@@ -403,6 +403,8 @@ const bulkErrMsg = (rc) => {
         missing_emp_code: 'Missing Emp ID',
         invalid_mobile:   'Mobile must be 10 digits starting 6–9',
         repeated_digit:   'A digit repeats 6+ times in the mobile',
+        /* OB-23: a placeholder or a straight run of digits. */
+        placeholder_mobile: 'Placeholder mobile (all one digit, or a straight run)',
     }[rc.error] || (rc.error || 'Rejected');
 };
 

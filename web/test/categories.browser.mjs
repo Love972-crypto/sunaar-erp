@@ -95,15 +95,41 @@ try {
  assert.equal(report.mutations.length, beforeSave + 1); assert.equal(await drawer.getByRole('textbox', { name: 'Category name', exact: true }).isDisabled(), true); await page.keyboard.press('Escape'); assert.equal(await drawer.isVisible(), true);
  hold = false; release(); await drawer.getByText('Synthetic category operation failed', { exact: true }).waitFor(); assert.equal(await drawer.getByRole('textbox', { name: 'Category name', exact: true }).inputValue(), '  Fixture saved  ');
  operationMode = 'success'; await drawer.getByRole('button', { name: 'Add category', exact: true }).click(); await drawer.waitFor({ state: 'hidden' }); await list().getByText('Fixture saved', { exact: true }).waitFor(); assert.equal(report.mutations.at(-1).payload.category_name, 'Fixture saved');
+ /* GAP-06 part (3): a NEW category is active by default, so create still sends only the two fields. */
+ assert.deepEqual(Object.keys(report.mutations.at(-1).payload).sort(), ['category_name', 'main_category'], 'create payload unchanged');
  await visibleButton('Add category').click(); assert.equal(await drawer.getByRole('textbox', { name: 'Category name', exact: true }).inputValue(), ''); await drawer.getByRole('button', { name: 'Cancel', exact: true }).click();
  await list().getByRole('button', { name: 'Delete Fixture saved', exact: true }).click(); const deletion = page.getByRole('alertdialog', { name: 'Delete category?', exact: true });
+ /* GAP-06 part (3): the confirm states the consequence in the owner's words and points at the safe alternative.
+    (Premise change: it used to read only '"X" will be permanently deleted.', which is no longer the whole truth -
+    the backend now refuses a category that labels stock history with a 409 telling the admin to deactivate it.) */
+ await deletion.getByText('Deleting “Fixture saved” re-labels every past stock figure recorded under that name as “Others”, value included, on every past date. Switch it off instead to keep that history.', { exact: true }).waitFor();
  operationMode = 'error'; await deletion.getByRole('button', { name: 'Delete', exact: true }).click(); await deletion.getByText('Synthetic category operation failed', { exact: true }).waitFor();
  operationMode = 'success'; await deletion.getByRole('button', { name: 'Delete', exact: true }).click(); await deletion.waitFor({ state: 'hidden' }); await list().getByText('Records: 16', { exact: false }).waitFor();
  report.checks.push({ refreshRetainsRowsAndRetries: 'pass', duplicateSaveGuard: 'pass', pendingFieldsEscapeGuard: 'pass', failedSaveDraftRetained: 'pass', retrySaveTrimsExistingContract: 'pass', successClearsDraft: 'pass', failedDeleteRetry: 'pass' });
  await list().getByRole('button', { name: 'Edit Fixture category 2', exact: true }).click(); const edit = page.getByRole('dialog', { name: 'Edit category', exact: true });
  await edit.getByRole('textbox', { name: 'Category name', exact: true }).fill('Fixture edited category'); await edit.getByRole('button', { name: 'Save changes', exact: true }).click(); await edit.waitFor({ state: 'hidden' });
- assert.deepEqual(report.mutations.at(-1).payload, { main_category: 'others', category_name: 'Fixture edited category' }); assert.equal(records.find(row => row.id === 102).is_active, false);
- report.checks.push({ editPreservesInactiveAndExistingPayload: 'pass' });
+ /* PREMISE CHANGE (GAP-06 part (3)): the UPDATE payload now carries is_active, so a
+    wrong category can be switched off instead of deleted. An untouched drawer still sends
+    the record's own status, so editing an inactive category never silently reactivates it. */
+ assert.deepEqual(report.mutations.at(-1).payload, { main_category: 'others', category_name: 'Fixture edited category', is_active: false });
+ assert.equal(records.find(row => row.id === 102).is_active, false);
+ /* The Active control itself: it exists, carries the id the focus-first-invalid lookup uses,
+    reflects the record and turns a live category off through the same Save. */
+ await list().getByRole('button', { name: 'Edit Fixture category 3', exact: true }).click(); await edit.waitFor();
+ const activeBox = edit.getByRole('checkbox', { name: 'Active', exact: true });
+ assert.equal(await activeBox.getAttribute('id'), 'org-category-is_active', 'the focus-first-invalid lookup can reach it');
+ assert.equal(await activeBox.isChecked(), true, 'an active category shows as active');
+ await activeBox.uncheck(); await edit.getByRole('button', { name: 'Save changes', exact: true }).click(); await edit.waitFor({ state: 'hidden' });
+ assert.deepEqual(report.mutations.at(-1).payload, { main_category: 'pjws', category_name: 'Fixture category 3', is_active: false }, 'switching off is an ordinary update');
+ assert.equal(records.find(row => row.id === 103).is_active, false);
+ await list().getByRole('button', { name: 'Edit Fixture category 3', exact: true }).click(); await edit.waitFor();
+ assert.equal(await edit.getByRole('checkbox', { name: 'Active', exact: true }).isChecked(), false, 'the retired category comes back as inactive');
+ await edit.getByRole('button', { name: 'Cancel', exact: true }).click(); await edit.waitFor({ state: 'hidden' });
+ /* A new category has no Active control: it is active already. */
+ await visibleButton('Add category').click(); const addDrawer = page.getByRole('dialog', { name: 'Add category', exact: true }); await addDrawer.waitFor();
+ assert.equal(await addDrawer.getByRole('checkbox', { name: 'Active', exact: true }).count(), 0);
+ await addDrawer.getByRole('button', { name: 'Cancel', exact: true }).click(); await addDrawer.waitFor({ state: 'hidden' });
+ report.checks.push({ editPreservesInactiveAndExistingPayload: 'pass', activeToggleRetiresCategory: 'pass', deleteWordingStatesConsequence: 'pass', createPayloadUnchanged: 'pass' });
  console.log('Upload recovery cases');
  await visibleButton('Bulk upload').click();
  await bulk().locator('input[type=file]').setInputFiles({ name: 'empty.csv', mimeType: 'text/csv', buffer: Buffer.alloc(0) }); await bulk().getByText('This file is empty. Choose a completed CSV or Excel file.', { exact: true }).waitFor();
@@ -140,8 +166,8 @@ try {
  console.log('Category state geometry');
  for (const width of [360,1440]) {
   await page.setViewportSize({ width, height: 900 }); listMode = 'slow'; listWait = new Promise(resolve => { listRelease = resolve; }); await page.goto(`${base}/org/categories`);
-  await list().locator('.is-loading').waitFor(); const frame = () => list().locator('.app-data-table__content').boundingBox(); const loading = await frame(); listMode = 'error'; listRelease(); await list().getByText('Could Not Load Records', { exact: true }).waitFor(); const error = await frame();
-  listMode = 'empty'; await list().getByRole('button', { name: 'Try again', exact: true }).click(); await list().getByText('No Categories Yet', { exact: true }).waitFor(); const empty = await frame();
+  await list().locator('.is-loading').waitFor(); const frame = () => list().locator('.app-data-table__content').boundingBox(); const loading = await frame(); listMode = 'error'; listRelease(); await list().getByText('Could not load records', { exact: true }).waitFor(); const error = await frame();
+  listMode = 'empty'; await list().getByRole('button', { name: 'Try again', exact: true }).click(); await list().getByText('No categories yet', { exact: true }).waitFor(); const empty = await frame();
   assert.ok(Math.abs(loading.height-error.height)<=2 && Math.abs(error.height-empty.height)<=2); assert.ok(Math.abs(loading.y-error.y)<=2 && Math.abs(error.y-empty.y)<=2); report.checks.push({ width, stableStates: { loading, error, empty } });
  }
  assert.deepEqual(report.pageErrors, []);

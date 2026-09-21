@@ -10,9 +10,10 @@
  *   - the comparison rule end to end: an elapsed complete month against the
  *     whole previous month; month to date, and a month still trading today,
  *     against the same elapsed days
- *   - founder flows (OQ-13, batch 6): old gold from the payments GEP mode,
- *     customer ID conversion, admin and above only, a closed showroom excluded,
- *     and one figure's failed read isolated from the trend and the other figure
+ *   - founder flows (OQ-13, batch 6; moved to their own read by OB-21): old
+ *     gold from the payments GEP mode, customer ID conversion, admin and above
+ *     only, a closed showroom excluded, and one figure's failed read isolated
+ *     from the trend and from the other figure
  * The database is never created, reused or dropped here; the caller creates it
  * empty and drops it afterwards. */
 import test, { before, after } from 'node:test';
@@ -195,8 +196,15 @@ test('PG: an elapsed month compares with the whole previous month; month to date
 });
 
 test('PG: founder flows read old gold from the GEP mode and customer ID conversion, admin and above only', { skip }, async () => {
+    /* OWNER DECISION 20-Sep-2026 (batch 10, OB-21): the founder figures moved
+       OUT of the 13-month trend grid into their own read, so a slow or failed
+       founder read never holds the trend. Every rule below is unchanged; it is
+       asserted against the call that now produces it. */
     const grid = await insights.branchTrendGrid({ user: admin, from: '2026-09-01', to: '2026-09-17', branchCodes: ['AA'] });
-    const flows = grid.founderFlows;
+    assert.equal(grid.founderFlows, undefined, 'the trend grid no longer carries the founder flows');
+    const flows = await insights.founderInsights({ user: admin, from: '2026-09-01', to: '2026-09-17', branchCodes: ['AA'] });
+    assert.deepEqual(flows.range, { from: '2026-09-01', to: '2026-09-17' });
+    assert.equal(flows.metadata.endpoint, 'sales_founder_insights');
     assert.equal(flows.available, true);
     assert.equal(flows.oldGoldReceived.status, 'ok');
     assert.equal(flows.oldGoldReceived.value, 5000);
@@ -212,52 +220,62 @@ test('PG: founder flows read old gold from the GEP mode and customer ID conversi
     assert.equal(flows.customerIdConversion.kittyOnly, 1);
     assert.equal(flows.customerIdConversion.conversionPct, 66.7);
     /* All showrooms: the closed showroom's GEP is not in any roster total. */
-    const all = await insights.branchTrendGrid({ user: superAdmin, from: '2026-09-01', to: '2026-09-17' });
-    assert.equal(all.founderFlows.oldGoldReceived.value, 5000);
-    assert.equal(all.founderFlows.oldGoldReceived.paymentDocuments, 3);
+    const all = await insights.founderInsights({ user: superAdmin, from: '2026-09-01', to: '2026-09-17' });
+    assert.equal(all.oldGoldReceived.value, 5000);
+    assert.equal(all.oldGoldReceived.paymentDocuments, 3);
     /* A selection with payments but no GEP is a real 0; none in a window is unknown. */
-    const bb = await insights.branchTrendGrid({ user: admin, from: '2026-09-01', to: '2026-09-17', branchCodes: ['BB'] });
-    assert.equal(bb.founderFlows.oldGoldReceived.value, 0);
-    assert.equal(bb.founderFlows.customerIdConversion.registered, 0);
-    assert.equal(bb.founderFlows.customerIdConversion.conversionPct, null, 'No registered ID: not available, never 0%');
-    const none = await insights.branchTrendGrid({ user: admin, from: '2026-07-01', to: '2026-07-31', branchCodes: ['AA'] });
-    assert.equal(none.founderFlows.oldGoldReceived.value, null);
-    /* Below admin: no founder flows at all; a category grid carries none. */
-    const denied = await insights.branchTrendGrid({ user: manager, from: '2026-09-01', to: '2026-09-17' });
-    assert.deepEqual(denied.founderFlows, { available: false, reason: 'role_not_permitted' });
+    const bb = await insights.founderInsights({ user: admin, from: '2026-09-01', to: '2026-09-17', branchCodes: ['BB'] });
+    assert.equal(bb.oldGoldReceived.value, 0);
+    assert.equal(bb.customerIdConversion.registered, 0);
+    assert.equal(bb.customerIdConversion.conversionPct, null, 'No registered ID: not available, never 0%');
+    const none = await insights.founderInsights({ user: admin, from: '2026-07-01', to: '2026-07-31', branchCodes: ['AA'] });
+    assert.equal(none.oldGoldReceived.value, null);
+    /* Below admin: no founder flows at all. The route is admin-only too, so
+       this is the service's own second guard. */
+    const denied = await insights.founderInsights({ user: manager, from: '2026-09-01', to: '2026-09-17' });
+    assert.equal(denied.available, false);
+    assert.equal(denied.reason, 'role_not_permitted');
+    /* A category grid used to carry `founderFlows: null`; no grid carries them
+       at all now, whatever the category. */
     const category = await insights.branchTrendGrid({ user: admin, from: '2026-09-01', to: '2026-09-17', cat: 'gold-plain' });
-    assert.equal(category.founderFlows, null);
+    assert.equal(category.founderFlows, undefined);
 });
 
 /* OQ-18: dashboard sections load independently. A founder-flow read that
    fails rolls back to its own savepoint: that figure reads status 'error';
    the 13-month trend on the same snapshot, and the other figure, still load. */
 test('PG: one founder figure failing leaves the trend and the other figure intact', { skip }, async () => {
+    /* OB-21: the trend and the founder figures are now two reads, so "the trend
+       still loads" is proved by reading it WHILE the founder source is broken,
+       which is a stronger form of the same guarantee. Inside the founder read
+       each figure still fails on its own savepoint. */
     const args = { user: admin, from: '2026-09-01', to: '2026-09-17', branchCodes: ['AA'] };
     await pool.query('ALTER TABLE payments.collections RENAME COLUMN gep TO gep_fixture_hidden');
     try {
+        const flows = await insights.founderInsights(args);
+        assert.equal(flows.oldGoldReceived.status, 'error');
+        assert.equal(flows.oldGoldReceived.value, null, 'A failed read is never ₹0');
+        assert.equal(flows.customerIdConversion.status, 'ok');
+        assert.equal(flows.customerIdConversion.converted, 2);
         const grid = await insights.branchTrendGrid(args);
-        assert.equal(grid.founderFlows.oldGoldReceived.status, 'error');
-        assert.equal(grid.founderFlows.oldGoldReceived.value, null, 'A failed read is never ₹0');
-        assert.equal(grid.founderFlows.customerIdConversion.status, 'ok');
-        assert.equal(grid.founderFlows.customerIdConversion.converted, 2);
         assert.equal(grid.monthlyTotals.find((row) => row.month === '2026-09').value, 1775, 'The trend still loads');
     } finally {
         await pool.query('ALTER TABLE payments.collections RENAME COLUMN gep_fixture_hidden TO gep');
     }
     await pool.query('ALTER MATERIALIZED VIEW payments.v_bill_net RENAME COLUMN linked_unique_customer_id TO linked_fixture_hidden');
     try {
+        const flows = await insights.founderInsights(args);
+        assert.equal(flows.customerIdConversion.status, 'error');
+        assert.equal(flows.customerIdConversion.conversionPct, null);
+        assert.equal(flows.oldGoldReceived.status, 'ok');
+        assert.equal(flows.oldGoldReceived.value, 5000);
         const grid = await insights.branchTrendGrid(args);
-        assert.equal(grid.founderFlows.customerIdConversion.status, 'error');
-        assert.equal(grid.founderFlows.customerIdConversion.conversionPct, null);
-        assert.equal(grid.founderFlows.oldGoldReceived.status, 'ok');
-        assert.equal(grid.founderFlows.oldGoldReceived.value, 5000);
         assert.equal(grid.monthlyTotals.find((row) => row.month === '2026-09').value, 1775, 'The trend still loads');
         assert.equal(grid.grandTotal.value, 40 + 1000 + 500 + 1080 + 1775, 'Thirteen months to 17-Sep at AA');
     } finally {
         await pool.query('ALTER MATERIALIZED VIEW payments.v_bill_net RENAME COLUMN linked_fixture_hidden TO linked_unique_customer_id');
     }
-    const restored = await insights.branchTrendGrid(args);
-    assert.equal(restored.founderFlows.oldGoldReceived.status, 'ok');
-    assert.equal(restored.founderFlows.customerIdConversion.status, 'ok');
+    const restored = await insights.founderInsights(args);
+    assert.equal(restored.oldGoldReceived.status, 'ok');
+    assert.equal(restored.customerIdConversion.status, 'ok');
 });

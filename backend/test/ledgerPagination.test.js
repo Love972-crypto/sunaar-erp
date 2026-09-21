@@ -54,6 +54,9 @@ const BUILT = /FROM analytics\.daily_stock_ledger d WHERE d\.ledger_date = \$1/i
 const rosterRow = (id, code, name, activeSince = '2026-01-01') => ({ id, code, name, city: null, active_since: activeSince });
 const builtRows = (rows) => [...new Map(rows.map((r) => [r._branch_id, {
     _branch_id: r._branch_id, branch_code: r.branch_code, branch_name: r.branch_name,
+    /* OB-13: BUILT_BRANCHES_SQL selects b.is_active; a ledger row whose branch
+       has no core.branches row gets NULL, exactly as the LEFT JOIN would. */
+    branch_is_active: r.branch_is_active ?? null,
 }])).values()];
 /* Answers the roster read (which must filter is_active itself) and hands
  * every other statement to the test's own mock. rosterFor caches for 30 s,
@@ -173,21 +176,24 @@ const splitRows = [
     { _branch_id: 2, branch_code: 'B02', branch_name: 'Beta', main_category: 'gold-plain', new_arrival_pcs: 0, new_arrival_weight: 0, open_pcs: 7, close_pcs: 7, recon_status: 'OK', computed_at: '2026-09-13T19:05:00.000Z' },
 ];
 
-const splitMock = ({ available, verifiedRows = [], calls = [] }) => async (sql, params) => {
+const splitMock = ({ available, verifiedRows = [], calls = [], rows = splitRows }) => async (sql, params) => {
     calls.push({ sql, params });
     if (REGCLASS.test(sql)) return { rows: [{ available }], rowCount: 1 };
     if (VERIFIED.test(sql)) {
         assert.ok(available, 'the reconciliation table is never read while it does not exist');
         return { rows: verifiedRows, rowCount: verifiedRows.length };
     }
-    if (/FROM\s+analytics\.daily_stock_ledger\s+l/i.test(sql)) return { rows: splitRows, rowCount: splitRows.length };
-    if (BUILT.test(sql)) return { rows: builtRows(splitRows), rowCount: 2 };
+    if (/FROM\s+analytics\.daily_stock_ledger\s+l/i.test(sql)) return { rows, rowCount: rows.length };
+    if (BUILT.test(sql)) return { rows: builtRows(rows), rowCount: builtRows(rows).length };
     if (/FROM\s+analytics\.ledger_recon_failures/i.test(sql)) return { rows: [{ n: 0 }], rowCount: 1 };
     if (/FROM\s+analytics\.tag_movement_events/i.test(sql)) return { rows: [], rowCount: 0 };
     throw new Error(`Unexpected SQL in ledger verification test: ${sql}`);
 };
 /* A01 and B02 are both active: the split tests see a complete build. */
 const SPLIT_ROSTER = [rosterRow(1, 'A01', 'Alpha'), rosterRow(2, 'B02', 'Beta')];
+/* OB-13: the same date, with B02 closed (is_active = FALSE) and still holding
+   its historical ledger rows. A01 stays open. */
+const CLOSED_B02_ROWS = splitRows.map((r) => ({ ...r, branch_is_active: r._branch_id !== 2 }));
 
 test('verified inward splits arrivals per cell, rolls up, and flags more receipts than arrivals', async () => {
     const originalQuery = pool.query;
@@ -427,7 +433,7 @@ test('a roster showroom missing from the build is reported in coverage, branch_o
         /* A01 and B02 have rows. C03 is active and open: missing. D04 opens
            after the date and E05 has never traded: neither is expected. B02
            is not on the active roster (closed) but keeps its historical rows. */
-        install(splitMock({ available: false }), [
+        install(splitMock({ available: false, rows: CLOSED_B02_ROWS }), [
             rosterRow(1, 'A01', 'Alpha'),
             rosterRow(3, 'C03', 'Gamma'),
             rosterRow(4, 'D04', 'Delta', '2026-10-01'),
@@ -442,6 +448,9 @@ test('a roster showroom missing from the build is reported in coverage, branch_o
         assert.equal(state.body.coverage.complete, false);
         assert.deepEqual(state.body.branch_options.map((o) => [o.branch_code, o.no_data]),
             [['A01', false], ['B02', false], ['C03', true]], 'built showrooms (closed ones too) plus the missing roster showroom');
+        // OB-13: the date is past, so closed B02 stays in the dropdown and says it is closed.
+        assert.deepEqual(state.body.branch_options.map((o) => [o.branch_code, o.closed]),
+            [['A01', false], ['B02', true], ['C03', false]]);
 
         /* The register lists C03 in code order with no figures at all. */
         assert.deepEqual(state.body.branches.map((b) => b.branch_code), ['A01', 'B02', 'C03']);
@@ -473,6 +482,59 @@ test('a roster showroom missing from the build is reported in coverage, branch_o
         const pjws = responseHarness();
         await getLedger({ query: { date: '2026-09-13', mainCategory: 'pjws' } }, pjws.res);
         assert.deepEqual(pjws.state.body.coverage.missingShowrooms.map((m) => m.code), ['C03']);
+    } finally {
+        pool.query = originalQuery;
+    }
+});
+
+/* OB-13 (owner batch 10, 20-Sep): a closed showroom that has historical Daily
+   Ledger rows stays in the Showroom dropdown for PAST dates, flagged closed so
+   the screen can label it "Closed showroom" - the same rule the past-period
+   Customer MIS uses. It must never be offered for today or a future date, and
+   it is never expected, so it never counts towards coverage or ordering scope
+   (both read rosterFor, is_active = TRUE). */
+test('OB-13: a closed showroom with ledger rows is offered for past dates only, flagged closed, and is never expected', async () => {
+    const originalQuery = pool.query;
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    /* B02 is closed, so rosterFor (is_active = TRUE) does not return it; it has
+       ledger rows for 2026-09-13 all the same. */
+    const roster = [rosterRow(1, 'A01', 'Alpha')];
+    try {
+        install(splitMock({ available: false, rows: CLOSED_B02_ROWS }), roster);
+
+        const past = responseHarness();
+        await getLedger({ query: { date: '2026-09-13' } }, past.res);
+        assert.equal(past.state.status, 200, JSON.stringify(past.state.body));
+        assert.deepEqual(past.state.body.branch_options.map((o) => [o.branch_code, o.closed, o.no_data]),
+            [['A01', false, false], ['B02', true, false]], 'the closed showroom is offered for a past date, flagged');
+        assert.equal(past.state.body.coverage.eligibleShowrooms, 1, 'only the active roster is expected');
+        assert.equal(past.state.body.coverage.complete, true);
+        assert.deepEqual(past.state.body.coverage.missingShowrooms, [], 'a closed showroom is never a gap');
+        assert.deepEqual(past.state.body.branches.map((b) => b.branch_code), ['A01', 'B02'], 'its historical rows are still shown');
+
+        /* Today and any future date: the closed showroom is not offered at all,
+           so no current ledger date can be filed against it. */
+        for (const date of [today, '2099-01-01']) {
+            const current = responseHarness();
+            await getLedger({ query: { date } }, current.res);
+            assert.equal(current.state.status, 200, `${date}: ${JSON.stringify(current.state.body)}`);
+            assert.deepEqual(current.state.body.branch_options.map((o) => o.branch_code), ['A01'],
+                `${date}: a closed showroom is never offered for today or later`);
+        }
+
+        /* Picking the closed showroom explicitly on a past date still works and
+           still keeps the whole dropdown, so the user can get back out of it. */
+        const filtered = responseHarness();
+        await getLedger({ query: { date: '2026-09-13', branchId: '2' } }, filtered.res);
+        assert.equal(filtered.state.status, 200);
+        assert.deepEqual(filtered.state.body.branch_options.map((o) => [o.branch_code, o.closed]), [['A01', false], ['B02', true]]);
+
+        /* A ledger row whose _branch_id matches no branch row is unknown, not
+           closed: it keeps its place in the dropdown on every date. */
+        install(splitMock({ available: false, rows: splitRows.map((r) => ({ ...r, branch_is_active: null })) }), roster);
+        const unknown = responseHarness();
+        await getLedger({ query: { date: today } }, unknown.res);
+        assert.deepEqual(unknown.state.body.branch_options.map((o) => [o.branch_code, o.closed]), [['A01', false], ['B02', false]]);
     } finally {
         pool.query = originalQuery;
     }
@@ -683,6 +745,28 @@ test('PostgreSQL: 3 arrivals with 2 reflected receipts give verified inward 2 an
         assert.equal(gamma.no_data, true);
         assert.equal('open_pcs' in gamma, false, 'a missing showroom has no figures, not zeros');
         assert.equal(state.body.branch_total, 2);
+
+        /* OB-13 on the real schema: B02 is is_active = FALSE and still has ledger
+           rows for this PAST date, so it stays in the dropdown carrying
+           closed: true for the screen to label "Closed showroom". Active A01 and
+           C03 are not closed; closed F06 has no rows and is absent entirely. */
+        assert.deepEqual(state.body.branch_options.map((o) => [o.branch_code, o.closed]),
+            [['A01', false], ['B02', true], ['C03', false]]);
+        /* Today: even with rows of its own for today, the closed showroom is not
+           offered, so nothing current can be filed against it. Its rows are still
+           reported - only the dropdown drops it. */
+        const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+        await pg.pool.query(`INSERT INTO analytics.daily_stock_ledger (ledger_date, _branch_id, main_category, open_pcs, new_arrival_pcs, new_arrival_weight, close_pcs)
+            VALUES ($1::date, 1, 'gold-plain', 1, 0, 0, 1), ($1::date, 2, 'gold-plain', 1, 0, 0, 1)`, [todayIst]);
+        const current = responseHarness();
+        await getLedger({ query: { date: todayIst } }, current.res);
+        assert.equal(current.state.status, 200, JSON.stringify(current.state.body));
+        assert.deepEqual(current.state.body.branch_options.map((o) => [o.branch_code, o.closed]), [['A01', false], ['C03', false]],
+            'a closed showroom is never offered for today');
+        assert.deepEqual(current.state.body.branches.map((b) => b.branch_code), ['A01', 'B02', 'C03'],
+            "today's rows are still reported; only the dropdown drops the closed showroom");
+        assert.equal(current.state.body.coverage.missingShowrooms.some((m) => m.code === 'B02'), false,
+            'a closed showroom is never expected, so it never becomes new ordering scope');
 
         /* The missing showroom picked on its own: a built date, no rows, and
            the 404 body names it as missing. */

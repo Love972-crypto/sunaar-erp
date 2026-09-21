@@ -283,6 +283,23 @@ export const postCustomerLink = async (req, res) => {
     } catch (err) { linkFail(res, err); }
 };
 
+// ─── PATCH /api/crm/customers/whatsapp-consent ──────────────────
+//     { customerId, next: no | assumed_yes, reason }. OB-19: WhatsApp consent
+//     is ASSUMED YES, so the only thing this records is a customer who
+//     objected, and putting it back to the assumption needs branch_manager or
+//     above. Audited exactly like do-not-contact.
+export const patchCustomerWhatsappConsent = async (req, res) => {
+    try {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        ok(res, await customers.changeCustomerWhatsappConsent({
+            user: req.user, customerId: body.customerId, next: body.next, reason: body.reason,
+        }));
+    } catch (err) {
+        if (err.status && err.status < 500) return res.status(err.status).json(clientBody(err));
+        return fail(res, err);
+    }
+};
+
 // ─── PATCH /api/crm/customers/contact-restriction ───────────────────────
 //     { customerId, next: do_not_contact | do_not_call | allowed, reason }.
 //     A customer-level do-not-contact change with no follow-up task (W9-02).

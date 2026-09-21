@@ -220,6 +220,8 @@ try {
             data = branchDetailFor(decodeURIComponent(endpoint.slice('/sales/branch/'.length)), from, to);
         }
         if (endpoint === '/sales/branches-trend') data = trend();
+        /* OB-21: the founder figures on their own endpoint. */
+        if (endpoint === '/sales/founder-insights') data = trend().founderFlows;
         return route.fulfill({ status: 200, json: data });
     };
     /* One signed-in user per context, so the same stubs can serve the RSO case
@@ -458,7 +460,12 @@ try {
     assert.deepEqual([...new Set(detailCalls.map(entry => `${entry.from}|${entry.to}`))].sort(),
         ['2026-09-01|2026-09-14', '2026-09-13|2026-09-13', '2026-09-14|2026-09-14'], 'periods read on expand for today, FTD and MTD');
     const links = await detail.locator('.showroom-perf-detail__links .app-button').allInnerTexts();
-    assert.deepEqual(links.map(value => value.trim()), ['Showroom sales report', 'Open achievement', 'Edit head targets']);
+    /* PREMISE CHANGED by the owner's OB-15 (batch 10, 21-Sep-2026): the MTD
+       bills drill is now the FIRST link. Its count is the SAME 21 bills the
+       MTD period line above reads, and the request set asserted just above
+       proves it came from that cached read rather than a second one. */
+    assert.deepEqual(links.map(value => value.trim()),
+        ['Open 21 MTD bills', 'Showroom sales report', 'Open achievement', 'Edit head targets']);
     const detailHeight = (await box(perf.locator('.app-data-table__expanded-row'))).height;
     report.measurements.expandedRowHeight = detailHeight;
     assert.ok(detailHeight <= 320, `expanded row stays a compact band (${detailHeight}px)`);

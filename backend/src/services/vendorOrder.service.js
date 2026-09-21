@@ -3810,13 +3810,7 @@ export const listOrders = async ({
                   JOIN vendors.products cp ON cp.id = oi.product_id
                  WHERE oi.order_id = o.id
                  ORDER BY oi.id, pp.sort_order, pp.id
-                 LIMIT 1) AS cover_photo_status,
-               (SELECT oi.snapshot_primary_photo
-                  FROM vendors.order_items oi
-                 WHERE oi.order_id = o.id
-                   AND oi.snapshot_primary_photo IS NOT NULL
-                 ORDER BY oi.id
-                 LIMIT 1) AS cover_photo_path
+                 LIMIT 1) AS cover_photo_status
           FROM vendors.orders o
           JOIN vendors.accounts v ON v.id = o.vendor_id
      LEFT JOIN core.branches b ON b.id = o.branch_id

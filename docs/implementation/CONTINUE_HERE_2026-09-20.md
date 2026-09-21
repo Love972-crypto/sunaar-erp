@@ -1,6 +1,8 @@
-# Continue here — Sunaar ERP implementation (state at 20-Sep-2026, 07:40 IST)
+# Continue here — Sunaar ERP implementation (state at **21-Sep-2026, evening IST**)
 
-Read this file first. It is the handover from the previous AI session (Claude Code, session id `8c7f613d-9010-4f05-9126-dd4e9ddde6ee`) to whoever continues the work. The owner's four root briefs (`UNIFIED MASTER IMPLEMENTATION PROMPT.md`, `Customer 360.md`, `Stock + Norms.md`, `ERP Redesign.md`) are the task; this file says how far it got, where everything lives, and what is left.
+**⚠ FIRST ACTION FOR THE NEXT SESSION: the local disposable PostgreSQL cluster is WEDGED and must be restarted before anything else. The command is in §3, step 0. Do not skip it — roughly 34 database test suites could not run today because of it.**
+
+Read this file first. It was started as the handover from the previous AI session (Claude Code, session id `8c7f613d-9010-4f05-9126-dd4e9ddde6ee`) and was **brought up to date on 21-Sep-2026 by session `68e4b047-84c6-42e2-89cc-851f509d3289`**, whose scratchpad is the current one (§4a). The owner's four root briefs (`UNIFIED MASTER IMPLEMENTATION PROMPT.md`, `Customer 360.md`, `Stock + Norms.md`, `ERP Redesign.md`) are the task; this file says how far it got, where everything lives, and what is left.
 
 ## 1. Hard rules (the owner set these; breaking one is a task failure)
 
@@ -9,7 +11,7 @@ Read this file first. It is the handover from the previous AI session (Claude Co
 - **Tests run only against the disposable loopback PostgreSQL** at `127.0.0.1:55432` (user `sunaar_test`, password in `%USERPROFILE%\.cache\sunaar-erp-test-postgres\local-test-password.txt` — never print it). Always set `DOTENV_CONFIG_PATH=NUL`, `DB_HOST=127.0.0.1`, `DB_PORT=55432`, `DB_USER=sunaar_test`, `DB_NAME=sunaar_guard_nonexistent` (or the suite's own fresh database), `DB_SSL=false`, `JWT_SECRET=local-test-only-secret`. `backend/test/run-tests.mjs` (`npm test` in `backend/`) enforces this. Create fresh empty databases per suite and drop them; the 18 pre-existing `sunaar_*_test_2026091*` databases must stay.
 - **No production deployment or migration** without the owner's separate authorization. Nothing has been deployed.
 - **No new npm packages**, except `axe-core` as a web devDependency, which the owner approved on 19-Sep (item U105).
-- Do not kill processes you did not start (ports 3000/8080 belong to other projects; PostgreSQL on 55432 must stay up). Free RAM is about 2 GB: run at most one browser at a time.
+- Do not kill processes you did not start (ports 3000/8080 belong to other projects; PostgreSQL on 55432 must stay up — **note: that cluster CRASHED at 17:33 IST on 21-Sep and needs the restart in §3 step 0; restarting that one cluster is expected and is not “killing a process you did not start”**). Free RAM is about 2 GB: run at most one browser at a time.
 - `window.confirm` is forbidden (use FormDrawer's isDirty guard or ConfirmDialog). Never rename role strings — they feed incentive payout math. No new tables beyond the approved list in `docs/implementation/MASTER_TRACKER.md`.
 - Talk to the owner in **Hinglish** (Roman script). When a decision is needed, ask with a recommendation; they have taken the recommended option almost every time.
 
@@ -20,50 +22,106 @@ Read this file first. It is the handover from the previous AI session (Claude Co
 - **Design QA against the owner-approved canvas:** 8 audits (Main Dashboard desktop + mobile, Customer 360, Calling desktop + mobile, Norm order, Order exceptions, plus an app-wide colour/token audit) found 132 deviations; they were built in 4 rounds. Canvas: https://claude.ai/code/artifact/2cef3ac7-72e9-4bda-a9f9-d7ec79065fa0 (local copy in the scratchpad, see §4).
 - Item outcomes so far: **307 done, 11 already correct, 12 blocked, 1 partial** (details in §6).
 - **Owner decisions are recorded in `docs/implementation/OWNER_DECISIONS_2026-09-14.md`**, **batches 1–14**. Batches 8 and 9 (19-Sep) came from the cleanup triage and the design QA; batches 10, 11 and 12 (20-Sep) settled the 23 blocked items, added the new-vs-existing customer capability, and fixed how customer identity works; **batch 13** (20-Sep) answered the stock-take questions and recorded the OQ-17 photo assessment the owner deferred; **batch 14** (20-Sep) answered three of the 15 verified gaps and named what must **not** be "fixed" later. Design answers are also in the scratchpad file `design-qa/owner-answers.md`, which the design build agents read.
-- **The handover is written:** `docs/implementation/HANDOVER_2026-09.md` (20-Sep), with the **19-step deploy order checklist** and all 36 files of `backend/db/migrate.js` in order. Its sections 7 and 9 need refreshing once the final check runs.
+- **The handover is written and was corrected on 21-Sep:** `docs/implementation/HANDOVER_2026-09.md`, with the **19-step deploy order checklist** and all **38** files of `backend/db/migrate.js` in order (it was 36 until 21-Sep). Its section 7 is now a record of what did and did not run, and section 9 is current as of 21-Sep evening.
+
+### Done on 21-Sep-2026 (implemented and **tested locally** — never production-verified)
+
+- **HIGH — the cross-product defect in `backend/src/services/crmInsights.service.js` is closed.** `relationshipOwnerSql` now matches **positional `(showroom, code)` pairs** instead of two independent `= ANY()` lists. A customer code is unique only *within* a showroom (`crm.customers UNIQUE (branch_id, cust_id)`), so the old cross product could match a **different real person** and show that stranger's Kitty enrolment as this profile's “Relationship owner”.
+- **Closed with it:** a Kitty account an admin had **moved away** from a customer could still name that customer's “Relationship owner”. The relationship-owner query now reads the **same effective Kitty set** as the Kitty counts and the Kitty list.
+- **OB-23's last clause is complete:** the **Customer Directory cohort now reads the linked identity**.
+- **The two OB-23 migrations are registered in `backend/db/migrate.js`:** `migrations/2026_09_26_shared_mobile_rule.sql` (run **before** `crm-schema.sql`, file 14) and `migrations/2026_09_25_customer_identity_links.sql` (run **immediately after** `2026_09_21_customer_link_overrides.sql`, file 19, because it only widens that table's CHECK). **These two took the run list from 36 to 38 files** and both are still **untracked in git**.
+
+**Honest test evidence for the above, all LOCAL, on the disposable loopback PostgreSQL with fixture data:**
+
+- Backend offline suite, full: **154 files, 1245 pass, 0 fail, 245 skip**, blocked network 0, blocked dotenv 0, **exit 0** — **run twice**, once by the implementing agent and once independently by a reviewer, **same result both times**.
+- Web unit tests: **549 pass, 0 fail**.
+- `npx vite build`: **exit 0**.
+- **16 PostgreSQL suites green**, each on a **freshly created empty disposable database**, all dropped afterwards — including `crmCustomer.postgres` **35/35**, `crmCustomer` (access) **45/45**, `crmLinkOverrides.postgres` **24/24**, `customerIdentityLinks.postgres` **13/13**, `crmCustomerMis.postgres` **10/10**, `newVsExisting.postgres` **8/8**, `contactPrivacy` **26/26**. The **18** pre-existing `sunaar_*_test_2026091*` databases were **untouched**.
+- **15 browser fixtures green** in fixture mode (no backend, no database), one browser at a time.
+
+**Nothing above is production-verified. Nothing in this project ever has been.** Keep *Implemented* / *Tested locally* / *Verified in production* strictly distinct, and never present missing data as zero.
 - **Waiting on the owner** (details in the handover, section 9): the `SALES_HISTORY_START` date, the real opening date of any showroom whose stock predates it, the thank-you go-live date, whether vendor reminder emails start on day one, the Kitty field meanings — and still the one sample reception register page (§6). **Waiting on the server person, in writing:** OQ-17 (does production nginx serve `/uploads` from disk?) and the rest of that list.
 
-## 3. What is left
+## 3. What is left (rewritten 21-Sep-2026, evening IST)
 
-> **State at 20-Sep-2026, late evening IST.** The sweep is **finished**. The 297-item sweep closed in session 2 (12 of its last 18 refs were routed by their own instruction text into the red-fixture repair phase, 2 were optional, 4 were real work done with proof); session 3 ran the red-fixture repair; four adversarial reviews (tests, correctness, scope-auth, ui-design) returned no critical or high problem and no false claim, and one fix round closed what they raised. A verified gap hunt then found **15 real gaps**, and **those fixes are running right now**. Nothing has been committed, nothing reverted, nothing deployed.
->
-> **Two items remain open from the sweep, both optional by their own instruction text and both waiting on the design owner:** `DESIGN-R3-G1-FU7` and `DESIGN-R3-G3-FU4`. Neither is a defect — FU7's actual defect is already fixed by the static toolbar, and FU4 was never asked for by the audit. **Ask the owner before closing either.**
+> **State.** The sweep is **finished**. The gap hunt is finished. The 21-Sep work listed in §2 is **implemented and tested locally**. Nothing has been committed, nothing reverted, **nothing deployed**. The handover `docs/implementation/HANDOVER_2026-09.md` was corrected on 21-Sep and is the deploy document — read its section 6.5 before any deploy conversation.
 
-**Running now:** run `wf_bc675a9c-d82` — the 15 gap fixes, in five file-disjoint groups (`GAPG1-payroll`, `GAPG2-stock`, `GAPG3-crm`, `GAPG4-shell`, `GAPG5-phone`), Build → Review → Fix. Progress notes are written continuously to `<this scratchpad>/gap-progress-GAPG*.md`. **Nothing in that batch is proven.** Where the repair is already visible in the tree (the scoring-unavailable guard in both payout engines and its refusal in both finalizers; the three missing migrations now registered in `backend/db/migrate.js`), report only that the code is there and the proof is not. One known breakage the crm group could not fix: `backend/test/crmRemainingPagination.test.js` tests 4 and 5 assert a `LIMIT 10` the GAP-04 fix removed.
+### Step 0 — DO THIS FIRST: restart the local disposable PostgreSQL cluster. It is wedged.
 
-In order:
+The cluster on `127.0.0.1:55432` **crashed at 17:33 IST on 21-Sep**: an autovacuum worker was killed by exception `0xC0000142`, after which the postmaster failed every child with *“could not reserve shared memory region … error code 487”*. It was **not restarted within that session**, so roughly **34 database suites did not run**. Restart it with exactly this:
 
-1. **Finish and prove the 15 gap fixes** (`<this scratchpad>/state/gaps-ranked.json` for the ranking, `state/gap-work.json` for the buildable items). Do not mark any of them done until a test run confirms it. Three of them the owner answered in batch 14: GAP-04, GAP-13 and GAP-15.
-2. **Cleanup check:** a targeted regression check over everything the cleanup, design and gap work changed (full offline backend suite, all web unit tests, `npx vite build`, the PostgreSQL suites and browser fixtures that touch changed files), then up to 2 repair rounds.
-3. **The one full final check:** the whole backend suite, **every one of the 45** `backend/test/*.postgres.test.js` suites on fresh databases, all web unit tests, `npx vite build`, and **all 108** `web/test/*.browser.mjs` fixtures (109 files, one is `*baseline*`), then up to 2 repair rounds. **This phase must also carry the 12 sweep refs routed into it** — see `<this scratchpad>/RESUME.md`, section "IMPORTANT routing". **Four dashboard fixtures were repaired on 20-Sep but the repair was never independently re-run** (see §6); this check is what settles them. Expect roughly 5–9 hours: memory allows only one browser at a time, so the fixtures run one by one.
-4. **Final screenshots** of the 7 canvas screens into `<previous scratchpad>/design-qa/final/` — that folder does not exist yet.
-5. **Log and tracker:** append "Waves 7-11, cleanup, design QA, the gap fixes and the final check" to `IMPLEMENTATION_LOG_2026-09-14.md` (waves 7–11 were never written); update every row of `MASTER_TRACKER.md` (last written 19-Sep 22:14, so its test counts are Wave-6-era) and `SCREEN_COVERAGE.md` (stale header, and it is missing `/stock/norm-coverage/:main`, `/crm/reception-visits` and `/vendors/capacity-review`). **Fix `web/scripts/inventory-routes.mjs` before regenerating** — it rewrites that file wholesale and deletes the hand-written `/vendors/order-exceptions` row. Keep Implemented / Tested locally / Verified distinct, and never claim production verification.
-6. **Handover — WRITTEN.** `docs/implementation/HANDOVER_2026-09.md` exists as of 20-Sep and meets brief §25, including the **19-step DEPLOY ORDER checklist** with all 36 files of `backend/db/migrate.js` in order. **Refresh two parts of it once the work above finishes:** section 7 (commands and results) and section 9 (open blockers). Do not rewrite the rest.
-7. **The owner-answer round, OB-01 … OB-30.** Not started. OB-01…OB-23 are in `<previous scratchpad>/cleanup/owner-work-2.json` (decision batches 10–12); OB-24…OB-30 are in `<this scratchpad>/state/owner-work-3.json` (batch 13). A ready workflow script for the first set is `<previous scratchpad>/sunaar-owner-round.js`. Two of the thirty are new capability, not cleanup — **OB-22** (new vs existing customer business) and **OB-23** (customer identity and mobile linking); see §6.
-8. Tell the owner, in Hinglish, what to do next: the deploy checklist in the handover (starting with step 1, which is a blocker — 17 migration files are untracked in git), the answers only they can give (`SALES_HISTORY_START`, showroom opening dates, the thank-you go-live date, whether vendor reminder emails start on day one), the questions only the server person can answer in writing (OQ-17 nginx `/uploads` first), and the one thing they still owe (a sample reception register page, item U266).
+```powershell
+& "C:\Users\samir\.cache\sunaar-erp-test-postgres\runtime-18.6-3\pgsql\bin\pg_ctl.exe" restart -D "C:\Users\samir\.cache\sunaar-erp-test-postgres\cluster-20260913" -m immediate -l "C:\Users\samir\.cache\sunaar-erp-test-postgres\test-postgres.log"
+```
 
-**Already done, do not repeat:** `state/owner-batch-13.md` and batch 14 are appended to `OWNER_DECISIONS_2026-09-14.md` (batches 1–14 are complete in that file).
+Then **run the ~34 `backend/test/*.postgres.test.js` suites that did not run on 21-Sep** — the ones covering areas **not changed that day**: **stock, vendor, training, targets, payments**. Each on its own **freshly created empty disposable database**, dropped afterwards. **The 18 pre-existing `sunaar_*_test_2026091*` databases must not be reused or dropped.** If the log shows the shared-memory error again, stop and say so rather than retrying in a loop — free RAM is about 2 GB and `--jobs 1` is required.
+
+### What is OPEN
+
+1. **MEDIUM — Customer Directory cohort: the filter and the displayed value can disagree.** Found late on 21-Sep. The directory's cohort **filter** and the cohort **shown on the row** use **two different identity computations**, so for a **scope-limited viewer** a row can be selected by one cohort and labelled with another. **Another agent was working on it as this file was updated, and that outcome could not be seen from here — so it is recorded as OPEN and may already have been resolved after this was written.** Check the tree (`backend/src/services/crmCustomer.service.js`, the cohort SQL and the per-row `cohortFor`) and the session notes before doing anything to it. It is not a money figure, but the New-vs-Existing split is what OB-22 puts on the Sales Dashboard, so settle it before anyone quotes those counts.
+
+2. **The database suites that did not run on 21-Sep** — about **34** of the **50** `backend/test/*.postgres.test.js` suites. **Why: the cluster crashed at 17:33 IST** (step 0). **16 ran and were green.** The rest last passed in earlier sessions; that is all that can honestly be said about them.
+
+3. **The browser fixtures that did not run on 21-Sep** — **15** of the **114** non-baseline `web/test/*.browser.mjs` fixtures ran and were green; the other **99** did not. Reason: memory allows only one browser at a time, and the day ran out. Expect roughly 5–9 hours for the full sweep. Fixtures need playwright from `SUNAAR_QA_NODE_MODULES` (**open item U123**). **Baseline failures must be kept separate from introduced ones.** Also still unsettled by an independent re-run: the **four dashboard fixtures repaired on 20-Sep** (§6).
+
+4. **OQ-17 — production nginx and `/uploads`. Needs production access; nobody here can answer it.** What must be confirmed **in writing** by whoever can read the live nginx configuration: **(a)** production nginx has **no** `location /uploads` block serving files from disk, and **(b)** both **`/uploads`** and **`/api/photos`** are proxied to the Node app, so the app's signed-link check actually runs. Only **pre-May-2026** vendor product photos still sit on disk; everything newer is **BYTEA in the database** (`vendors.product_photos.file_data`) and cannot be reached that way at all. **The owner deferred the permanent backfill on 20-Sep (“not now”)**, so the nginx answer is the whole of the control today. Until it is answered, **assume the on-disk photos are reachable by anyone holding a URL.**
+
+5. **U266 — the owner still owes one sample reception (walk-in) register page**, as Excel or a photo with names and phone numbers hidden. **Until it arrives the importer cannot be matched to the real document**, so every register column meaning stays provisional and the import keeps its column-matching step, labelled as such.
+
+6. **The owner's three answers needed before deploy day** (they are step 3 of the deploy checklist):
+   - the **`SALES_HISTORY_START`** date — *from which date is the sales data in this system complete and trustworthy?* **A guessed date is worse than a blank one.**
+   - the **real first trading date of any showroom whose stock data predates its opening** (`core.branches.opened_on`).
+   - **yes or no: does the daily vendor reminder email start on day one**, or is it held for 24 hours while the order data is checked? Those emails go to people **outside** the company and cannot be taken back.
+
+7. **The cleanup check** — a targeted regression check over everything the cleanup, design and gap work changed, then up to 2 repair rounds. Not run.
+
+8. **Final screenshots — captured, not yet reviewed.** `<this scratchpad>\design-qa\final\` was **counted at 21-Sep 18:15 IST and holds 8 `.png` files plus a `README.md`**: `01-main-dashboard-1440`, `02-main-dashboard-390`, `03-customer-360-1440`, `04-calling-workspace-1440`, `05-calling-workspace-390`, `06-norm-coverage-order-1440`, `06b-norm-coverage-order-drawer-1440`, `07-order-exceptions-1440` — the 7 canvas screens plus one extra drawer capture, all written at 18:09 IST, none empty. **What is still open is the comparison against the approved canvas.** Nobody has looked at these images against it.
+
+9. **Log and tracker** — append “Waves 7-11, cleanup, design QA, the gap fixes and the final check” to `IMPLEMENTATION_LOG_2026-09-14.md` (waves 7–11 were never written); update every row of `MASTER_TRACKER.md` and `SCREEN_COVERAGE.md` (stale header; missing `/stock/norm-coverage/:main`, `/crm/reception-visits` and `/vendors/capacity-review`). **Fix `web/scripts/inventory-routes.mjs` before regenerating** — it rewrites that file wholesale and deletes the hand-written `/vendors/order-exceptions` row. Keep *Implemented* / *Tested locally* / *Verified* distinct and **never claim production verification**.
+
+10. **The owner-answer round, OB-01 … OB-30.** Not started as a round, though **OB-23 is now complete** (§2). `OB-01…OB-23` are in `<previous scratchpad>\cleanup\owner-work-2.json` (decision batches 10–12); `OB-24…OB-30` are in `<this scratchpad>\state\owner-work-3.json` (batch 13). A ready workflow script for the first set is `<previous scratchpad>\sunaar-owner-round.js`. **OB-22** (new vs existing customer business) is the other new capability — see §6.
+
+11. **Tell the owner, in Hinglish, what to do next:** the deploy checklist in the handover, **starting with step 1, which is a blocker — copy the working tree to the server, do NOT `git pull`** (see the next block); the three answers only they can give (item 6 above, plus the thank-you go-live date and the Kitty field meanings); the questions only the server person can answer in writing (**OQ-17 first**); and the one thing they still owe (**U266**).
+
+### The git position — re-measured 21-Sep, and it is the deploy blocker
+
+- Branch **`backup/2026-09-21-erp-rebuild`**. **No upstream. Never pushed.** (`git rev-parse --abbrev-ref --symbolic-full-name @{u}` → *fatal: no upstream configured*; `git merge-base --is-ancestor HEAD origin/main` → false.)
+- Remote `origin` = `https://github.com/vipin-anvatrix/Sunaar-The-Jeweller-ERP.git`; its `main` is still at **`e3b864e` (7-Sep-2026)**. **GitHub therefore has none of this work.**
+- `backend/db/migrations/` holds **25** files: **23 tracked, 2 untracked** — `2026_09_25_customer_identity_links.sql` and `2026_09_26_shared_mobile_rule.sql`. **Both are in `migrate.js`'s run list.**
+- **~247 files are still uncommitted** in the working tree (171 modified, 76 untracked).
+- `backend/db/migrate.js` now runs **38** files (**15** base schema files + **23** `migrations/` entries). It was **36**.
+- Of those 38, only **19** exist in `origin/main`, and **`origin/main`'s own `migrate.js` lists just 16 files**. So **a `git pull` deploy delivers effectively the old application on top of a database the new code cannot use**, and `migrate.js` line **111** (`if (!fs.existsSync(fullPath)) continue;`) **skips a missing file in complete silence, no warning, exit code 0**. If `session_version` is missing, **nobody can log in at all** — `backend/src/middleware/auth.middleware.js:53` reads it on every request.
+
+**Copy the working tree to the server. Do not `git pull`.**
+
+### Carried forward from 20-Sep — still true, do not repeat or re-open
+
+- **Already done, do not repeat:** `state/owner-batch-13.md` and batch 14 are appended to `OWNER_DECISIONS_2026-09-14.md`. **Batches 1–14 are complete in that file.** Do not append them again.
+- **Two sweep items remain open, both optional by their own instruction text, both waiting on the design owner:** `DESIGN-R3-G1-FU7` and `DESIGN-R3-G3-FU4`. **Neither is a defect** — FU7's actual defect is already fixed by the static toolbar, and FU4 was never asked for by the audit. **Ask the owner before closing either.**
+- The **12 sweep refs routed into the final-check phase** are listed in `<this scratchpad>\RESUME.md`, section “IMPORTANT routing”. Carry them into whatever runs the rest of the final check.
+- The 15 gap fixes were built in five file-disjoint groups (`GAPG1-payroll`, `GAPG2-stock`, `GAPG3-crm`, `GAPG4-shell`, `GAPG5-phone`) with progress notes in `<this scratchpad>\gap-progress-GAPG*.md`. Ranking: `state/gaps-ranked.json`; buildable items: `state/gap-work.json`. **Three of them the owner answered in batch 14: GAP-04, GAP-13 and GAP-15.**
+- A breakage recorded on 20-Sep — `backend/test/crmRemainingPagination.test.js` tests 4 and 5 asserting a `LIMIT 10` that the GAP-04 fix removed — **is no longer present**: the 21-Sep full backend run covered all 154 files with **0 failures**. Do not go looking for it.
 
 ## 3b. Live state
 
 > **READ THIS PART, NOT THE AUTO BLOCK BELOW IT.** A leftover copy of `live-state.mjs` from the **previous** session's scratchpad is still running on this machine and rewrites everything between the `LIVE-STATE` markers every few minutes, with the state of run `wf_86179c46-91b` — a run that belongs to the previous session and stopped mid-sweep on 20-Sep. It is stale by a whole phase and it cannot be edited in place: anything written inside those markers is overwritten. Nobody stopped it, because it was not this session's process to stop. The state below is hand-written and survives.
 
-**Hand-written 2026-09-20, late evening IST, by the deploy-and-handover phase of run `wf_79e893f4-713`. Session `68e4b047-84c6-42e2-89cc-851f509d3289`. Nothing committed, nothing reverted, nothing deployed.**
+**Hand-written 2026-09-20 and brought up to date 2026-09-21, evening IST. Session `68e4b047-84c6-42e2-89cc-851f509d3289`. Nothing committed, nothing reverted, nothing deployed.**
 
-**Phases**
+**Phases (state at 21-Sep evening)**
 - **Sweep**: FINISHED (sessions 1–3, four adversarial reviews, one fix round). Two optional items left with the design owner.
 - **Gap hunt**: FINISHED — 27 findings raised, 12 refuted by an adversarial verifier, **15 survived**.
-- **Gap fixes**: **RUNNING** in `wf_bc675a9c-d82`, five groups. Two reviewers have already returned findings (payroll 4, stock 6) and repairs are in progress. **Nothing in that batch is proven.**
-- **Deploy research and handover**: FINISHED in `wf_79e893f4-713` — `HANDOVER_2026-09.md` written, with the 19-step deploy checklist.
-- **Cleanup check**: not started
-- **One full final check**: not started — about 5–9 hours (45 PostgreSQL suites on fresh databases, 108 browser fixtures one at a time)
-- **Screenshots (7 screens)**: not started
-- **Owner round OB-01 … OB-30**: not started
-- **Log / tracker / SCREEN_COVERAGE**: not started
+- **Gap fixes** (`wf_bc675a9c-d82`, five groups): **state not confirmable from here.** It was running on 20-Sep. **Read its journal before assuming anything about it** (§5) and treat anything unproven as unproven.
+- **Deploy research and handover**: FINISHED in `wf_79e893f4-713`; `HANDOVER_2026-09.md` written 20-Sep and **corrected 21-Sep**.
+- **Cleanup check**: not started.
+- **The one full final check**: **PARTLY RUN on 21-Sep.** Backend offline suite (full, twice), web unit tests and `npx vite build` all passed. **16 of 50** PostgreSQL suites and **15 of 114** browser fixtures ran. **The remainder did not** — the cluster crashed at 17:33 IST (§3 step 0). Budget 5–9 hours for the rest.
+- **Screenshots (7 screens)**: **CAPTURED** 21-Sep into `<this scratchpad>\design-qa\final\` — 8 PNGs counted at 18:15 IST. **Not yet compared against the canvas.**
+- **Owner round OB-01 … OB-30**: not started as a round; **OB-23 is complete**.
+- **Log / tracker / SCREEN_COVERAGE**: not started.
 
-**Measured in the tree on 20-Sep:** 144 `backend/test/*.test.js` files (45 of them `*.postgres.test.js`), 68+5 web unit files, 109 `web/test/*.browser.mjs` of which 1 is a baseline → **108 to run**. `backend/db/migrate.js` applies **36** files. **17 of the 23 files in `backend/db/migrations/` are untracked in git** — that is deploy-checklist step 1, and it is a blocker.
+**Re-measured in the tree on 21-Sep** (the 20-Sep figures are in brackets, so an older quote can be recognised rather than trusted): **154** `backend/test/*.test.js` files [144], of which **50** are `*.postgres.test.js` [45]; **72 + 5** web unit files [68 + 5]; **115** `web/test/*.browser.mjs` [109], of which 1 is a baseline (`training-session-protocol-baseline.browser.mjs`) → **114 to run** [108]. `backend/db/migrate.js` applies **38** files [36].
 
-**Last full local run (20-Sep):** backend suite 1193 pass / 0 fail / 211 skip (every skip a suite whose own `*_TEST_URL` was not supplied), 0 blocked network attempts, 0 blocked `.env` reads. Web unit 494–510 pass / 0 fail. All LOCAL, on the disposable loopback PostgreSQL with fixture data.
+**Last full local run (21-Sep):** backend offline suite **154 files, 1245 pass / 0 fail / 245 skip**, 0 blocked network attempts, 0 blocked `.env` reads, exit 0 — **run twice, by two different agents, same result**. Web unit **549 pass / 0 fail**. `npx vite build` exit 0. 16 PostgreSQL suites and 15 browser fixtures green. All LOCAL, on the disposable loopback PostgreSQL with fixture data. **The 20-Sep run (backend 1193 pass / 0 fail / 211 skip, web unit 494–510 pass) is superseded by this one.**
 
 <!-- LIVE-STATE:START -->
 _Auto-updated by `scratchpad/live-state.mjs`. Written 2026-09-20 18:34 UTC. Journal last write: 2026-09-20 04:49 UTC. If this stamp is hours old, the session that ran the workflow has stopped — read the journal yourself (§5)._
@@ -107,7 +165,11 @@ C:\Users\samir\AppData\Local\Temp\claude\d--Apps-Sunaar-The-Jeweller-ERP\68e4b04
 | `state/deferred-to-owner-round.json` | the 7 refs superseded by owner batches 10–12, routed to OB-xx instead |
 | `state/journal-item-notes.json`, `journal-followups-bylabel.json` | every item outcome and follow-up extracted from the previous session's journal (720 refs) |
 | `gap-progress-GAPG*.md` | live progress notes from the five gap-fix groups |
-| `evidence*/` | per-run evidence the gap agents wrote |
+| `*-progress.md` | **one progress file per agent that worked on 21-Sep** — `check-progress.md`, `cohortfix-progress.md`, `docs1-progress.md`, `docs2-progress.md`, `final-progress.md`, `owner-progress-OBG*.md`, `owner-progress-covfix.md`, `shots-progress.md`, `sweep-progress.md`, `gap-progress-GAPG*.md`. **Read these to find out what an agent actually did when its run is not otherwise recorded** |
+| `evidence-finalfix/` | **21-Sep**: the implementing agent's evidence for the CRM identity / relationship-owner / cohort work — browser JSON, `.out` logs and PNGs at 360 / 390 / 1440 |
+| `evidence-review/` | **21-Sep**: the independent reviewer's own re-run of the same checks — `customer-directory`, `crm-registers` and `customer360-identity` |
+| `design-qa/final/` | **21-Sep**: the 7 final canvas screenshots. **8 PNGs plus a `README.md`, counted at 18:15 IST.** They are a record only — **nobody has compared them against the approved canvas yet** |
+| `evidence*/` (the rest) | per-run evidence the gap and owner-round agents wrote (`evidence-gapg*`, `evidence-obg3fix*`, `obg1-evidence*`, `obg5-evidence*`, `review-evidence*`, …) |
 | `deploy/` | the deploy research phase's own notes (file hashes taken before and after, the environment-variable inventory) |
 | `backend-test.log` | the 20-Sep full backend run |
 
@@ -127,7 +189,7 @@ C:\Users\samir\AppData\Local\Temp\claude\d--Apps-Sunaar-The-Jeweller-ERP\8c7f613
 | `cleanup/owner-questions-triage.{json,md}` | the 29 owner questions and their answers |
 | `design-qa/owner-answers.md` | **the owner's design answers; design agents read this file** |
 | `design-qa/deviations.json`, `design-qa/owner-flagged.txt` | all 132 design deviations, with the owner-flagged ones |
-| `design-qa/<screen>/canvas.png`, `app.png` | canvas vs real screenshots per screen |
+| `design-qa/<screen>/canvas.png`, `app.png` | canvas vs real screenshots per screen, from the **audit** rounds. **The FINAL screenshots are not here** — they go into this session's scratchpad, `design-qa/final/` (§4a) |
 | `design-canvas/` | the approved canvas (HTML), its token sheet and build script |
 | `packages/*.json`, `packages/_index.json` | the 83 package specs with owner_resolution and integration_notes |
 | `snapshots/<PACKAGE or GROUP>/` | pre-change copies of every file each package or group edited (use `git diff --no-index` against them) |
@@ -160,7 +222,7 @@ node snapdiff.mjs "CLEANUP-R1-G"     # what changed against a group's snapshots
 | `wf_83a05619-982` | `68e4b047-…` (this one) | `sunaar-sweep-finish` — take stock (9 read-only) → sweep → 4 adversarial reviews → fix | finished |
 | `wf_a013d6c5-303` | this one | sweep continuation — the last 18 refs | finished |
 | `wf_959bbb48-101` | this one | the verified gap hunt — 10 read-only lenses, every finding put to an adversarial verifier | finished, 15 gaps survived |
-| `wf_bc675a9c-d82` | this one | the 15 gap fixes, five file-disjoint groups | **running** |
+| `wf_bc675a9c-d82` | this one | the 15 gap fixes, five file-disjoint groups | was **running** on 20-Sep; **final state not confirmed** — read the journal |
 | `wf_79e893f4-713` | this one | deploy research (migrations, config, post-deploy), two order verifiers, then this handover | finished |
 
 The previous session's earlier runs (`wf_13ef9f5c-b9a`, `wf_32a7ed1b-91d`, `wf_4050df5a-a45`, `wf_4817d9db-476`, `wf_7d2c28a8-348`, `wf_8200709a-48e`, `wf_8f8f53fd-bfb`, `wf_968cdfe0-a6b`, `wf_9809bbc8-48f`) are the waves and earlier phases; their journals are under the previous session's id.
@@ -173,6 +235,8 @@ The previous session's earlier runs (`wf_13ef9f5c-b9a`, `wf_32a7ed1b-91d`, `wf_4
 ## 6. Open items (what the sweep and the checks must close)
 
 **Four browser fixtures were deliberately red** because the design work changed what they assert: `web/test/dashboard.browser.mjs`, `web/test/dashboard-design-qa.browser.mjs`, `web/test/dashboard-definitions.browser.mjs`, `web/test/showroom-target-table.browser.mjs`. **Sweep session 3 repaired all four and reports them green — but nobody has independently re-run them.** The correctness reviewer could not: the port it needed was held by a process it was not allowed to kill, so it checked only by reading the diffs. Two of the four (`dashboard-definitions`, `showroom-target-table`) had already been re-pointed in the tree at 18:20–18:34 before that session started. **Treat all four as repaired-but-unconfirmed until the one full final check settles them**, and carry the 12 sweep refs routed into that phase (`RESUME.md`, "IMPORTANT routing"). Never weaken or delete a test.
+
+**OPEN as of 21-Sep evening — MEDIUM, Customer Directory cohort.** The directory's cohort **filter** and the cohort **displayed on the row** use **two different identity computations** and can disagree for a **scope-limited viewer**. Another agent was working on it when this file was updated; **that outcome could not be seen from here, so it is recorded as open and may already have been resolved.** Verify in `backend/src/services/crmCustomer.service.js` before touching it.
 
 **Blocked or partial items** (the sweep agent has the full notes; each needs a file outside its group's allowed list):
 
@@ -204,4 +268,5 @@ The previous session's earlier runs (`wf_13ef9f5c-b9a`, `wf_32a7ed1b-91d`, `wf_4
 - Design tokens live in `web/src/styles/theme.css` (Pearl & Platinum). Oswald is the only font. Gold is for actions only.
 - Antique and PJWS are ONE category. FTD means "For The Day". The Kitty headline is gross new Kitty value.
 - Missing data is never shown as zero. Pagination is fixed at 15 rows. Exports carry a "Report info" sheet or a `# ...` CSV preamble (added in wave 7).
+- **A NEW database needs three migrations that were never on the list (GAP-12).** `migrations/2026_05_28_inventory_parity.sql`, `2026_05_28_stock_uk_branch_fix.sql` and `2026_05_28_analytics_ledger.sql` are now registered in `backend/db/migrate.js` (after `schema.sql`, the ledger file before `2026_09_23_ledger_sync_log_partial.sql`). They are `IF NOT EXISTS` inside `BEGIN/COMMIT`, so they are no-ops against the live database, which already has them. Without them a rebuilt database has no stock sync log, no system flags, no per-day sync, no branch heal queue and no ledger tables, and the stock import fails on its very first run, because `stockStorage.service.js` inserts against the WIDENED stock key `(snapshot_date, _tag_id, _branch_id)` that only the uk fix creates. `backend/test/migrationCoverage.test.js` fails if any `.sql` file stops being registered. The same deploy also creates `idx_stock_category_upper` on `inventory.stock_snapshots ((UPPER(BTRIM(_category))))` from `schema.sql`, which keeps the GAP-06 category delete/rename guard off a full scan of the largest table in the database while it holds the category row `FOR UPDATE`.
 - The owner hand-edited the vendor-order files on 18-Sep (`vendorOrder.service.js`, `vendorOrder.api.js`, `NormOrderDrawer.jsx`, `VendorCartDrawer.jsx`, the dispatched migration, `vendors-schema.sql` and their tests). Treat that content as their intent; never revert it.

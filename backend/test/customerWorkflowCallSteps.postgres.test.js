@@ -42,6 +42,10 @@ const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE
     CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since FROM core.branches b;
     CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,emp_code TEXT,is_active BOOLEAN,role TEXT,branch_id INTEGER,branch_ids INTEGER[]);
     CREATE TABLE crm.customers(id BIGINT PRIMARY KEY,branch_id INTEGER,cust_id TEXT,unique_customer_id TEXT,name TEXT,mobile TEXT,rso_emp_code INTEGER,
+        /* created_date: the date this showroom's customer ID was created - production
+           has it (crm-schema.sql:48) and crm.v_customers exposes it (:247). The calling
+           path reads it for "customer since" (OWNER_DECISIONS batch 10). */
+        created_date DATE,
         rso_name TEXT, birthday DATE, anniversary DATE, corrected_birthday DATE, corrected_anniversary DATE, last_synced_at TIMESTAMPTZ DEFAULT NOW(),
         contact_restriction TEXT NOT NULL DEFAULT 'unknown', contact_restriction_reason TEXT, contact_restriction_source TEXT,
         contact_restriction_updated_at TIMESTAMPTZ, contact_restriction_updated_by_type TEXT, contact_restriction_updated_by_id INTEGER,
@@ -49,7 +53,7 @@ const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE
         CONSTRAINT customers_contact_restriction_check CHECK (contact_restriction IN ('unknown','allowed','do_not_call','do_not_contact')));
     CREATE VIEW crm.v_customers AS
         SELECT c.id, c.branch_id, b.code AS branch_code, b.name AS branch_name, c.cust_id AS customer_id, c.name AS customer_name,
-               c.unique_customer_id, c.mobile, c.rso_name, c.rso_emp_code, c.last_synced_at
+               c.unique_customer_id, c.mobile, c.rso_name, c.rso_emp_code, c.last_synced_at, c.created_date
           FROM crm.customers c LEFT JOIN core.branches b ON b.id = c.branch_id;
     CREATE OR REPLACE FUNCTION crm.occurrence_on(occasion_date DATE, occasion_year INTEGER)
     RETURNS DATE LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $occurrence_on$
@@ -83,6 +87,10 @@ const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE
     INSERT INTO crm.customers (id, branch_id, cust_id, unique_customer_id, name, mobile, rso_emp_code) VALUES
         (50,7,'0012','7/0012','Synthetic customer','9876543210',123),
         (60,7,'0060','7/0060','Legacy customer','9123400000',777);
+    /* The two seeded customers were created before the 2026-09-13 bill below, so
+       "customer since" has a real date to read rather than only the NULL path. */
+    UPDATE crm.customers SET created_date = DATE '2024-04-02' WHERE id = 50;
+    UPDATE crm.customers SET created_date = DATE '2019-11-21' WHERE id = 60;
     INSERT INTO crm.customers (id, branch_id, cust_id, unique_customer_id, name, mobile, rso_emp_code, contact_restriction, contact_restriction_reason,
         contact_restriction_source, contact_restriction_updated_at, contact_restriction_updated_by_type, contact_restriction_updated_by_id)
         VALUES (70,7,'0070','7/0070','Opted-out customer','9000000070',123,'do_not_contact','Asked not to be called','follow_up_action',NOW(),'employee',20);

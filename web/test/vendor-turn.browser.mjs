@@ -462,7 +462,7 @@ try {
     listMode = 'fail500';
     await minPieces.fill('250');
     const filterAlert = vtx().getByRole('alert').first();
-    await filterAlert.getByText('Could Not Load Records', { exact: true }).waitFor({ timeout: 20000 });
+    await filterAlert.getByText('Could not load records', { exact: true }).waitFor({ timeout: 20000 });
     assert.equal(
         await vtx().getByText('Synthetic vendor alpha', { exact: true }).count(), 0,
         'A failed load under new filters never leaves the previous filters’ rows on screen.',
@@ -505,7 +505,7 @@ try {
     await freshPage();
     await open();
     const loadAlert = vtx().getByRole('alert').first();
-    await loadAlert.getByText('Could Not Load Records', { exact: true }).waitFor({ timeout: 20000 });
+    await loadAlert.getByText('Could not load records', { exact: true }).waitFor({ timeout: 20000 });
     await loadAlert.getByText('Vendor turn is unavailable right now.', { exact: true }).waitFor();
     assert.equal(await toasts(), 0, 'A failed first load is shown once, inline, with no toast.');
     listMode = 'ok';

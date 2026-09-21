@@ -74,39 +74,62 @@ test('desktop-1-1: the category tile is a plain surface, not a wash of its categ
 
 test('mobile-39-7: the redeemed meaning appears only when the API says the source is available', () => {
     const parts = jsx(dashboardParts);
-    assert.match(parts, /title="Linked invoice sales" meta=\{linked\?\.available === true \? 'Redeemed into bills' : undefined\}/,
-        'the Sales dashboard card states the meaning only when the source is available');
-    assert.doesNotMatch(parts, /Kitty value redeemed into invoices/, 'the unconfirmed meaning is not stated unconditionally');
-    assert.match(jsx(dashboard), /sub=\{linkedAvailable \? linkedNote : undefined\}/, 'the Main dashboard card does the same');
-    assert.doesNotMatch(jsx(dashboard), /Kitty value redeemed into invoices/);
+    /* RETARGETED 21-Sep-2026 (OB-26 step 3): KittyOverview, the Sales
+       Dashboard's own Kitty card, was DELETED once both dashboards moved onto
+       the shared KittyMtd. The rule this test exists for is unchanged and is
+       now asserted once, against the one card both pages mount. */
+    const kittyMtd = /export const KittyMtd = [\s\S]*?\n\};/.exec(parts);
+    assert.ok(kittyMtd, 'the shared KittyMtd exists');
+    assert.doesNotMatch(parts, /KittyOverview/, 'and the retired second Kitty card is gone');
+    assert.match(kittyMtd[0], /const linkedLabel = linkedAvailable \? 'Redeemed into bills' : 'Linked invoice sales';/,
+        'the card states the meaning only when the source is available');
+    assert.match(jsx(kittyMtd[0]), /sub=\{linkedAvailable \? linkedNote : undefined\}/, 'and its sub-line likewise');
+    assert.doesNotMatch(jsx(parts), /Kitty value redeemed into invoices/, 'the unconfirmed meaning is not stated unconditionally');
     /* The source field names stay, because their meanings are still unconfirmed. */
     for (const field of ['pre_value_total', 'net_value_total', 'collection_value']) {
         assert.match(parts, new RegExp(escape(field)), `${field} keeps its source field name`);
     }
-    /* The Kitty card shows no bill count at all: the canvas's '58 bills' has no
-       source, and the only bill figure in this module is the sales one, which is
-       guarded by countText (unknown reads 'No data', never 0). */
-    const kitty = /export const KittyOverview = [\s\S]*?\n\};/.exec(parts);
-    assert.ok(kitty, 'KittyOverview exists');
-    assert.doesNotMatch(kitty[0], /\.bills\b|plural\(/, 'the Kitty cards read no bill count from the payload');
-    assert.doesNotMatch(kitty[0], /\d+\s*bills/, 'and print no bill count');
+    /* RETARGETED, and the premise really did change with the owner's decision:
+       the retired KittyOverview printed NO bill count at all, while the shared
+       KittyMtd both dashboards now mount carries the linked-invoice bill count
+       that the payload actually reports. What must never come back is the
+       canvas's invented '58 bills', so what is pinned is that the only bill
+       figure is the payload's, guarded by isCount (unknown is simply omitted,
+       never 0), and that no bill count is ever written as a literal. */
+    assert.match(kittyMtd[0], /isCount\(linked\?\.bills\) \? \[plural\(linked\.bills, 'bill'\)\] : \[\]/,
+        'the only bill figure is the payload\'s linked-invoice count, and it is guarded');
+    assert.doesNotMatch(kittyMtd[0], /\d+\s*bills/, 'no bill count is ever printed as a literal');
+    assert.doesNotMatch(kittyMtd[0], /\|\|\s*0\b|\?\?\s*0\b/, 'and nothing unknown falls back to 0');
 });
 
 /* ── D-Main-Dashboard-mobile-39-21 ────────────────────────────────────── */
 
 test('mobile-39-21: the Kitty sync stamp is a provenance chip on both dashboards', () => {
     const parts = jsx(dashboardParts);
-    assert.match(parts, /className="sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--provenance"[\s\S]{0,120}data-kitty-synced=/,
-        'the Sales dashboard renders the stamp as the shared provenance chip');
+    /* RETARGETED 21-Sep-2026: OB-26 step (3) deleted KittyOverview, whose chip
+       was written inline. The shared KittyMtd both dashboards mount renders the
+       stamp through one StatusChip whose DEFAULT tone is provenance, so the
+       same rule is read in two pieces: the chip's classes, and the stamp going
+       through it. One chip definition is stronger than two inline copies. */
+    assert.match(parts, /const StatusChip = \(\{ tone = 'provenance', children, \.\.\.rest \}\) => \(/,
+        'the shared chip defaults to the provenance tone');
+    assert.match(parts, /className=\{`sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--\$\{tone\}`\}/,
+        'and carries the shared chip classes');
+    assert.match(parts, /<StatusChip data-kitty-synced=\{synced \? 'yes' : 'no'\}>/,
+        'both dashboards render the Kitty stamp as that chip');
     assert.match(parts, /import '\.\/sales-reporting-filters\.css';/, 'and imports the stylesheet that chip needs');
-    /* The muted note must not carry the stamp as a sentence any more. */
-    const note = /<p className="dbx-report-note">([\s\S]*?)<\/p>/.exec(parts);
-    assert.ok(note, 'the Kitty report note exists');
-    assert.doesNotMatch(note[1], /Kitty synced|sync time unavailable/, 'provenance left the muted sentence');
+    /* The muted note must not carry the stamp as a sentence any more. Since
+       OB-26 step (3) deleted KittyOverview there is no muted Kitty note left in
+       this module at all, so the assertion is made over every note it still
+       has: none of them may carry the stamp. */
+    for (const note of parts.matchAll(/<p className="dbx-report-note[^"]*">([\s\S]*?)<\/p>/g)) {
+        assert.doesNotMatch(note[1], /Kitty synced|sync time unavailable/, 'provenance left the muted sentence');
+    }
     /* Same words and the same tone as the Main dashboard's own stamp. */
     assert.match(parts, /Kitty synced \$\{synced\}/);
     assert.match(parts, /'Kitty sync time unavailable'/);
-    assert.match(jsx(dashboard), /data-kitty-synced=\{synced \? 'yes' : 'no'\}/);
+    /* OB-26: the Main Dashboard's own stamp is now the shared KittyMtd's. */
+    assert.match(jsx(parts), /data-kitty-synced=\{synced \? 'yes' : 'no'\}/);
 });
 
 /* ── D-Main-Dashboard-desktop-1-11 ────────────────────────────────────── */

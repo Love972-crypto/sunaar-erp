@@ -77,7 +77,11 @@ const profileBody = () => {
             as_of: { date: '2026-09-14', at: '2026-09-14T06:00:00Z', timezone: 'Asia/Kolkata' },
             purchase: { status: 'ok', eligible_bill_count: 2, eligible_net: '320.00', average_bill_value: '160.00',
                 last_bill: { unique_bill_id: '2025/999/1949', invoice_no: '1949', purchase_date: '2026-01-11', net: '220.00' } },
-            kitty: { status: 'ok', basis: 'source_account_snapshots', accounts_total: 3, accounts_active: 1, accounts_closed: 2, accounts_in_latest_snapshot: 1 },
+            /* OB-18 (1), owner 20-Sep-2026: "Kitty paid to date" is CALCULATED
+               (installment amount x paid installments) over the accounts that
+               carry both fields — here all 3 — and never a source figure. */
+            kitty: { status: 'ok', basis: 'source_account_snapshots', accounts_total: 3, accounts_active: 1, accounts_closed: 2, accounts_in_latest_snapshot: 1,
+                paid_to_date: '84000.00', paid_to_date_accounts: 3, paid_to_date_basis: 'installment_amount_times_paid_installments' },
             bills: { status: 'ok', sale_bills_total: 3 },
             payments: { status: 'ok', documents_total: 3 },
             follow_up: {
@@ -244,9 +248,14 @@ try {
         assert.ok(refresh.width >= 43.5 && refresh.height >= 43.5, `Refresh is 44 × 44 (${refresh.width} × ${refresh.height})`);
         assert.equal(await header().getByRole('button', { name: 'Open follow-ups', exact: true }).count(), 1, 'Open follow-ups follows the actions');
 
-        /* web-2: ten facts; five columns on desktop, two on phones. */
+        /* web-2: five columns on desktop, two on phones.
+           PREMISE UPDATED 21-Sep-2026, owner-approved (OB-19): the identity
+           facts gained an ELEVENTH, "WhatsApp consent" - consent is assumed
+           for every customer and is stated as an assumption, never as a
+           recorded consent. The grid shape is unchanged. */
         const facts = header().locator('.customer360-facts--identity');
-        assert.equal(await facts.locator('dt').count(), 10);
+        assert.equal(await facts.locator('dt').count(), 11);
+        assert.equal(await facts.locator('dt', { hasText: /^WhatsApp consent$/i }).count(), 1);
         const columns = await facts.evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length);
         if (width >= 1024) assert.equal(columns, 5, 'Five fact columns on desktop');
         if (width < 768) assert.equal(columns, 2, 'Two fact columns on phones');
@@ -310,7 +319,16 @@ try {
         assert.match(kittyText, /KT-QA-1187\s+Active/i);
         assert.match(kittyText, /7 of 11 installments paid \(source\) · maturity 01-Mar-2026/);
         assert.match(kittyText, /KT-QA-0921\s+Closed[\s\S]*Closed 01-Feb-2025/i);
-        assert.doesNotMatch(kittyText, /₹|paid to date|due on|overdue|redeem/i, 'No Kitty amount or unconfirmed figure');
+        /* OB-18 (1), owner 20-Sep-2026: the 19-Sep hold on every Kitty amount
+           (D-Customer-360-profile-web-5) is lifted for exactly ONE figure —
+           "Kitty paid to date" = installment amount x paid installments — and
+           it must say it is calculated, never a source figure. Amount due,
+           overdue installments and redeemed-into-bill stay held back, and the
+           per-account lines still carry no amount at all. */
+        assert.match(kittyText, /Kitty paid to date\s+₹[\d,]+\s+Calculated from installments/i);
+        assert.doesNotMatch(kittyText, /due on|overdue|redeem/i, 'No unconfirmed Kitty figure');
+        const kittyAccountsText = (await kittyCard.locator('li').allInnerTexts()).join(' | ');
+        assert.doesNotMatch(kittyAccountsText, /₹|paid to date/i, 'the per-account lines carry source facts only');
 
         /* web-6: no negative zero anywhere on the profile. */
         assert.doesNotMatch(await page.locator('main').innerText(), /-₹0\b|−₹0\b/);

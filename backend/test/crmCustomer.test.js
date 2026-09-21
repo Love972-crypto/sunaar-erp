@@ -4,11 +4,12 @@ import fs from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
 import { getCustomer, getCustomerCoverage, getCustomerDirectory, getCustomerRecords } from '../src/controllers/crm.controller.js';
 import {
-    buildCustomerScope, buildDirectoryPageStatement, contactMasked, CONTACT_FULL_VALUE_ROLES, COVERAGE_PART_NAMES, customerBill, customerCoverage,
+    buildCustomerScope, buildDirectoryIdentityStatement, buildDirectoryPageStatement, contactMasked, CONTACT_FULL_VALUE_ROLES,
+    COVERAGE_PART_NAMES, customerBill, customerCoverage,
     customerProfileAccess, customerScope, CUSTOMER_ANALYTICS_ROLES, CUSTOMER_PROFILE_ROLE_NAMES, CUSTOMER_PROFILE_ROLES, directory,
     directoryClock, directoryOptions, DIRECTORY_OUTCOMES, FOLLOW_UP_CALL_OUTCOMES, fyBounds, INACTIVE_SHOWROOM_MESSAGE, maskEmail,
-    maskMobile, parseBillId, parseDirectoryFilters, relatedRecords, RELATED_SECTIONS, SCHEME_CALL_OUTCOMES, TIMELINE_ARMS,
-    TIMELINE_ARM_KEYS_WITH_LINKS,
+    maskMobile, ONE_RECORD_BASIS, parseBillId, parseDirectoryFilters, relatedRecords, RELATED_SECTIONS, rollupSetOf, SCHEME_CALL_OUTCOMES,
+    TIMELINE_ARMS, TIMELINE_ARM_KEYS_WITH_LINKS,
 } from '../src/services/crmCustomer.service.js';
 import { resetLinkOverrideCache } from '../src/services/crmLinkOverrides.service.js';
 import {
@@ -19,6 +20,7 @@ import { monthsBefore, observedRecency } from '../src/services/crmCustomerMis.se
 import {
     calendarMonthsBefore, classifyInactivity, effectiveHistoryStart, INACTIVITY_BUCKETS, salesHistoryStartConfig, todayIST,
 } from '../src/services/customerPurchaseHistory.service.js';
+import { linkableMobileValueSql } from '../src/services/mobileIdentity.service.js';
 import { CALL_STATUSES, list as schemeList, currentCycleMonth } from '../src/services/schemeCalling.service.js';
 import { listTasks, taskDetail } from '../src/services/customerWorkflow.service.js';
 import { refreshAnalyticsCache } from '../src/services/paymentsStorage.service.js';
@@ -330,9 +332,23 @@ const fakeResponse = () => ({ statusCode: 200, body: null, status(code) { this.s
 const DIRECTORY_ROW = { id: 501, unique_customer_id: '7/0012', branch_id: 7, customer_id: '0012', match_rank: 0, match_type: 'customer_code' };
 const isPageStatement = (sql) => /segments AS/.test(sql);
 const isDisplayStatement = (sql) => /page_customers AS/.test(sql);
-const directoryResponder = ({ calls, total = 31, roster = [7], failTasks = false, displayRow = {} } = {}) => async (sql, params) => {
+/* OB-23: the page's linked identity (statement 3 of one directory read),
+   recognised by its seed_key CTE. `identityRows` lets a test give a page row
+   linked members, or members it cannot open. */
+const isIdentityStatement = (sql) => /seed_key AS \(/.test(sql);
+const IDENTITY_ROW = { row_key: '7/0012', person_key: 'M:9000000001', members_total: 1, members_in_scope: 1, member_keys: ['7/0012'] };
+const PURCHASE_ROWS = [{ unique_customer_id: '7/0012', eligible_bill_count: 1, first_qualifying_purchase: '2025-05-10',
+    last_qualifying_purchase: '2025-05-10', eligible_net: '10.00' }];
+const directoryResponder = ({
+    calls, total = 31, roster = [7], failTasks = false, displayRow = {}, identityRows = [IDENTITY_ROW], failIdentity = false,
+    purchaseRows = PURCHASE_ROWS,
+} = {}) => async (sql, params) => {
     calls.push({ sql, params });
     if (failTasks && /crm\.customer_tasks/.test(sql)) throw missing('customer_tasks');
+    if (isIdentityStatement(sql)) {
+        if (failIdentity) throw new Error('Synthetic linked-identity failure');
+        return { rows: identityRows };
+    }
     if (/FROM core\.v_active_branches\s+WHERE is_active = TRUE AND id = ANY/.test(sql)) {
         return { rows: params[0].filter((id) => roster.includes(id)).map((id) => ({ id })) };
     }
@@ -344,9 +360,7 @@ const directoryResponder = ({ calls, total = 31, roster = [7], failTasks = false
             created_date: '2024-04-02', bill_count: 2, kitty_status: 'none', callback_state: 'none', history_active_since: '2022-04-01', coverage_gap: false,
             ...displayRow }] };
     }
-    if (/customer_keys AS/.test(sql)) {
-        return { rows: [{ unique_customer_id: '7/0012', eligible_bill_count: 1, first_qualifying_purchase: '2025-05-10', last_qualifying_purchase: '2025-05-10', eligible_net: '10.00' }] };
-    }
+    if (/customer_keys AS/.test(sql)) return { rows: purchaseRows };
     if (/payments\.system_flags/.test(sql)) return { rows: [] };
     if (/sales_bills AS/.test(sql)) return { rows: [] };
     throw new Error(`Unexpected query: ${sql}`);
@@ -400,8 +414,225 @@ test('directory: ranked exact search, whitelisted showrooms and a clamped fixed-
     assert.equal(row.match_type, 'customer_code');
     assert.equal(row.cohort, '2025-05-10' < directoryClock().fyStart ? 'existing' : 'first_observed');
     assert.equal(row.inactivity_bucket, classifyInactivity({ lastQualifyingPurchase: '2025-05-10', asOf: todayIST() }).inactivity_bucket);
-    assert.deepEqual(result.sections, { linked_bills: 'ok', purchase_history: 'ok', callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
+    /* PREMISE UPDATED 21-Sep-2026, owner-approved (OWNER_DECISIONS batch 12,
+       OB-23 clause 5: "the Customer directory ... uses the linked identity"):
+       the cohort column now covers the person, so the read has a third
+       statement - the page's linked identity - and its own section. The money
+       and the inactivity bucket stay per record, and `directory_basis` says
+       which is which on the payload. Nothing was relaxed. */
+    assert.equal(row.cohort_covers, 'linked_showroom_customer_ids_in_viewer_scope');
+    assert.equal(row.cohort_records, 1);
+    assert.equal(row.cohort_records_outside_scope, 0);
+    assert.deepEqual(result.directory_basis, {
+        money: 'this_showroom_customer_id_only',
+        inactivity: 'this_showroom_customer_id_only',
+        cohort: 'linked_showroom_customer_ids_in_viewer_scope',
+        note: 'Figures in this list are for this showroom\u2019s customer ID. '
+            + 'The cohort follows the linked identity, and Customer 360 totals every linked ID you can open.',
+    });
+    assert.equal(result.cohort_period.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+    assert.deepEqual(result.sections, { linked_bills: 'ok', purchase_history: 'ok', cohort_identity: 'ok',
+        callbacks: 'ok', last_outcome: 'ok', unlinked_bill_matches: 'ok' });
     assert.deepEqual(result.unlinked_bill_matches, { status: 'ok', count: 0, bills: [], limit: 10 });
+});
+
+/* ─── OB-23 review fix, 21-Sep-2026: ONE identity resolution ──────────────
+   The adversarial review of 21-Sep found that the Directory's cohort FILTER
+   and the cohort a row DISPLAYS were two different identity computations, and
+   could disagree for a scope-limited viewer:
+
+     - buildDirectoryPageStatement (the filter) passed the viewer's scope as
+       identityGroupCtes' `where`, so the self-join that resolves an admin's
+       'link' override could not SEE an anchor at a showroom outside that
+       scope. The record fell to the "stands alone" arm.
+     - buildDirectoryIdentityStatement (the display) resolved the same anchor
+       over the whole customer table and filtered afterwards.
+
+   Concretely: a branch manager of showroom 7 opens a record an admin linked to
+   an anchor at showroom 8. The filter gave it a person of its own and called
+   it "first observed"; the row displayed the person's real cohort, "existing",
+   because the person also holds a second showroom-7 record that bought years
+   ago. The row was listed under one cohort and printed another.
+
+   The unscoped-then-filter resolution is the authoritative one: identity is a
+   fact about the person, not about who is looking; it is what the other caller
+   of the shared helper already does (crmCustomerMis "New to Sunaar" passes no
+   `where` at all and scopes its bills through the roster); and it is the only
+   one that can produce cohort_records_outside_scope, which the owner requires
+   the row to carry. Scoping the RULE instead drops an admin's explicit
+   correction in silence and then makes a positive claim the data cannot
+   support.
+
+   These two tests need no database. The first pins the STRUCTURE that makes
+   the disagreement impossible; the second proves the MIN-across-linked-records
+   rule and the out-of-scope disclosure through the real assembly code. */
+
+/* The person_key CASE of a generated statement: the text from the last
+   `CASE WHEN` before `END AS person_key`, so the nested mobile CASE inside
+   link_mobile cannot be mistaken for it. */
+const personKeyCase = (sql) => {
+    const end = sql.indexOf('END AS person_key');
+    if (end === -1) return null;
+    const head = sql.slice(0, end);
+    return `${head.slice(head.lastIndexOf('CASE WHEN '))}END AS person_key`;
+};
+const occurrences = (text, needle) => text.split(needle).length - 1;
+
+test('OB-23 review fix: the cohort FILTER and the cohort DISPLAYED are one identity resolution, and the anchor is never hidden by the viewer\'s scope', async () => {
+    const manager = { role: 'branch_manager', account_type: 'employee', sub: 31, branch_ids: [7] };
+    const clock = directoryClock();
+    const filters = parseDirectoryFilters({ cohort: 'existing' });
+    const source = await fs.readFile(new URL('../src/services/crmCustomer.service.js', import.meta.url), 'utf8');
+
+    /* 1. ONE HELPER. crmLinkOverrides.identityGroupCtes is reached from
+       exactly one place in this file - directoryIdentityCtes - and both
+       directory statements go through it. A second call, or a second
+       hand-written resolution, turns this red. */
+    assert.equal(occurrences(source, 'identityGroupCtes({'), 1,
+        'identityGroupCtes is called from exactly one place in crmCustomer.service.js');
+    assert.equal(occurrences(source, 'const directoryIdentityCtes = ('), 1, 'its one wrapper');
+    assert.equal(occurrences(source, 'directoryIdentityCtes({'), 2,
+        'called by exactly the two directory statements - the filter and the display');
+    /* `my_override_action` is the profile's badge for an override recorded on
+       THIS record; it resolves nobody's identity. Any OTHER override_action in
+       this file would be a second hand-written resolution. */
+    assert.deepEqual([...source.matchAll(/\w*override_action/g)].map(([name]) => name)
+        .filter((name) => name !== 'my_override_action'), [],
+    'no second resolution of an override into a person lives in this file');
+
+    for (const scoped of [true, false]) {
+        const user = scoped ? manager : owner;
+        const pageScope = customerScope(user, { alias: 'c', start: 1 });
+        const page = buildDirectoryPageStatement({ filters, scope: pageScope, clock, linkOverrides: true });
+        const identityScope = customerScope(user, { alias: 'c', start: 2 });
+        const identity = buildDirectoryIdentityStatement({
+            rows: [{ unique_customer_id: '7/0012' }], scope: identityScope, linkOverrides: true,
+        });
+        const label = scoped ? 'branch manager' : 'full business';
+
+        /* 2. THE SAME RULE, CHARACTER FOR CHARACTER. Both statements carry
+           exactly one person_key CASE and the two are the same text. This is
+           the assertion the old code failed: the filter said
+           `b.override_action`, the display said `s.override_action`, and they
+           resolved the anchor differently. */
+        assert.equal(occurrences(page.sql, 'END AS person_key'), 1, `${label}: the filter has one person_key CASE`);
+        assert.equal(occurrences(identity.sql, 'END AS person_key'), 1, `${label}: the display has one person_key CASE`);
+        assert.equal(personKeyCase(page.sql), personKeyCase(identity.sql),
+            `${label}: the filter and the display resolve a person with the SAME rule`);
+        /* And it is still OB-23's one hop - one self-join of the base CTE on
+           the anchor, in each statement, never a transitive closure. */
+        for (const [name, sql] of [['filter', page.sql], ['display', identity.sql]]) {
+            assert.equal(occurrences(sql, 'a.id = b.anchor_id'), 1, `${label}: ${name} resolves the anchor one hop`);
+            assert.doesNotMatch(sql, /RECURSIVE/, `${label}: ${name} never resolves identity recursively`);
+        }
+
+        /* 3. THE ANCHOR IS OUTSIDE THE SCOPE. Each statement's population is
+           `its own rows OR the anchors those rows name`, so an anchor at a
+           showroom this viewer cannot open still resolves. */
+        assert.match(page.sql, /scoped_anchor AS \(/, `${label}: the filter names its anchors`);
+        assert.match(page.sql, /OR c\.id IN \(SELECT anchor_id FROM scoped_anchor\)/,
+            `${label}: the filter's population admits an anchor outside the viewer's scope`);
+        assert.match(identity.sql, /seed_anchor AS \(/, `${label}: the display names its anchors`);
+        assert.match(identity.sql, /OR c\.id IN \(SELECT anchor_id FROM seed_anchor\)/,
+            `${label}: the display's population admits an anchor outside the viewer's scope`);
+        /* The anchor CTE is the record's OWN 'link' override, one hop, never a
+           search for anybody who happens to share a number. */
+        for (const sql of [page.sql, identity.sql]) {
+            assert.match(sql, /lo\.entity_type = 'customer_identity' AND lo\.action = 'link'/);
+        }
+
+        /* 4. THE SCOPE STILL GATES THE DATA. The anchor rows gave the rule the
+           anchor's mobile and stop there: no figure is read over a record
+           outside the viewer's scope. */
+        assert.match(page.sql, /identity_member AS \(([\s\S]*?)\n    \)/, `${label}: identity_member is one CTE`);
+        const member = /identity_member AS \(([\s\S]*?)\n    \)/.exec(page.sql)[1];
+        assert.match(member, /JOIN crm\.v_customers c ON c\.id = g\.id\s+WHERE /,
+            `${label}: the filter scopes the records a figure may be read over`);
+        if (scoped) {
+            assert.ok(member.includes(pageScope.sql), `${label}: and it is this viewer's own scope`);
+            assert.ok(identity.sql.includes(`COUNT(*) FILTER (WHERE ${identityScope.sql})::int AS members_in_scope`),
+                `${label}: the display counts the members it may not name`);
+            assert.ok(identity.sql.includes(`array_agg(c.unique_customer_id) FILTER (WHERE ${identityScope.sql})`),
+                `${label}: and names only the ones it may`);
+        }
+    }
+
+    /* 5. THE INVERSE ARM IS PINNED TO THE RULE. The display's manual arm asks
+       "which records link INTO this person?", which the shared CASE cannot
+       answer backwards, so it names the anchor's person itself. It must be the
+       SAME expression as the shared rule's anchor arm, with the base CTE's
+       link_mobile expanded - not a third opinion about what a person is. */
+    const identityScope = customerScope(owner, { alias: 'c', start: 2 });
+    const { sql: identitySql } = buildDirectoryIdentityStatement({
+        rows: [{ unique_customer_id: '7/0012' }], scope: identityScope, linkOverrides: true,
+    });
+    const anchorArm = "COALESCE('M:'||a.link_mobile, 'C:'||a.id::text)";
+    assert.ok(identitySql.includes(anchorArm), 'the shared rule\'s anchor arm');
+    // Replaced through a function: the mobile rule's SQL contains $', which a
+    // string replacement would read as a substitution pattern.
+    assert.ok(identitySql.includes(anchorArm.replace('a.link_mobile', () => linkableMobileValueSql('a.mobile'))),
+        'and the manual arm names the anchor\'s person with that same expression, expanded');
+    /* The automatic side is the bare indexed expression against the key's own
+       suffix, guarded by the key being a mobile key. */
+    assert.match(identitySql,
+        /SELECT DISTINCT person_key FROM page_key WHERE person_key LIKE 'M:%'\) k\s+JOIN crm\.customers c ON right\(/);
+    /* Without the override storage there is nothing to anchor, so no anchor
+       CTE is emitted at all and the read still works on mobile alone. */
+    const noStorage = buildDirectoryIdentityStatement({
+        rows: [{ unique_customer_id: '7/0012' }], scope: identityScope, linkOverrides: false,
+    });
+    assert.doesNotMatch(noStorage.sql, /seed_anchor|v_customer_link_current/);
+    assert.equal(occurrences(noStorage.sql, 'END AS person_key'), 1);
+    assert.doesNotMatch(buildDirectoryPageStatement({ filters, scope: customerScope(owner, { alias: 'c', start: 1 }), clock, linkOverrides: false }).sql,
+        /scoped_anchor/);
+});
+
+test('OB-23 review fix: a scope-limited viewer\'s cohort is the MIN across the linked IDs they can open, and the row says how many they cannot', async () => {
+    const manager = { role: 'branch_manager', account_type: 'employee', sub: 31, branch_ids: [7] };
+    const clock = directoryClock();
+    /* This showroom's record bought only in the current financial year. Read
+       alone it is "first observed"; the person also holds 7/0099, which bought
+       years ago, and a third ID at a showroom this manager cannot open. */
+    const purchaseRows = [
+        { unique_customer_id: '7/0012', eligible_bill_count: 1, first_qualifying_purchase: clock.asOf,
+            last_qualifying_purchase: clock.asOf, eligible_net: '10.00' },
+        { unique_customer_id: '7/0099', eligible_bill_count: 1, first_qualifying_purchase: '2019-05-01',
+            last_qualifying_purchase: '2019-05-01', eligible_net: '40.00' },
+    ];
+    const linked = await withQueries(directoryResponder({
+        calls: [], total: 1, purchaseRows,
+        identityRows: [{ row_key: '7/0012', person_key: 'M:9000000001', members_total: 3, members_in_scope: 2,
+            member_keys: ['7/0012', '7/0099'] }],
+    }), () => directory({ user: manager, q: '0012' }));
+    const [row] = linked.rows;
+    assert.equal(row.cohort, 'existing', 'one linked record\'s earlier purchase decides for the person');
+    assert.equal(row.cohort_covers, 'linked_showroom_customer_ids_in_viewer_scope');
+    assert.equal(row.cohort_records, 2, 'over the two linked IDs this manager can open');
+    assert.equal(row.cohort_records_outside_scope, 1,
+        'and the row SAYS one linked ID is outside their access, rather than dropping it in silence');
+    /* The MONEY on the row stays this showroom record's - the person's other
+       record is never added into it. */
+    assert.equal(row.eligible_net, '10.00');
+    assert.equal(row.eligible_bill_count, 1);
+
+    /* The same data with no linked member is "first observed": the cohort
+       really is being read over the identity, not over this record. */
+    const alone = await withQueries(directoryResponder({
+        calls: [], total: 1, purchaseRows,
+        identityRows: [{ row_key: '7/0012', person_key: 'C:501', members_total: 1, members_in_scope: 1, member_keys: ['7/0012'] }],
+    }), () => directory({ user: manager, q: '0012' }));
+    assert.equal(alone.rows[0].cohort, 'first_observed');
+    assert.equal(alone.rows[0].cohort_records_outside_scope, 0);
+
+    /* A failed identity read falls back to this showroom record and SAYS so -
+       it never guesses a link and never reports a partial set as the whole. */
+    const failed = await quietly(() => withQueries(directoryResponder({ calls: [], total: 1, purchaseRows, failIdentity: true }),
+        () => directory({ user: manager, q: '0012' })));
+    assert.equal(failed.sections.cohort_identity, 'failed');
+    assert.equal(failed.rows[0].cohort_covers, 'this_showroom_customer_id_only');
+    assert.equal(failed.rows[0].cohort_records, 1);
+    assert.equal(failed.rows[0].cohort_records_outside_scope, null, 'never a zero it cannot support');
+    assert.equal(failed.rows[0].cohort, 'first_observed', 'and the fallback is this record alone, stated as such');
 });
 
 test('directory: every unsupported filter, sort, direction, owner or showroom value is a 400 before any query', async () => {
@@ -698,12 +929,22 @@ test('Kitty history matches branch plus exact customer code, preserves leading z
         return { rows: [{ source_record_key: '7/0012/A', scheme_account_no: '00051' }] };
     }, async () => {
         const result = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'kitty', page: 1 });
-        assert.deepEqual(calls[2].params, [7, '0012', 15, 0]);
-        assert.match(calls[2].sql, /k\._branch_id=\$1 AND k\.customer_id=\$2/);
-        for (const field of ['enrollment_date', 'maturity_date', 'account_close_date', 'last_payment_date', 'draw_date']) assert.match(calls[2].sql, new RegExp(`k\\.${field}::text AS ${field}`));
-        for (const field of ['scheme_amount', 'maturity_amount', 'rso_name', 'is_actionable', 'seen_now']) assert.match(calls[2].sql, new RegExp(`k\\.${field}\\b`));
-        assert.match(calls[2].sql, /s\.maturity_amount/, 'the effective (link-aware) Kitty set carries maturity_amount too');
-        assert.doesNotMatch(calls[2].sql, /last_seen_at::text/);
+        /* PREMISE UPDATED 21-Sep-2026, owner-approved (OWNER_DECISIONS batch
+           12, OB-23): the Kitty list covers the LINKED IDENTITY, because the
+           profile's Kitty counts do. It therefore binds (showroom, code)
+           PAIRS, positionally, never branch = ANY() AND code = ANY() - which
+           would pick up a different person who carries one record's code at
+           another record's showroom. The stub answers the identity read with
+           rows that carry no key, so the rollup falls back to this record
+           alone and the set here is one pair. */
+        const page = calls.find(({ sql }) => /LIMIT \$\d+ OFFSET \$\d+/.test(sql));
+        assert.deepEqual(page.params, [[7], ['0012'], 15, 0]);
+        assert.match(page.sql, /\(k\._branch_id, k\.customer_id\) IN \(SELECT p\.b, p\.c FROM unnest\(\$1::int\[\], \$2::text\[\]\) AS p\(b, c\)\)/);
+        const calls2 = { 2: page };
+        for (const field of ['enrollment_date', 'maturity_date', 'account_close_date', 'last_payment_date', 'draw_date']) assert.match(calls2[2].sql, new RegExp(`k\\.${field}::text AS ${field}`));
+        for (const field of ['scheme_amount', 'maturity_amount', 'rso_name', 'is_actionable', 'seen_now']) assert.match(calls2[2].sql, new RegExp(`k\\.${field}\\b`));
+        assert.match(calls2[2].sql, /s\.maturity_amount/, 'the effective (link-aware) Kitty set carries maturity_amount too');
+        assert.doesNotMatch(calls2[2].sql, /last_seen_at::text/);
         assert.equal(result.rows[0].scheme_account_no, '00051');
         assert.equal(result.status, 'ok');
         assert.equal(result.source_field_labels.scheme_amount, 'Scheme amount (source)');
@@ -722,14 +963,21 @@ test('bill records expose all payment modes and calculate net at bill grain', as
     }, async () => {
         const result = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'bills', page: 2 });
         assert.equal(result.pages, 2);
-        assert.deepEqual(calls[2].params, ['7/0012', 15, 15]);
-        for (const mode of ['coa', 'grn', 'ibt', 'sep']) assert.match(calls[2].sql, new RegExp(`b\\.net_${mode} AS ${mode}`));
-        assert.match(calls[2].sql, /b\.gross_invoice_amt-b\.sales_return_value/);
-        assert.match(calls[2].sql, /b\.bill_first_date::text AS bill_first_date/);
-        assert.doesNotMatch(calls[2].sql, /JOIN sales|JOIN payments\.collections|v_transactions/, 'no per-row sale-line lookup');
+        /* PREMISE UPDATED 21-Sep-2026, owner-approved (OWNER_DECISIONS batch
+           12, OB-23): the Bills list covers the LINKED IDENTITY, because the
+           profile's Bills tab count does - a count that did not match its own
+           list would be worse than either. It binds a KEY SET; the stub's
+           identity rows carry no key, so the set here is this record alone. */
+        const page = calls.find(({ sql }) => /LIMIT \$\d+ OFFSET \$\d+/.test(sql));
+        const total = calls.find(({ sql }) => /COUNT\(\*\)::int AS total/.test(sql));
+        assert.deepEqual(page.params, [['7/0012'], 15, 15]);
+        for (const mode of ['coa', 'grn', 'ibt', 'sep']) assert.match(page.sql, new RegExp(`b\\.net_${mode} AS ${mode}`));
+        assert.match(page.sql, /b\.gross_invoice_amt-b\.sales_return_value/);
+        assert.match(page.sql, /b\.bill_first_date::text AS bill_first_date/);
+        assert.doesNotMatch(page.sql, /JOIN sales|JOIN payments\.collections|v_transactions/, 'no per-row sale-line lookup');
         /* OQ-14 (U209): only real sale bills; the count and the page share the predicate. */
-        for (const statement of [calls[1].sql, calls[2].sql]) {
-            assert.match(statement, /WHERE b\.linked_unique_customer_id=\$1 AND b\.sale_net_qty IS NOT NULL/);
+        for (const statement of [total.sql, page.sql]) {
+            assert.match(statement, /WHERE b\.linked_unique_customer_id=ANY\(\$1::text\[\]\) AND b\.sale_net_qty IS NOT NULL/);
             assert.match(statement, /v\.sale_net_qty/, 'the effective bill set carries sale_net_qty');
         }
         assert.equal(result.bill_basis, 'sale_bills_only_payment_documents_under_payments');
@@ -748,7 +996,7 @@ test('bill records expose all payment modes and calculate net at bill grain', as
     resetLinkOverrideCache();
     const sourceOnly = plain.filter(({ sql }) => /FROM payments\.v_bill_net b WHERE/.test(sql));
     assert.equal(sourceOnly.length, 2, 'count and page on the source-only basis');
-    for (const { sql } of sourceOnly) assert.match(sql, /b\.linked_unique_customer_id=\$1 AND b\.sale_net_qty IS NOT NULL/);
+    for (const { sql } of sourceOnly) assert.match(sql, /b\.linked_unique_customer_id=ANY\(\$1::text\[\]\) AND b\.sale_net_qty IS NOT NULL/);
 });
 
 test('payments section lists every recorded document by raw showroom and customer code with signed amounts and an ambiguity flag', async () => {
@@ -1044,11 +1292,38 @@ const PROFILE_TASK_ROW = { open_tasks: 2, overdue_tasks: 1, next_task_due_at: '2
     current_assignee_employee_id: 31, open_tasks_outside_scope: 0,
     action_task_id: 11, action_task_due_at: '2026-09-12T12:30:00.000Z', action_task_reason: 'Synthetic overdue callback',
     action_task_workflow: 'manual_follow_up', action_task_state: 'assigned', action_task_assignee_name: 'Synthetic agent', action_task_overdue: true };
+/* OB-23 (owner 20-Sep-2026): the profile's linked identity — the showroom
+   customer IDs the mobile number linked automatically, plus any admin
+   override. One synthetic group: this record and one other showroom's ID. */
+const LINKED_IDENTITY_ROWS = [
+    { id: 501, unique_customer_id: '7/0012', customer_id: '0012', customer_name: 'Synthetic customer', branch_id: 7, branch_code: 'CHK',
+        branch_name: 'Synthetic showroom seven', created_date: '2024-04-02', rso_name: 'Synthetic RSO', rso_emp_code: 77,
+        link_method: 'self', my_override_action: null, my_override_reason: null, my_override_actor_name: null, my_override_at: null },
+    { id: 902, unique_customer_id: '8/0044', customer_id: '0044', customer_name: 'Synthetic customer', branch_id: 8, branch_code: 'DLK',
+        branch_name: 'Synthetic showroom eight', created_date: '2023-01-09', rso_name: 'Other RSO', rso_emp_code: 88,
+        link_method: 'mobile', my_override_action: null, my_override_reason: null, my_override_actor_name: null, my_override_at: null },
+];
+/* OB-23 review follow-up, 21-Sep-2026: the history-coverage part reads ONE
+   ROW PER LINKED RECORD - (showroom, that record's creation date) pairs - and
+   the weakest record decides, so the completeness test covers exactly the
+   records the purchase figure was read over. `coverageFor` lets a test make
+   one record of the set weak. */
+const COVERAGE_ROW = { active_since: '2022-04-01', coverage_gap: false };
 const profileResponder = ({
     calls, purchase = NO_BILLS, failKitty = false, tasksMissing = false, linksMissing = false, taskRow = PROFILE_TASK_ROW,
-    sharedMobile = 2, failSharedMobile = false,
+    sharedMobile = 2, failSharedMobile = false, linkedIdentityRows = LINKED_IDENTITY_ROWS, failLinkedIdentity = false,
+    coverageFor = () => COVERAGE_ROW,
 }) => async (sql, params) => {
     calls.push({ sql, params });
+    /* OB-23: the linked-identity part, recognised by its link_mobile CTE. */
+    if (/AS link_mobile/.test(sql)) {
+        if (failLinkedIdentity) throw new Error('Synthetic linked-identity failure');
+        if (linksMissing) throw missing('v_customer_link_current');
+        return { rows: linkedIdentityRows };
+    }
+    /* Without the override storage the automatic mobile link still applies on
+       its own; this is that fallback read (crmCustomer autoIdentitySql). */
+    if (/CASE WHEN c\.id = \$1 THEN 'self'/.test(sql)) return { rows: linkedIdentityRows };
     if (/FROM crm\.v_customers c\s+JOIN crm\.customers cu ON cu\.id = c\.id/.test(sql)) return { rows: [PROFILE_IDENTITY] };
     /* U210: the shared-mobile count (NULL when the mobile is not comparable). */
     if (/AS shared_mobile_records/.test(sql)) {
@@ -1064,14 +1339,21 @@ const profileResponder = ({
     if (/AS accounts_total/.test(sql)) {
         if (failKitty) throw new Error('Synthetic Kitty failure');
         if (linksMissing && /v_customer_link_current/.test(sql)) throw missing('v_customer_link_current');
-        return { rows: [{ accounts_total: 2, accounts_active: 1, accounts_closed: 1, accounts_in_latest_snapshot: 2, latest_snapshot_at: null }] };
+        /* OB-18 (1): two accounts, one of which carries both installment
+           fields, so the calculated paid-to-date covers 1 of 2 accounts. */
+        return { rows: [{ accounts_total: 2, accounts_active: 1, accounts_closed: 1, accounts_in_latest_snapshot: 2, latest_snapshot_at: null,
+            paid_to_date: '15000.00', paid_to_date_accounts: 1 }] };
     }
     if (/open_tasks AS/.test(sql)) {
         if (tasksMissing) throw missing('customer_tasks');
         return { rows: [taskRow] };
     }
     if (/next_scheme_follow_up_date/.test(sql)) return { rows: [{ next_scheme_follow_up_date: '2026-09-17' }] };
-    if (/branch_heal_queue/.test(sql)) return { rows: [{ active_since: '2022-04-01', coverage_gap: false }] };
+    if (/branch_heal_queue/.test(sql)) {
+        const [branchIds, createdDates] = params;
+        return { rows: (branchIds ?? []).map((branchId, index) => ({
+            branch_id: branchId, created_date: createdDates[index] ?? null, ...coverageFor(branchId, createdDates[index] ?? null) })) };
+    }
     if (/crm\.next_occurrence/.test(sql)) {
         return { rows: [{ next_birthday: '2027-08-15', next_anniversary: null, next_occasion_date: '2027-08-15', next_occasion_type: 'birthday', days_until: 335 }] };
     }
@@ -1080,6 +1362,8 @@ const profileResponder = ({
         return { rows: [{ sale_bills_total: 3 }] };
     }
     if (/AS documents_total/.test(sql)) return { rows: [{ documents_total: 6 }] };
+    /* OB-18 (3): the RSO of the most recent sale bill or Kitty enrolment. */
+    if (/WITH events AS/.test(sql)) return { rows: [{ rso_name: 'Latest RSO', rso_emp_code: 88, since: '2026-08-20', source: 'sale_bill' }] };
     throw new Error(`Unexpected query: ${sql}`);
 };
 const withHistoryStart = async (value, work) => {
@@ -1098,8 +1382,17 @@ test('profile summary: every part is its own query; zero eligible bills give a n
     resetLinkOverrideCache();
     const profile = await withHistoryStart(undefined, () => withQueries(profileResponder({ calls }), () => customerProfile({ user: owner, uniqueCustomerId: '7/0012' })));
     // identity, lifetime, purchase, category mix, freshness, kitty, tasks, scheme callbacks, coverage, occasions,
-    // sale bills count (Bills tab), payment documents count (Payments tab), shared-mobile count (U210)
-    assert.equal(calls.length, 13);
+    // sale bills count (Bills tab), payment documents count (Payments tab), shared-mobile count (U210),
+    // linked identity across showrooms (OB-23) and the relationship owner (OB-18 (3)),
+    // both owner decisions of 20-Sep-2026.
+    // PREMISE UPDATED 21-Sep-2026, owner-approved (OWNER_DECISIONS batch 12):
+    // the linked identity is no longer one of the parallel parts. It is read
+    // FIRST, because the money figures read its key set - a total must not
+    // start before the set it totals is known - and it is TWO reads: the
+    // members this viewer can open, and a COUNT of the members in total, so
+    // the profile can say how many linked IDs fall outside the viewer's scope
+    // instead of silently dropping them. 15 parts + that second read = 16.
+    assert.equal(calls.length, 16);
     assert.ok(calls.every(({ sql }) => !/LIMIT \$\d+ OFFSET \$\d+/.test(sql)), 'no bill history page is read');
     assert.equal(Object.hasOwn(profile, 'bills'), false);
     const identitySql = calls[0].sql;
@@ -1110,21 +1403,44 @@ test('profile summary: every part is its own query; zero eligible bills give a n
     assert.doesNotMatch(identitySql, /c\.\*/);
     assert.deepEqual(calls[0].params, ['7/0012']);
     const paramsOf = (pattern) => calls.find(({ sql }) => pattern.test(sql)).params;
-    assert.deepEqual(paramsOf(/AS accounts_total/), [7, '0012']);
+    /* PREMISE UPDATED 21-Sep-2026, owner-approved (OWNER_DECISIONS batch 12):
+       the Kitty counts cover the LINKED IDENTITY, so they bind the linked
+       records' (showroom, code) PAIRS - positionally, never branch = ANY()
+       AND code = ANY(), which would pick up whoever carries 0044 at showroom
+       7 or 0012 at showroom 8. The stub links 7/0012 to 8/0044. */
+    const PAIRS = [[7, 8], ['0012', '0044']];
+    const KEYS = ['7/0012', '8/0044'];
+    assert.deepEqual(paramsOf(/AS accounts_total/), PAIRS);
     /* U220: the Kitty counts run over the Kitty list's effective set, so a
        manually linked account is counted and a moved-away one is not. */
     const kittySql = calls.find(({ sql }) => /AS accounts_total/.test(sql)).sql;
-    assert.match(kittySql, /FROM kitty\.scheme_customer_accounts s\s+WHERE s\._branch_id = \$1 AND s\.customer_id = \$2\s+AND NOT EXISTS \(SELECT 1 FROM crm\.customer_link_overrides ov/);
-    assert.match(kittySql, /FROM crm\.v_customer_link_current lo\s+JOIN kitty\.scheme_customer_accounts s ON s\.source_record_key = lo\.entity_key\s+WHERE lo\.entity_type = 'kitty_account' AND lo\.action = 'link' AND lo\.customer_branch_id = \$1 AND lo\.customer_code = \$2/);
-    assert.match(kittySql, /\) k\s+WHERE k\._branch_id = \$1 AND k\.customer_id = \$2/);
-    /* U209/U220: tab counts on their lists' own bases. */
-    assert.deepEqual(paramsOf(/AS sale_bills_total/), ['7/0012']);
-    assert.match(calls.find(({ sql }) => /AS sale_bills_total/.test(sql)).sql, /WHERE b\.linked_unique_customer_id = \$1 AND b\.sale_net_qty IS NOT NULL/);
+    const pairPredicate = (branch, code) => new RegExp(`\\(${branch}, ${code}\\) IN \\(SELECT p\\.b, p\\.c FROM unnest\\(\\$1::int\\[\\], \\$2::text\\[\\]\\) AS p\\(b, c\\)\\)`);
+    assert.match(kittySql, /FROM kitty\.scheme_customer_accounts s\s+WHERE \(s\._branch_id, s\.customer_id\) IN/);
+    assert.match(kittySql, pairPredicate('s\\._branch_id', 's\\.customer_id'));
+    assert.match(kittySql, /FROM crm\.v_customer_link_current lo\s+JOIN kitty\.scheme_customer_accounts s ON s\.source_record_key = lo\.entity_key\s+WHERE lo\.entity_type = 'kitty_account' AND lo\.action = 'link'/);
+    assert.match(kittySql, pairPredicate('lo\\.customer_branch_id', 'lo\\.customer_code'));
+    assert.match(kittySql, pairPredicate('k\\._branch_id', 'k\\.customer_id'));
+    /* U209/U220: tab counts on their lists' own bases - and, since batch 12,
+       over the linked identity's key set. */
+    assert.deepEqual(paramsOf(/AS sale_bills_total/), [KEYS]);
+    assert.match(calls.find(({ sql }) => /AS sale_bills_total/.test(sql)).sql, /WHERE b\.linked_unique_customer_id = ANY\(\$1::text\[\]\) AND b\.sale_net_qty IS NOT NULL/);
     assert.deepEqual(paramsOf(/AS documents_total/), [7, '0012']);
     assert.match(calls.find(({ sql }) => /AS documents_total/.test(sql)).sql, /FROM payments\.collections p\s+WHERE p\._branch_id = \$1 AND p\.customer_id = \$2/);
     assert.deepEqual(paramsOf(/open_tasks AS/), [501]);
     assert.deepEqual(paramsOf(/next_scheme_follow_up_date/), [7, '0012', today]);
-    assert.deepEqual(paramsOf(/branch_heal_queue/), [7, '2024-04-02']);
+    /* PREMISE UPDATED 21-Sep-2026 (review follow-up on OWNER_DECISIONS batch
+       12, OB-23): the inactivity segment reads a ROLLED-UP last purchase, so
+       its completeness test now covers the SAME records - the linked set's
+       (showroom, creation date) pairs, read positionally - instead of this one
+       showroom's. Before this, a person could be labelled "Never purchased"
+       from one showroom's completeness while the purchase total was read over
+       several. Not a weakening: it is a wider, stricter test, and
+       summary.rollup.covers.segments now states the basis. */
+    assert.deepEqual(paramsOf(/branch_heal_queue/), [[7, 8], ['2024-04-02', '2023-01-09']]);
+    assert.equal(profile.summary.rollup.covers.segments, 'linked_showroom_customer_ids_in_viewer_scope',
+        'the payload SAYS which records the segment rests on');
+    assert.equal(profile.summary.segments.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+    assert.equal(profile.summary.segments.coverage_records, 2, 'and how many records the completeness test covered');
     assert.deepEqual(paramsOf(/crm\.next_occurrence/), [501, today]);
     assert.match(calls.find(({ sql }) => /crm\.next_occurrence/.test(sql)).sql, /crm\.next_occurrence\(COALESCE\(cu\.corrected_birthday, cu\.birthday\), \$2::date\)/);
     /* U210: the directory's shared-mobile rule on this customer's record: the
@@ -1141,9 +1457,18 @@ test('profile summary: every part is its own query; zero eligible bills give a n
     assert.match(sharedSql, /FROM crm\.customers me\s+WHERE me\.id = \$1/);
     assert.doesNotMatch(sharedSql, /\bELSE\b/, 'a mobile that is not comparable stays NULL, never 0');
 
+    /* Owner decisions of 20-Sep-2026: the profile gained two parts — the
+       identity linked across showrooms by the mobile number (OB-23) and the
+       relationship owner taken from the most recent contact (OB-18 (3)). */
     assert.deepEqual(profile.sections, {
         lifetime: 'ok', purchase_history: 'ok', category_mix: 'ok', kitty: 'ok', follow_up: 'ok', segments: 'ok', occasions: 'ok',
-        bills: 'ok', payments: 'ok', shared_mobile: 'ok',
+        bills: 'ok', payments: 'ok', shared_mobile: 'ok', linked_identity: 'ok', relationship_owner: 'ok',
+    });
+    /* OB-18 (3): the relationship owner is the RSO of the most recent contact,
+       with that date; it is never presented as permanent ownership. */
+    assert.deepEqual(profile.summary.relationship_owner, {
+        status: 'ok', basis: 'rso_of_most_recent_sale_bill_or_kitty_enrolment', permanent: false,
+        rso_name: 'Latest RSO', rso_emp_code: 88, since: '2026-08-20', source: 'sale_bill',
     });
     assert.equal(profile.summary.shared_mobile_records, 2);
     const { summary } = profile;
@@ -1151,9 +1476,13 @@ test('profile summary: every part is its own query; zero eligible bills give a n
         status: 'ok', basis: 'observed_qualifying_mis_definition', as_of: today,
         eligible_bill_count: 0, eligible_net: null, average_bill_value: null, last_bill: null,
     });
+    /* OB-18 (1), owner 20-Sep-2026: "Kitty paid to date" = installment amount
+       x paid installments, carried with its basis and the accounts it covers,
+       because it is a calculation and never a source figure. */
     assert.deepEqual({ ...summary.kitty }, {
         status: 'ok', basis: 'source_account_snapshots', link_basis: 'source_links_then_current_manual_overrides',
         accounts_total: 2, accounts_active: 1, accounts_closed: 1, accounts_in_latest_snapshot: 2, latest_snapshot_at: null,
+        paid_to_date: '15000.00', paid_to_date_accounts: 1, paid_to_date_basis: 'installment_amount_times_paid_installments',
     });
     assert.deepEqual(summary.bills, {
         status: 'ok', basis: 'sale_bills_only_payment_documents_under_payments', link_basis: 'source_links_then_current_manual_overrides', sale_bills_total: 3,
@@ -1203,6 +1532,56 @@ test('profile summary: every part is its own query; zero eligible bills give a n
     assert.equal(configured.summary.segments.coverage_complete, true);
 });
 
+/* OB-23 review follow-up, 21-Sep-2026. "Never purchased" is asserted as FACT,
+   so the completeness behind it must cover every record the purchase figure
+   was read over. The weakest record decides - the same rule
+   crmCustomerMis.newVsExistingSummary applies, so the two screens cannot
+   disagree about one person. This stub links 7/0012 (showroom 7, created
+   2024-04-02) to 8/0044 (showroom 8, created 2023-01-09). */
+test('OB-23 segments: the weakest linked record decides "never purchased"; one showroom cannot speak for the set', async () => {
+    const profileWith = (coverageFor) => withHistoryStart('2022-04-01', () => withQueries(
+        profileResponder({ calls: [], coverageFor }), () => customerProfile({ user: owner, uniqueCustomerId: '7/0012' })));
+
+    /* Both records complete: the claim may be made, and the reported start is
+       the LATEST across the set - the day the whole set became observable. */
+    const whole = await profileWith((branchId) => ({ active_since: branchId === 8 ? '2023-01-01' : '2022-04-01', coverage_gap: false }));
+    assert.equal(whole.summary.segments.inactivity_bucket, 'never_purchased');
+    assert.equal(whole.summary.segments.history_start, '2023-01-01', 'the latest start across the set, not this showroom\'s');
+    assert.equal(whole.summary.segments.coverage_complete, true);
+
+    /* THE DEFECT: showroom 7 is complete, showroom 8 still has an unresolved
+       sales gap. The old code read showroom 7 alone and called this person
+       "Never purchased" - a fact the data cannot support, because their
+       showroom 8 history is not trustworthy that far back. */
+    const gapElsewhere = await profileWith((branchId) => ({ active_since: '2022-04-01', coverage_gap: branchId === 8 }));
+    assert.equal(gapElsewhere.summary.segments.inactivity_bucket, 'history_unknown');
+    assert.equal(gapElsewhere.summary.segments.inactivity_reason, 'coverage_incomplete');
+    assert.equal(gapElsewhere.summary.segments.coverage_complete, false);
+
+    /* A linked showroom with no known history start (an N18 that opened after
+       the configured start and has no active_since) is the same answer. */
+    const unknownStart = await profileWith((branchId) => ({ active_since: branchId === 8 ? null : '2022-04-01', coverage_gap: false }));
+    assert.equal(unknownStart.summary.segments.inactivity_bucket, 'history_unknown');
+    assert.equal(unknownStart.summary.segments.inactivity_reason, 'history_start_unknown');
+
+    /* And a linked record created BEFORE its own showroom's start: nothing
+       earlier can be trusted for that record, so not for the person. */
+    const createdEarly = await profileWith((branchId) => ({ active_since: branchId === 8 ? '2024-01-01' : '2022-04-01', coverage_gap: false }));
+    assert.equal(createdEarly.summary.segments.inactivity_bucket, 'history_unknown');
+    assert.equal(createdEarly.summary.segments.inactivity_reason, 'created_before_history_start');
+
+    /* A qualifying purchase still decides the bucket whatever the coverage
+       says - the coverage half only guards the "never" claim. */
+    const bought = { unique_customer_id: '7/0012', eligible_bill_count: 1, eligible_net: '100.00',
+        last_qualifying_purchase: todayIST(), last_qualifying_bill_id: '2026/7/1', last_qualifying_invoice_no: '1', last_qualifying_net: '100.00' };
+    const purchased = await withHistoryStart('2022-04-01', () => withQueries(
+        profileResponder({ calls: [], purchase: bought, coverageFor: () => ({ active_since: '2022-04-01', coverage_gap: true }) }),
+        () => customerProfile({ user: owner, uniqueCustomerId: '7/0012' })));
+    assert.equal(purchased.summary.segments.inactivity_bucket, 'within_3');
+    assert.equal(purchased.summary.segments.inactivity_reason, 'last_qualifying_purchase');
+    assert.equal(purchased.summary.segments.covers, 'linked_showroom_customer_ids_in_viewer_scope');
+});
+
 test('profile summary: a failing Kitty part leaves purchase figures intact; missing task storage is storage_not_configured', async () => {
     const today = todayIST();
     const bills = { unique_customer_id: '7/0012', eligible_bill_count: 2, eligible_net: '300.00', average_bill_value: '150.00',
@@ -1224,6 +1603,12 @@ test('profile summary: a failing Kitty part leaves purchase figures intact; miss
     assert.equal(noLinks.summary.kitty.accounts_total, 2);
     assert.equal(noLinks.summary.bills.link_basis, 'source_links_only');
     assert.equal(noLinks.summary.bills.sale_bills_total, 3);
+    /* OB-23: the identity part falls back to the automatic mobile link alone
+       and says the corrections are not set up — it never guesses a link. */
+    assert.equal(noLinks.sections.linked_identity, 'storage_not_configured');
+    assert.equal(noLinks.linked_identity.auto_linked, true);
+    assert.equal(noLinks.linked_identity.linked_records, 1);
+    assert.equal(noLinks.linked_identity.customer_since.unique_customer_id, '8/0044', 'the oldest linked showroom ID still leads');
     assert.deepEqual(failedKitty.summary.purchase, {
         status: 'ok', basis: 'observed_qualifying_mis_definition', as_of: today, eligible_bill_count: 2, eligible_net: '300.00', average_bill_value: '150.00',
         last_bill: { unique_bill_id: '2026/7/1949', invoice_no: '1949', purchase_date: '2026-04-15', net: '100.00' },
@@ -1352,9 +1737,11 @@ test('profile selected period: both dates, calendar-valid, ordered and not in th
     });
     const calls = [];
     const profile = await withQueries(profileResponder({ calls }), () => customerProfile({ user: owner, uniqueCustomerId: '7/0012', from: '2026-04-01', to: today }));
-    assert.equal(calls.length, 14, 'the 13 profile parts plus the selected period');
+    assert.equal(calls.length, 17, 'the 15 profile parts, the identity member count and the selected period');
     const periodCall = calls.find(({ sql }) => /q\.purchase_date BETWEEN/.test(sql));
-    assert.deepEqual(periodCall.params, [['7/0012'], '2026-04-01', today]);
+    /* Owner decision, batch 12: the selected period covers the linked
+       identity too, so it binds the linked key set. */
+    assert.deepEqual(periodCall.params, [['7/0012', '8/0044'], '2026-04-01', today]);
     assert.match(periodCall.sql, /p\.invoice_date<=\$3::date/, 'documents after the period end cannot link a bill yet (MIS as-of rule)');
     assert.match(periodCall.sql, /q\.purchase_date BETWEEN \$2::date AND \$3::date/);
     assert.deepEqual(profile.summary.period, {
@@ -1416,6 +1803,38 @@ test('inactivity buckets: calendar months with boundaries to the older bucket; n
     assert.equal(effectiveHistoryStart({ activeSince: '2021-01-10', configured: '2022-04-01' }), '2022-04-01');
     assert.equal(effectiveHistoryStart({ activeSince: null, configured: '2022-04-01' }), null, 'a showroom with no active_since has no known history start');
     assert.equal(effectiveHistoryStart({ activeSince: '2021-01-10', configured: null }), null);
+});
+
+/* OB-23 rollup fallback: the one-record set must be able to name the record's
+   own (showroom, code) pair. The Calling workspace projects a NARROW customer
+   row, and it left branch_id out - so when the linked-identity read failed the
+   fallback built branch_ids: [NaN], a value PostgreSQL refuses inside an
+   int[]. Nothing read it today, which is exactly why it had to be caught
+   before something did. */
+test('OB-23: the one-record rollup names its own showroom, and the calling workspace projects the branch id it needs', async () => {
+    const one = rollupSetOf({ unique_customer_id: '7/0012', branch_id: 7, customer_id: '0012' }, null);
+    assert.deepEqual(one, {
+        keys: ['7/0012'], branch_ids: [7], codes: ['0012'], basis: ONE_RECORD_BASIS,
+        records_in_scope: 1, records_outside_scope: null,
+    });
+    assert.ok(one.branch_ids.every(Number.isSafeInteger), 'the fallback pair set is a real showroom id');
+    /* The trap itself, stated: a row WITHOUT branch_id can only produce NaN.
+       That is why every caller projects it - the assertion below is the guard
+       on the one caller whose projection is deliberately narrow. */
+    assert.ok(Number.isNaN(rollupSetOf({ unique_customer_id: '7/0012', customer_id: '0012' }, null).branch_ids[0]));
+
+    const statements = [];
+    await withQueries(async (sql) => {
+        statements.push(sql);
+        return { rows: [] };
+    }, async () => {
+        assert.equal(await callingContext({ user: owner, uniqueCustomerId: '7/0012' }), null);
+    });
+    assert.equal(statements.length, 1, 'an unknown customer runs the identity query only');
+    assert.match(statements[0], /FROM crm\.v_customers c/);
+    assert.match(statements[0], /c\.branch_id/, 'the calling identity projects the showroom id its fallback rollup needs');
+    assert.match(statements[0], /c\.customer_id/, 'and the customer code that completes the pair');
+    assert.doesNotMatch(statements[0], /c\.\*/, 'still a narrow projection, not the whole customer row');
 });
 
 test('invalid record sections, showrooms and sort expressions are rejected without a database query', async () => {

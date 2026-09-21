@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { crmApi, CRM_EXPORT_PAGE_SIZE } from '../../api/crm.js';
+import { salesApi } from '../../api/sales.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { AsyncContentRegion } from '../../components/ui/AsyncContentRegion.jsx';
-import { AppButton, AppDataTable, AppDatePicker, AppDropdown, AppFilterBar, AppInput, KpiCard, MobileDataCard, PageContainer, ResponsiveGrid, SectionCard } from '../../components/shared/index.js';
+import { AppButton, AppDataTable, AppDatePicker, AppDropdown, AppFilterBar, AppInput, AppSearchBar, KpiCard, MobileDataCard, PageContainer, ResponsiveGrid, SectionCard } from '../../components/shared/index.js';
 import { IconDownload } from '../../components/ui/Icons.jsx';
 import { downloadCsv, fetchAllPages, toCsv, toReportMeta } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
@@ -94,7 +95,7 @@ function PurchaseDrilldown({ customerId, filters }) {
             { key: 'net_amount', label: 'Net · INR', align: 'right', render: (row) => money(row.net_amount) },
         ]} rows={result.data?.rows || []} getRowId={(row) => row.unique_bill_id}
         loading={result.loading && !result.error} error={result.error ? 'Purchase details could not load.' : null} onRetry={() => result.refetch()}
-        emptyTitle="No Eligible Purchases In This Period" emptyMessage="Customer history and selected-period purchases use separate date scopes."
+        emptyTitle="No eligible purchases in this period" emptyMessage="Customer history and selected-period purchases use separate date scopes."
         pagination={{ page: result.data?.page || page, totalRecords: result.data?.total || 0, pageCount: result.data?.pages || 0, onChange: setPage, loading: result.isFetching }}
         mobileCard={(row) => <MobileDataCard title={row.invoice_no} meta={customerDate(row.purchase_date)} fields={[
             { label: 'Gross', value: money(row.gross_amount) }, { label: 'Returns', value: money(row.return_amount) }, { label: 'Net', value: money(row.net_amount) },
@@ -127,7 +128,7 @@ function UnlinkedBills({ filters }) {
             getRowId={(row) => row.unique_bill_id}
             loading={query.loading && !query.error} error={query.error ? 'Unlinked and ambiguous bills could not load.' : null}
             onRetry={() => query.refetch()} refreshing={query.isFetching && Boolean(data)}
-            emptyTitle="No Unlinked Or Ambiguous Bills" emptyMessage="Every eligible bill in this scope links to exactly one customer."
+            emptyTitle="No unlinked or ambiguous bills" emptyMessage="Every eligible bill in this scope links to exactly one customer."
             pagination={{ page: data?.page || page, pageCount: data?.pages || 0, totalRecords: data?.total || 0, onChange: setPage, loading: query.isFetching }}
             mobileCard={(row) => <MobileDataCard title={row.invoice_no} meta={customerDate(row.purchase_date)} fields={[
                 { label: 'Why unlinked', value: LINK_STATES[row.link_state] || row.link_state },
@@ -220,7 +221,7 @@ function BreakdownSection({ filters }) {
             rows={pageRows} getRowId={(row) => row.key}
             loading={query.loading && !query.error} error={query.error ? 'This breakdown could not load.' : null}
             onRetry={() => query.refetch()} refreshing={query.isFetching && Boolean(data)}
-            emptyTitle="No Records In This Scope" emptyMessage="Adjust the applied filters to review another segment."
+            emptyTitle="No records in this scope" emptyMessage="Adjust the applied filters to review another segment."
             pagination={{ page, pageCount: Math.ceil(rows.length / PAGINATION_PAGE_SIZE), totalRecords: rows.length, onChange: setPage }}
             mobileCard={(row) => <MobileDataCard title={labelOf(row)} meta={row.closed ? 'Closed showroom' : undefined}
                 fields={valueColumns.map((column) => ({ label: column.label, value: column.render(row) }))} />} />
@@ -243,7 +244,7 @@ function BreakdownSection({ filters }) {
         ]} rows={trend} getRowId={(row) => row.month}
             loading={query.loading && !query.error} error={query.error ? 'The returns trend could not load.' : null}
             onRetry={() => query.refetch()}
-            emptyTitle="No Months In This Scope" emptyMessage="Widen the purchase dates to see a monthly trend."
+            emptyTitle="No months in this scope" emptyMessage="Widen the purchase dates to see a monthly trend."
             mobileCard={(row) => <MobileDataCard title={row.month} fields={[
                 { label: 'Eligible bills', value: customerCount(row.bill_count) },
                 { label: 'Bills with a return', value: customerCount(row.bills_with_return) },
@@ -307,7 +308,7 @@ function KittySection({ filters }) {
             { key: 'closed_in_period', label: 'Closed', align: 'right', render: (row) => cell(row, 'closed_in_period') },
         ]} rows={showrooms.slice((showroomPage - 1) * PAGINATION_PAGE_SIZE, showroomPage * PAGINATION_PAGE_SIZE)}
             getRowId={(row) => row.branch_id} loading={busy} error={query.error ? 'Kitty showrooms could not load.' : null} onRetry={() => query.refetch()}
-            emptyTitle="No Showrooms In This Scope" emptyMessage="Clear the showroom filter to review the whole roster."
+            emptyTitle="No showrooms in this scope" emptyMessage="Clear the showroom filter to review the whole roster."
             pagination={{ page: showroomPage, pageCount: Math.ceil(showrooms.length / PAGINATION_PAGE_SIZE), totalRecords: showrooms.length, onChange: setShowroomPage }}
             mobileCard={(row) => <MobileDataCard title={row.code} meta={row.closed ? 'Closed showroom' : row.name} fields={[
                 { label: 'Opened', value: cell(row, 'accounts_opened') }, { label: 'Active now', value: cell(row, 'active_now') },
@@ -322,13 +323,197 @@ function KittySection({ filters }) {
         ]} rows={rsos.slice((rsoPage - 1) * PAGINATION_PAGE_SIZE, rsoPage * PAGINATION_PAGE_SIZE)}
             getRowId={(row) => `${row.branch_code}:${row.rso_emp_code ?? row.rso_name}`} loading={busy}
             error={query.error ? 'Kitty RSOs could not load.' : null} onRetry={() => query.refetch()}
-            emptyTitle="No Kitty Accounts In This Scope" emptyMessage="No Kitty account is recorded for the applied showrooms."
+            emptyTitle="No Kitty accounts in this scope" emptyMessage="No Kitty account is recorded for the applied showrooms."
             pagination={{ page: rsoPage, pageCount: Math.ceil(rsos.length / PAGINATION_PAGE_SIZE), totalRecords: rsos.length, onChange: setRsoPage }}
             mobileCard={(row) => <MobileDataCard title={row.rso_name} meta={row.branch_code} fields={[
                 { label: 'Accounts', value: customerCount(row.accounts_seen) }, { label: 'Opened', value: customerCount(row.accounts_opened) },
                 { label: 'Pending', value: customerCount(row.with_pending_installments) },
             ]} />} />
     </div>;
+}
+
+/* ─── New vs existing customers (OB-22, owner decision 20-Sep, batch 11) ──
+   How much of the period's business came from NEW customers and how much from
+   EXISTING ones, showroom-wise and RSO-wise, as count AND value, with Kitty
+   beside sales and never inside them.
+
+   Everything here is the SERVER's: the basis, the grain, the search, the sort
+   and the page all travel to /sales/new-vs-existing, which applies the C360
+   role scope and returns the canonical fixed 15 rows. The export is that very
+   same read without the page window, so export rights equal view rights.
+   ─────────────────────────────────────────────────────────────────────── */
+const NVE_BUCKETS = [
+    { key: 'new', label: 'New' },
+    { key: 'existing', label: 'Existing' },
+    { key: 'history_unknown', label: 'History unknown' },
+];
+const NVE_BASES = [
+    { value: 'sunaar', label: 'New to Sunaar' },
+    { value: 'showroom', label: 'New to this showroom' },
+];
+const NVE_GRAINS = [{ value: 'branch', label: 'Showroom-wise' }, { value: 'rso', label: 'RSO-wise' }];
+const NVE_SORTS = [
+    { value: 'new_value_desc', label: 'New-customer sales, high to low' },
+    { value: 'new_customers_desc', label: 'New customers, high to low' },
+    { value: 'value_desc', label: 'Total sales, high to low' },
+    { value: 'label_asc', label: 'Name, A to Z' },
+];
+const NVE_ADDITIVE_WARNING = 'A person can be new at two showrooms in the same period, so the customer counts below '
+    + 'do not add up to the company total. Bill counts and bill values do.';
+const nveHistoryLine = (history) => {
+    if (!history) return 'History window not reported';
+    if (history.state === 'configured' && history.configuredStart) {
+        return `History covers ${customerDate(history.configuredStart)} to ${customerDate(history.asOf)} · IST`;
+    }
+    return 'Sales history start is not configured, so every first purchase reads History unknown';
+};
+
+function NewVsExistingSection({ filters }) {
+    const [basis, setBasis] = useState('sunaar');
+    const [grain, setGrain] = useState('branch');
+    const [sortBy, setSortBy] = useState('new_value_desc');
+    const [q, setQ] = useState('');
+    const [debounced, setDebounced] = useState('');
+    const [page, setPage] = useState(1);
+    const [exporting, setExporting] = useState(false);
+    useEffect(() => { const timer = setTimeout(() => setDebounced(q.trim()), 300); return () => clearTimeout(timer); }, [q]);
+    useEffect(() => { setPage(1); }, [debounced, grain, basis, sortBy, filters.from, filters.to, filters.branchIds]);
+    const scope = { from: filters.from, to: filters.to, branchIds: filters.branchIds,
+        basis, groupBy: grain, q: debounced || undefined, sortBy, page };
+    const query = useApiQuery(['crm', 'new-vs-existing', scope], () => salesApi.newVsExisting(scope), { staleTime: 60000, retry: 0 });
+    const data = query.data;
+    const grainLabel = grain === 'branch' ? 'Showroom' : 'RSO';
+
+    const exportRows = async () => {
+        if (exporting) return;
+        setExporting(true);
+        const tid = toast.loading('Preparing the new vs existing report…');
+        try {
+            const full = await salesApi.newVsExisting({ ...scope, page: 1, all: true });
+            const columns = [
+                { key: 'label', label: grainLabel, text: true },
+                { key: 'name', label: 'Name' },
+                { key: 'empCode', label: 'Employee code', text: true },
+                ...NVE_BUCKETS.flatMap(({ key, label }) => [
+                    { key: `${key}_customers`, label: `${label} · customers` },
+                    { key: `${key}_bills`, label: `${label} · bills` },
+                    { key: `${key}_value`, label: `${label} · sales INR` },
+                    { key: `${key}_kitty_accounts`, label: `${label} · Kitty accounts` },
+                    { key: `${key}_kitty_value`, label: `${label} · Kitty scheme_amount INR` },
+                ]),
+                { key: 'total_bills', label: 'Bills' },
+                { key: 'total_value', label: 'Sales INR' },
+            ];
+            const rows = (full.rows || []).map((row) => ({
+                label: row.label, name: row.name, empCode: row.empCode,
+                ...Object.fromEntries(NVE_BUCKETS.flatMap(({ key }) => {
+                    const bucket = row.buckets?.[key] || {};
+                    return [[`${key}_customers`, bucket.customers], [`${key}_bills`, bucket.bills],
+                        [`${key}_value`, bucket.value], [`${key}_kitty_accounts`, bucket.kittyAccounts],
+                        [`${key}_kitty_value`, bucket.kittyValue]];
+                })),
+                total_bills: row.totals?.bills, total_value: row.totals?.value,
+            }));
+            /* The Report info preamble every export carries. */
+            const meta = toReportMeta({
+                report: 'New vs existing customer business',
+                scope: `${grainLabel}-wise · ${full.basisLabel}${full.basisNote ? ` (${full.basisNote})` : ''}`,
+                filters: [['Date range', `${filters.from} to ${filters.to}`],
+                    ['Basis', `${full.basisLabel}${full.basisNote ? ` (${full.basisNote})` : ''}`], ['Grain', grainLabel],
+                    ['Search', debounced || 'None'],
+                    ['Sort', NVE_SORTS.find((item) => item.value === sortBy)?.label]],
+                dateBasis: 'Bill date (qualifying purchase date) and Kitty enrolment date, IST',
+                coverage: nveHistoryLine(full.history),
+                notes: [
+                    ['Buckets', 'New, Existing and History unknown. History unknown is never counted as new.'],
+                    ['Bill rule', 'Only real sale bills; a bill with no single customer is unlinked and in no bucket.'],
+                    ['Kitty', 'Reported beside sales, never inside them. A Kitty enrolment is new only with no earlier bill and no earlier Kitty.'],
+                    ['Kitty value', 'Per-account scheme_amount; the company gross new Kitty value carries no customer.'],
+                    ['Customer counts', NVE_ADDITIVE_WARNING],
+                    ['Export rights', 'Equal to view rights; no customer identity is included.'],
+                    ...(full.truncated ? [['Truncated', `Only the first ${rows.length} of ${full.total} rows are in this file`]] : []),
+                ],
+            });
+            downloadCsv(`new-vs-existing-${grain}-${filters.from}-to-${filters.to}.csv`,
+                [meta, '', toCsv(rows, columns)].join('\n'));
+            toast.success('Report downloaded', { id: tid });
+        } catch (error) {
+            toast.error(getApiErrorMessage(error, 'Could not export this report. Try again.'), { id: tid });
+        } finally { setExporting(false); }
+    };
+
+    const bucketCell = (row, key) => {
+        const bucket = row.buckets?.[key] || {};
+        return `${customerCount(bucket.customers)} · ${customerMoney(bucket.value)}`;
+    };
+    const columns = [
+        { key: 'label', label: grainLabel, render: (row) => (row.name ? `${row.label} · ${row.name}` : `${row.label}${row.empCode != null ? ` · ${row.empCode}` : ''}`) },
+        ...NVE_BUCKETS.map(({ key, label }) => ({
+            key, label: `${label} · customers and sales`, align: 'right', render: (row) => bucketCell(row, key),
+        })),
+        { key: 'kitty', label: 'New Kitty · accounts and scheme_amount', align: 'right',
+            render: (row) => `${customerCount(row.buckets?.new?.kittyAccounts)} · ${customerMoney(row.buckets?.new?.kittyValue)}` },
+        { key: 'total', label: 'Sales', align: 'right', render: (row) => money(row.totals?.value) },
+    ];
+    return (
+        <>
+            <div className="customer360-form-actions" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+                {NVE_BASES.map((option) => (
+                    <AppButton key={option.value} size="sm" data-nve-basis={option.value}
+                        variant={basis === option.value ? 'secondary' : 'ghost'} aria-pressed={basis === option.value}
+                        onClick={() => setBasis(option.value)}>{option.label}</AppButton>
+                ))}
+                <AppDropdown value={grain} onChange={setGrain} options={NVE_GRAINS} searchable={false} allowClear={false}
+                    aria-label="New vs existing grain" />
+                <AppDropdown value={sortBy} onChange={setSortBy} options={NVE_SORTS} searchable={false} allowClear={false}
+                    aria-label="Sort new vs existing rows" />
+                <AppButton variant="secondary" size="sm" icon={<IconDownload size={14} />} loading={exporting}
+                    disabled={!data || data.total === 0} onClick={exportRows}>Export CSV</AppButton>
+            </div>
+            <AppSearchBar value={q} onChange={setQ} ariaLabel="Search new vs existing rows"
+                placeholder={grain === 'branch' ? 'Showroom code or name' : 'RSO name or employee code'} />
+            <p className="customer360-note" data-nve-basis-note>
+                {'Basis: '}<strong>{data?.basisLabel || NVE_BASES.find((item) => item.value === basis)?.label}</strong>
+                {/* Set whenever the viewer's C360 scope is not the whole business: the
+                    history stopped at their own showrooms, so the basis is qualified
+                    rather than left reading as "anywhere in the firm". */}
+                {data?.basisNote ? <>{' ('}<span data-nve-scope-note>{data.basisNote}</span>{')'}</> : null}
+                {`. ${nveHistoryLine(data?.history)}. ${NVE_ADDITIVE_WARNING}`}
+            </p>
+            <dl className="customer360-facts">
+                {NVE_BUCKETS.map(({ key, label }) => {
+                    const bucket = data?.buckets?.[key];
+                    return (
+                        <div key={key} data-nve-company={key}>
+                            <dt>{label}</dt>
+                            <dd>{`${customerCount(bucket?.customers)} customers · ${customerMoney(bucket?.value)} · ${customerCount(bucket?.bills)} bills`}
+                                <br />{`Kitty ${customerCount(bucket?.kittyAccounts)} accounts · ${customerMoney(bucket?.kittyValue)}`}</dd>
+                        </div>
+                    );
+                })}
+                <div><dt>Bills without a customer</dt>
+                    <dd>{`${customerCount(data?.totals?.unlinkedBills)} · ${customerMoney(data?.totals?.unlinkedValue)}`}</dd></div>
+            </dl>
+            <AppDataTable caption="New vs existing customer business" columns={columns} rows={data?.rows || []}
+                getRowId={(row) => row.key} density="compact"
+                loading={query.loading && !query.error} refreshing={query.isFetching && Boolean(data)}
+                error={query.error ? getApiErrorMessage(query.error, 'New vs existing customers could not load.') : null}
+                onRetry={() => query.refetch()}
+                emptyTitle="No rows in this scope"
+                emptyMessage="No linked sale bill and no Kitty enrolment was observed for these dates and showrooms."
+                mobileCard={(row) => <MobileDataCard title={row.label} meta={row.name || (row.empCode != null ? `Employee ${row.empCode}` : undefined)}
+                    fields={columns.slice(1).map((column) => ({ label: column.label, value: column.render(row) }))} />}
+                pagination={{ page: data?.page || page, pageCount: data?.pages || 0, totalRecords: data?.total || 0,
+                    onChange: setPage, loading: query.isFetching }} />
+            <p className="customer360-note">
+                Only real sale bills count. A bill with no single customer is unlinked: it is in no bucket and is listed
+                above so the buckets and the bill list reconcile. Kitty is reported beside sales and never inside them;
+                its value is the per-account <strong>scheme_amount</strong> as recorded in JewelDB, because the company
+                gross new Kitty value carries no customer and cannot be split by customer. Missing figures read
+                &ldquo;No data&rdquo;, never a zero.
+            </p>
+        </>
+    );
 }
 
 export default function CustomerMis() {
@@ -654,6 +839,12 @@ export default function CustomerMis() {
                 {showUnlinked && <UnlinkedBills filters={filters} />}
             </div>
         </SectionCard>
+        {/* OB-22 (owner batch 11): new vs existing customer business, the
+            full showroom-wise and RSO-wise table with its own filters, sort,
+            fixed-15 pages and export. */}
+        <SectionCard id="customer-mis-nve" title="New vs Existing Customers" sub="Applied scope · New, Existing and History unknown, showroom-wise and RSO-wise" defaultOpen={false}>
+            <NewVsExistingSection filters={filters} />
+        </SectionCard>
         <SectionCard title="Breakdowns" sub="Category, payment modes, salesperson, showroom, returns trend and first vs repeat" defaultOpen={false}>
             <BreakdownSection filters={filters} />
         </SectionCard>
@@ -664,7 +855,7 @@ export default function CustomerMis() {
             loading={report.loading && !report.error}
             error={report.error ? (neverPurchasedRefused ? NEVER_PURCHASED_BLOCKED : 'Customer report could not load.') : null}
             onRetry={() => report.refetch()}
-            refreshing={report.isFetching && Boolean(result)} emptyTitle="No Customers In This Scope" emptyMessage="Adjust the applied filters to review another segment."
+            refreshing={report.isFetching && Boolean(result)} emptyTitle="No customers in this scope" emptyMessage="Adjust the applied filters to review another segment."
             expanded={expanded} onExpandedChange={setExpanded} renderExpandedRow={(row) => <PurchaseDrilldown customerId={row.unique_customer_id} filters={filters} />}
             expandLabel={(row) => `Eligible period bills for ${row.customer_name || 'customer'}`}
             pagination={{ page: result?.page || page, pageCount: result?.pages || 0, totalRecords: result?.total || 0, onChange: (value) => { setPage(value); setExpanded(new Set()); }, loading: report.isFetching }}
@@ -683,7 +874,7 @@ export default function CustomerMis() {
                 { key: 'excluded_bills', label: 'Excluded source bills', align: 'right', render: (row) => customerCount(row.excluded_bills) },
             ]} rows={showrooms.slice((showroomPage - 1) * PAGINATION_PAGE_SIZE, showroomPage * PAGINATION_PAGE_SIZE)} getRowId={(row) => row.branch_id}
                 loading={report.loading && !report.error} error={report.error ? 'Showroom coverage could not load.' : null} onRetry={() => report.refetch()}
-                emptyTitle="No Showrooms In This Scope" emptyMessage="Clear the showroom filter to review the active roster."
+                emptyTitle="No showrooms in this scope" emptyMessage="Clear the showroom filter to review the active roster."
                 pagination={{ page: showroomPage, pageCount: Math.ceil(showrooms.length / PAGINATION_PAGE_SIZE), totalRecords: showrooms.length, onChange: setShowroomPage }} />
         </SectionCard>
         <p className="customer360-note">Calendar boundaries as of {customerDate(filters.to)}: 3 months {customerDate(result?.thresholds?.[0])}, 6 months {customerDate(result?.thresholds?.[1])}, 12 months {customerDate(result?.thresholds?.[2])}. Exact boundary dates enter the older bucket.</p>
