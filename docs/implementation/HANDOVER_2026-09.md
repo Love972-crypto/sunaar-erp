@@ -1,6 +1,6 @@
 # Sunaar ERP — Handover (September 2026)
 
-Written 20-Sep-2026; **corrected 21-Sep-2026** (section 7 rewritten, the migration count, the git position, the screenshot path and section 9 brought up to date). This is the final handover for the owner's four root briefs (`UNIFIED MASTER IMPLEMENTATION PROMPT.md`, `Customer 360.md`, `Stock + Norms.md`, `ERP Redesign.md`), in the shape section 25 of the master brief asks for.
+Written 20-Sep-2026; **corrected 21-Sep-2026** (section 7 rewritten, the migration count, the git position, the screenshot path and section 9 brought up to date), and **corrected again later on 21-Sep-2026**, when the full local check finished: section 7 now records a complete, green run rather than a partial one. **The deploy warning in section 6 is unchanged, and a green test run does not soften it.** This is the final handover for the owner's four root briefs (`UNIFIED MASTER IMPLEMENTATION PROMPT.md`, `Customer 360.md`, `Stock + Norms.md`, `ERP Redesign.md`), in the shape section 25 of the master brief asks for.
 
 ---
 
@@ -8,16 +8,18 @@ Written 20-Sep-2026; **corrected 21-Sep-2026** (section 7 rewritten, the migrati
 
 **Nothing has been deployed. Nothing has been reconciled against live production data.**
 
-Every test result in this document is **LOCAL**: it ran against a disposable PostgreSQL 18.6 on `127.0.0.1:55432` with **fixture data**, never against the production database. No figure produced by this application has ever been compared with a real number from the business. Where this document says "tested locally" it means exactly that, and nothing more. Where it says "not verified", it means nobody has checked it at all.
+Every test result in this document is **LOCAL**: it ran against disposable PostgreSQL 18.6 clusters on loopback (`127.0.0.1:55432` for the earlier rounds, `127.0.0.1:55433` for the final check) with **fixture data**, never against the production database. No figure produced by this application has ever been compared with a real number from the business. Where this document says "tested locally" it means exactly that, and nothing more. Where it says "not verified", it means nobody has checked it at all.
 
-Four things are open right now and must not be read as finished:
+**The full final check is now complete and green**, and two of the four items that were open here are closed by it:
 
-1. **The full final check ran only in part on 21-Sep, and the gap in it is named.** What ran: the whole offline backend suite (twice, by two different agents, same result), all web unit tests, `npx vite build`, **16** of the **50** `backend/test/*.postgres.test.js` suites on fresh databases, and **15** of the **114** non-baseline `web/test/*.browser.mjs` fixtures. What did **not** run: the other ~34 database suites and the other 99 browser fixtures. The local disposable PostgreSQL cluster crashed at 17:33 IST and was not restarted. **Section 7 is the record — read it before quoting any figure.**
-2. **The 15 verified gaps found on 20-Sep are being fixed right now, in another workflow, and are NOT proven.** Where the repair already exists in the working tree this document says the code is there and the proof is not. Nothing in that batch has been independently confirmed by a test run.
+1. ~~**The full final check ran only in part.**~~ **CLOSED. It ran in full on 21-Sep and every part of it passed:** the whole offline backend suite (**154 files, 1247 pass, 0 fail, 245 skip**, both guard counters 0, exit 0), all web unit tests (**549 pass, 0 fail**), `npx vite build` (**exit 0**), **80 of 80** database suites (**1144 tests, 0 fail**), each on a freshly created empty database that was dropped afterwards, and **115 of 115** browser fixtures (**0 fail, 0 skipped**). **Section 7 is the record — read it before quoting any figure.**
+2. **The 15 verified gaps found on 20-Sep were fixed in another workflow.** Where the repair exists in the working tree, the code is there; the whole automated suite has now run green over it, which is real evidence, but it is still fixture evidence. No gap fix has been reconciled against live data.
 3. **The owner-answer round OB-01 … OB-30 has not started as a round — with one exception.** Thirty items the owner settled in decision batches 10–14 are written up and ready. **OB-23 (customer identity and mobile linking) was built and tested locally on 21-Sep, including its last clause** — see section 9A0. The other twenty-nine are not built. The remaining new capability, as opposed to cleanup, is **OB-22 (new-vs-existing customer business)**.
-4. **Four browser fixtures were repaired on 20-Sep but the repair is not independently confirmed** — `dashboard.browser.mjs`, `dashboard-design-qa.browser.mjs`, `dashboard-definitions.browser.mjs`, `showroom-target-table.browser.mjs`. The agent that repaired them reports all four green; the reviewer could not re-run them (a port it was forbidden to free was held by another process) and checked only by reading the diffs. The full final check is what settles this.
+4. ~~**Four browser fixtures were repaired on 20-Sep but the repair is not independently confirmed.**~~ **CLOSED.** `dashboard.browser.mjs`, `dashboard-design-qa.browser.mjs`, `dashboard-definitions.browser.mjs` and `showroom-target-table.browser.mjs` all **ran and passed** in the complete 115-fixture sweep. The repair is confirmed by a run, not by reading diffs.
 
-Also still to do: the cleanup check, the ~34 database suites and the ~99 browser fixtures that did not run on 21-Sep, a design reviewer's comparison of the 7 final screenshots against the canvas (the screenshots themselves were captured on 21-Sep — see section 5), and the updates to `IMPLEMENTATION_LOG_2026-09-14.md`, `MASTER_TRACKER.md` and `SCREEN_COVERAGE.md`.
+Also still to do: **the cleanup check** (never run as its own round — the complete suite passing over the same code reduces the risk but is not that check), a design reviewer's comparison of the 7 final screenshots against the canvas (the screenshots themselves were captured on 21-Sep — see section 5), and the **waves 7–11, cleanup and design-QA write-ups** in `IMPLEMENTATION_LOG_2026-09-14.md`. The final check itself is now written up in that log, in `MASTER_TRACKER.md` and in `SCREEN_COVERAGE.md`.
+
+**A complete green run is not a change of status.** Nothing moved into *Verified*. Nothing here has run against the production PostgreSQL database or the MSSQL source, and no member of staff has used any of it. Above all, **it does not make deployment routine** — read section 6 before any deploy conversation, and note that step 1 is still a blocker.
 
 **The deploy order checklist in section 6 is the most important part of this document.** It has **19 numbered steps**. It has never been run. Step 1 is a blocker that would silently break the whole deployment if it is skipped.
 
@@ -98,7 +100,7 @@ Test counts are measured in the tree on 21-Sep. Status is honest about what has 
 | `backend/test/*.test.js` | 144 files | **154** files |
 | of which `*.postgres.test.js` | 45 | **50** |
 | `web/test/*.test.mjs` + `*.test.js` (unit) | 68 + 5 | **72 + 5** |
-| `web/test/*.browser.mjs` | 109 files → 108 to run | **115** files, of which **1** is a baseline (`training-session-protocol-baseline.browser.mjs`) → **114** to run |
+| `web/test/*.browser.mjs` | 109 files → 108 to run | **115** files → **115** to run. One is a baseline (`training-session-protocol-baseline.browser.mjs`), but the runner applies no baseline filter and runs it too, so **115** is the figure to quote — see section 7 |
 
 Every count above was taken with `ls` against the tree on 21-Sep. The 20-Sep column is kept so that an older figure quoted elsewhere can be recognised rather than trusted.
 
@@ -386,14 +388,14 @@ Where the verifiers disagreed with the research, the verifiers win. Two things c
 
 **The git position, re-measured 21-Sep — it has changed since this document was written, and it is now WORSE, not better.** A backup commit (`6cb4f60`, 21-Sep) tracked most of the migration files, so the old sentence "17 of the 23 files are untracked" is no longer true. What is true today:
 
-- `backend/db/migrations/` holds **25** files. **23 are tracked, 2 are untracked** — `2026_09_25_customer_identity_links.sql` and `2026_09_26_shared_mobile_rule.sql`. **Both are in `migrate.js`'s run list**, at files 19 and 14.
-- **~247 files are still uncommitted** in the working tree (171 modified, 76 untracked).
-- **The branch is `backup/2026-09-21-erp-rebuild`. It has no upstream and it has never been pushed.** `git rev-parse --abbrev-ref --symbolic-full-name @{u}` answers `fatal: no upstream configured`; `git merge-base --is-ancestor HEAD origin/main` is false.
+- `backend/db/migrations/` holds **25** files, and since `f0246e5` **all 25 are tracked** (`git ls-files backend/db/migrations/ | wc -l` → 25). The last two untracked ones, `2026_09_25_customer_identity_links.sql` and `2026_09_26_shared_mobile_rule.sql`, are now committed. **Both are in `migrate.js`'s run list**, at files 19 and 14.
+- **The working tree is now clean.** The ~247 files that were uncommitted are in **`f0246e5`** — "Close the customer-identity defects, finish OB-23, and run the full local check", **254 files changed, 17,821 insertions, 2,384 deletions**. **This changes nothing below.** Being committed locally is not being pushed, and the server still cannot obtain any of it through git.
+- **The branch is `backup/2026-09-21-erp-rebuild`. It has no upstream and it has never been pushed.** `git rev-parse --abbrev-ref --symbolic-full-name @{u}` answers `fatal: no upstream configured`; `git merge-base --is-ancestor HEAD origin/main` is false; and `git log --branches --not --remotes` still lists `f0246e5`. Re-measured with read-only git on 21-Sep after the commit.
 - The GitHub remote `origin` is `https://github.com/vipin-anvatrix/Sunaar-The-Jeweller-ERP.git`. Its `main` is still at `e3b864e` (7-Sep-2026, "initial commits"). **It therefore has none of this work.**
 
 **So the conclusion of this step is unchanged and is if anything sharper than before: a `git pull` deploy would deliver almost nothing.** Not a partial application — effectively the old application, on top of a database the new code cannot use. Measured against `origin/main` on 21-Sep: of the **38** files `migrate.js` runs, only **19** exist there at all; the other 19 are absent, including `2026_09_15_session_version.sql`. Worse, **`migrate.js` itself would be overwritten by the old copy, whose list is only 16 files long** — so the deployer would not even get the 38-file list they were told to count.
 
-*Also confirm:* `package.json` and `package-lock.json` travel **together** for both `backend/` and `web/` — `npm ci` fails outright if they disagree. And after the copy, list `backend/db/migrations/` on the server and confirm **all 25 files** are physically there, the two untracked ones included.
+*Also confirm:* `package.json` and `package-lock.json` travel **together** for both `backend/` and `web/` — `npm ci` fails outright if they disagree. And after the copy, list `backend/db/migrations/` on the server and confirm **all 25 files** are physically there, the two newest ones included. **Do not let a green test run shorten this step.** The suite passing locally says the code is sound; it says nothing about which files reached the server, which is the failure this step exists to prevent.
 *Why here:* nothing else in this checklist is meaningful until the files exist on the server.
 *If skipped:* `migrate.js` line **111** is `if (!fs.existsSync(fullPath)) continue;` — **a missing file is skipped in complete silence.** No warning, no error, exit code 0. So a `git pull` deploy prints a clean success over a half-built database. And then **nobody can log in at all**, because `session_version` would not exist and the authentication path reads it on **every single request** (`backend/src/middleware/auth.middleware.js:53`). This is still the most likely way this deployment goes wrong.
 *Undo:* not applicable — nothing has changed yet.
@@ -625,11 +627,13 @@ PGOPTIONS='-c lock_timeout=15s' npm run migrate 2>&1 | tee migrate-$(date +%F-%H
 
 ## 7. Commands actually run, and their results
 
-**Every result below is LOCAL, against a disposable PostgreSQL 18.6 on `127.0.0.1:55432` with fixture data. None of it touched production.**
+**Every result below is LOCAL, against disposable PostgreSQL 18.6 clusters on loopback with fixture data. None of it touched production.**
 
 ### The environment contract
 
-`backend/test/run-tests.mjs` (`npm test` in `backend/`) enforces it and refuses to run otherwise: `DOTENV_CONFIG_PATH=NUL`, `DB_HOST=127.0.0.1`, `DB_PORT=55432`, `DB_USER=sunaar_test`, `DB_NAME=sunaar_guard_nonexistent` (or the suite's own fresh database), `DB_SSL=false`, `JWT_SECRET=local-test-only-secret`. It also blocks UDP and DNS, so a leak surfaces as `ERR_SUNAAR_TEST_NETWORK_BLOCKED` rather than as a silent connection to something real.
+`backend/test/run-tests.mjs` (`npm test` in `backend/`) enforces it and refuses to run otherwise: `DOTENV_CONFIG_PATH=NUL`, `DB_HOST=127.0.0.1`, `DB_USER=sunaar_test`, `DB_NAME=sunaar_guard_nonexistent` (or the suite's own fresh database), `DB_SSL=false`, `JWT_SECRET=local-test-only-secret`. It also blocks UDP and DNS, so a leak surfaces as `ERR_SUNAAR_TEST_NETWORK_BLOCKED` rather than as a silent connection to something real.
+
+**On the port.** The runner requires a **loopback host**, not a particular port. Rounds up to 20-Sep used `DB_PORT=55432`; the final check of 21-Sep used `DB_PORT=55433`, a second disposable cluster (below). What matters is that the host is loopback and that each suite's `*_TEST_URL` and `DB_PORT` agree.
 
 ### Results on record (to 20-Sep)
 
@@ -648,28 +652,56 @@ PGOPTIONS='-c lock_timeout=15s' npm run migrate 2>&1 | tee migrate-$(date +%F-%H
 | Wave-6 re-check (**superseded, do not quote as current**) | backend 957 tests 0 fail; 43 PostgreSQL suites 504/504; 53 browser fixtures pass, sales-audit flaky | wave 6 |
 | Runner determinism | two full runs back to back gave identical per-file results (127 files, 1347 tests, 1145 pass, 3 fail, 198 skip, 220 s) | earlier |
 
-**Memory note:** keep `--jobs 1` when free memory is tight. One `--jobs 2` run crashed a suite with `0xC0000409` at about 1.7 GB free. The 18 pre-existing `sunaar_*_test_2026091*` databases must not be reused or dropped.
+**Memory note:** keep `--jobs 1` when free memory is tight. One `--jobs 2` run crashed a suite with `0xC0000409` at about 1.7 GB free. The 18 pre-existing `sunaar_*_test_2026091*` databases must not be reused or dropped — they live on the 55432 cluster, which the 21-Sep run left alone entirely (below).
 
-### What ran on 21-Sep-2026, and what did not
+### The full final check, 21-Sep-2026 — complete, and green
 
-*This replaces the “still to run — the one full final check” section that stood here on 20-Sep. That check is no longer entirely ahead of us: part of it ran on 21-Sep, and the part that did not is named below. All of it is **LOCAL**, on the disposable loopback PostgreSQL with fixture data.*
+*This replaces the “still to run — the one full final check” section that stood here on 20-Sep, and the partial record that replaced it earlier on 21-Sep. **The check has now run in full and every part of it passed.** All of it is **LOCAL**, on disposable loopback PostgreSQL and fixture data.*
 
-**Run today (21-Sep-2026):**
+| Check | Result |
+|---|---|
+| Backend offline suite, full | **154 files, 1247 pass, 0 fail, 245 skip**; `blocked_network_attempts` **0**, `blocked_dotenv_reads` **0**; **exit 0** |
+| Web unit tests | **549 pass, 0 fail** |
+| `npx vite build` | **exit 0** |
+| Database suites | **80 of 80 ran — 1144 tests, 0 fail**; both guard counters **0** |
+| Browser fixtures | **115 of 115 ran — 0 fail, 0 skipped**; about **43 minutes** |
 
-- **Backend offline suite, full** — **154 files, 1245 pass, 0 fail, 245 skip**, blocked network attempts **0**, blocked `dotenv` reads **0**, **exit 0**. **Run twice**: once by the implementing agent and once independently by a reviewer, with the **same result both times**.
-- **Web unit tests** — **549 pass, 0 fail**.
-- **`npx vite build`** — **exit 0**.
-- **16 PostgreSQL suites green**, each on a **freshly created empty disposable database**, all of which were **dropped afterwards**. Among them: `crmCustomer.postgres` **35/35**, `crmCustomer` (access) **45/45**, `crmLinkOverrides.postgres` **24/24**, `customerIdentityLinks.postgres` **13/13**, `crmCustomerMis.postgres` **10/10**, `newVsExisting.postgres` **8/8**, `contactPrivacy` **26/26**. The **18** pre-existing `sunaar_*_test_2026091*` databases were **untouched**.
-- **15 browser fixtures green** in fixture mode — no backend, no database, one browser at a time.
+Each database suite ran on a **freshly created empty database** which was **dropped afterwards**. This covers **everything, not just CRM**: stock, vendor, training, targets, payments, org, ledger, sales, norms, receipts and the rest. The **245 skips** in the offline suite are exactly those database suites standing down in offline mode — they are the same ones that then ran against a real database.
 
-**NOT run today. This is a real, named gap in the evidence:**
+The browser sweep ran through `web/test/run-fixtures.mjs` on **one** fixture-mode Vite (`SUNAAR_QA_FIXTURE=1`, `SUNAAR_QA_NO_HMR=1`, a dead proxy at `http://127.0.0.1:9`, and `assertFixtureServer` confirming `{"fixture":true,…}` before the first browser was opened), **no backend and no database**, one browser at a time behind the free-memory gate, with Vite stopped afterwards. Evidence: `…\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\evidence-fullbrowser\`.
 
-- **The full re-run of all 50 `*.postgres.test.js` suites did NOT happen.** The local disposable cluster on `127.0.0.1:55432` **crashed at 17:33 IST** — an autovacuum worker was killed by exception `0xC0000142`, after which the postmaster failed every child with *“could not reserve shared memory region … error code 487”* — and it was **not restarted within the session**. So the **~34 database suites covering areas not changed today** (stock, vendor, training, targets, payments) **were not re-run today**. They last passed in earlier sessions; that is the most that can be said for them.
-- **The full sweep of all 114 browser fixtures was not re-run today.** **15** were.
+**On 115 fixtures rather than the 114 quoted earlier in this document.** `web/test` holds 115 `*.browser.mjs` files and the runner ran all 115. The earlier "114 excluding one baseline file" came from excluding `training-session-protocol-baseline.browser.mjs` by hand; `selectFixtures` in `run-fixtures.mjs` applies no such filter — it selects on the `.browser.mjs` suffix alone — so the baseline fixture is discovered and run like any other. **115 is the runner's own figure** (`node web/test/run-fixtures.mjs --list` prints `{"fixtures":115,…}`) and is the one to quote.
 
-**Do not read the 21-Sep result as a clean full-suite pass.** It is a full offline backend pass, a full web unit pass, a successful build, and a *partial* database and browser pass. The untested remainder is the ~34 database suites and the 99 browser fixtures listed above.
+### How the database run happened: the cluster was replaced, not revived
 
-Browser fixtures need playwright from `SUNAAR_QA_NODE_MODULES` — **open item U123**. They run at widths 360 / 390 / 430 / 768 / 1024 / 1280 / 1440 / 1920 with every `/api` call intercepted. **Baseline failures must be kept separate from introduced ones**, as the brief requires.
+The disposable cluster on `127.0.0.1:55432` **did** crash at **17:33 IST** — an autovacuum worker was killed by exception `0xC0000142`, after which the postmaster failed every child with *“could not reserve shared memory region … error code 487”*. **It was never restarted and never touched again.**
+
+A **second, independent disposable cluster** was created for the run instead:
+
+- data directory `C:\Users\samir\.cache\sunaar-erp-test-postgres\cluster-20260921b`
+- `127.0.0.1:55433`, `listen_addresses=127.0.0.1`, `shared_buffers=48MB`, `max_connections=60`
+- created with `initdb` (user `sunaar_test`, scram-sha-256), started with `pg_ctl`
+
+Because nothing in the run reached 55432, the **18 pre-existing `sunaar_*_test_2026091*` databases were never connected to, altered or dropped.** They are still on the wedged cluster, and it should be left as it is.
+
+### Two real defects the database run found
+
+Both were **test fixtures that had fallen behind production**, not application defects — and both surfaced only because the suites finally ran against a real database. That is the value of having run them.
+
+1. **A missing `created_date`.** `backend/test/customerWorkflowCallSteps.postgres.test.js` and `backend/test/schemeCallingService.test.js` each built a trimmed `crm.customers` **without `created_date`**, and their own `crm.v_customers` views did not expose it. Production has the column (`backend/db/crm-schema.sql:48`) and the real view exposes it (`:247`). The calling path reads it for **“Customer since”** (OB-30, `OWNER_DECISIONS_2026-09-14.md` batch 13). The billing part of the follow-up context therefore failed with PostgreSQL error **42703 (undefined column)**, the whole task detail came back null, and the test crashed. Both fixtures now create the column, expose it in their view and seed real dates.
+2. **An expectation that predated OB-30.** `schemeCallingService.test.js`'s scheme-detail expectation was written before the service also returned `customer_since`, `customer_since_status` and a `rollup` disclosure. It was **extended to assert those**, including that with linked IDs the **oldest** creation date leads. It was **not** weakened, skipped or deleted.
+
+After both corrections: `customerWorkflowCallSteps.postgres` **1/1**, `schemeCallingService` **31/31**.
+
+### One transient harness fault, recorded rather than hidden
+
+In one sweep `rosterActiveFilter` failed because the previous run's database had not finished dropping, so the fresh `CREATE DATABASE` did not happen and the suite ran against a stale database. The runner script was hardened to terminate lingering connections before dropping, and the suite then passed **16/16**, as it had in the earlier sweep. **This was a test-harness race, not a product defect.**
+
+### What the green run does not mean
+
+**It is not verification, and it is not deploy clearance.** Nothing here has run against the production PostgreSQL database or the MSSQL source, and no member of staff has used any of it; *Verified* remains empty. And a passing suite says nothing at all about the deploy risk in section 6: `origin/main` still holds only 19 of the 38 migration files and a 16-file `migrate.js` of its own, and `migrate.js` still skips a missing file in complete silence with exit code 0. **Copy the working tree; do not `git pull`.**
+
+Browser fixtures need playwright from `SUNAAR_QA_NODE_MODULES` — **open item U123**, still open. They run at widths 360 / 390 / 430 / 768 / 1024 / 1280 / 1440 / 1920 with every `/api` call intercepted. **Baseline failures must be kept separate from introduced ones**, as the brief requires.
 
 ### Screenshots and evidence
 
@@ -741,25 +773,27 @@ Each row: what it is · what happens if it is not resolved · the workaround alr
 
 ### A0. Closed on 21-Sep-2026 — recorded so nobody re-opens them
 
-These three were **implemented and tested locally** on 21-Sep. **None of them is production-verified; that level remains empty for the whole project.**
+These were **implemented and tested locally** on 21-Sep. **None of them is production-verified; that level remains empty for the whole project.**
 
 - **HIGH — the cross-product defect in `backend/src/services/crmInsights.service.js` is closed.** `relationshipOwnerSql` now matches **positional `(showroom, code)` pairs** instead of two independent `= ANY()` lists. The old form was a cross product: because a customer code is unique only *within* a showroom (`crm.customers UNIQUE (branch_id, cust_id)`), it could also match a **different real person** holding one record's code at another record's showroom — and since the most recent event wins, that stranger's Kitty enrolment could be displayed as this profile's “Relationship owner”.
 - **Closed with it:** a Kitty account that an admin had **moved away** from a customer could still name that customer's “Relationship owner”. The relationship-owner query now reads the **same effective Kitty set** as the Kitty counts and the Kitty list, so the three can no longer disagree about which accounts belong to a person.
 - **OB-23's last clause is complete:** the **Customer Directory cohort now reads the linked identity**, so a person linked across showrooms is placed in one cohort rather than one per showroom ID.
+- **MEDIUM — the cohort filter and the displayed cohort are now one computation.** They had been two, and could disagree for a scope-limited viewer: the **filter** resolved the `'link'` anchor *inside* the viewer's scoped population, so an anchor at a showroom outside their access was simply absent and the record fell through in silence to "stands alone", while the **display** resolved it unscoped and filtered afterwards. A row could therefore be listed under "First observed" and print "Existing". The **unscoped-then-filter** resolution was made authoritative — identity is a fact about the person, not about who is looking; only that order can compute the "linked IDs outside your access" count the owner requires; and the other caller, `crmCustomerMis.newVsExistingSummary`, already worked that way. The `person_key` CASE now exists in exactly one place (`crmLinkOverrides.identityGroupCtes`) and both statements generate it **byte-identically**. The **data** stays scoped; the row discloses how many linked IDs the viewer cannot open.
+- **An empty bordered role capsule next to SIGN OUT is gone.** `web/src/components/AppShell.jsx` and `web/src/components/Sidebar.jsx` rendered the role chip, and the sidebar its role line, even when the user carried no `role_display`. Both are now guarded: no role to show means no chip.
 
-Evidence: the 21-Sep runs in section 7 — in particular `crmCustomer.postgres` 35/35, `crmLinkOverrides.postgres` 24/24 and `customerIdentityLinks.postgres` 13/13, each on a fresh disposable database.
+Evidence: the 21-Sep runs in section 7 — in particular `crmCustomer.postgres` **35/35** (the OB-23 subtest included), `crmLinkOverrides.postgres` **24/24** and `customerIdentityLinks.postgres` **13/13**, each on a fresh empty disposable database, inside the complete 80-of-80 database run. The cohort fix was also proved by new database-free tests plus **three red-proofs** — each break applied, run and reverted. The role-chip guard is proved by `npx vite build` exit 0, web units 549/549, and the three fixtures that assert on that markup — `auth`, `pearl-tokens` and `design-r3-g2` — all passing in the 115-fixture sweep.
 
 ### A. Work in flight (state at 21-Sep-2026, evening IST)
 
 | Item | Impact | Workaround in place | Minimum input, from whom |
 |---|---|---|---|
-| **MEDIUM — Customer Directory cohort: filter vs displayed value can disagree. OPEN.** Found late on 21-Sep. The directory's cohort **filter** and the cohort **shown on the row** use **two different identity computations**, so for a **scope-limited viewer** a row can be listed by one cohort and labelled with another | A customer can appear under “New” and read “Existing” (or the reverse) for a manager who can only see some of that person's showrooms. It is a display/selection disagreement, not a money figure — but the New-vs-Existing split is exactly what OB-22 puts on the Sales Dashboard, so it must be settled before anyone quotes those counts | None. Both sides are individually defensible; they simply need to be made one computation | **Another agent was working on this at the moment this document was corrected. Its outcome could not be seen from here, so it is recorded as OPEN. It may already have been resolved after this document was written — check the tree and the session notes before acting on it.** |
-| **The 15 verified gaps** — in progress, **unproven** | The two that touch stock and money today are **GAP-01** (delivered pieces double-counted until someone presses a button) and **GAP-02** (a failed scorecard read silently pays the full un-scored incentive and finalizes it) | Head office clears the "waiting for stock fetch" tab daily; nobody presses Finalize while any "scoring unavailable" state is on screen | Nothing from the owner — this needs the fixes finished and then proven by the full final check |
-| **The one full final check** — **ran in part on 21-Sep; the rest did not** | The offline backend suite, the web unit tests and `npx vite build` all passed on 21-Sep (section 7). **~34 of the 50 PostgreSQL suites and 99 of the 114 browser fixtures were not run**, because the local disposable cluster crashed at 17:33 IST and was not restarted. Those areas (stock, vendor, training, targets, payments) rest on earlier sessions' runs | The 21-Sep partial run, plus the per-wave and per-module runs listed in section 7 | Machine time, **after** the cluster is restarted — the restart command is in `CONTINUE_HERE_2026-09-20.md`. About 5–9 hours, single-threaded, because memory only allows one browser at a time |
-| **The cleanup check** — not run | Regressions from the cleanup and design rounds would not yet have surfaced | — | Machine time |
+| ~~**MEDIUM — Customer Directory cohort: filter vs displayed value can disagree.**~~ **CLOSED on 21-Sep** | The two sides were made **one computation**: the **unscoped-then-filter** resolution is authoritative, the `person_key` CASE lives in exactly one place (`crmLinkOverrides.identityGroupCtes`), and both statements generate it byte-identically. The data stays scoped; the row discloses how many linked IDs the viewer cannot open. The OB-22 New-vs-Existing split can now be quoted with the same identity rule behind both the filter and the label | Proved by new database-free tests plus **three red-proofs** (each break applied, run, reverted), then end to end by `crmCustomer.postgres` **35/35** on a fresh empty database | Nothing further |
+| **The 15 verified gaps** — fixes in the tree, **now covered by a complete green suite, but still fixture evidence only** | The two that touch stock and money are **GAP-01** (delivered pieces double-counted until someone presses a button) and **GAP-02** (a failed scorecard read silently pays the full un-scored incentive and finalizes it) | Head office clears the "waiting for stock fetch" tab daily; nobody presses Finalize while any "scoring unavailable" state is on screen. The full final check has since run green over this code | Nothing from the owner. What is still missing is **live reconciliation**, which no local suite can supply |
+| ~~**The one full final check**~~ — **COMPLETE and GREEN on 21-Sep** | The offline backend suite, the web unit tests, `npx vite build`, **80 of 80** database suites (1144 tests, 0 fail) and **115 of 115** browser fixtures (0 fail, 0 skipped) all passed (section 7). No suite and no fixture is outstanding | The run itself, plus the per-wave and per-module runs listed in section 7 | Nothing further. **This does not reduce the deploy risk in section 6 by one step** |
+| **The cleanup check** — **still not run as its own round** | Regressions from the cleanup and design rounds that the existing tests were never written to catch would still not have surfaced. The complete suite passing over the same code is real but different evidence | The full 21-Sep run | Machine time |
 | **The 7 final design screenshots** — **captured 21-Sep; 8 PNGs counted, not yet compared with the canvas** | The visual record now exists; what does not exist is a screen-by-screen comparison against the approved canvas | The audit-round pairs, per screen | The folder is named in section 5. **A design reviewer, to look at them** |
 | **OB-01 … OB-30** — not started | Thirty owner-settled items unbuilt, including two new capabilities (OB-22 new-vs-existing customer business, OB-23 customer identity and mobile linking) | The decisions are recorded; nothing is lost | Machine time. The items are in the two work files named in `CONTINUE_HERE_2026-09-20.md` |
-| **`IMPLEMENTATION_LOG` waves 7–11**, `MASTER_TRACKER`, `SCREEN_COVERAGE` — not updated | Three documents are stale; `SCREEN_COVERAGE` is also missing three real routes | This document records what they would have said | Machine time, plus a fix to the route generator first |
+| **`IMPLEMENTATION_LOG` waves 7–11** — still unwritten. `MASTER_TRACKER` and `SCREEN_COVERAGE` — **updated for the final check** | All three now carry the complete 80-of-80 and 115-of-115 results, and the three routes once reported missing from `SCREEN_COVERAGE` (`/stock/norm-coverage/:main`, `/crm/reception-visits`, `/vendors/capacity-review`) are **all present** — re-checked in the table on 21-Sep. What is still missing is the **waves 7–11, cleanup and design-QA write-ups** in the log | This document records what the log would have said | Machine time, plus a fix to the route generator first — it rewrites `SCREEN_COVERAGE` wholesale and would discard those hand-written rows and the Verification column |
 
 ### B. Waiting on the design owner (both optional by their own instruction)
 
@@ -835,4 +869,10 @@ Evidence: the 21-Sep runs in section 7 — in particular `crmCustomer.postgres` 
 
 ---
 
-*Written by the deploy and handover phase of workflow run `wf_79e893f4-713`, 20-Sep-2026. **Corrected 21-Sep-2026** in session `68e4b047-84c6-42e2-89cc-851f509d3289`: the migration count (36 → 38) and the whole file table, the git position in step 1, the test-file counts in section 2, the schema counts in section 6.2, the screenshot folder in section 5, section 7 rewritten as a record of what did and did not run, and section 9 brought up to date. **Nothing in this document was verified against production, because nothing in this project ever has been.** Implemented, tested locally and verified are three different things, and the third is still empty.*
+*Written by the deploy and handover phase of workflow run `wf_79e893f4-713`, 20-Sep-2026. **Corrected 21-Sep-2026** in session `68e4b047-84c6-42e2-89cc-851f509d3289`: the migration count (36 → 38) and the whole file table, the git position in step 1, the test-file counts in section 2, the schema counts in section 6.2, the screenshot folder in section 5, section 7 rewritten as a record of what did and did not run, and section 9 brought up to date.*
+
+***Corrected again later on 21-Sep-2026, in the same session, once the full local check finished.*** *What changed: section 7 now records a **complete** run — 154 files / 1247 pass / 0 fail / 245 skip offline, **80 of 80** database suites (1144 tests, 0 fail) on a second disposable cluster at `127.0.0.1:55433`, **115 of 115** browser fixtures (0 fail, 0 skipped), web units 549/549 and `npx vite build` exit 0 — together with the two fixture defects the database run exposed, the one harness race, and the reason the fixture count is 115 rather than 114. The opening section's items 1 and 4 are closed; the late MEDIUM in section 9A is closed; the git position in step 1 records commit `f0246e5` and a clean tree.*
+
+***What deliberately did NOT change: the deploy warning.*** *Step 1 is still a blocker. `origin/main` still holds only 19 of the 38 files and a 16-file `migrate.js` of its own; `migrate.js` still skips a missing file in complete silence with exit code 0. **Copy the working tree; do not `git pull`.** **Nothing has been pushed** — verified with read-only git. Still open and untouched: **OQ-17**, **U266**, the **three deploy-day owner answers**, and the **cleanup check**.*
+
+***Nothing in this document was verified against production, because nothing in this project ever has been.** Implemented, tested locally and verified are three different things, and the third is still empty. A complete green local run is the second word, not the third.*

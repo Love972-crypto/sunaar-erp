@@ -16,8 +16,10 @@ This section records Waves 0 and 1 of `GAP_PLAN_2026-09-14.md`. It is compiled f
 
   Nothing was run against, or verified on, the production PostgreSQL database, the MSSQL source or any deployed environment. This log makes no claim of live or production verification.
 
+  **Port note.** Entries up to and including 20-Sep-2026 used the cluster on **55432**. That cluster wedged at 17:33 IST on 21-Sep-2026 and was left wedged; the final complete check of 21-Sep-2026 ran on a **second, independent disposable cluster on 55433**, described in the 21 September entry. Both are loopback-only and disposable; the safe runner requires a loopback host, not a particular port.
+
 **Safe test environment used throughout:**
-- DOTENV_CONFIG_PATH=NUL, DB_HOST=127.0.0.1, DB_PORT=55432, DB_USER=sunaar_test and DB_SSL=false.
+- DOTENV_CONFIG_PATH=NUL, DB_HOST=127.0.0.1, DB_PORT=55432 (55433 for the 21-Sep-2026 final check), DB_USER=sunaar_test and DB_SSL=false.
 - DB_PASSWORD was read from the local cache file and never printed.
 - DB_NAME=sunaar_guard_nonexistent, unless a suite's guard required its own disposable database.
 - DOTENV_CONFIG_OVERRIDE and DOTENV_KEY were unset.
@@ -3787,9 +3789,11 @@ Six fixtures promoted from the session scratchpad into `web/test`, each run once
 - `vendor-products.browser.mjs` (U134) ran once into a scratch folder and once into `docs/implementation/evidence`, both passing, so `vendor-products-browser.json` is the canonical record again. The backup of the previous file is in the session scratchpad. No `vendor-products-failure.png` is left.
 - No full `vite build` was run (the task forbids it); Vite dev compiled and rendered every changed page through the fixtures above.
 
-## 21 September 2026 - Customer identity defects (OB-18, OB-23) and the day's verification
+## 21 September 2026 - Customer identity defects (OB-18, OB-23), the late MEDIUM closed, and the complete local check
 
-Pre-change copies of every edited file are in `scratchpad\snapshots\FINALFIX`. Every change is uncommitted in the working tree; no git commit, stash, reset, checkout or revert was made.
+Pre-change copies of every edited file are in `scratchpad\snapshots\FINALFIX`.
+
+**Where the work now sits.** Everything in this entry is committed on branch `backup/2026-09-21-erp-rebuild` as **`f0246e5`** - "Close the customer-identity defects, finish OB-23, and run the full local check" - **254 files changed, 17,821 insertions, 2,384 deletions** (`git show --stat f0246e5`). The working tree is **clean**. **Nothing has been pushed:** `git log --branches --not --remotes` still lists `f0246e5` among the unpushed commits, and the only remote refs are `origin/main` and `origin/HEAD`. The deploy checklist depends on that, so it is stated here rather than assumed.
 
 **How to read this entry.** *Implemented* means the code exists and was written to the approved decision. *Tested* means a named suite ran **today** and passed, with its count. *Verified* means a human confirmed the behaviour against real data - **nothing in this entry is Verified in that sense, and nothing in this log ever has been.** No run today touched the production PostgreSQL database, the MSSQL source or any deployed environment, and no member of staff has used any of this.
 
@@ -3800,32 +3804,62 @@ Pre-change copies of every edited file are in `scratchpad\snapshots\FINALFIX`. E
 3. **OB-18: the same arm read the wrong Kitty set.** `relationshipOwnerSql`'s Kitty arm read the raw `kitty.scheme_customer_accounts` table, while its own bills arm and the Kitty counts already honoured the **effective** set (source links an override moved away are dropped, current manual links are added). A Kitty account an admin had moved **away** could therefore still name a customer's "Relationship owner - since &lt;date&gt;", and one moved **to** them could not. It now reads the same effective set (`effectiveKittyFrom`), so the relationship owner, the Kitty counts and the Kitty list cannot disagree about which accounts belong to the person.
 4. **OB-23's last clause completed.** The Customer Directory cohort column (`existing` / `first_observed` / `unknown`) now reads the **linked identity** rather than a single customer ID, so the Customer Directory and Customer 360 no longer disagree in silence about the same customer. The Directory prints the basis of its own figures (`cohort_covers`, rendered as "N linked showroom IDs you can open") and counts the linked IDs outside the viewer's access (`cohort_records_outside_scope`, shown as "Linked IDs Outside Your Access").
 5. **Seven further review findings fixed**, at documentation-accuracy and UI-copy level, **plus one reviewer claim honestly downgraded after inspection**: the Customer References mobile field is `maxLength={10}` (`web/src/pages/crm/CustomerReferences.jsx`), so the client/server divergence the reviewer described **is not reachable through that form**. The code fix stands, but the claim that the form could produce the divergence does not; the rule is proved at rule level instead, not through that form.
+6. **The late MEDIUM closed: one identity computation, not two.** The Customer Directory cohort **filter** and the row's **displayed** cohort were two different identity computations and could disagree for a scope-limited viewer, so a row could be listed under "First observed" while printing "Existing". The **filter** side resolved the `'link'` anchor *inside* the viewer's scoped population: an anchor at a showroom outside the viewer's access was simply absent, and the record fell through in silence to "stands alone". The **display** side resolved the anchor unscoped and filtered afterwards. The **unscoped-then-filter** resolution was made authoritative, for three reasons: identity is a fact about the person, not about who is looking; only that order can compute the "linked IDs outside your access" count the owner requires; and the other caller, `crmCustomerMis.newVsExistingSummary`, already worked that way. The `person_key` CASE now exists in exactly one place, `crmLinkOverrides.identityGroupCtes`, and both statements generate it **byte-identically**. The **data** stays scoped - the viewer still sees only their own rows - and the row discloses how many linked IDs they cannot open. ([customer-identity-linking.md](customer-identity-linking.md) records the OB-23 identity **rule**; it does not yet describe this scope-resolution fix, so this entry is the record of it.)
+7. **The empty role capsule next to SIGN OUT** (`web/src/components/AppShell.jsx`, `web/src/components/Sidebar.jsx`). Both rendered the role chip - and the sidebar its role line - even when the user carried no `role_display`, drawing an **empty bordered capsule**. Both are now guarded: no role to show means no chip at all, rather than a chip with nothing in it.
 
 ### Open, not done
 
-- **MEDIUM, found late and still in flight (another agent is on it now).** The Customer Directory cohort **filter** and the row's **displayed** cohort use two different identity computations and can disagree for a scope-limited viewer. The page statement filters on `s.cohort`, computed in the pre-filter from one customer ID's `first_qualifying_purchase` (`crmCustomer.service.js`); the value the row displays comes from `cohortFor(row)`, computed over the linked identity. Recorded here as **OPEN**, not done.
+Nothing found on 21-Sep-2026 was left open. The MEDIUM recorded here earlier as "found late and still in flight" is **closed** - see *Implemented* item 6. The items still open are the older ones carried forward below, which this day's work did not touch.
 
 ### Tested - what actually ran today
 
 | Check | Result |
 |---|---|
-| Backend offline suite, full (`node backend/test/run-tests.mjs`) | **154 files, 1245 pass, 0 fail, 245 skip** (120 files passed, 34 files fully skipped, 0 failed); `blocked_network_attempts` 0, `blocked_dotenv_reads` 0; exit 0. Run **twice** today - once by the implementing agent, once independently by a reviewer - with the same result |
+| Backend offline suite, full (`node backend/test/run-tests.mjs`) | **154 files, 1247 pass, 0 fail, 245 skip**; `blocked_network_attempts` 0, `blocked_dotenv_reads` 0; exit 0. The 245 skips are the database suites standing down in offline mode - exactly the ones that then ran on the 55433 cluster, below |
 | Web unit tests | **549 pass, 0 fail** |
 | `npx vite build` | **exit 0** |
-| PostgreSQL suites, each on a freshly created empty disposable database | **16 suites green**, including `crmCustomer.postgres` 35/35, `crmCustomer` (access) 45/45, `crmLinkOverrides.postgres` 24/24, `customerIdentityLinks.postgres` 13/13, `crmCustomerMis.postgres` 10/10, `newVsExisting.postgres` 8/8, `contactPrivacy` 26/26. All ran **before** the cluster crashed (below) |
-| Browser fixtures, fixture mode (no backend, no database), one browser at a time | **15 runs green**, over 12 repository fixtures: `crm`, `crm-directory-linked-bills`, `crm-exports`, `crm-registers`, `customer-directory`, `customer-directory-export`, `customer-mis`, `customer-mis-never-purchased`, `customer360`, `customer360-access`, `customer360-identity`, `sales-new-vs-existing`. `crm-registers`, `customer-directory` and `customer360-identity` ran a second time in the reviewer's own pass |
+| Database suites, each on a freshly created empty database, dropped afterwards | **80 of 80 suites, 1144 tests, 0 fail**; `blocked_network_attempts` 0, `blocked_dotenv_reads` 0. **Every area, not only CRM** - stock, vendor, training, targets, payments, org, ledger, sales, norms, receipts and the rest. Among them `crmCustomer.postgres` 35/35 (including the OB-23 subtest), `crmCustomer` (access) 45/45, `crmLinkOverrides.postgres` 24/24, `customerIdentityLinks.postgres` 13/13, `crmCustomerMis.postgres` 10/10, `newVsExisting.postgres` 8/8, `contactPrivacy` 26/26, `schemeCallingService` 31/31, `customerWorkflowCallSteps.postgres` 1/1, `rosterActiveFilter` 16/16 |
+| Browser fixtures, fixture mode (no backend, no database), one browser at a time | **115 of 115, 0 fail, 0 skipped**, about **43 minutes**, via `web/test/run-fixtures.mjs` on one fixture-mode Vite (`SUNAAR_QA_FIXTURE=1`, `SUNAAR_QA_NO_HMR=1`, dead proxy at `http://127.0.0.1:9`, `assertFixtureServer` confirming `{"fixture":true,...}` before the first browser), behind the free-memory gate, Vite stopped afterwards |
 
-Every database created today was dropped. The 18 pre-existing `sunaar_*_test_2026091*` databases were untouched.
+**On 115 fixtures rather than the 114 quoted earlier.** `web/test` holds 115 `*.browser.mjs` files and the runner ran all 115. Earlier entries said "114 excluding one baseline file"; that exclusion was applied by hand, and `selectFixtures` in `run-fixtures.mjs` applies no such filter - it selects on the `.browser.mjs` suffix alone, so `training-session-protocol-baseline.browser.mjs` is discovered and run like any other. **115 is the runner's own figure** (`node web/test/run-fixtures.mjs --list` prints `{"fixtures":115,...}`) and is the one to quote. The earlier figure was right about the file count and wrong about what the runner does with it.
 
-### Not run today - recorded plainly, because it matters
+Every database created today was dropped. The 18 pre-existing `sunaar_*_test_2026091*` databases were **untouched** - they live on the wedged 55432 cluster, and nothing in this run reached it.
 
-- **The full re-run of all 50 `backend/test/*.postgres.test.js` suites did not happen.** The local disposable PostgreSQL cluster on 127.0.0.1:55432 crashed at **17:33 IST**: an autovacuum worker was killed by exception `0xC0000142`, after which the postmaster failed every child with "could not reserve shared memory region ... error code 487". It could not be restarted within the session. The **~34 database suites covering the areas not changed today** - stock, vendor, training, targets, payments - were therefore **not re-run today**. They last passed in earlier sessions. This entry makes no claim about their state today. (In the full offline run above those files count as skipped, each printing its own reason; 34 files skipped in full.)
-- **The full sweep of all 114 browser fixtures was not re-run.** `web/test` holds 115 `*.browser.mjs` files, 114 of them excluding the one `*baseline*` file. 15 runs over 12 fixtures happened today, all in the Customer 360 / Customer Directory / CRM-register area that changed. **The other 102 fixtures were not run today.**
+### How the database run happened at all - the cluster was replaced, not revived
+
+The disposable cluster on `127.0.0.1:55432` did crash at **17:33 IST**: an autovacuum worker was killed by exception `0xC0000142`, after which the postmaster failed every child with "could not reserve shared memory region ... error code 487". It was **never restarted and never touched again**.
+
+Instead a **second, independent disposable cluster** was created for the run:
+
+- data directory `C:\Users\samir\.cache\sunaar-erp-test-postgres\cluster-20260921b`
+- `127.0.0.1:55433`, `listen_addresses=127.0.0.1`, `shared_buffers=48MB`, `max_connections=60`
+- created with `initdb` (user `sunaar_test`, scram-sha-256), started with `pg_ctl`
+
+The safe runner permitted this because `backend/test/run-tests.mjs` requires a **loopback host**, not a specific port; each suite's `*_TEST_URL` and `DB_PORT` named 55433 consistently. Leaving 55432 exactly as it was is what kept the 18 pre-existing databases safe.
+
+### Two real defects the database run found
+
+Both were **test fixtures that had fallen behind production**, not application defects, and both were found only because the suites finally ran against a real database.
+
+1. **A missing `created_date` in two trimmed fixtures.** `backend/test/customerWorkflowCallSteps.postgres.test.js` and `backend/test/schemeCallingService.test.js` each built a trimmed `crm.customers` **without `created_date`**, and their own `crm.v_customers` views did not expose it. Production has the column (`backend/db/crm-schema.sql:48`) and the real view exposes it (`:247`). The calling path reads it for **"Customer since"** (OB-30, `OWNER_DECISIONS_2026-09-14.md` batch 13). The billing part of the follow-up context therefore failed with PostgreSQL error **42703 (undefined column)**, the whole task detail came back null, and the test crashed. Both fixtures now create the column, expose it in their view and seed real dates.
+2. **An expectation that predated OB-30.** `schemeCallingService.test.js`'s scheme-detail expectation was written before the service also returned `customer_since`, `customer_since_status` and a `rollup` disclosure. The expectation was **extended to assert those**, including that with linked IDs the **oldest** creation date leads. It was **not** weakened, skipped or deleted.
+
+After both corrections: `customerWorkflowCallSteps.postgres` **1/1**, `schemeCallingService` **31/31**.
+
+### One transient harness fault, recorded honestly
+
+In one sweep `rosterActiveFilter` failed because the previous run's database had not finished dropping, so the fresh `CREATE DATABASE` did not happen and the suite ran against a stale database. The runner script was hardened to terminate lingering connections before dropping, and the suite then passed **16/16**, as it had in the earlier sweep. **This was a test-harness race, not a product defect.** It is recorded rather than hidden because a green figure with an unexplained red behind it is worth less than a green figure with an explained one.
+
+### What this run does not establish
+
 - Nothing was run against the production PostgreSQL database, the MSSQL source or any deployed environment. No screen was used by a member of staff. **Nothing here is Verified.**
+- A complete green local run **does not make deployment routine.** `origin/main` still holds only 19 of the 38 migration files and a 16-file `migrate.js` of its own, and `migrate.js` still skips a missing file in complete silence with exit code 0. **Copy the working tree; do not `git pull`.** The deploy warning in `HANDOVER_2026-09.md` stands unchanged.
+- The fixtures prove behaviour against invented data. They cannot tell anyone whether a figure this application prints matches a real number from the business, because no such comparison has ever been made.
 
 ### Evidence on disk
 
-- Implementing agent's run: `C:\Users\samir\AppData\Local\Temp\claude\d--Apps-Sunaar-The-Jeweller-ERP\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\evidence-finalfix\`
+- **The full 115-fixture browser sweep:** `C:\Users\samir\AppData\Local\Temp\claude\d--Apps-Sunaar-The-Jeweller-ERP\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\evidence-fullbrowser\` - one `*.browser.mjs.log` per fixture (115 of them), plus the per-fixture JSON, the screenshots and `vite.log`
+- Implementing agent's earlier partial run: `...\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\evidence-finalfix\`
 - Reviewer's independent run: `...\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\evidence-review\`
 - Full runner log of the reviewer's backend run: `...\scratchpad\review-backend-full.log`
 - The 7 final design screenshots: `...\68e4b047-84c6-42e2-89cc-851f509d3289\scratchpad\design-qa\final\` - another agent is filling this folder as this entry is written; it was empty when the path was recorded here.
@@ -3835,6 +3869,8 @@ These are temporary session folders outside the repository and may be cleared.
 
 ### Carried forward
 
-- **OPEN (MEDIUM), in flight:** the Customer Directory cohort filter versus the displayed cohort, above.
+- **CLOSED (was the OPEN MEDIUM):** the Customer Directory cohort filter versus the displayed cohort. Fixed as *Implemented* item 6. Proved by new database-free tests plus **three red-proofs** - each break applied, run and reverted - and then end to end by `crmCustomer.postgres` **35/35** on a fresh empty database, the OB-23 subtest included.
+- **The role-chip guard** (*Implemented* item 7) is proved by `npx vite build` exit 0, web units 549/549, and the three fixtures that assert on that markup - `auth`, `pearl-tokens` and `design-r3-g2` - all passing in the 115-fixture sweep.
+- **Still open, and untouched by this day's work:** **OQ-17** (the nginx `/uploads` confirmation), **U266** (the owner still owes a sample reception register page), and the **three deploy-day owner answers** - `SALES_HISTORY_START`; the real first trading date of any showroom whose stock data predates its opening; and whether the daily vendor reminder email starts on day one.
 - **No new database table was added today.** The two migration files touched today, `backend/db/migrations/2026_09_25_customer_identity_links.sql` and `backend/db/migrations/2026_09_26_shared_mobile_rule.sql`, contain no `CREATE TABLE`: the first only widens the already-approved `crm.customer_link_overrides`, the second creates two functions (`CREATE OR REPLACE`, idempotent). The 2026-09-13 approved-table list in `MASTER_TRACKER.md` is unchanged.
-- **The loopback PostgreSQL cluster is down.** The next session must start it again before any `*.postgres.test.js` suite can run, and the ~34 suites listed above still owe a re-run.
+- **No database suite owes a re-run.** All 80 ran and passed. The cluster on `127.0.0.1:55432` is still wedged and should be **left alone**: the 18 pre-existing `sunaar_*_test_2026091*` databases live on it. A future session that needs a database should create its own disposable cluster, as this one did on 55433, rather than reviving 55432.
