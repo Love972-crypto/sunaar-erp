@@ -234,6 +234,10 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             ('SCOPE7M','Seven manager','s7m@example.invalid','manager',7,ARRAY[7],TRUE),
             ('SCOPE7BM','Seven branch manager','s7bm@example.invalid','branch_manager',7,ARRAY[7],TRUE),
             ('SCOPE7INV','Seven stock account','s7inv@example.invalid','inventory',7,ARRAY[7],TRUE),
+            /* A vendor-role row on the EMPLOYEE path. hr.employees.role is a
+               text column, so such a row can exist however it got there; it
+               must be as absent from a showroom list as the inventory one. */
+            ('SCOPE7VEN','Seven vendor-role account','s7ven@example.invalid','vendor',7,ARRAY[7],TRUE),
             ('SCOPE8A','Eight RSO','s8a@example.invalid','user',8,ARRAY[8],TRUE),
             ('SCOPE8B','Eight floor manager','s8b@example.invalid','floor_manager',8,ARRAY[8],TRUE),
             ('SCOPE78','Both showrooms RSO','s78@example.invalid','user',7,ARRAY[7,8],TRUE),
@@ -250,17 +254,26 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             }
             return { codes: result.body.data.map((row) => row.emp_code).sort(), total: Number(result.body.pagination.total) };
         };
-        /* Every employee this fixture has created so far, by showroom. LAD010
-           is [8, 7]; LAD011 and LAD012 are [7]. SCOPENONE holds no showroom
-           at all and belongs to nobody's list. */
-        const SEVEN = ['LAD010', 'LAD011', 'LAD012', 'SCOPE78', 'SCOPE7A', 'SCOPE7B', 'SCOPE7BM', 'SCOPE7INV', 'SCOPE7M'];
+        /* Every SHOWROOM employee this fixture has created so far, by showroom.
+           LAD010 is [8, 7]; LAD011 and LAD012 are [7]. SCOPENONE holds no
+           showroom at all and belongs to nobody's list.
+
+           OWNER ANSWER, 22-Sep-2026, the day this shipped: SCOPE7INV and
+           SCOPE7VEN are recorded in showroom 7 and are deliberately NOT here.
+           The owner opened the screen as a showroom rung, saw three real
+           `inventory` accounts carrying nearly every showroom, and said
+           "invantry wale show nhi hone chaiye" — they are head-office stock
+           staff, not showroom staff. A showroom rung now sees only SHOWROOM
+           roles, which is also how admin and super_admin stay out. */
+        const SEVEN = ['LAD010', 'LAD011', 'LAD012', 'SCOPE78', 'SCOPE7A', 'SCOPE7B', 'SCOPE7BM', 'SCOPE7M'];
         const EIGHT = ['LAD010', 'SCOPE78', 'SCOPE8A', 'SCOPE8B'];
+        const HEAD_OFFICE = ['SCOPE7INV', 'SCOPE7VEN'];
 
         await t.test('a showroom rung sees its own showrooms’ accounts, and only those', async () => {
             const seven = await listed(branchManager);
             assert.deepEqual(seven.codes, SEVEN);
             assert.equal(seven.total, SEVEN.length, 'the total counts the same rows and no others');
-            for (const hidden of ['SCOPE8A', 'SCOPE8B', 'SCOPENONE']) {
+            for (const hidden of ['SCOPE8A', 'SCOPE8B', 'SCOPENONE', ...HEAD_OFFICE]) {
                 assert.equal(seven.codes.includes(hidden), false, `${hidden} is not theirs to see`);
             }
             // An account holding [7, 8] IS visible — it overlaps — and seeing it
@@ -286,7 +299,10 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
                 ['branch_ids, which this endpoint does not even read', { branch_ids: '[7,8]' }],
                 ['role=admin', { role: 'admin' }],
                 ['role=super_admin', { role: 'super_admin' }],
-                ['every role at once', { role: 'admin,super_admin,branch_manager,manager,floor_manager,user,inventory' }],
+                ['every role at once', { role: 'admin,super_admin,branch_manager,manager,floor_manager,user,inventory,vendor' }],
+                ['role=inventory, the one the owner actually saw', { role: 'inventory' }],
+                ['role=vendor', { role: 'vendor' }],
+                ['a showroom role and a head-office role together', { role: 'user,inventory' }],
                 ['include_admins', { include_admins: '1' }],
                 ['include_admins with a role', { include_admins: '1', role: 'admin' }],
                 ['a huge page size', { perPage: '100000', limit: '100000' }],
@@ -306,6 +322,47 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             // Fixed 15 a page, whatever the request asks for.
             const paged = await invoke('get', '/users', { user: branchManager, query: { perPage: '100000' } });
             assert.equal(paged.body.pagination.perPage, 15);
+        });
+
+        /* OWNER ANSWER (22-Sep-2026) to the third open question this work
+           raised. The rule is positive: a showroom rung sees only accounts
+           whose role is itself a showroom role, which is why no head-office
+           account reaches the list — not as a row, not in the total, and not
+           through any filter. */
+        await t.test('no head-office account appears for a showroom rung, whatever the query string asks for', async () => {
+            // The rows really are there, in showroom 7, and really are head office.
+            const recorded = await db.query(
+                "SELECT emp_code, role FROM hr.employees WHERE emp_code = ANY($1) AND branch_ids && ARRAY[7] ORDER BY emp_code", [HEAD_OFFICE]);
+            assert.deepEqual(recorded.rows, [{ emp_code: 'SCOPE7INV', role: 'inventory' }, { emp_code: 'SCOPE7VEN', role: 'vendor' }]);
+            for (const actor of [branchManager, manager, floorManager]) {
+                const plain = await listed(actor);
+                for (const code of HEAD_OFFICE) assert.equal(plain.codes.includes(code), false, `${actor.role} sees ${code}`);
+                // The total counts the showroom accounts only; it dropped by two.
+                assert.equal(plain.total, SEVEN.length, `${actor.role} total excludes head office`);
+                for (const row of (await invoke('get', '/users', { user: actor, query: {} })).body.data) {
+                    assert.equal(['admin', 'super_admin', 'inventory', 'vendor'].includes(row.role), false, `${actor.role} row role ${row.role}`);
+                }
+            }
+            // No query string brings one back, including a page walk.
+            const attempts = [{ role: 'inventory' }, { role: 'vendor' }, { role: 'inventory,vendor' },
+                { role: 'user,inventory' }, { role: 'inventory', branch_id: '7' }, { include_admins: '1', role: 'inventory' },
+                { q: 'Seven stock account' }, { q: 'Seven vendor-role account' }, { q: 's7inv@example.invalid' }];
+            for (const query of attempts) {
+                const result = await listed(branchManager, query);
+                for (const code of HEAD_OFFICE) assert.equal(result.codes.includes(code), false, `${JSON.stringify(query)} returned ${code}`);
+            }
+            // A role filter that can only be head office returns nothing at all.
+            for (const role of ['inventory', 'vendor', 'inventory,vendor', 'admin,inventory']) {
+                const only = await listed(branchManager, { role });
+                assert.deepEqual(only.codes, [], role); assert.equal(only.total, 0, role);
+            }
+            // A page walk at every page size finds no head-office row anywhere.
+            for (const perPage of ['1', '5', '100000']) {
+                for (const page of ['1', '2', '3', '4', '5', '6', '7', '8', '9']) {
+                    const walked = await listed(branchManager, { perPage, page });
+                    for (const code of walked.codes) assert.equal(HEAD_OFFICE.includes(code), false, `perPage ${perPage} page ${page} returned ${code}`);
+                }
+            }
         });
 
         await t.test('a viewer with no showrooms, and a role with no rung, are told rather than shown an empty table', async () => {
@@ -328,7 +385,16 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             }
             // Employees in BOTH showrooms are there, which is what "unscoped" means.
             const codes = direct.rows.map((row) => row.emp_code).sort();
-            for (const code of [...SEVEN, 'SCOPE8A', 'SCOPE8B', 'SCOPENONE']) assert.equal(codes.includes(code), true, code);
+            for (const code of [...SEVEN, 'SCOPE8A', 'SCOPE8B', 'SCOPENONE', ...HEAD_OFFICE]) assert.equal(codes.includes(code), true, code);
+            /* The head-office accounts a showroom rung may not see are still
+               there for an administrator, with their roles intact: this change
+               narrowed the showroom rungs and nothing else. */
+            const headOffice = direct.rows.filter((row) => HEAD_OFFICE.includes(row.emp_code)).map((row) => row.role).sort();
+            assert.deepEqual(headOffice, ['inventory', 'vendor']);
+            for (const actor of [admin, owner]) {
+                const byRole = await invoke('get', '/users', { user: actor, query: { role: 'inventory' } });
+                assert.deepEqual(byRole.body.data.map((row) => row.emp_code), ['SCOPE7INV'], `${actor.role} still filters to inventory`);
+            }
             // super_admin keeps its opt-in to the admin accounts; admin does not.
             const withAdmins = await invoke('get', '/users', { user: owner, query: { include_admins: '1' } });
             assert.equal(withAdmins.body.data.some((row) => row.account_type === 'admin'), true);
@@ -374,6 +440,9 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
             const refusals = [
                 [branchManager, 'SCOPE7BM', 'a branch manager may not change a branch manager'],
                 [branchManager, 'SCOPE7INV', 'an inventory account is on nobody’s rung'],
+                [branchManager, 'SCOPE7VEN', 'a vendor-role account is on nobody’s rung'],
+                [manager, 'SCOPE7INV', 'nor a manager’s'],
+                [floorManager, 'SCOPE7VEN', 'nor a floor manager’s'],
                 [branchManager, 'SCOPE8A', 'another showroom’s account'],
                 [branchManager, 'SCOPE8B', 'another showroom’s account'],
                 [branchManager, 'SCOPENONE', 'an account with no showroom at all'],
@@ -438,7 +507,7 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
                 assert.ok(await state(code), `${code} is still there`);
             }
             const survivors = await db.query("SELECT COUNT(*)::int AS count FROM hr.employees WHERE emp_code LIKE 'SCOPE%'");
-            assert.equal(survivors.rows[0].count, 9);
+            assert.equal(survivors.rows[0].count, 10);
         });
     } finally {
         pool.query = originalQuery; pool.connect = originalConnect; console.error = errorLog;

@@ -260,7 +260,7 @@ function UserDirectory({ actor, actorKey }) {
                 no longer true — these rungs now see their own showrooms'
                 accounts and may change the ones they could have created — so it
                 says exactly what is theirs and what is not. */}
-            <p className="org-report-note">The list below is not the full user directory: it holds only accounts in your own showrooms, and never an administrator account. Removing an account, and setting the password of an existing one, stay with an administrator.</p>
+            <p className="org-report-note">The list below is not the full user directory: it holds only the showroom staff of your own showrooms, and never a head-office account. Removing an account, and setting the password of an existing one, stay with an administrator.</p>
             {/* Never blank and never a zero: the roster is either listed, stated as
                 empty, or reported as not loaded — with a way to retry. */}
             {rosterReady && branches.length > 0 && <p className="org-report-note">Your showrooms: {branchOptions.map((option) => option.label).join(', ')}.</p>}
@@ -302,7 +302,7 @@ function UserDirectory({ actor, actorKey }) {
                 ]} />}
                 expanded={expanded} onExpandedChange={setExpanded} expandLabel={(row) => `${row.full_name || 'user'} access`} renderExpandedRow={(row) => <dl className="org-users-details"><div><dt>Showroom assignments, in recorded order</dt><dd>{userAssignments(row).length ? userAssignments(row).map((branch) => <p key={branch.id}>{branch.label}</p>) : 'Not assigned'}</dd></div><div><dt>Recorded primary showroom</dt><dd>{row.branch_id ? userAssignments(row).find((branch) => branch.id === String(row.branch_id))?.label || `Showroom ${row.branch_id} · details unavailable` : 'Not assigned'}</dd></div></dl>}
                 emptyTitle={activeFilters.length ? 'No users match these filters' : scoped ? 'No accounts in your showrooms yet' : 'No users yet'}
-                emptyMessage={scoped ? 'Change the filters, or add a login account for one of your own showrooms. Accounts in other showrooms, and administrator accounts, are never listed here.' : 'Change the filters or add an employee login account. Admin accounts appear in Admins.'}
+                emptyMessage={scoped ? 'Change the filters, or add a login account for one of your own showrooms. Accounts in other showrooms, and head-office accounts, are never listed here.' : 'Change the filters or add an employee login account. Admin accounts appear in Admins.'}
                 pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
             {/* Whose accounts these are, said plainly under the list, so a short
                 list is never read as "this is everyone". The showrooms are named
@@ -314,7 +314,7 @@ function UserDirectory({ actor, actorKey }) {
                     : rosterQ.loading
                         ? 'These are the accounts in your own showrooms. Loading your showroom list to name them.'
                         : 'These are the accounts in your own showrooms. Your showroom list could not be loaded, so they cannot be named here.'}
-                {' '}Administrator accounts, and accounts in showrooms you are not assigned to, are never listed. You can change an account you could have created; removing one, and setting the password of an existing one, stay with an administrator.
+                {' '}Head-office accounts &mdash; administrator and stock accounts &mdash; and accounts in showrooms you are not assigned to, are never listed. You can change an account you could have created; removing one, and setting the password of an existing one, stay with an administrator.
             </p>}
         </SectionCard>
         </>}

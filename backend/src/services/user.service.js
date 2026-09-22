@@ -76,6 +76,28 @@ export const ACCOUNT_CREATE_LADDER = Object.freeze({
    can never drift apart. 'user', 'inventory' and 'vendor' create nobody. */
 export const SHOWROOM_ACCOUNT_CREATOR_ROLES = Object.freeze(new Set(
     Object.keys(ACCOUNT_CREATE_LADDER).filter((role) => !ADMIN_ROLES.has(role))));
+/* WHOSE ACCOUNTS A SHOWROOM RUNG MAY SEE — owner, 22-Sep-2026, answering the
+   question this screen raised on its first day: they opened it as a showroom
+   rung and found three `inventory` accounts in the list — "invantry wale show
+   nhi hone chaiye". Those are head-office stock staff who happen to carry
+   nearly every showroom (DLK, MMK, JMI, KHO, PRA, DRG, N18, CHK, GZA, MC3), so
+   a showroom-overlap test alone lets them through. They are not showroom
+   staff and do not belong in a showroom's people list.
+
+   The rule is stated POSITIVELY, once: a showroom rung sees only accounts
+   whose role is itself a SHOWROOM role. Every head-office role — admin,
+   super_admin, inventory, vendor — is absent from a scoped listing: no row, no
+   count, no total, and no query string reaches one. That subsumes the
+   admin/super_admin exclusion rather than adding `inventory` beside it.
+
+   DERIVED from the ladder, never hand-written, so it cannot drift from the
+   three lists that already exist: the rungs that may create, plus everything
+   those rungs may create. Today that is exactly branch_manager, manager,
+   floor_manager and user; if the owner ever moves a rung, this moves with it. */
+export const SHOWROOM_ACCOUNT_ROLES = Object.freeze(new Set([
+    ...SHOWROOM_ACCOUNT_CREATOR_ROLES,
+    ...[...SHOWROOM_ACCOUNT_CREATOR_ROLES].flatMap((role) => ACCOUNT_CREATE_LADDER[role]),
+]));
 /** A role string this application knows. An unknown one is a validation
  *  question (422 'Role is invalid.'), never a permission question. */
 export const isAccountRole = (role) => ACCOUNT_ROLES.includes(role);
@@ -126,8 +148,11 @@ const toArr = (v) => Array.isArray(v) ? v : (v ? [v] : []);
    change one they could have created. `scope_branch_ids` is the VIEWER's own
    showrooms, taken from the signed-in account by org.controller.branchScopeSet
    and never from request input. When it is given:
-     - admin and super_admin rows are excluded outright. They are head-office
-       accounts, carry no showroom, and must appear in no row and in no count.
+     - only SHOWROOM_ACCOUNT_ROLES are listed at all. Every head-office role —
+       admin, super_admin, inventory, vendor — is absent from the rows, the
+       count and the total. The admins half of the UNION is dropped outright,
+       and the employees half carries a positive role filter, so a request
+       asking for `role=inventory` gets nothing rather than something.
      - every employee row must OVERLAP the scope (`&&`). That condition is
        ANDed with any branch_id filter the request asked for, so a filter can
        only ever narrow the result; no query string can widen it.
@@ -150,6 +175,16 @@ export const listUsers = async ({
     const roles    = toArr(role).flatMap((r) => String(r).split(',')).map((s) => s.trim()).filter(Boolean);
     const branches = toArr(branch_id).flatMap((b) => String(b).split(',')).map((b) => Number(b)).filter(Boolean);
     const actives  = toArr(is_active).flatMap((v) => String(v).split(',')).map((s) => s.trim()).filter(Boolean);
+    /* A scoped read is ALWAYS role-filtered, whether or not the request asked
+       for a role: with no role filter it is the whole showroom set, and with
+       one it is that filter narrowed to the showroom set. A request for a
+       head-office role therefore intersects to nothing and answers nothing,
+       before any statement. Unscoped, this is the request's own list,
+       untouched, so admin and super_admin reads do not move at all. */
+    const visibleRoles = scoped
+        ? (roles.length ? roles.filter((r) => SHOWROOM_ACCOUNT_ROLES.has(r)) : [...SHOWROOM_ACCOUNT_ROLES])
+        : roles;
+    if (scoped && !visibleRoles.length) return { rows: [], total: 0 };
     const wantActive   = actives.includes('true');
     const wantInactive = actives.includes('false');
 
@@ -163,8 +198,8 @@ export const listUsers = async ({
         adminWhere.push(`(a.full_name ILIKE ${p} OR a.email ILIKE ${p})`);
         empWhere.push(  `(e.full_name ILIKE ${p} OR e.email ILIKE ${p} OR e.emp_code ILIKE ${p})`);
     }
-    if (roles.length) {
-        params.push(roles);
+    if (visibleRoles.length) {
+        params.push(visibleRoles);
         const p = `$${params.length}`;
         adminWhere.push(`a.role = ANY(${p})`);
         empWhere.push(  `e.role = ANY(${p})`);
@@ -196,10 +231,10 @@ export const listUsers = async ({
     const includeAdmins =
         include_admins
         && !scoped
-        && (!roles.length || roles.some((r) => ADMIN_ROLES.has(r)))
+        && (!visibleRoles.length || visibleRoles.some((r) => ADMIN_ROLES.has(r)))
         && !branches.length;
     const includeEmps =
-        (!roles.length || roles.some((r) => EMP_ROLES.has(r)));
+        (!visibleRoles.length || visibleRoles.some((r) => EMP_ROLES.has(r)));
 
     const aw = adminWhere.length ? `WHERE ${adminWhere.join(' AND ')}` : '';
     const ew = empWhere.length   ? `WHERE ${empWhere.join(' AND ')}`   : '';

@@ -17,7 +17,7 @@ import { pool } from '../src/config/db.js';
 import * as org from '../src/controllers/org.controller.js';
 import * as userSvc from '../src/services/user.service.js';
 import {
-    ACCOUNT_CREATE_LADDER, ACCOUNT_ROLES, SHOWROOM_ACCOUNT_CREATOR_ROLES,
+    ACCOUNT_CREATE_LADDER, ACCOUNT_ROLES, SHOWROOM_ACCOUNT_CREATOR_ROLES, SHOWROOM_ACCOUNT_ROLES,
     isAccountRole, rolesCreatableBy,
 } from '../src/services/user.service.js';
 
@@ -420,51 +420,109 @@ const capturedStatements = async (run) => {
     return seen;
 };
 
+/* The set of roles a showroom rung may see at all. OWNER ANSWER, 22-Sep-2026,
+   the day the screen shipped: they opened it as a showroom rung and found
+   three `inventory` accounts in the list, each carrying nearly every showroom,
+   so the showroom-overlap test let them through — "invantry wale show nhi hone
+   chaiye". They are head-office stock staff, not showroom staff.
+   The rule is positive and stated once: only SHOWROOM roles are listed, which
+   subsumes the admin/super_admin exclusion rather than putting `inventory`
+   beside it. It is DERIVED from the ladder so it cannot become a fourth list
+   that drifts from the other three. */
+test('the roles a showroom rung may see are derived from the ladder, and are the showroom roles only', () => {
+    assert.deepEqual([...SHOWROOM_ACCOUNT_ROLES].sort(), ['branch_manager', 'floor_manager', 'manager', 'user']);
+    // Every rung that may create, and everything those rungs may create.
+    const derived = new Set([...SHOWROOM_ACCOUNT_CREATOR_ROLES,
+        ...[...SHOWROOM_ACCOUNT_CREATOR_ROLES].flatMap((role) => [...rolesCreatableBy(role)])]);
+    assert.deepEqual([...derived].sort(), [...SHOWROOM_ACCOUNT_ROLES].sort(), 'derived, never hand-written');
+    // Every head-office role is out, and each one is still a real role string.
+    for (const role of ['admin', 'super_admin', 'inventory', 'vendor']) {
+        assert.equal(SHOWROOM_ACCOUNT_ROLES.has(role), false, role);
+        assert.equal(isAccountRole(role), true, `${role} is still a role this app knows`);
+    }
+    // Everyone a rung may create is someone it may see.
+    for (const rung of SHOWROOM_ACCOUNT_CREATOR_ROLES) {
+        assert.equal(SHOWROOM_ACCOUNT_ROLES.has(rung), true, `${rung} sees its own kind`);
+        for (const creatable of rolesCreatableBy(rung)) {
+            assert.equal(SHOWROOM_ACCOUNT_ROLES.has(creatable), true, `${rung} may create and so may see ${creatable}`);
+        }
+    }
+});
+
 test('a scoped listing is ANDed with every filter, never selects an admin, and cannot be widened', async () => {
-    // Plain scope: the overlap condition is there and no admin row can appear.
+    /* Plain scope: a scoped read is ALWAYS role-filtered as well as
+       showroom-filtered, even when the request asked for neither. */
     let seen = await capturedStatements(async () => {
         await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7] }));
     });
     assert.ok(seen.length, 'the scoped read runs statements');
     for (const { sql, params } of seen) {
-        assert.match(sql, /e\.branch_ids && \$1::int\[\]/, 'the viewer’s own showrooms');
+        assert.match(sql, /e\.role = ANY\(\$1\)/, 'showroom roles only');
+        assert.match(sql, /e\.branch_ids && \$2::int\[\]/, 'the viewer’s own showrooms');
         assert.equal(/FROM admins/.test(sql), false, 'no admin account is selected, in rows or in the count');
-        assert.deepEqual(params.slice(0, 1), [[7]]);
+        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'manager', 'user']);
+        assert.deepEqual(params[1], [7]);
     }
     // include_admins cannot re-admit them: a scoped read is never head office's.
     seen = await capturedStatements(async () => {
         await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7], include_admins: true }));
     });
-    for (const { sql } of seen) assert.equal(/FROM admins/.test(sql), false, 'include_admins cannot widen a scoped read');
+    for (const { sql, params } of seen) {
+        assert.equal(/FROM admins/.test(sql), false, 'include_admins cannot widen a scoped read');
+        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'manager', 'user']);
+    }
 
-    // A branch_id filter NARROWS: both conditions are present, ANDed.
+    // A branch_id filter NARROWS: every condition is present, ANDed.
     seen = await capturedStatements(async () => {
         await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7], branch_id: '8' }));
     });
     for (const { sql, params } of seen) {
-        assert.match(sql, /e\.branch_ids && \$1::int\[\][\s\S]*AND[\s\S]*e\.branch_ids && \$2::int\[\]/);
-        assert.deepEqual(params.slice(0, 2), [[8], [7]]);
+        assert.match(sql, /e\.role = ANY\(\$1\)/);
+        assert.match(sql, /e\.branch_ids && \$2::int\[\][\s\S]*AND[\s\S]*e\.branch_ids && \$3::int\[\]/);
+        assert.deepEqual(params.slice(1, 3), [[8], [7]]);
     }
-    // A huge limit is still one page of rows: the scope is in the statement itself.
+    /* A role filter NARROWS WITHIN the showroom set; it can never add to it.
+       'user,inventory,admin' keeps 'user' and drops the other two. */
+    seen = await capturedStatements(async () => {
+        await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7], role: 'user,inventory,admin' }));
+    });
+    for (const { params } of seen) assert.deepEqual(params[0], ['user']);
+    // A huge limit is still one page of rows: both conditions are in the statement.
     seen = await capturedStatements(async () => {
         await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7], limit: 100000, offset: 0 }));
     });
-    for (const { sql } of seen) assert.match(sql, /e\.branch_ids && \$1::int\[\]/);
+    for (const { sql } of seen) {
+        assert.match(sql, /e\.role = ANY\(\$1\)/);
+        assert.match(sql, /e\.branch_ids && \$2::int\[\]/);
+    }
 
     // Unscoped — admin and super_admin — is exactly what it was.
     seen = await capturedStatements(async () => {
         await assert.rejects(() => userSvc.listUsers({ include_admins: true }));
     });
     assert.ok(seen.some(({ sql }) => /FROM admins/.test(sql)), 'an admin read still selects admins');
-    for (const { sql } of seen) assert.equal(/branch_ids && /.test(sql), false, 'an admin read is never scoped');
+    for (const { sql, params } of seen) {
+        assert.equal(/branch_ids && /.test(sql), false, 'an admin read is never scoped');
+        assert.equal(/role = ANY/.test(sql), false, 'an admin read carries no role filter of its own');
+        // Only the page's own limit/offset: no role list, no showroom list.
+        assert.deepEqual(params.filter((value) => Array.isArray(value)), [], 'and no role or showroom parameters');
+    }
+    // An admin asking for inventory still gets the inventory read it always had.
+    seen = await capturedStatements(async () => {
+        await assert.rejects(() => userSvc.listUsers({ role: 'inventory' }));
+    });
+    for (const { params } of seen) assert.deepEqual(params[0], ['inventory']);
 });
 
-test('a scoped listing that could only be admins, or has no showrooms, never reaches a database', async () => {
+test('a scoped listing that could only be head office, or has no showrooms, never reaches a database', async () => {
     const seen = await capturedStatements(async () => {
         assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [] }), { rows: [], total: 0 });
         assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [0, -1, 'abc'] }), { rows: [], total: 0 });
-        assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [7], role: 'admin' }), { rows: [], total: 0 });
-        assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [7], role: 'super_admin' }), { rows: [], total: 0 });
+        /* Every head-office role, asked for by name: nothing comes back, and
+           nothing was asked of the database — so no row, no count, no total. */
+        for (const role of ['admin', 'super_admin', 'inventory', 'vendor', 'admin,inventory', 'nonsense']) {
+            assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [7], role }), { rows: [], total: 0 }, role);
+        }
     });
     assert.deepEqual(seen, [], 'nothing was asked of the database');
 });

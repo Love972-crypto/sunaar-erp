@@ -20,6 +20,8 @@
  *   - /org/users opens for the three rungs, and stays closed to an RSO;
  *   - they see the Add form AND a scoped directory, captioned with their own
  *     showrooms so a short list is never read as "this is everyone";
+ *   - no head-office account at all — no admin, no super admin, no inventory
+ *     and no vendor row, whatever showrooms it carries;
  *   - no export, no importer, no Delete control and no change-history panel;
  *   - Edit is offered only on an account they could have created; every other
  *     visible row says "View only" rather than showing a control the server
@@ -92,6 +94,22 @@ const SCOPED_ROWS = [
     account(704, 'Synthetic branch manager account', 'branch_manager', [7]),
     account(705, 'Synthetic two showroom account', 'user', [7, 8]),
 ];
+/* HEAD OFFICE, recorded in showroom 7 and never listed for a showroom rung.
+   OWNER ANSWER, 22-Sep-2026, on opening this screen as a showroom rung and
+   finding three real `inventory` accounts (Sudheesh, Himanshu, Sheetal), each
+   carrying nearly every showroom, so the showroom-overlap test let them
+   through: "invantry wale show nhi hone chaiye". The server is what excludes
+   them — a showroom rung sees only SHOWROOM roles, proved in
+   backend/test/orgAccountGuards.postgres.test.js and
+   backend/test/accountCreateLadder.test.js — so the mock below answers a
+   showroom rung exactly as the real server does, and these rows are served
+   only to super_admin. What this fixture proves is that the SCREEN never
+   conjures one: no row, and no trace of the names anywhere on the page. */
+const HEAD_OFFICE_ROWS = [
+    account(706, 'Synthetic stock account', 'inventory', [7]),
+    account(707, 'Synthetic vendor-role account', 'vendor', [7]),
+];
+
 /* Which of those rows each rung may CHANGE: one it could have created — a role
    on its rung, in showrooms entirely inside its own. Row 705 reaches showroom
    8, so only the branch manager (who holds 7 and 8) may change it; for the
@@ -151,7 +169,9 @@ const openSession = async (sessionUser, roster) => {
                accounts whose showrooms overlap their own — never an admin
                account. Anything else is still refused. */
             if (sessionUser.role === 'super_admin') {
-                return route.fulfill({ status: 200, json: { data: [directoryRow], pagination: { total: 1, pages: 1, page: 1, perPage: 15 } } });
+                // Unchanged: an administrator still sees head office too.
+                const rows = [directoryRow, ...HEAD_OFFICE_ROWS];
+                return route.fulfill({ status: 200, json: { data: rows, pagination: { total: rows.length, pages: 1, page: 1, perPage: 15 } } });
             }
             if (!ACTORS[sessionUser.role]) {
                 return route.fulfill({ status: 403, json: { message: 'You do not have permission to access this resource.' } });
@@ -206,6 +226,15 @@ try {
         // Every account the server returned is listed, and nothing else is.
         for (const row of SCOPED_ROWS) {
             assert.equal(await page.getByText(row.full_name, { exact: true }).count() > 0, true, `${role} sees ${row.full_name}`);
+        }
+        // No head-office account, however it is looked for.
+        for (const row of HEAD_OFFICE_ROWS) {
+            assert.equal(await page.getByText(row.full_name, { exact: true }).count(), 0, `${role} must not see ${row.full_name}`);
+            assert.equal(await page.getByText(row.email, { exact: true }).count(), 0, `${role} must not see ${row.email}`);
+        }
+        const bodyText = await page.locator('body').innerText();
+        for (const word of ['Inventory', 'vendor']) {
+            assert.equal(bodyText.split('\n').some((line) => line.trim() === word), false, `${role} sees a ${word} row`);
         }
         // Whose accounts these are, said plainly, so a short list is never read
         // as "this is everyone".
@@ -324,6 +353,13 @@ try {
         }
         await page.getByRole('button', { name: `Edit ${directoryRow.full_name}`, exact: true }).first().waitFor();
         await page.getByRole('button', { name: `Delete ${directoryRow.full_name}`, exact: true }).first().waitFor();
+        /* Unchanged for an administrator: the head-office accounts a showroom
+           rung may not see are listed here, with Edit and Delete on each. */
+        for (const row of HEAD_OFFICE_ROWS) {
+            await page.getByText(row.full_name, { exact: true }).first().waitFor();
+            await page.getByRole('button', { name: `Edit ${row.full_name}`, exact: true }).first().waitFor();
+            await page.getByRole('button', { name: `Delete ${row.full_name}`, exact: true }).first().waitFor();
+        }
         await page.getByRole('button', { name: 'Add user', exact: true }).first().click();
         const drawer = page.getByRole('dialog', { name: 'Add user', exact: true });
         await drawer.waitFor();
@@ -331,7 +367,8 @@ try {
         assert.deepEqual(roleLabels, ['Super Admin', 'Admin', 'Inventory', 'Branch Manager', 'Manager', 'Floor Manager', 'User'],
             'super_admin keeps every role it had');
         await page.screenshot({ path: path.join(output, 'users-create-ladder-super_admin.png'), fullPage: true });
-        report.checks.push({ role: 'super_admin', directory: 'present', rowActions: 'Edit and Delete present', rolesOffered: roleLabels });
+        report.checks.push({ role: 'super_admin', directory: 'present', rowActions: 'Edit and Delete present',
+            headOfficeRowsVisible: HEAD_OFFICE_ROWS.map((row) => row.role), rolesOffered: roleLabels });
         await context.close();
     }
 

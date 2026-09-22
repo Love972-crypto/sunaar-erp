@@ -315,7 +315,7 @@ delete.
 
 | Topic | Decision |
 |---|---|
-| What they SEE | **The accounts of their own showrooms, and nothing else.** An account is visible when its `branch_ids` **overlap** theirs. `admin` and `super_admin` accounts are head-office, carry no showroom, and appear in **no row and no count**. An account with no showroom at all appears for nobody. |
+| What they SEE | **The SHOWROOM accounts of their own showrooms, and nothing else.** Two rules, both of which must hold. *Whose showroom:* the account's `branch_ids` must **overlap** theirs; an account with no showroom at all appears for nobody. *What kind of account:* the account's role must itself be a **showroom role** — `branch_manager`, `manager`, `floor_manager`, `user`. Every head-office role — `admin`, `super_admin`, `inventory`, `vendor` — appears in **no row, no count and no total**, and no filter reaches one. (Amended the same day; see the answered question below.) |
 | What they may CHANGE | **Only an account they could have CREATED** — the same `ACCOUNT_CREATE_LADDER` rung, read through `rolesCreatableBy`. A `manager` may change a `floor_manager` or a `user`; never a peer, never anyone above, never `inventory`, `admin`, `super_admin` or `vendor`. Any **new** role must also be on that rung, so an edit can never promote past the ladder. |
 | Showroom scope on a change | The account's **current** showrooms must all be inside the editor's own, and any **new** list must be a subset of them, refused **whole** and never trimmed. Both read from the session (`branchScopeSet`), never from request input, through the same `normaliseBranchIds` the write uses. |
 | Delete | **Still refused**, at the server. `DELETE /org/users/:accountType/:id` keeps `allowUserAccountMutation` unchanged, and `org.controller.deleteUser` refuses a showroom rung again on its own. |
@@ -338,12 +338,37 @@ word before they are treated as settled:**
    showroom 8. *Owner still owes: should a branch manager of one showroom be able
    to edit a person who also works in another?*
 
-**Three more the owner still owes**, each currently handled by the option that
-reveals or permits less:
+**Three more were raised with the first two; one of them (number 3) the owner
+has since answered, and it is recorded in place below. The rest are still owed**,
+each currently handled by the option that reveals or permits less:
 
-3. An **`inventory`** account assigned to a showroom **is listed** there (it is an
-   employee account whose showrooms overlap) but is on nobody's rung, so it cannot
-   be changed. Should showroom staff see stock accounts at all?
+3. ~~An **`inventory`** account assigned to a showroom **is listed** there (it is
+   an employee account whose showrooms overlap) but is on nobody's rung, so it
+   cannot be changed. Should showroom staff see stock accounts at all?~~
+   **ANSWERED by the owner, 22-Sep-2026, the same day.** They opened the screen
+   as a showroom rung and found three `inventory` accounts in the list —
+   Sudheesh (601), Himanshu (156) and Sheetal (575) — each assigned to nearly
+   every showroom (DLK, MMK, JMI, KHO, PRA, DRG, N18, CHK, GZA, MC3), which is
+   why a showroom-overlap test alone let them through. The owner's words:
+   **"invantry wale show nhi hone chaiye."** The reason: **they are head-office
+   stock staff, not showroom staff, and do not belong in a showroom's people
+   list.**
+
+   **What is built:** the rule is now stated positively and once — a showroom
+   rung sees only accounts whose role is itself a **showroom role**. That single
+   sentence covers `admin` and `super_admin` as well, so `inventory` is not a
+   second special case beside them. The permitted set is **derived** from
+   `ACCOUNT_CREATE_LADDER` (the rungs that may create, plus everything those
+   rungs may create), so it can never drift into a fourth hand-written list of
+   role strings; today it is exactly `branch_manager`, `manager`,
+   `floor_manager`, `user`. A head-office account is absent from the rows, the
+   count and the total, and a request naming one (`role=inventory`,
+   `role=vendor`, `include_admins=1`, any page size or page walk) answers
+   nothing rather than something. `admin` and `super_admin` listings are
+   unchanged: they still see every account, `inventory` included. Editing such
+   an account was already impossible — it is on nobody's rung — and still
+   answers the same `404 User not found.` that does not distinguish "absent"
+   from "not yours".
 4. **Deactivating** an account is treated as an edit, so the three rungs may mark
    one of their own showroom's accounts inactive. It is reversible and audited,
    unlike a delete. Should it instead stay with an administrator?

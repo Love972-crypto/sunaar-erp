@@ -645,7 +645,14 @@ export const exportCategories = async (_req, res) => {
    request — and NEVER from the query string. Every filter the request may
    send is passed through underneath that scope, which is ANDed in the
    service, so a branch_id, role, page or limit can only narrow the result.
-   admin and super_admin pass no scope at all and are untouched. */
+   admin and super_admin pass no scope at all and are untouched.
+
+   WHOSE accounts, as opposed to which showrooms, is decided in the service by
+   SHOWROOM_ACCOUNT_ROLES (owner, 22-Sep-2026: "invantry wale show nhi hone
+   chaiye"). A showroom rung sees only showroom roles; every head-office role,
+   inventory included, is absent from the rows, the count and the total. The
+   two rules are separate and both apply: the wrong showroom and the wrong kind
+   of account are refused independently. */
 export const listUsers = async (req, res) => {
     try {
         const { page, perPage, limit, offset } = operationalPagination(req.query);
