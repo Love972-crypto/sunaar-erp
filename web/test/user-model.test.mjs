@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { canEditAccount } from '../src/utils/permissions.js';
 import { userForm, userBranchIds, userAssignments, userRoleOptions, userPayload, userDraftForm, userDraftContext, userRecordFingerprint, validateUserForm, userFilters, userFilterParams, userKey, safeAccountFailure, sanitizeUserDirectoryDraft, emptyUserDirectoryDraft } from '../src/pages/org/userModel.js';
 const actor = { id: 1, account_type: 'admin', role: 'super_admin' };
 const row = { id: 1, account_type: 'employee', full_name: 'Synthetic login', email: 'fixture@example.invalid', emp_code: 'FX01', role: 'inventory', branch_id: 10, branch_ids: [10, 999, 7], branches: [{ id: 7, code: 'TEST', name: 'Trading showroom' }, { id: 10, code: 'OLD', name: 'Historical showroom' }], is_active: null, updated_at: '2024-06-01T00:00:00Z' };
@@ -100,4 +101,78 @@ test('a create form asking for a role off the creator\u2019s rung is refused bef
  }
  // A showroom outside the creator's own roster is never offered, and is refused here too.
  assert.match(validateUserForm({ ...form, branch_ids: ['8'] }, context).branch_ids, /active showroom roster/);
+});
+
+/* Owner, 22-Sep-2026 (the follow-on the same day): the three showroom rungs
+   also SEE their own showrooms' accounts and may CHANGE one they could have
+   created — "dekh bhi paye, edit bhi kr paye, bs delete na kr paye". These
+   cases cover what the screen may OFFER; the server decides and refuses
+   regardless (backend/src/controllers/org.controller.js
+   assertAccountEditAuthority, proved in backend/test/accountCreateLadder.test.js
+   and backend/test/orgAccountGuards.postgres.test.js). */
+const employee = (over = {}) => ({ id: 70, account_type: 'employee', role: 'user', branch_ids: [7], ...over });
+test('editing offers a showroom rung only the roles it could have created, and an administrator every one', () => {
+ const editOptions = (role, current) => userRoleOptions({ role }, current).map(option => option.value);
+ assert.deepEqual(editOptions('branch_manager', employee()), ['branch_manager', 'manager', 'floor_manager', 'user'].slice(1));
+ assert.deepEqual(editOptions('manager', employee()), ['floor_manager', 'user']);
+ assert.deepEqual(editOptions('floor_manager', employee()), ['user']);
+ // Never their own role or above, and never a reserved one — the promotion a
+ // manager must never make is not even on the list.
+ for (const role of ['branch_manager', 'manager', 'floor_manager']) {
+  const offered = editOptions(role, employee());
+  assert.equal(offered.includes(role), false, `${role} offered its own role on an edit`);
+  for (const reserved of ['admin', 'super_admin', 'inventory']) assert.equal(offered.includes(reserved), false, `${role} offered ${reserved}`);
+ }
+ // Unchanged for administrators: every employee role, and admin accounts stay
+ // with the super admin exactly as before.
+ assert.deepEqual(editOptions('admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
+ assert.deepEqual(editOptions('super_admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
+ assert.deepEqual(editOptions('super_admin', { account_type: 'admin' }), ['super_admin', 'admin']);
+ assert.deepEqual(editOptions('branch_manager', { account_type: 'admin' }), []);
+ // A form asking for a role off the rung is refused before it is sent.
+ const form = { ...userForm(employee({ emp_code: 'FX70', full_name: 'Synthetic account', email: 'fx70@example.invalid' })) };
+ const context = { actor: { role: 'manager', branch_ids: [7] }, current: employee(), branches: [{ id: 7 }], rosterReady: true };
+ assert.deepEqual(validateUserForm(form, context), {}, 'the role it already has, on the rung');
+ for (const role of ['manager', 'branch_manager', 'inventory', 'admin', 'super_admin']) {
+  assert.match(validateUserForm({ ...form, role }, context).role, /available/, role);
+ }
+});
+
+test('a showroom rung is offered a change only on an account it could have created', () => {
+ const bm = { id: 1, account_type: 'employee', role: 'branch_manager', branch_ids: [7] };
+ const mg = { id: 2, account_type: 'employee', role: 'manager', branch_ids: [7] };
+ const fm = { id: 3, account_type: 'employee', role: 'floor_manager', branch_ids: [7] };
+ // On the rung, inside the showrooms.
+ assert.equal(canEditAccount(bm, employee({ role: 'manager' })), true);
+ assert.equal(canEditAccount(bm, employee({ role: 'floor_manager' })), true);
+ assert.equal(canEditAccount(bm, employee({ role: 'user' })), true);
+ assert.equal(canEditAccount(mg, employee({ role: 'floor_manager' })), true);
+ assert.equal(canEditAccount(fm, employee({ role: 'user' })), true);
+ // Peers, anyone above, and the reserved roles are never offered.
+ assert.equal(canEditAccount(bm, employee({ role: 'branch_manager' })), false);
+ assert.equal(canEditAccount(mg, employee({ role: 'manager' })), false);
+ assert.equal(canEditAccount(fm, employee({ role: 'floor_manager' })), false);
+ for (const role of ['inventory', 'admin', 'super_admin', 'vendor']) {
+  assert.equal(canEditAccount(bm, employee({ role })), false, role);
+ }
+ assert.equal(canEditAccount(bm, { id: 9, account_type: 'admin', role: 'admin' }), false, 'an admin account is never theirs');
+ // Another showroom, no showroom, and a showroom they cannot see are not theirs
+ // to change. The [7, 8] account is VISIBLE to a holder of 7 and read-only:
+ // the only change they could make to it would strip showroom 8.
+ assert.equal(canEditAccount(bm, employee({ branch_ids: [8] })), false);
+ assert.equal(canEditAccount(bm, employee({ branch_ids: [] })), false);
+ assert.equal(canEditAccount(bm, employee({ branch_ids: [7, 8] })), false);
+ assert.equal(canEditAccount({ ...bm, branch_ids: [7, 8] }, employee({ branch_ids: [7, 8] })), true);
+ assert.equal(canEditAccount({ ...bm, branch_ids: [] }, employee()), false, 'no showroom of their own, nobody to change');
+ // The legacy single field is read exactly like the array, on both sides.
+ assert.equal(canEditAccount({ id: 1, account_type: 'employee', role: 'manager', branch_id: 7 }, { id: 4, account_type: 'employee', role: 'user', branch_id: 7 }), true);
+ // Unchanged: an administrator may change every row, and roles with no rung none.
+ for (const role of ['super_admin', 'admin']) {
+  assert.equal(canEditAccount({ role }, employee({ role: 'branch_manager', branch_ids: [8] })), true, role);
+  assert.equal(canEditAccount({ role }, { id: 9, account_type: 'admin', role: 'admin' }), true, role);
+ }
+ for (const role of ['user', 'inventory', 'vendor', undefined]) {
+  assert.equal(canEditAccount({ role, branch_ids: [7] }, employee()), false, String(role));
+ }
+ assert.equal(canEditAccount(null, employee()), false);
 });

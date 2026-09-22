@@ -285,7 +285,7 @@ create a user at all.
 | May a showroom-level role create user accounts? | **Yes — but only downwards, and only inside their own showrooms.** The owner approved this ladder exactly: **branch_manager** may create `manager`, `floor_manager`, `user`; **manager** may create `floor_manager`, `user`; **floor_manager** may create `user`. |
 | Which roles stay out of reach | **`admin`, `super_admin`, `inventory` and `vendor` remain creatable by `admin`/`super_admin` only**, exactly as today (`admin`/`super_admin` still need `super_admin`). Nobody below `admin` may create any of them, and no creator may ever create their own role or above. |
 | Branch scope | The new account's branches must be a **subset of the creator's own branches**, enforced **server side** in the controller, not by hiding fields on the screen. A creator with no branch of their own creates nobody. |
-| Edit and delete | **Unchanged — "baki sab phele jesa" (owner, 22-Sep).** `PUT /org/users/:accountType/:id` and `DELETE` keep `allowUserAccountMutation` as it is: `admin`/`super_admin`, and `super_admin` for admin accounts. The three showroom roles may **create only**; they may not change or remove an account, nor change anyone's role or branches afterwards. |
+| Edit and delete | **SUPERSEDED the same day — see the seventeenth batch below.** As recorded here: **Unchanged — "baki sab phele jesa" (owner, 22-Sep).** `PUT /org/users/:accountType/:id` and `DELETE` keep `allowUserAccountMutation` as it is: `admin`/`super_admin`, and `super_admin` for admin accounts. The three showroom roles may **create only**; they may not change or remove an account, nor change anyone's role or branches afterwards. |
 | Audit | Every creation records who created whom and when, through the existing account audit path. No new table. |
 | Role strings | **Never renamed.** They feed staff incentive payout maths. The ladder is expressed as a permitted-set lookup over the existing strings. |
 
@@ -298,3 +298,55 @@ showrooms, so no path widens access.
 
 **Not yet built.** Recorded on 22-Sep during the deployment; the code, its tests
 and a separate deployment still follow. It is NOT part of the 22-Sep release.
+
+## Seventeenth batch (22-Sep-2026, an hour later: what those three rungs may SEE and CHANGE)
+
+The sixteenth batch shipped as a **create-only** screen: the three showroom rungs
+got an "Add user" form and nothing else, and `GET /org/users` was not even
+requested. Within the hour the owner hit the consequence themselves. A **manager**
+signed in, opened Organisation → Users, and reported: *"yaha uske showroom ke
+Employee show nahi ho rahe hain"* — the employees of their own showroom are not
+shown. Without the list they cannot tell whether a person already has an account,
+so they would create duplicates.
+
+The owner then widened the decision in one sentence: **"dekh bhi paye, edit bhi
+kr paye, bs delete na kr paye"** — they may see, they may edit, they just may not
+delete.
+
+| Topic | Decision |
+|---|---|
+| What they SEE | **The accounts of their own showrooms, and nothing else.** An account is visible when its `branch_ids` **overlap** theirs. `admin` and `super_admin` accounts are head-office, carry no showroom, and appear in **no row and no count**. An account with no showroom at all appears for nobody. |
+| What they may CHANGE | **Only an account they could have CREATED** — the same `ACCOUNT_CREATE_LADDER` rung, read through `rolesCreatableBy`. A `manager` may change a `floor_manager` or a `user`; never a peer, never anyone above, never `inventory`, `admin`, `super_admin` or `vendor`. Any **new** role must also be on that rung, so an edit can never promote past the ladder. |
+| Showroom scope on a change | The account's **current** showrooms must all be inside the editor's own, and any **new** list must be a subset of them, refused **whole** and never trimmed. Both read from the session (`branchScopeSet`), never from request input, through the same `normaliseBranchIds` the write uses. |
+| Delete | **Still refused**, at the server. `DELETE /org/users/:accountType/:id` keeps `allowUserAccountMutation` unchanged, and `org.controller.deleteUser` refuses a showroom rung again on its own. |
+| Export, bulk import, user template, change history | **Still administrator-only**, untouched (`requireExport('org')` and `allow`). A showroom rung is offered none of them. |
+| `admin` and `super_admin` | **Unchanged in every respect** — same rows, same counts, same filters, same actions — and asserted explicitly so a later change cannot quietly narrow it. |
+
+**Two narrower readings were taken deliberately, because the decision did not
+cover them and the narrower option reveals or permits less. Both need the owner's
+word before they are treated as settled:**
+
+1. **Setting the password of an existing account is refused** for the three rungs
+   (they still set the first password when they create an account). A password is
+   a credential, not a detail: setting one hands over that person's identity and
+   ends every session they hold. *Owner still owes: may a manager reset a staff
+   member's password, or does that stay with an administrator?*
+2. **An account that reaches outside their showrooms is visible but read-only.**
+   A `[7, 8]` account is listed for a holder of showroom 7 — it overlaps — but
+   cannot be changed by them, because every change must keep the showrooms inside
+   their own, so the only edit available would silently remove that person from
+   showroom 8. *Owner still owes: should a branch manager of one showroom be able
+   to edit a person who also works in another?*
+
+**Three more the owner still owes**, each currently handled by the option that
+reveals or permits less:
+
+3. An **`inventory`** account assigned to a showroom **is listed** there (it is an
+   employee account whose showrooms overlap) but is on nobody's rung, so it cannot
+   be changed. Should showroom staff see stock accounts at all?
+4. **Deactivating** an account is treated as an edit, so the three rungs may mark
+   one of their own showroom's accounts inactive. It is reversible and audited,
+   unlike a delete. Should it instead stay with an administrator?
+5. An employee account with **no showroom at all** is invisible to every showroom
+   rung and changeable by none. Should such an account be shown to anyone but an
+   administrator?

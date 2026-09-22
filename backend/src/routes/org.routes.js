@@ -40,9 +40,27 @@ const allowUserCreate = (req, res, next) => {
        is answered 422 'Role is invalid.' rather than 403. */
     return (['admin', 'super_admin'].includes(req.body?.role) ? allowSuperAdmin : allow)(req, res, next);
 };
+/* READ of the account directory. Owner, 22-Sep-2026, on finding a manager's
+   own showroom staff missing from the screen: the three showroom rungs see
+   the accounts of their OWN showrooms. The scope is not decided here — it is
+   taken from the signed-in account in org.controller.listUsers, which refuses
+   any role off this list again and passes the session's showrooms to the
+   service. `allow` still gates the export, the template and the importer:
+   those hand over the WHOLE directory and stay with an administrator. */
+const allowUserDirectory = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager');
+/* CHANGE of an existing account, owner 22-Sep-2026: "dekh bhi paye, edit bhi
+   kr paye, bs delete na kr paye". The three showroom rungs may edit an
+   EMPLOYEE account — and only one they could have created, which
+   org.controller.assertAccountEditAuthority decides against the session, not
+   against this gate. An ADMIN account is never theirs to touch, so the
+   admin branch below is reached exactly as before. */
 const allowUserAccountMutation = (req, res, next) => (
     req.params.accountType === 'admin' ? allowSuperAdmin : allow
 )(req, res, next);
+const allowUserAccountEdit = (req, res, next) => (
+    req.params.accountType !== 'admin' && SHOWROOM_ACCOUNT_CREATOR_ROLES.has(req.user?.role)
+        ? next()
+        : allowUserAccountMutation(req, res, next));
 /* Exports run requireExport(dataset) from middleware/exportPolicy.js (SEC-16,
    OQ-17, U250): 'org' admits the same roles as `allow` and 'orgAdmins' the same
    as allowSuperAdmin, so each CSV equals the screen it comes from. */
@@ -111,12 +129,15 @@ router.put   ('/cat-norms/values',                     allowNormsEdit, c.saveCat
 router.get   ('/cat-norms/:main',                      allowNormsView, c.getCategoryNormGrid);
 
 // Users
-router.get   ('/users',                       allow, c.listUsers);
+// DELETE deliberately keeps allowUserAccountMutation: removing an account
+// stays with an administrator, and org.controller.deleteUser refuses a
+// showroom rung a second time.
+router.get   ('/users',                       allowUserDirectory, c.listUsers);
 router.get   ('/users/export',                requireExport('org'), c.exportUsers);
 router.get   ('/users/template',              allow, c.userTemplate);
 router.post  ('/users/bulk',                  allow, c.uploader.single('file'), c.bulkUsers);
 router.post  ('/users',                       allowUserCreate, c.createUser);
-router.put   ('/users/:accountType/:id',      allowUserAccountMutation, c.updateUser);
+router.put   ('/users/:accountType/:id',      allowUserAccountEdit, c.updateUser);
 router.delete('/users/:accountType/:id',      allowUserAccountMutation, c.deleteUser);
 
 // Admins (Admin + Super Admin accounts) — Super Admin only.

@@ -171,19 +171,34 @@ test('OB-28: every screen the panel is mounted on is already admin-scoped', () =
     /* CHANGED PREMISE, 22-Sep-2026 (owner decision, sixteenth batch — who may
        create a user account): /org/users is no longer routed behind PRIV_ROLES.
        It now also admits branch_manager, manager and floor_manager, who may
-       CREATE a login account downwards inside their own showrooms. The OB-28
-       invariant is unchanged and is still proved, twice over:
+       CREATE a login account downwards inside their own showrooms.
+
+       CHANGED AGAIN the same day, and this is why the guard is spelt
+       differently below: the owner widened those three rungs from create-only
+       to "dekh bhi paye, edit bhi kr paye, bs delete na kr paye" — they now
+       SEE their own showrooms' accounts and may CHANGE one they could have
+       created. So they DO have a record to edit, and withholding the panel
+       must be explicit rather than incidental. UsersList's guard is therefore
+       read from the renamed flag, `!scoped`. (The flag was `createOnly`; the
+       name stopped being true when the rungs stopped being create-only.)
+
+       The OB-28 invariant is unchanged and is still proved, twice over:
          - UsersList withholds the panel from those rungs EXPLICITLY (the
-           `!createOnly && drawer.editing &&` guard asserted below), rather than
+           `!scoped && drawer.editing &&` guard asserted below), rather than
            relying on their having no record to edit; and
          - maySeeEntityHistory already refuses all three (the test above), and
            GET /api/org/history stays admin-only on the server.
        USER_CREATE_ROLES is asserted to be exactly PRIV_ROLES plus those three,
        so this cannot quietly widen further. */
     assert.match(app, /const USER_CREATE_ROLES = \[\.\.\.PRIV_ROLES, 'branch_manager', 'manager', 'floor_manager'\];/);
-    assert.match(read('src/pages/org/UsersList.jsx'),
-        /\{!createOnly && drawer\.editing && <EntityHistoryPanel /,
-        'UsersList withholds the change-history panel from the create-only rungs');
+    const usersList = read('src/pages/org/UsersList.jsx');
+    assert.match(usersList,
+        /\{!scoped && drawer\.editing && <EntityHistoryPanel /,
+        'UsersList withholds the change-history panel from the three showroom rungs');
+    /* The flag it is read from is the showroom-rung test itself, so the guard
+       cannot be satisfied by some unrelated boolean that happens to be named
+       `scoped`. */
+    assert.match(usersList, /const scoped = isShowroomAccountRole\(actor\);/);
     const mounted = [
         ['pages/org/BranchesList.jsx', 'BranchesList', 'PRIV_ROLES'],
         ['pages/org/UsersList.jsx', 'UsersList', 'USER_CREATE_ROLES'],

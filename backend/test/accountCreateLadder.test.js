@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import router from '../src/routes/org.routes.js';
 import { pool } from '../src/config/db.js';
 import * as org from '../src/controllers/org.controller.js';
+import * as userSvc from '../src/services/user.service.js';
 import {
     ACCOUNT_CREATE_LADDER, ACCOUNT_ROLES, SHOWROOM_ACCOUNT_CREATOR_ROLES,
     isAccountRole, rolesCreatableBy,
@@ -308,25 +309,244 @@ test('admin and super_admin controller behaviour is unchanged, except that the c
     });
 });
 
-// ── Edit and delete: untouched ───────────────────────────────────────────────
+/* ── View and edit ───────────────────────────────────────────────────────────
+ *
+ * OPENLY CHANGED PREMISE (22-Sep-2026, an hour after the sixteenth batch
+ * shipped). This file used to hold one test, 'the three showroom rungs may
+ * create only — edit and delete stay refused', which asserted that GET /users
+ * and PUT /users/:accountType/:id were both 403 for these rungs. That premise
+ * is gone, because the owner changed the decision after seeing the result: a
+ * manager opened Organisation → Users, saw only the Add form, and could not
+ * tell whether a person already had an account ("yaha uske showroom ke
+ * Employee show nahi ho rahe hain"). The owner then said: "dekh bhi paye, edit
+ * bhi kr paye, bs delete na kr paye" — they may see, they may edit, they just
+ * may not delete.
+ *
+ * So the two assertions below are reversed ON PURPOSE, and nothing else is:
+ *   - GET /users now passes the gate for the three rungs (the controller then
+ *     scopes it to their own showrooms from the SESSION);
+ *   - PUT on an EMPLOYEE account now passes the gate for them (the controller
+ *     then decides the target).
+ * Everything the old test proved that the decision did NOT change is kept
+ * verbatim below: DELETE, the admin account path, the export, the template and
+ * the bulk importer are all still refused, and still without a database.
+ *
+ * The rule that replaces "create only" is one sentence: a showroom rung may
+ * see, and may change, only an account it COULD HAVE CREATED. It is the same
+ * ACCOUNT_CREATE_LADDER read through rolesCreatableBy — never a second ladder.
+ */
 
-test('the three showroom rungs may create only — edit and delete stay refused', async () => {
+test('delete, the admin account path, the export, the template and the importer are still refused', async () => {
     await withStubbedPool(async (counter) => {
         for (const role of ['branch_manager', 'manager', 'floor_manager']) {
             for (const accountType of ['employee', 'admin']) {
-                const changed = await invokeRoute('put', '/users/:accountType/:id',
-                    { user: creator(role), params: { accountType, id: 1 }, body: body({ role: 'user' }) });
-                assert.equal(changed.status, 403, `${role} update ${accountType}`);
                 const removed = await invokeRoute('delete', '/users/:accountType/:id',
                     { user: creator(role), params: { accountType, id: 1 } });
                 assert.equal(removed.status, 403, `${role} delete ${accountType}`);
             }
-            // Nor may they read, export, template or bulk-import the directory.
-            for (const [method, path] of [['get', '/users'], ['get', '/users/template'], ['post', '/users/bulk']]) {
+            // An ADMIN account is never editable by a showroom rung.
+            const changedAdmin = await invokeRoute('put', '/users/:accountType/:id',
+                { user: creator(role), params: { accountType: 'admin', id: 1 }, body: body({ role: 'user' }) });
+            assert.equal(changedAdmin.status, 403, `${role} update admin`);
+            // Nor may they export, template or bulk-import the whole directory.
+            for (const [method, path] of [['get', '/users/template'], ['post', '/users/bulk'], ['get', '/users/export']]) {
                 const result = await invokeRoute(method, path, { user: creator(role) });
                 assert.equal(result.status, 403, `${role} ${method} ${path}`);
             }
         }
         assert.equal(counter.queries, 0, 'no refused mutation or read reached a database');
+    });
+});
+
+test('the delete controller refuses a showroom rung on its own, so the route gate is not the only thing in the way', async () => {
+    await withStubbedPool(async (counter) => {
+        for (const role of ['branch_manager', 'manager', 'floor_manager']) {
+            for (const accountType of ['employee', 'admin']) {
+                const { state, res } = respond();
+                await org.deleteUser({ params: { accountType, id: 1 }, query: {}, body: {}, user: creator(role) }, res);
+                assert.equal(state.status, 403, `${role} delete ${accountType} in the controller`);
+                assert.match(state.body.message, /administrator can remove/);
+            }
+        }
+        assert.equal(counter.queries, 0, 'no refused delete reached a database');
+    });
+});
+
+/* The directory READ. The scope is the signed-in account's own showrooms and
+   nothing else; a role with no rung at all is refused here as well as at the
+   gate. */
+const controllerList = async (user, query = {}) => {
+    const { state, res } = respond();
+    await org.listUsers({ params: {}, query, body: {}, user }, res);
+    return state;
+};
+
+test('the directory read admits the three rungs and refuses every other non-admin role', async () => {
+    await withStubbedPool(async (counter) => {
+        for (const role of ['branch_manager', 'manager', 'floor_manager']) {
+            const gated = await invokeRoute('get', '/users', { user: creator(role) });
+            assert.equal(gated.status, 500, `${role} passes the directory gate and reaches the stubbed read`);
+            const before = counter.queries;
+            const result = await controllerList(creator(role));
+            assert.ok(counter.queries > before, `${role} reaches the scoped read`);
+            assert.equal(result.status, 500, 'the stubbed database, not a permission refusal');
+        }
+        // No rung at all: refused at the gate and, separately, in the controller.
+        for (const role of ['user', 'inventory', 'vendor']) {
+            const gated = await invokeRoute('get', '/users', { user: creator(role) });
+            assert.equal(gated.status, 403, `${role} is refused at the gate`);
+            const direct = await controllerList(creator(role));
+            assert.equal(direct.status, 403, `${role} is refused in the controller too`);
+        }
+        // A rung with no showroom of its own is told so, never shown an empty table.
+        const stranded = await controllerList(creator('manager', []));
+        assert.equal(stranded.status, 403);
+        assert.match(stranded.body.message, /No showroom access/);
+        assert.equal((await controllerList({ ...creator('manager', []), branch_ids: undefined })).status, 403);
+    });
+});
+
+/* The SQL the scope actually produces. pool.query is replaced with a recorder
+   so the statements can be read without a database: a scoped read must carry
+   the overlap condition, must not select from `admins` at all, and must never
+   drop the overlap because the request asked for something else. */
+const capturedStatements = async (run) => {
+    const query = pool.query; const connect = pool.connect; const errorLog = console.error;
+    const seen = [];
+    pool.query = async (sql, params) => { seen.push({ sql: String(sql), params }); throw new Error('SENTINEL'); };
+    pool.connect = async () => { throw new Error('SENTINEL'); };
+    console.error = () => {};
+    try { await run(seen); } finally { pool.query = query; pool.connect = connect; console.error = errorLog; }
+    return seen;
+};
+
+test('a scoped listing is ANDed with every filter, never selects an admin, and cannot be widened', async () => {
+    // Plain scope: the overlap condition is there and no admin row can appear.
+    let seen = await capturedStatements(async () => {
+        await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7] }));
+    });
+    assert.ok(seen.length, 'the scoped read runs statements');
+    for (const { sql, params } of seen) {
+        assert.match(sql, /e\.branch_ids && \$1::int\[\]/, 'the viewer’s own showrooms');
+        assert.equal(/FROM admins/.test(sql), false, 'no admin account is selected, in rows or in the count');
+        assert.deepEqual(params.slice(0, 1), [[7]]);
+    }
+    // include_admins cannot re-admit them: a scoped read is never head office's.
+    seen = await capturedStatements(async () => {
+        await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7], include_admins: true }));
+    });
+    for (const { sql } of seen) assert.equal(/FROM admins/.test(sql), false, 'include_admins cannot widen a scoped read');
+
+    // A branch_id filter NARROWS: both conditions are present, ANDed.
+    seen = await capturedStatements(async () => {
+        await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7], branch_id: '8' }));
+    });
+    for (const { sql, params } of seen) {
+        assert.match(sql, /e\.branch_ids && \$1::int\[\][\s\S]*AND[\s\S]*e\.branch_ids && \$2::int\[\]/);
+        assert.deepEqual(params.slice(0, 2), [[8], [7]]);
+    }
+    // A huge limit is still one page of rows: the scope is in the statement itself.
+    seen = await capturedStatements(async () => {
+        await assert.rejects(() => userSvc.listUsers({ scope_branch_ids: [7], limit: 100000, offset: 0 }));
+    });
+    for (const { sql } of seen) assert.match(sql, /e\.branch_ids && \$1::int\[\]/);
+
+    // Unscoped — admin and super_admin — is exactly what it was.
+    seen = await capturedStatements(async () => {
+        await assert.rejects(() => userSvc.listUsers({ include_admins: true }));
+    });
+    assert.ok(seen.some(({ sql }) => /FROM admins/.test(sql)), 'an admin read still selects admins');
+    for (const { sql } of seen) assert.equal(/branch_ids && /.test(sql), false, 'an admin read is never scoped');
+});
+
+test('a scoped listing that could only be admins, or has no showrooms, never reaches a database', async () => {
+    const seen = await capturedStatements(async () => {
+        assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [] }), { rows: [], total: 0 });
+        assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [0, -1, 'abc'] }), { rows: [], total: 0 });
+        assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [7], role: 'admin' }), { rows: [], total: 0 });
+        assert.deepEqual(await userSvc.listUsers({ scope_branch_ids: [7], role: 'super_admin' }), { rows: [], total: 0 });
+    });
+    assert.deepEqual(seen, [], 'nothing was asked of the database');
+});
+
+/* The EDIT authority. The controller is called directly, so the route gate is
+   not in the way at all, and every refusal below is proved to land before any
+   statement could reach a database. */
+const controllerUpdate = async (user, params, requestBody) => {
+    const { state, res } = respond();
+    await org.updateUser({ params: { accountType: 'employee', ...params }, query: {}, body: requestBody, user }, res);
+    return state;
+};
+const editBody = (over = {}) => ({
+    full_name: 'Synthetic existing account', email: 'existing@example.invalid',
+    role: 'user', emp_code: 'FXEDIT01', branch_ids: [7], ...over,
+});
+
+test('an edit is refused before any database read when the request itself would widen the ladder', async () => {
+    await withStubbedPool(async (counter) => {
+        const editor = creator('manager', [7]);                     // rung: floor_manager, user
+        const refusals = [
+            ['an admin account', { accountType: 'admin', id: 1 }, editBody(), /administrator can change/],
+            ['their own account', { id: editor.sub }, editBody(), /own account/],
+            ['a new password', { id: 900 }, editBody({ password: 'SyntheticPass123' }), /administrator can set the password/],
+            ['promotion to their own role', { id: 900 }, editBody({ role: 'manager' }), /give an account this role/],
+            ['promotion above them', { id: 900 }, editBody({ role: 'branch_manager' }), /give an account this role/],
+            ['a reserved role', { id: 900 }, editBody({ role: 'inventory' }), /give an account this role/],
+            ['a showroom they do not hold', { id: 900 }, editBody({ branch_ids: [8] }), /own showrooms/],
+            ['their own plus one they do not hold', { id: 900 }, editBody({ branch_ids: [7, 8] }), /own showrooms/],
+            ['the foreign showroom first', { id: 900 }, editBody({ branch_ids: [8, 7] }), /own showrooms/],
+            ['legacy branch_id', { id: 900 }, { ...editBody(), branch_ids: undefined, branch_id: 8 }, /own showrooms/],
+            ['legacy branch_id as text', { id: 900 }, { ...editBody(), branch_ids: undefined, branch_id: '8' }, /own showrooms/],
+        ];
+        for (const [label, params, requestBody, message] of refusals) {
+            const result = await controllerUpdate(editor, params, requestBody);
+            assert.equal(result.status, 403, label);
+            assert.match(result.body.message, message, label);
+        }
+        // Promotion to admin or super_admin is refused by the older guard, unmoved.
+        for (const role of ['admin', 'super_admin']) {
+            assert.equal((await controllerUpdate(editor, { id: 900 }, editBody({ role }))).status, 403, role);
+        }
+        // A rung with no showroom of its own, and a role with no rung at all.
+        assert.equal((await controllerUpdate(creator('manager', []), { id: 900 }, editBody())).status, 403);
+        for (const role of ['user', 'inventory', 'vendor']) {
+            assert.equal((await controllerUpdate(creator(role, [7]), { id: 900 }, editBody())).status, 403, role);
+        }
+        assert.equal(counter.queries, 0, 'no refused edit reached a database, so nothing could be written');
+    });
+});
+
+test('an edit the request itself permits goes on to read the target account', async () => {
+    await withStubbedPool(async (counter) => {
+        const permitted = [
+            [creator('branch_manager', [7, 8]), editBody({ role: 'manager', branch_ids: [8, 7] })],
+            [creator('branch_manager', [7]), editBody({ role: 'floor_manager' })],
+            [creator('manager', [7]), editBody({ role: 'user' })],
+            [creator('floor_manager', [7]), editBody({ role: 'user' })],
+            [creator('manager', [7]), { ...editBody({ role: 'floor_manager' }), branch_ids: undefined, branch_id: 7 }],
+        ];
+        for (const [editor, requestBody] of permitted) {
+            const before = counter.queries;
+            const result = await controllerUpdate(editor, { id: 900 }, requestBody);
+            assert.ok(counter.queries > before, `${editor.role} -> ${requestBody.role} reached the target read`);
+            assert.equal(result.status, 500, 'the stubbed database, not a permission refusal');
+        }
+    });
+});
+
+test('admin and super_admin edit authority is untouched: no rung, no scope, no target read of their own', async () => {
+    await withStubbedPool(async (counter) => {
+        for (const role of ['admin', 'super_admin']) {
+            for (const requested of ['branch_manager', 'manager', 'floor_manager', 'user', 'inventory']) {
+                const before = counter.queries;
+                const result = await controllerUpdate(creator(role, []), { id: 900 },
+                    editBody({ role: requested, branch_ids: [4242] }));
+                assert.ok(counter.queries > before, `${role} -> ${requested} is never branch-scoped`);
+                assert.equal(result.status, 500, `${role} -> ${requested}`);
+            }
+            // A password on an existing account remains an administrator's to set.
+            const withPassword = await controllerUpdate(creator(role, []), { id: 900 }, editBody({ password: 'SyntheticPass123' }));
+            assert.equal(withPassword.status, 500, `${role} may still set a password`);
+        }
     });
 });

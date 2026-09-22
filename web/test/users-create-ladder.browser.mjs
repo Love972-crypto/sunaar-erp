@@ -1,20 +1,40 @@
-/* Who may create a user account — the screen half (owner decision, sixteenth
- * batch, 22-Sep-2026; docs/implementation/OWNER_DECISIONS_2026-09-14.md).
+/* Who may create, see and change a user account — the screen half (owner
+ * decision, sixteenth batch, 22-Sep-2026, and its follow-on the same day;
+ * docs/implementation/OWNER_DECISIONS_2026-09-14.md).
+ *
+ * OPENLY CHANGED PREMISE. This fixture used to assert that the three showroom
+ * rungs saw the Add form ALONE — no directory, no Edit, and GET /api/org/users
+ * never requested. The owner changed the decision an hour after it shipped,
+ * having hit the consequence: a manager opened Organisation -> Users, saw no
+ * staff at all, and could not tell whether a person already had an account
+ * ("yaha uske showroom ke Employee show nahi ho rahe hain"). The owner then
+ * said "dekh bhi paye, edit bhi kr paye, bs delete na kr paye". So two
+ * assertions below are reversed on purpose — the directory IS shown and IS
+ * requested, and an Edit control IS offered — and everything else the fixture
+ * proved is kept.
  *
  * branch_manager, manager and floor_manager may CREATE a login account
- * downwards, inside their own showrooms, and may do nothing else with the
- * directory. This fixture proves the screen offers exactly that:
+ * downwards inside their own showrooms, SEE the accounts whose showrooms
+ * overlap their own, and CHANGE one they could have created. This fixture
+ * proves the screen offers exactly that:
  *   - /org/users opens for the three rungs, and stays closed to an RSO;
- *   - they see the Add form only — no directory, no export, no importer, and
- *     no Edit or Delete control; GET /api/org/users is never even requested;
- *   - the Role choices are their own rung of the shared ladder, never their
- *     own role or above, and never admin, super admin or inventory;
+ *   - they see the Add form AND a scoped directory, captioned with their own
+ *     showrooms so a short list is never read as "this is everyone";
+ *   - no export, no importer, no Delete control and no change-history panel;
+ *   - Edit is offered only on an account they could have created; every other
+ *     visible row says "View only" rather than showing a control the server
+ *     would refuse;
+ *   - the password fields are withheld when they edit an existing account;
+ *   - the Role choices, creating or editing, are their own rung of the shared
+ *     ladder, never their own role or above, and never admin, super admin or
+ *     inventory;
  *   - the showroom choices are only the showrooms the roster returns for them;
- *   - the created account is posted with that role and those showrooms;
+ *   - the created account is posted with that role and those showrooms, and an
+ *     edit is posted without a password;
  *   - super_admin keeps the whole directory, Edit and Delete included.
  * The screen is a convenience: backend/src/controllers/org.controller.js
- * re-checks the same ladder and the showroom subset on every create, which
- * backend/test/accountCreateLadder.test.js and
+ * re-checks the same ladder, the showroom scope and the target account on
+ * every request, which backend/test/accountCreateLadder.test.js and
  * backend/test/orgAccountGuards.postgres.test.js prove.
  *
  * Every /api call is answered with synthetic data; every other origin is
@@ -50,17 +70,41 @@ const ACTORS = {
 const RSO = { id: 904, role: 'user', account_type: 'employee', full_name: 'QA RSO', emp_code: 'QARS01', branch_ids: [7] };
 const OWNER = { id: 905, role: 'super_admin', account_type: 'admin', full_name: 'QA Owner', branch_ids: [] };
 const NEVER_OFFERED = ['Super Admin', 'Admin', 'Inventory', 'Branch Manager'];
-const DIRECTORY_CONTROLS = ['Export filtered', 'Bulk upload', 'Apply user filters', 'Edit', 'Delete'];
+/* Withheld from the three rungs: each one hands over the WHOLE directory or
+   removes an account, and all of them stay admin-only on the server. */
+const WITHHELD_CONTROLS = ['Export filtered', 'Bulk upload'];
 
 const empty = { data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
-const directoryRow = {
-    id: 701, account_type: 'employee', full_name: 'Synthetic existing account', email: 'existing@example.invalid', emp_code: 'FX701',
-    role: 'user', branch_id: 7, branch_ids: [7], branches: [BRANCHES[7]], branch_code: 'TEST', branch_name: 'Trading showroom',
+const account = (id, full_name, role, branchIds) => ({
+    id, account_type: 'employee', full_name, email: `fx${id}@example.invalid`, emp_code: `FX${id}`,
+    role, branch_id: branchIds[0], branch_ids: branchIds, branches: branchIds.map((branchId) => BRANCHES[branchId]),
+    branch_code: BRANCHES[branchIds[0]].code, branch_name: BRANCHES[branchIds[0]].name,
     is_active: true, created_at: '2024-06-01T00:00:00Z', updated_at: '2024-06-01T00:00:00Z', last_login_at: null,
+});
+/* What the server returns to a showroom rung: every account whose showrooms
+   OVERLAP its own, and never an admin account. Showroom 7 is common to all
+   three rungs below, so one set serves them all. */
+const directoryRow = account(701, 'Synthetic existing account', 'user', [7]);
+const SCOPED_ROWS = [
+    directoryRow,
+    account(702, 'Synthetic floor manager account', 'floor_manager', [7]),
+    account(703, 'Synthetic manager account', 'manager', [7]),
+    account(704, 'Synthetic branch manager account', 'branch_manager', [7]),
+    account(705, 'Synthetic two showroom account', 'user', [7, 8]),
+];
+/* Which of those rows each rung may CHANGE: one it could have created — a role
+   on its rung, in showrooms entirely inside its own. Row 705 reaches showroom
+   8, so only the branch manager (who holds 7 and 8) may change it; for the
+   other two it is visible and read-only, because the only change they could
+   make to it would strip a showroom they cannot see. */
+const EDITABLE = {
+    branch_manager: [701, 702, 703, 705],
+    manager: [701, 702],
+    floor_manager: [701],
 };
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
-const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], directoryReads: [], creations: [] };
+const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], directoryReads: [], creations: [], edits: [], historyReads: [] };
 
 /** Open a SearchableSelect and read the labels it offers, then close it. */
 const optionLabels = async (page, controlId) => {
@@ -100,13 +144,29 @@ const openSession = async (sessionUser, roster) => {
         if (endpoint === '/auth/me') return route.fulfill({ status: 200, json: { user: sessionUser } });
         if (endpoint === '/org/branches/lookup') return route.fulfill({ status: 200, json: { branches: roster } });
         if (endpoint === '/org/users' && request.method() === 'GET') {
-            report.directoryReads.push(sessionUser.role);
-            /* The real server refuses this to every role below admin; the
-               screen must not ask for it at all. */
-            if (sessionUser.role !== 'super_admin') {
+            report.directoryReads.push({ role: sessionUser.role, query: url.search });
+            /* OPENLY CHANGED: this used to answer 403 for every role below
+               admin, because the screen was not meant to ask. The three
+               showroom rungs now do ask, and the real server answers with the
+               accounts whose showrooms overlap their own — never an admin
+               account. Anything else is still refused. */
+            if (sessionUser.role === 'super_admin') {
+                return route.fulfill({ status: 200, json: { data: [directoryRow], pagination: { total: 1, pages: 1, page: 1, perPage: 15 } } });
+            }
+            if (!ACTORS[sessionUser.role]) {
                 return route.fulfill({ status: 403, json: { message: 'You do not have permission to access this resource.' } });
             }
-            return route.fulfill({ status: 200, json: { data: [directoryRow], pagination: { total: 1, pages: 1, page: 1, perPage: 15 } } });
+            return route.fulfill({ status: 200, json: { data: SCOPED_ROWS, pagination: { total: SCOPED_ROWS.length, pages: 1, page: 1, perPage: 15 } } });
+        }
+        if (endpoint.startsWith('/org/history')) {
+            report.historyReads.push(sessionUser.role);
+            return route.fulfill({ status: 200, json: empty });
+        }
+        if (endpoint.startsWith('/org/users/') && request.method() === 'PUT') {
+            const payload = request.postDataJSON() || {};
+            report.edits.push({ by: sessionUser.role, path: endpoint, ...payload });
+            const target = SCOPED_ROWS.find((row) => endpoint.endsWith(`/${row.id}`)) || directoryRow;
+            return route.fulfill({ status: 200, json: { ...target, ...payload, updated_at: '2024-06-02T00:00:00Z' } });
         }
         if (endpoint === '/org/users' && request.method() === 'POST') {
             const payload = request.postDataJSON() || {};
@@ -138,12 +198,33 @@ try {
         await page.locator('#org-users-create').waitFor();
         assert.equal(new URL(page.url()).pathname, '/org/users', `${role} opens the Users screen`);
 
-        // The directory half is absent, and was never even requested.
-        assert.equal(await page.locator('#org-users-list').count(), 0, `${role} sees no user directory`);
-        for (const name of DIRECTORY_CONTROLS) {
+        /* OPENLY CHANGED (owner, 22-Sep-2026): the directory used to be absent
+           and unrequested. It is now shown, scoped by the server to this
+           account's own showrooms. */
+        await page.locator('#org-users-list').waitFor();
+        assert.ok(report.directoryReads.some((read) => read.role === role), `${role} requested its own directory`);
+        // Every account the server returned is listed, and nothing else is.
+        for (const row of SCOPED_ROWS) {
+            assert.equal(await page.getByText(row.full_name, { exact: true }).count() > 0, true, `${role} sees ${row.full_name}`);
+        }
+        // Whose accounts these are, said plainly, so a short list is never read
+        // as "this is everyone".
+        const scopeNote = await page.locator('#org-users-scope').innerText();
+        for (const entry of roster) assert.ok(scopeNote.includes(`${entry.code} · ${entry.name}`), `${role} scope names ${entry.code}`);
+        assert.match(scopeNote, /never listed/);
+        assert.match(scopeNote, /administrator/i);
+        // Withheld: the whole-directory controls and every Delete.
+        for (const name of WITHHELD_CONTROLS) {
             assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, `${role} sees no ${name} control`);
         }
-        assert.equal(report.directoryReads.includes(role), false, `${role} never requested the directory`);
+        assert.equal(await page.getByRole('button', { name: /^Delete /, }).count(), 0, `${role} sees no Delete control`);
+        // Edit is offered on exactly the accounts this rung could have created.
+        for (const row of SCOPED_ROWS) {
+            const offered = await page.getByRole('button', { name: `Edit ${row.full_name}`, exact: true }).count();
+            assert.equal(offered > 0, EDITABLE[role].includes(row.id), `${role} Edit on ${row.full_name}`);
+        }
+        assert.equal(await page.getByText('View only', { exact: true }).count(),
+            SCOPED_ROWS.length - EDITABLE[role].length, `${role} says View only on the rest`);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${role} layout overflow`);
 
         /* The sidebar lists Users for this rung and nothing else under
@@ -185,8 +266,40 @@ try {
         assert.equal(posted.by, role);
         assert.equal(posted.role, createdRole === 'User' ? 'user' : createdRole === 'Floor Manager' ? 'floor_manager' : 'manager');
         assert.deepEqual(posted.branch_ids, [roster[0].id], `${role} posts only its own showroom`);
-        report.checks.push({ role, screenOpens: 'pass', directory: 'absent', directoryRequested: 'no',
-            rolesOffered: roleLabels, showroomsOffered: showroomLabels, created: posted.role, createdBranchIds: posted.branch_ids });
+
+        /* Changing one of the accounts it could have created. The Role choices
+           are the same rung; the password fields are withheld, because setting
+           the password of an EXISTING account stays with an administrator and
+           the server refuses it; and the change-history panel is not shown,
+           because GET /org/history is still admin-only. */
+        const historyBefore = report.historyReads.length;
+        await page.getByRole('button', { name: `Edit ${directoryRow.full_name}`, exact: true }).first().click();
+        const editDrawer = page.getByRole('dialog', { name: 'Edit user', exact: true });
+        await editDrawer.waitFor();
+        const editRoleLabels = await optionLabels(page, 'org-users-role');
+        assert.deepEqual(editRoleLabels, offered, `${role} is offered exactly its own rung on an edit`);
+        for (const field of ['org-users-password', 'org-users-password2']) {
+            assert.equal(await page.locator(`#${field}`).count(), 0, `${role} is not offered ${field} on an edit`);
+        }
+        assert.equal(await editDrawer.getByText('stays with an administrator', { exact: false }).count() > 0, true,
+            `${role} is told where the password went`);
+        await page.locator('#org-users-full_name').fill(`Renamed by the ${role}`);
+        await page.screenshot({ path: path.join(output, `users-edit-scope-${role}.png`), fullPage: true });
+        await editDrawer.getByRole('button', { name: 'Save changes', exact: true }).click();
+        await editDrawer.waitFor({ state: 'hidden' });
+        const edited = report.edits.at(-1);
+        assert.equal(edited.by, role);
+        assert.equal(edited.path, `/org/users/employee/${directoryRow.id}`);
+        assert.equal(edited.full_name, `Renamed by the ${role}`);
+        assert.equal(edited.role, 'user', `${role} keeps the account on its own rung`);
+        assert.deepEqual(edited.branch_ids, [7], `${role} keeps the account in its own showrooms`);
+        assert.equal('password' in edited, false, `${role} never sends a password on an edit`);
+        assert.equal(report.historyReads.length, historyBefore, `${role} never read the change history`);
+
+        report.checks.push({ role, screenOpens: 'pass', directory: 'scoped', directoryRequested: 'yes',
+            scopeNote, editable: EDITABLE[role], deleteOffered: false, exportOffered: false,
+            rolesOffered: roleLabels, editRolesOffered: editRoleLabels, showroomsOffered: showroomLabels,
+            created: posted.role, createdBranchIds: posted.branch_ids, edited: { role: edited.role, branch_ids: edited.branch_ids } });
         await context.close();
     }
 
@@ -224,10 +337,17 @@ try {
 
     assert.deepEqual(report.pageErrors, []);
     assert.deepEqual(report.blockedExternal, []);
-    assert.deepEqual(report.directoryReads, ['super_admin'], 'only super_admin ever read the directory');
+    /* OPENLY CHANGED: this used to be deepEqual(report.directoryReads,
+       ['super_admin']). The three showroom rungs now read their own scoped
+       directory; nobody else does, and an RSO never reaches the screen. */
+    assert.deepEqual([...new Set(report.directoryReads.map((read) => read.role))].sort(),
+        ['branch_manager', 'floor_manager', 'manager', 'super_admin'], 'only these four ever read the directory');
+    assert.equal(report.directoryReads.some((read) => read.role === 'user'), false, 'an RSO never reads the directory');
+    assert.equal(report.historyReads.some((role) => ACTORS[role]), false, 'the change history stays admin-only');
     assert.equal(report.creations.length, Object.keys(ACTORS).length);
+    assert.equal(report.edits.length, Object.keys(ACTORS).length);
 } finally {
     await fs.writeFile(path.join(output, 'users-create-ladder-browser.json'), JSON.stringify(report, null, 2));
     await browser.close();
 }
-console.log(JSON.stringify({ checks: report.checks, pageErrors: report.pageErrors, directoryReads: report.directoryReads, creations: report.creations }, null, 2));
+console.log(JSON.stringify({ checks: report.checks, pageErrors: report.pageErrors, directoryReads: report.directoryReads, creations: report.creations, edits: report.edits }, null, 2));

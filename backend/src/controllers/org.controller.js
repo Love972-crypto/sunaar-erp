@@ -155,15 +155,32 @@ export const getEntityHistory = async (req, res) => {
 
 const ADMIN_BRANCH_SCOPE_ROLES = new Set(['super_admin', 'admin']);
 
+/* The showrooms recorded on one row or session, in both shapes the database
+   keeps: `branch_ids INTEGER[]` and the legacy single `branch_id`. */
+const branchIdSet = (source) => new Set([
+    ...(Array.isArray(source?.branch_ids) ? source.branch_ids : []),
+    ...(source?.branch_id ? [source.branch_id] : []),
+].map(Number).filter(Boolean));
+
 const branchScopeSet = (user) => {
     if (ADMIN_BRANCH_SCOPE_ROLES.has(user?.role)) return null;
-    return new Set([
-        ...(Array.isArray(user?.branch_ids) ? user.branch_ids : []),
-        ...(user?.branch_id ? [user.branch_id] : []),
-    ].map(Number).filter(Boolean));
+    return branchIdSet(user);
+};
+
+/** True when every showroom on an account row is one the viewer holds — and
+ *  the row holds at least one. Reading is wider than this (a showroom rung
+ *  SEES any account that OVERLAPS their showrooms, which the service does in
+ *  SQL); changing one is deliberately narrower. See assertAccountEditAuthority. */
+const withinScope = (row, allowed) => {
+    const ids = [...branchIdSet(row)];
+    return ids.length > 0 && ids.every((id) => allowed.has(id));
 };
 
 const forbidden = (message) => Object.assign(new Error(message), { status: 403 });
+/* 404 carries the SAME message this controller already answers for a missing
+   account, so "you may not see this one" and "there is no such one" are
+   indistinguishable. */
+const notFound = (message) => Object.assign(new Error(message), { status: 404 });
 
 const assertNormBranchScope = (user, items = []) => {
     const allowed = branchScopeSet(user);
@@ -609,18 +626,50 @@ export const exportCategories = async (_req, res) => {
 // ═══════════════════════════════════════════════════════════════════════
 //   Users
 // ═══════════════════════════════════════════════════════════════════════
+/* ── Who may READ the account directory ──────────────────────────────────
+   Owner decision, sixteenth batch (22-Sep-2026) and its follow-on: the three
+   showroom rungs see the accounts of THEIR OWN showrooms, and nothing else.
+   The owner hit the gap themselves — a manager opened Organisation → Users
+   and saw only the Add form ("yaha uske showroom ke Employee show nahi ho
+   rahe hain"), so they could not tell whether a person already had an
+   account and would create duplicates.
+
+   The set of rungs is SHOWROOM_ACCOUNT_CREATOR_ROLES, not a second list:
+   the whole rule is "you see, and may change, only an account you could have
+   created". The route gate (allowUserDirectory) says the same thing off
+   req.user.role; this check is here as well, so the gate is never the only
+   thing in the way.
+
+   Their scope comes from branchScopeSet(req.user) — the signed-in account,
+   re-read from the account row by auth.middleware.resolveClaims on every
+   request — and NEVER from the query string. Every filter the request may
+   send is passed through underneath that scope, which is ANDed in the
+   service, so a branch_id, role, page or limit can only narrow the result.
+   admin and super_admin pass no scope at all and are untouched. */
 export const listUsers = async (req, res) => {
     try {
         const { page, perPage, limit, offset } = operationalPagination(req.query);
         // Only Super Admin may opt-in to see other admins / super_admins.
         const include_admins =
             req.query.include_admins === '1' && req.user.role === 'super_admin';
+        const scope = branchScopeSet(req.user);
+        if (scope !== null) {
+            if (!userSvc.SHOWROOM_ACCOUNT_CREATOR_ROLES.has(req.user?.role)) {
+                throw forbidden('You do not have permission to access this resource.');
+            }
+            /* Never an empty table, which would read as "no staff exist":
+               a viewer with no showroom of their own is told why. */
+            if (!scope.size) {
+                throw forbidden('No showroom access is assigned to your account, so no accounts can be listed.');
+            }
+        }
         const { rows, total } = await userSvc.listUsers({
             q:         req.query.q || '',
             role:      req.query.role || '',
             branch_id: req.query.branch_id || '',
             is_active: req.query.is_active || '',
             include_admins,
+            ...(scope === null ? {} : { scope_branch_ids: [...scope] }),
             limit, offset,
         });
         ok(res, paged(rows, total, { page, perPage }));
@@ -677,6 +726,82 @@ const assertAccountBranchScope = (req) => {
     }
 };
 
+/* ── Who may CHANGE an existing account (owner, 22-Sep-2026: "dekh bhi paye,
+   edit bhi kr paye, bs delete na kr paye" — they may see, they may edit,
+   they just may not delete) ───────────────────────────────────────────────
+   ONE sentence is the whole safety property:
+
+       a showroom rung may edit only an account it could have CREATED.
+
+   Concretely, all four, decided against the SESSION and never against request
+   input, and every one of them necessary:
+     1. the account's CURRENT role is on the editor's rung — so nobody edits a
+        peer or anyone above them;
+     2. the account's CURRENT showrooms are ALL showrooms the editor holds.
+        The owner's rule says "overlaps"; this is deliberately narrower, and
+        the narrower reading was chosen because the wider one has a hole: a
+        branch manager of showroom 7 could open an account recorded as [7, 8]
+        and save it as [7], quietly removing that person from a showroom they
+        cannot see. Every new showroom list must be a subset of their own
+        (rule 4), so the only way to change such an account at all would be to
+        shrink it. They therefore may SEE an account that reaches outside
+        their showrooms — the owner asked for that — and may not change it.
+        An account with NO showroom at all is nobody's to change either;
+     3. any NEW role in the request is on that same rung — otherwise a manager
+        edits a floor manager, promotes them to branch manager, and the ladder
+        is defeated in a single request;
+     4. any NEW showrooms are a subset of the editor's own, refused WHOLE and
+        never trimmed, read through the service's own normaliseBranchIds so a
+        legacy `branch_id` is scoped exactly like a `branch_ids` array.
+   The rung is rolesCreatableBy — the create ladder itself, never a second
+   copy of it.
+
+   Two further refusals, recorded here so they are not read as oversights:
+     - an ADMIN account is never editable by these rungs, through either the
+       :accountType path or an admin's id on the employee path;
+     - a PASSWORD is not an account detail. Setting one on an existing account
+       hands over that person's identity and signs them out everywhere, and the
+       owner's decision reserved credential actions to an administrator. Their
+       own new accounts still get their first password at creation.
+   A target they may not touch answers 404 with the controller's existing
+   'User not found.', so the answer never reveals whether the account exists.
+
+   Returns the target check as a function, so the SAME check also runs inside
+   updateUser's transaction against the locked row. Returns null for admin and
+   super_admin, whose authority this decision does not touch at all. */
+const assertAccountEditAuthority = (req) => {
+    const allowed = branchScopeSet(req.user);
+    if (allowed === null) return null;
+    const editable = userSvc.rolesCreatableBy(req.user?.role);
+    if (!userSvc.SHOWROOM_ACCOUNT_CREATOR_ROLES.has(req.user?.role) || !editable.size) {
+        throw forbidden('You do not have permission to access this resource.');
+    }
+    if (req.params.accountType !== 'employee') {
+        throw forbidden('Only an administrator can change an administrator account.');
+    }
+    if (!allowed.size) {
+        throw forbidden('No showroom access is assigned to your account, so you cannot change an account.');
+    }
+    if (req.user.account_type === 'employee' && Number(req.user.sub) === Number(req.params.id)) {
+        throw forbidden('You cannot change your own account.');
+    }
+    if (req.body?.password) {
+        throw forbidden('Only an administrator can set the password of an existing account.');
+    }
+    if (!editable.has(String(req.body?.role ?? ''))) {
+        throw forbidden('You do not have permission to give an account this role.');
+    }
+    const requested = userSvc.normaliseBranchIds(req.body || {});
+    if (requested.some((id) => !allowed.has(Number(id)))) {
+        throw forbidden('You can change an account only for your own showrooms.');
+    }
+    return (row) => {
+        if (!row || !editable.has(row.role) || !withinScope(row, allowed)) {
+            throw notFound('User not found.');
+        }
+    };
+};
+
 // Guard: only Super Admin can create / promote-to / demote-from super_admin.
 const guardSuperAdminMutation = (req, res, body) => {
     if (body?.role === 'super_admin' && req.user.role !== 'super_admin') {
@@ -712,10 +837,16 @@ export const updateUser = async (req, res) => {
         if (acct !== 'admin' && acct !== 'employee')
             return res.status(400).json({ message: 'Invalid account type.' });
         if (!guardSuperAdminMutation(req, res, req.body)) return;
+        /* The showroom rungs' edit authority. Null for admin and super_admin,
+           whose path below is byte-for-byte what it was. For a showroom rung
+           the same check runs twice: here, before anything is written, and
+           again inside updateUser against the row it locks. */
+        const assertTarget = assertAccountEditAuthority(req);
+        if (assertTarget) assertTarget(await userSvc.employeeScopeRow(req.params.id));
         const context = changeContext(req, 'PUT /api/org/users/:accountType/:id');
         const row = acct === 'admin'
             ? await userSvc.updateAdmin(requestActor(req), req.params.id, req.body, context)
-            : await userSvc.updateUser(acct, req.params.id, req.body, requestActor(req), context);
+            : await userSvc.updateUser(acct, req.params.id, req.body, requestActor(req), context, { assertTarget });
         if (!row) return res.status(404).json({ message: 'User not found.' });
         bustAnalyticsCaches();
         ok(res, row);
@@ -730,6 +861,14 @@ export const deleteUser = async (req, res) => {
         const acct = req.params.accountType;
         if (acct !== 'admin' && acct !== 'employee')
             return res.status(400).json({ message: 'Invalid account type.' });
+        /* DELETE is the one thing the owner kept back from the showroom rungs
+           ("bs delete na kr paye"). allowUserAccountMutation on the route is
+           unchanged and already refuses them; this refuses them again, so
+           removing an account stays with an administrator even if that gate is
+           ever loosened by mistake. Nothing here can reach a delete. */
+        if (branchScopeSet(req.user) !== null) {
+            throw forbidden('Only an administrator can remove an account.');
+        }
         const context = changeContext(req, 'DELETE /api/org/users/:accountType/:id');
         const okDel = acct === 'admin'
             ? await userSvc.deleteAdmin(requestActor(req), req.params.id, context)

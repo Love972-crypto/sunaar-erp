@@ -121,11 +121,32 @@ const toArr = (v) => Array.isArray(v) ? v : (v ? [v] : []);
  * managed elsewhere.  Pass `include_admins=true` (super_admin only) to
  * include them.
  */
+/* SHOWROOM SCOPE — owner decision, sixteenth batch (22-Sep-2026), follow-on:
+   the three showroom rungs SEE the accounts of their own showrooms, and may
+   change one they could have created. `scope_branch_ids` is the VIEWER's own
+   showrooms, taken from the signed-in account by org.controller.branchScopeSet
+   and never from request input. When it is given:
+     - admin and super_admin rows are excluded outright. They are head-office
+       accounts, carry no showroom, and must appear in no row and in no count.
+     - every employee row must OVERLAP the scope (`&&`). That condition is
+       ANDed with any branch_id filter the request asked for, so a filter can
+       only ever narrow the result; no query string can widen it.
+     - a viewer whose scope is empty sees nothing at all, before any statement
+       reaches the database.
+   Left null — every existing caller, admin and super_admin alike — the
+   statements below are exactly what they were, in the same parameter order,
+   so admin results do not move. */
 export const listUsers = async ({
     q = '', role = '', branch_id = '', is_active = '',
     include_admins = false,
+    scope_branch_ids = null,
     limit = 20, offset = 0,
 } = {}) => {
+    const scoped = scope_branch_ids != null;
+    const scope  = scoped ? [...new Set(toArr(scope_branch_ids)
+        .map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))] : null;
+    if (scoped && !scope.length) return { rows: [], total: 0 };
+
     const roles    = toArr(role).flatMap((r) => String(r).split(',')).map((s) => s.trim()).filter(Boolean);
     const branches = toArr(branch_id).flatMap((b) => String(b).split(',')).map((b) => Number(b)).filter(Boolean);
     const actives  = toArr(is_active).flatMap((v) => String(v).split(',')).map((s) => s.trim()).filter(Boolean);
@@ -160,11 +181,21 @@ export const listUsers = async ({
         adminWhere.push(`a.is_active = ${p}`);
         empWhere.push(  `e.is_active = ${p}`);
     }
+    /* The viewer's own showrooms, ANDed with everything above. An account is
+       visible when its recorded showrooms overlap theirs — [7,8] overlaps [7]
+       and is visible; [8] alone is not. Appended last, so a call that passes
+       no scope keeps the exact parameter list it had before. */
+    if (scoped) {
+        params.push(scope);
+        empWhere.push(`e.branch_ids && $${params.length}::int[]`);
+    }
 
     // Admins (super_admin / admin) are hidden by default — only included
-    // when the caller explicitly opts in.
+    // when the caller explicitly opts in. A showroom-scoped read can never
+    // opt in: those accounts hold no showroom and are not theirs to see.
     const includeAdmins =
         include_admins
+        && !scoped
         && (!roles.length || roles.some((r) => ADMIN_ROLES.has(r)))
         && !branches.length;
     const includeEmps =
@@ -225,6 +256,20 @@ export const listUsers = async ({
         rows: r.rows.map((u) => ({ ...u, role_display: ROLE_DISPLAY[u.role] || u.role })),
         total: c.rows[0].total,
     };
+};
+
+/** The CURRENT role and showrooms of one employee account — the single read
+ *  the showroom-scoped view/edit guard needs (org.controller.
+ *  assertAccountEditAuthority). It answers "what IS this account"; the caller
+ *  compares that with the signed-in account's own rung and own showrooms.
+ *  Nothing here comes from request input but the id, and an id that is not a
+ *  positive whole number is simply "no such account". */
+export const employeeScopeRow = async (id, client = pool) => {
+    const employeeId = toEntityId(id);
+    if (employeeId === null) return null;
+    const { rows } = await client.query(
+        'SELECT id, role, branch_id, branch_ids FROM hr.employees WHERE id = $1', [employeeId]);
+    return rows[0] || null;
 };
 
 const validateUserInput = (data, { isUpdate = false } = {}) => {
@@ -338,7 +383,14 @@ const writeAdminUpdate = async (client, id, data, passwordHash) => {
     return { ...rows[0], account_type: 'admin', role_display: ROLE_DISPLAY[rows[0].role] };
 };
 
-export const updateUser = async (accountType, id, data, actor, audit = {}) => {
+/* `assertTarget` (optional) is the caller's own authority check, re-run
+   against the LOCKED before-row inside this transaction. org.controller's
+   showroom-scoped edit guard passes it so its decision cannot be overtaken
+   between the row it read and the row this writes: if the account were
+   promoted or reassigned in between, the write is refused and rolled back.
+   It is the SAME function the controller already ran, never a second copy of
+   the rule. No caller that omits it is affected in any way. */
+export const updateUser = async (accountType, id, data, actor, audit = {}, { assertTarget } = {}) => {
     /* Admin accounts always go through the Super Admin console's guards
        (current authority, own-account and last-Super-Admin checks). */
     if (accountType === 'admin') return updateAdmin(actor, id, data, audit);
@@ -365,6 +417,8 @@ export const updateUser = async (accountType, id, data, actor, audit = {}) => {
         const current = await client.query(`SELECT ${EMPLOYEE_STATE_SQL} FROM hr.employees WHERE id = $1 FOR UPDATE`, [employeeId]);
         const before = current.rows[0];
         if (!before) return null;
+        // Authority, re-checked on the locked row (see assertTarget above).
+        if (assertTarget) assertTarget(before);
         const currentIds = before.branch_ids?.length ? before.branch_ids
             : before.branch_id ? [before.branch_id] : [];
         await validateNewAssignments(branchIds, currentIds, client);

@@ -1,4 +1,4 @@
-import { rolesCreatableBy } from '../../utils/permissions.js';
+import { isShowroomAccountRole, rolesCreatableBy } from '../../utils/permissions.js';
 
 export const EMPLOYEE_ROLE_OPTIONS = [
     { value: 'inventory', label: 'Inventory' }, { value: 'branch_manager', label: 'Branch Manager' },
@@ -16,11 +16,20 @@ export const userKey = (row) => `${row?.account_type}:${row?.id ?? row?.sub}`;
    ACCOUNT_CREATE_LADDER in backend/src/services/user.service.js). Unchanged
    for super_admin (every role) and admin (every employee role); the three
    showroom rungs see only what they may create, and never their own role.
-   Editing an existing account is untouched by that decision. */
+
+   Editing (owner, 22-Sep-2026, the follow-on that let them edit as well as
+   see): an administrator keeps every employee role, exactly as before. A
+   showroom rung may give an account only a role it could have CREATED — the
+   very same rung — so the promotion it must never make is not even offered.
+   The server decides: org.controller.assertAccountEditAuthority refuses a new
+   role off the editor's rung whatever this screen shows. */
 export const userRoleOptions = (actor, current = null) => {
     if (current) {
-        return current.account_type === 'admin'
-            ? actor?.role === 'super_admin' ? ADMIN_ROLE_OPTIONS : []
+        if (current.account_type === 'admin') {
+            return actor?.role === 'super_admin' ? ADMIN_ROLE_OPTIONS : [];
+        }
+        return isShowroomAccountRole(actor)
+            ? EMPLOYEE_ROLE_OPTIONS.filter((option) => rolesCreatableBy(actor).includes(option.value))
             : EMPLOYEE_ROLE_OPTIONS;
     }
     const creatable = rolesCreatableBy(actor);

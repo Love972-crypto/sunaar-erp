@@ -544,6 +544,14 @@ test('U250: the org, ledger, training and staff vendor-order exports replaced th
     assert.equal(probe(routeGuard(guardChain(orgRouter, '/admins/export')), 'admin').status, 403);
     assert.equal(probe(routeGuard(guardChain(orgRouter, '/users/export')), 'admin').next, true);
     assert.equal(probe(routeGuard(guardChain(orgRouter, '/users/export')), 'inventory').status, 403);
+    /* Added 22-Sep-2026 with the owner's follow-on: the three showroom rungs
+       now READ the user directory, scoped to their own showrooms. The export
+       is NOT scoped — it is the whole directory in one file — so it stays
+       refused to all three. See the OQ-17 exception below. */
+    for (const role of ['branch_manager', 'manager', 'floor_manager']) {
+        assert.equal(probe(routeGuard(guardChain(orgRouter, '/users/export')), role).status, 403, `${role} may not export the directory`);
+        assert.equal(probe(routeGuard(guardChain(orgRouter, '/users/template')), role).status, 403, `${role} may not download the user template`);
+    }
     assert.equal(probe(routeGuard(guardChain(ledgerRouter, '/export.xlsx')), 'admin').status, 403);
 });
 
@@ -559,11 +567,44 @@ test('advance-order ageing is served above the fulfilment reads, to inventory, a
 
 /* ─── 3. Export = view (OQ-17) ────────────────────────────────────────── */
 
+/* OPENLY CHANGED PREMISE (22-Sep-2026, the owner's follow-on to the sixteenth
+   batch). OQ-17 is "export rights equal view rights", and until today every
+   view guard in VIEW_ROUTES equalled its dataset's export roles exactly.
+   GET /org/users is now the one place where they must NOT be equal, and
+   equality would be the unsafe answer:
+
+     - the SCREEN read is showroom-scoped. branch_manager, manager and
+       floor_manager see only the accounts whose showrooms overlap their own,
+       and never an admin account. org.controller.listUsers derives that scope
+       from the session, so the list they can obtain is already only theirs.
+     - the EXPORT is not scoped at all. org.controller.exportUsers calls
+       userSvc.listUsers with no scope and Number.MAX_SAFE_INTEGER rows, which
+       is the WHOLE directory, admin accounts included.
+
+   Giving the three rungs the export because they can see a list would
+   therefore hand them far more than their screen shows — the opposite of what
+   OQ-17 protects. The export stays with an administrator (owner: the full
+   directory, its export and its importer remain admin-only), so this route
+   carries a named exception rather than a silent one, and the exception is
+   asserted to be exactly those three rungs and nothing wider. The export
+   guard itself is probed in the U250 test above. */
+const VIEW_GUARD_WIDER_THAN_EXPORT = {
+    'org GET /users': ['branch_manager', 'manager', 'floor_manager'],
+};
+
 test('every dataset equals the backend view guard of the list its screen reads (OQ-17)', () => {
     assert.deepEqual(sorted(Object.keys(VIEW_ROUTES)), sorted(EXPORT_DATASETS), 'each dataset names its lists');
     for (const [dataset, routes] of Object.entries(VIEW_ROUTES)) {
         for (const [router, path] of routes) {
             const viewRoles = admittedRoles(guardChain(ALL_ROUTERS[router], path));
+            const extra = VIEW_GUARD_WIDER_THAN_EXPORT[`${router} GET ${path}`];
+            if (extra) {
+                assert.deepEqual(sorted(difference(viewRoles, EXPORT_ROLES[dataset])), sorted(extra),
+                    `${router} GET ${path} admits EXPORT_ROLES.${dataset} plus exactly ${extra.join(', ')}`);
+                assert.deepEqual(sorted(difference(EXPORT_ROLES[dataset], viewRoles)), [],
+                    `no ${dataset} exporter is refused the ${router} GET ${path} view`);
+                continue;
+            }
             assert.deepEqual(sorted(viewRoles), sorted(EXPORT_ROLES[dataset]),
                 `EXPORT_ROLES.${dataset} equals the ${router} GET ${path} view guard`);
         }

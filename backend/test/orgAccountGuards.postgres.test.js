@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import fs from 'node:fs/promises';
 import router from '../src/routes/org.routes.js';
 import { pool } from '../src/config/db.js';
-import { updateAdmin, deleteAdmin } from '../src/services/user.service.js';
+import { updateAdmin, deleteAdmin, listUsers } from '../src/services/user.service.js';
 import { requireDisposableUrl } from './helpers/disposableDatabase.js';
 
 const admin = { sub: 2, account_type: 'admin', role: 'admin' };
@@ -61,14 +61,19 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
     const originalQuery = pool.query; const originalConnect = pool.connect; const errorLog = console.error;
     try {
         await db.query(`CREATE SCHEMA identity; CREATE SCHEMA hr; CREATE SCHEMA core; CREATE SCHEMA audit;
-            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,is_active BOOLEAN);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.is_active FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            /* The name column joined this fixture on 22-Sep-2026, OPENLY: listUsers
+               selects b.name / b2.name for every employee row, so until the
+               three showroom rungs could read the directory at all, no test in
+               this file had ever called it and the column was never needed.
+               Nothing else about the fixture changed. */
+            CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN);
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active FROM core.branches b; -- production shape: no WHERE, is_active exposed
             /* 7 is this fixture's original showroom. 8 and 9 were added on
                22-Sep-2026 for the account-create ladder below: 8 is ACTIVE, so
                a refusal to create there proves the creator's own-showroom rule
                rather than the active-roster check; 9 is inactive, so the roster
                check is still proved to apply inside a creator's own showrooms. */
-            INSERT INTO core.branches VALUES(7,'TEST',TRUE),(8,'TEST8',TRUE),(9,'TEST9',FALSE);
+            INSERT INTO core.branches VALUES(7,'TEST','Trading showroom',TRUE),(8,'TEST8','Second showroom',TRUE),(9,'TEST9','Closed showroom',FALSE);
             -- session_version mirrors migrations/2026_09_15_session_version.sql.
             CREATE TABLE identity.admins(id SERIAL PRIMARY KEY,full_name TEXT,email TEXT UNIQUE,password_hash TEXT,role TEXT,is_active BOOLEAN DEFAULT TRUE,last_login_at TIMESTAMPTZ,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW(),session_version INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE hr.staff(id SERIAL PRIMARY KEY,emp_code TEXT);
@@ -187,20 +192,253 @@ test('isolated PostgreSQL proves generic routes preserve dedicated admin surviva
                   WHERE entity_type = 'employee' AND entity_id = $1`, [created.body.id]);
             assert.deepEqual(audit.rows, [{ actor_type: 'employee', actor_id: 101, actor_role: 'branch_manager', action: 'create', entity_type: 'employee' }]);
         });
-        await t.test('create only: the showroom rungs still cannot change or remove an account', async () => {
+        /* OPENLY CHANGED PREMISE (22-Sep-2026, an hour after the sixteenth
+           batch shipped). This subtest used to be called 'create only: the
+           showroom rungs still cannot change or remove an account' and
+           asserted 403 for GET /users and for every PUT. The owner changed the
+           decision after using it: a manager opened Organisation → Users, saw
+           only the Add form, and could not tell whether a person already had
+           an account — "yaha uske showroom ke Employee show nahi ho rahe
+           hain". The owner then said "dekh bhi paye, edit bhi kr paye, bs
+           delete na kr paye".
+           Reversed on purpose: the directory read, and a PUT on an employee
+           account the rung could have created. Kept verbatim: DELETE, and any
+           PUT on an admin account, are still refused for all three rungs, and
+           the row they aimed at is still unchanged afterwards. The new
+           authority itself is proved in the subtests below. */
+        await t.test('delete and the admin account path are still refused for all three rungs', async () => {
             const target = (await db.query("SELECT id FROM hr.employees WHERE emp_code='LAD010'")).rows[0];
             for (const actor of [branchManager, manager, floorManager]) {
+                const changedAdmin = await invoke('put', '/users/:accountType/:id', { user: actor, params: { accountType: 'admin', id: 1 }, body: ladderAccount({ role: 'user', emp_code: 'LAD010' }) });
+                assert.equal(changedAdmin.status, 403, `${actor.role} update admin`);
                 for (const accountType of ['employee', 'admin']) {
-                    const changed = await invoke('put', '/users/:accountType/:id', { user: actor, params: { accountType, id: target.id }, body: ladderAccount({ role: 'user', emp_code: 'LAD010' }) });
-                    assert.equal(changed.status, 403, `${actor.role} update ${accountType}`);
                     const removed = await invoke('delete', '/users/:accountType/:id', { user: actor, params: { accountType, id: target.id } });
                     assert.equal(removed.status, 403, `${actor.role} delete ${accountType}`);
                 }
-                const listed = await invoke('get', '/users', { user: actor });
-                assert.equal(listed.status, 403, `${actor.role} may not read the directory`);
             }
             const survivor = (await db.query("SELECT role, branch_ids FROM hr.employees WHERE emp_code='LAD010'")).rows[0];
             assert.deepEqual(survivor, { role: 'manager', branch_ids: [8, 7] });
+            assert.deepEqual((await db.query('SELECT role,is_active FROM identity.admins WHERE id=1')).rows[0],
+                { role: 'super_admin', is_active: true }, 'no admin account moved');
+        });
+
+        /* ── Seeing, and changing, the accounts of your own showrooms ────────
+           Owner, 22-Sep-2026 (the follow-on to the sixteenth batch). The rule
+           is one sentence: a showroom rung sees the accounts whose showrooms
+           OVERLAP its own, and may change only an account it could have
+           CREATED — a role on its rung, in showrooms entirely inside its own.
+           Nothing in a query string or a body can widen either. */
+        await db.query(`INSERT INTO hr.employees(emp_code,full_name,email,role,branch_id,branch_ids,is_active) VALUES
+            ('SCOPE7A','Seven RSO','s7a@example.invalid','user',7,ARRAY[7],TRUE),
+            ('SCOPE7B','Seven floor manager','s7b@example.invalid','floor_manager',7,ARRAY[7],TRUE),
+            ('SCOPE7M','Seven manager','s7m@example.invalid','manager',7,ARRAY[7],TRUE),
+            ('SCOPE7BM','Seven branch manager','s7bm@example.invalid','branch_manager',7,ARRAY[7],TRUE),
+            ('SCOPE7INV','Seven stock account','s7inv@example.invalid','inventory',7,ARRAY[7],TRUE),
+            ('SCOPE8A','Eight RSO','s8a@example.invalid','user',8,ARRAY[8],TRUE),
+            ('SCOPE8B','Eight floor manager','s8b@example.invalid','floor_manager',8,ARRAY[8],TRUE),
+            ('SCOPE78','Both showrooms RSO','s78@example.invalid','user',7,ARRAY[7,8],TRUE),
+            ('SCOPENONE','Unassigned RSO','snone@example.invalid','user',NULL,ARRAY[]::int[],TRUE)`);
+        const idOf = async (code) => (await db.query('SELECT id FROM hr.employees WHERE emp_code=$1', [code])).rows[0].id;
+        const state = async (code) => (await db.query(
+            'SELECT emp_code,full_name,email,role,branch_id,branch_ids,is_active,password_hash FROM hr.employees WHERE emp_code=$1', [code])).rows[0];
+        const listed = async (actor, query = {}) => {
+            const result = await invoke('get', '/users', { user: actor, query });
+            assert.equal(result.status, 200, `${actor.role} may read the directory`);
+            for (const row of result.body.data) {
+                assert.equal(['admin', 'super_admin'].includes(row.role), false, 'an admin account appeared in a scoped row');
+                assert.equal(row.account_type, 'employee');
+            }
+            return { codes: result.body.data.map((row) => row.emp_code).sort(), total: Number(result.body.pagination.total) };
+        };
+        /* Every employee this fixture has created so far, by showroom. LAD010
+           is [8, 7]; LAD011 and LAD012 are [7]. SCOPENONE holds no showroom
+           at all and belongs to nobody's list. */
+        const SEVEN = ['LAD010', 'LAD011', 'LAD012', 'SCOPE78', 'SCOPE7A', 'SCOPE7B', 'SCOPE7BM', 'SCOPE7INV', 'SCOPE7M'];
+        const EIGHT = ['LAD010', 'SCOPE78', 'SCOPE8A', 'SCOPE8B'];
+
+        await t.test('a showroom rung sees its own showrooms’ accounts, and only those', async () => {
+            const seven = await listed(branchManager);
+            assert.deepEqual(seven.codes, SEVEN);
+            assert.equal(seven.total, SEVEN.length, 'the total counts the same rows and no others');
+            for (const hidden of ['SCOPE8A', 'SCOPE8B', 'SCOPENONE']) {
+                assert.equal(seven.codes.includes(hidden), false, `${hidden} is not theirs to see`);
+            }
+            // An account holding [7, 8] IS visible — it overlaps — and seeing it
+            // does not hand over showroom 8's other accounts.
+            assert.equal(seven.codes.includes('SCOPE78'), true);
+            // The same scoping for the other two rungs: the rule is the account's
+            // showrooms, never the viewer's rank.
+            for (const actor of [manager, floorManager]) {
+                assert.deepEqual((await listed(actor)).codes, SEVEN, actor.role);
+            }
+            // A branch manager of showroom 8 sees showroom 8, and not showroom 7.
+            const eight = await listed({ ...branchManager, branch_ids: [8] });
+            assert.deepEqual(eight.codes, EIGHT);
+            assert.equal(eight.total, EIGHT.length);
+        });
+
+        await t.test('no query string widens a scoped listing, and none of them reveals an admin', async () => {
+            const inScope = new Set(SEVEN);
+            const attempts = [
+                ['a showroom they do not hold', { branch_id: '8' }],
+                ['their own plus one they do not hold', { branch_id: '7,8' }],
+                ['branch_id as a repeated param', { branch_id: ['7', '8'] }],
+                ['branch_ids, which this endpoint does not even read', { branch_ids: '[7,8]' }],
+                ['role=admin', { role: 'admin' }],
+                ['role=super_admin', { role: 'super_admin' }],
+                ['every role at once', { role: 'admin,super_admin,branch_manager,manager,floor_manager,user,inventory' }],
+                ['include_admins', { include_admins: '1' }],
+                ['include_admins with a role', { include_admins: '1', role: 'admin' }],
+                ['a huge page size', { perPage: '100000', limit: '100000' }],
+                ['a huge page size on page two', { perPage: '100000', page: '2' }],
+                ['a status filter', { is_active: 'true' }],
+                ['a free-text search', { q: 'e' }],
+                ['an offset past the end', { page: '9' }],
+            ];
+            for (const [label, query] of attempts) {
+                const result = await listed(branchManager, query);
+                for (const code of result.codes) assert.equal(inScope.has(code), true, `${label} returned ${code}`);
+                assert.ok(result.total <= SEVEN.length, `${label} widened the total to ${result.total}`);
+            }
+            // A role filter that can only be an admin returns nothing at all.
+            assert.deepEqual((await listed(branchManager, { role: 'admin' })).codes, []);
+            assert.equal((await listed(branchManager, { role: 'admin' })).total, 0);
+            // Fixed 15 a page, whatever the request asks for.
+            const paged = await invoke('get', '/users', { user: branchManager, query: { perPage: '100000' } });
+            assert.equal(paged.body.pagination.perPage, 15);
+        });
+
+        await t.test('a viewer with no showrooms, and a role with no rung, are told rather than shown an empty table', async () => {
+            const stranded = await invoke('get', '/users', { user: { ...branchManager, branch_ids: [] } });
+            assert.equal(stranded.status, 403);
+            assert.match(stranded.body.message, /No showroom access/);
+            for (const role of ['user', 'inventory']) {
+                const refused = await invoke('get', '/users', { user: { ...branchManager, role } });
+                assert.equal(refused.status, 403, role);
+            }
+        });
+
+        await t.test('admin and super_admin listings are exactly the service’s own, unscoped and unchanged', async () => {
+            const direct = await listUsers({ limit: 15, offset: 0 });
+            for (const actor of [admin, owner]) {
+                const result = await invoke('get', '/users', { user: actor });
+                assert.equal(result.status, 200);
+                assert.deepEqual(result.body.data, direct.rows, `${actor.role} rows are the unscoped rows`);
+                assert.equal(Number(result.body.pagination.total), Number(direct.total), `${actor.role} total`);
+            }
+            // Employees in BOTH showrooms are there, which is what "unscoped" means.
+            const codes = direct.rows.map((row) => row.emp_code).sort();
+            for (const code of [...SEVEN, 'SCOPE8A', 'SCOPE8B', 'SCOPENONE']) assert.equal(codes.includes(code), true, code);
+            // super_admin keeps its opt-in to the admin accounts; admin does not.
+            const withAdmins = await invoke('get', '/users', { user: owner, query: { include_admins: '1' } });
+            assert.equal(withAdmins.body.data.some((row) => row.account_type === 'admin'), true);
+            const withoutAdmins = await invoke('get', '/users', { user: admin, query: { include_admins: '1' } });
+            assert.equal(withoutAdmins.body.data.some((row) => row.account_type === 'admin'), false);
+        });
+
+        const editBody = (over = {}) => ({ full_name: 'Synthetic edited account', email: 'edited@example.invalid',
+            role: 'user', emp_code: 'SCOPE7A', branch_ids: [7], ...over });
+        const edit = (actor, id, body) => invoke('put', '/users/:accountType/:id', { user: actor, params: { accountType: 'employee', id }, body });
+
+        await t.test('a showroom rung may change an account it could have created', async () => {
+            const id = await idOf('SCOPE7A');
+            const base = { emp_code: 'SCOPE7A', email: 's7a@example.invalid' };
+            const renamed = await edit(branchManager, id, editBody({ ...base, full_name: 'Renamed by the branch manager' }));
+            assert.equal(renamed.status, 200);
+            assert.equal(renamed.body.full_name, 'Renamed by the branch manager');
+            /* Within the rung, a role change is theirs to make — and it moves
+               the account out of a LOWER rung's reach at once, because the
+               rule reads the account's role as it is now. */
+            const promoted = await edit(manager, id, editBody({ ...base, full_name: 'Promoted by the manager', role: 'floor_manager' }));
+            assert.equal(promoted.status, 200); assert.equal(promoted.body.role, 'floor_manager');
+            const lower = await edit(floorManager, id, editBody({ ...base, full_name: 'Attempted by the floor manager', role: 'user' }));
+            assert.equal(lower.status, 404, 'a floor manager may not change a floor manager, not even to demote one');
+            const back = await edit(manager, id, editBody({ ...base, full_name: 'Restored by the manager', role: 'user' }));
+            assert.equal(back.status, 200); assert.equal(back.body.role, 'user');
+            const byFloorManager = await edit(floorManager, id, editBody({ ...base, full_name: 'Renamed by the floor manager' }));
+            assert.equal(byFloorManager.status, 200);
+            /* The rung is read, never guessed: a branch manager MAY change a
+               manager, because a branch manager may create one. */
+            const aManager = await edit(branchManager, await idOf('SCOPE7M'),
+                editBody({ emp_code: 'SCOPE7M', email: 's7m@example.invalid', full_name: 'Renamed manager', role: 'manager' }));
+            assert.equal(aManager.status, 200); assert.equal(aManager.body.role, 'manager');
+            // Recorded with the real actor, through the existing audit path.
+            const audit = await db.query(
+                `SELECT actor_type, actor_id, actor_role FROM audit.entity_change_events
+                  WHERE entity_type='employee' AND entity_id=$1 AND action <> 'create' ORDER BY id`, [id]);
+            assert.deepEqual(audit.rows.map((row) => row.actor_role), ['branch_manager', 'manager', 'manager', 'floor_manager']);
+            assert.deepEqual([...new Set(audit.rows.map((row) => row.actor_type))], ['employee']);
+        });
+
+        await t.test('nobody may change a peer, anyone above them, a reserved role, or another showroom’s account', async () => {
+            const refusals = [
+                [branchManager, 'SCOPE7BM', 'a branch manager may not change a branch manager'],
+                [branchManager, 'SCOPE7INV', 'an inventory account is on nobody’s rung'],
+                [branchManager, 'SCOPE8A', 'another showroom’s account'],
+                [branchManager, 'SCOPE8B', 'another showroom’s account'],
+                [branchManager, 'SCOPENONE', 'an account with no showroom at all'],
+                [branchManager, 'SCOPE78', 'an account that also reaches a showroom they cannot see'],
+                [manager, 'SCOPE7M', 'a manager may not change a manager'],
+                [manager, 'SCOPE7BM', 'a manager may not change a branch manager'],
+                [floorManager, 'SCOPE7B', 'a floor manager may not change a floor manager'],
+                [floorManager, 'SCOPE7M', 'a floor manager may not change a manager'],
+                [floorManager, 'SCOPE7BM', 'a floor manager may not change a branch manager'],
+            ];
+            for (const [actor, code, label] of refusals) {
+                const before = await state(code);
+                /* The BODY is always one this editor may send — role 'user',
+                   showroom [7] — so every refusal below is about the TARGET
+                   account and nothing else. SCOPE78 is the sharp one: a
+                   [7, 8] account saved as [7] would quietly remove that
+                   person from a showroom the editor cannot see. */
+                const result = await edit(actor, await idOf(code), editBody({ emp_code: code, email: `${code.toLowerCase()}@example.invalid`, branch_ids: [7] }));
+                assert.equal(result.status, 404, `${actor.role} → ${code}: ${label}`);
+                assert.equal(result.body.message, 'User not found.', 'the answer never says whether it exists');
+                assert.deepEqual(await state(code), before, `${actor.role} → ${code} changed a row`);
+            }
+            // A target that really does not exist answers exactly the same.
+            const missing = await edit(branchManager, 999999, editBody());
+            assert.equal(missing.status, 404); assert.equal(missing.body.message, 'User not found.');
+        });
+
+        await t.test('an edit may not promote, may not add a showroom, and may not set a password', async () => {
+            const code = 'SCOPE7B';
+            const id = await idOf(code);
+            const common = { emp_code: code, email: 's7b@example.invalid', full_name: 'Seven floor manager' };
+            const widenings = [
+                ['promotion above the editor', manager, editBody({ ...common, role: 'branch_manager' }), 403, /give an account this role/],
+                ['promotion to the editor’s own role', manager, editBody({ ...common, role: 'manager' }), 403, /give an account this role/],
+                ['promotion to a reserved role', branchManager, editBody({ ...common, role: 'inventory' }), 403, /give an account this role/],
+                ['a showroom they do not hold', branchManager, editBody({ ...common, role: 'floor_manager', branch_ids: [8] }), 403, /own showrooms/],
+                ['their own plus one they do not hold', branchManager, editBody({ ...common, role: 'floor_manager', branch_ids: [7, 8] }), 403, /own showrooms/],
+                ['the legacy single field', branchManager, { ...editBody({ ...common, role: 'floor_manager' }), branch_ids: undefined, branch_id: 8 }, 403, /own showrooms/],
+                ['a new password', branchManager, editBody({ ...common, role: 'floor_manager', password: 'SyntheticPass123' }), 403, /administrator can set the password/],
+            ];
+            for (const [label, actor, body, status, message] of widenings) {
+                const before = await state(code);
+                const result = await edit(actor, id, body);
+                assert.equal(result.status, status, label);
+                assert.match(result.body.message, message, label);
+                assert.deepEqual(await state(code), before, `${label} changed a row`);
+            }
+            // And a rung with no showroom of its own changes nobody.
+            const before = await state(code);
+            const stranded = await edit({ ...branchManager, branch_ids: [] }, id, editBody({ ...common, role: 'floor_manager' }));
+            assert.equal(stranded.status, 403); assert.match(stranded.body.message, /No showroom access/);
+            assert.deepEqual(await state(code), before);
+        });
+
+        await t.test('delete stays refused at the server, and removes nothing', async () => {
+            for (const code of ['SCOPE7A', 'SCOPE7B', 'SCOPE8A']) {
+                const id = await idOf(code);
+                for (const actor of [branchManager, manager, floorManager]) {
+                    const removed = await invoke('delete', '/users/:accountType/:id', { user: actor, params: { accountType: 'employee', id } });
+                    assert.equal(removed.status, 403, `${actor.role} delete ${code}`);
+                }
+                assert.ok(await state(code), `${code} is still there`);
+            }
+            const survivors = await db.query("SELECT COUNT(*)::int AS count FROM hr.employees WHERE emp_code LIKE 'SCOPE%'");
+            assert.equal(survivors.rows[0].count, 9);
         });
     } finally {
         pool.query = originalQuery; pool.connect = originalConnect; console.error = errorLog;

@@ -106,13 +106,46 @@ export const rolesCreatableBy = (user) => ACCOUNT_CREATE_LADDER[user?.role] || [
 /** Can open the Users screen to add an account at all. */
 export const canCreateAccounts = (user) => rolesCreatableBy(user).length > 0;
 
-/* The rungs that may CREATE an account and nothing else. Edit and delete stay
-   admin/super_admin ("baki sab phele jesa", owner, 22-Sep): allowUserAccountMutation
-   in backend/src/routes/org.routes.js is unchanged, so the server refuses a
-   change or a removal from these roles whatever this screen shows. */
-export const ACCOUNT_CREATE_ONLY_ROLES = [ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER];
-export const isAccountCreateOnlyRole = (user) =>
-    !!user && ACCOUNT_CREATE_ONLY_ROLES.includes(user.role);
+/* The three showroom rungs.
+   OPENLY CHANGED (owner, 22-Sep-2026, same day as the create decision): these
+   were create-only for an hour. A manager opened Organisation → Users, saw
+   only the Add form, and could not tell whether a person already had an
+   account — "yaha uske showroom ke Employee show nahi ho rahe hain". The owner
+   then widened it: "dekh bhi paye, edit bhi kr paye, bs delete na kr paye" —
+   they may SEE and may CHANGE the accounts of their own showrooms, and may
+   not delete. Hence the rename from ACCOUNT_CREATE_ONLY_ROLES.
+
+   Delete, export, the bulk importer, the user template and the change-history
+   panel all stay with an administrator: DELETE keeps allowUserAccountMutation
+   and the rest keep `allow` in backend/src/routes/org.routes.js, and
+   org.controller refuses a showroom rung again whatever this screen shows. */
+export const SHOWROOM_ACCOUNT_ROLES = [ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER];
+export const isShowroomAccountRole = (user) =>
+    !!user && SHOWROOM_ACCOUNT_ROLES.includes(user.role);
+
+/** One account's recorded showrooms, in both shapes the database keeps. */
+const branchIdSet = (source) => new Set([
+    ...(Array.isArray(source?.branch_ids) ? source.branch_ids : []),
+    ...(source?.branch_id ? [source.branch_id] : []),
+].map(Number).filter(Boolean));
+
+/** Which accounts this screen may OFFER to change.
+ *  A showroom rung may change only an account it could have CREATED: the
+ *  account's own role is on its rung of the create ladder, and EVERY showroom
+ *  on that account is one of its own. Seeing is wider than changing on
+ *  purpose — an account recorded in your showroom and one you cannot see is
+ *  listed, and is read-only, because the only edit you could make to it would
+ *  strip the showroom you cannot see. Mirrors assertAccountEditAuthority in
+ *  backend/src/controllers/org.controller.js, which decides and refuses
+ *  whatever this file returns. Administrators are unchanged: every row. */
+export const canEditAccount = (user, row) => {
+    if (seesAllBranches(user)) return true;
+    if (!isShowroomAccountRole(user) || row?.account_type !== 'employee') return false;
+    if (!rolesCreatableBy(user).includes(row?.role)) return false;
+    const mine = branchIdSet(user);
+    const theirs = [...branchIdSet(row)];
+    return theirs.length > 0 && theirs.every((id) => mine.has(id));
+};
 
 /** Sees all branches (vs. only own assigned branches). */
 export const seesAllBranches = (user) =>
