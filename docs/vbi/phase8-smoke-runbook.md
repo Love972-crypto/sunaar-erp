@@ -25,9 +25,32 @@
 
 ## 2. Deployment commands (run on Hostinger VPS, in order)
 
+> **STOP — read this before step 0 (added 22-Sep-2026).**
+>
+> **`git pull` on `main` is now a fatal command on this server.** `origin/main` is
+> still at `e3b864e` (7-Sep-2026): it holds 19 of the 38 files `migrate.js` runs,
+> its `backend/db/migrations/` holds 6 of 25, and it carries a **16-file**
+> `migrate.js` of its own — so a pull would also overwrite the runner, and the
+> deployer would not even get the 38-file list to count. `migrate.js` skips a
+> missing file **in complete silence at exit code 0**
+> (`backend/db/migrate.js:111`), and with `session_version` absent **nobody can
+> log in at all** — `backend/src/middleware/auth.middleware.js:53` reads it on
+> every request.
+>
+> The current code is on the branch **`backup/2026-09-21-erp-rebuild`**
+> (commit `88a8cc3`). Replace step 0 below with the routed checkout in
+> **`docs/implementation/HANDOVER_2026-09.md` §6.5 Step 1**, then follow its Step 2
+> and count the entries in `backend/db/migrate.js`: **it must be 38.** If it is
+> 16, you have `main` — stop and go back.
+>
+> This runbook is the May-2026 phase-8 vendor-buy-index procedure. Everything
+> below step 0 is still correct for that feature; only how the code reaches the
+> server has changed.
+
 ```bash
-# 0) Pull latest code
-cd /opt/sunaar-erp && git pull
+# 0) Get the code. DO NOT `git pull` on main - see the note above.
+#    Use HANDOVER_2026-09.md 6.5 Step 1, then verify the 38-file count.
+cd /opt/sunaar-erp
 
 # 1) Apply migration (creates 4 MVs, 4 config tables, 1 helper fn, 1 view, 1 health view)
 psql "$DATABASE_URL" -f backend/db/migrations/2026_05_27_vendor_buy_index.sql

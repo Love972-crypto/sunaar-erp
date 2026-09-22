@@ -240,6 +240,40 @@ Shared UI primitives:
 - Two-factor auth (Email OTP at sign-in, optional)
 - iOS build via Capacitor (`npx cap add ios`)
 
+> # ⛔ STOP — the deploy lines below are OUT OF DATE (22-Sep-2026)
+>
+> **Every `git pull` line in this section will break the application if it is run
+> today.** They pull `main`, and `origin/main` is still at `e3b864e`
+> (7-Sep-2026). It holds **19 of the 38 files** `backend/db/migrate.js` runs, its
+> `backend/db/migrations/` folder holds **6 of 25**, and it carries a **16-file**
+> `migrate.js` of its own — so a pull also overwrites the runner, and you would
+> never even get the 38-file list to count against.
+>
+> `migrate.js` **skips a missing file in complete silence and still exits 0**
+> (`backend/db/migrate.js:111`). So the run prints a clean success over a
+> half-built database. With `session_version` missing, **nobody can log in at
+> all** — `backend/src/middleware/auth.middleware.js:53` reads it on every
+> single request.
+>
+> Two of the lines below are worse still: they begin
+> `git checkout -- … package.json package-lock.json`, which **discards whatever is
+> on the server** before pulling.
+>
+> ### What to do instead
+>
+> The current code is on the branch **`backup/2026-09-21-erp-rebuild`**
+> (commit `88a8cc3`, private repository). Follow
+> **`docs/implementation/HANDOVER_2026-09.md` § 6.5** — nineteen steps, in order,
+> starting with the routed checkout in Step 1. It is the only deploy procedure
+> for this application that has been checked against the tree as it stands.
+>
+> Whichever way the code reaches the server, do Step 2 before anything else:
+> open `backend/db/migrate.js` and count the entries. **It must be 38.** If it is
+> **16**, you are on `main` — stop, and go back to Step 1.
+>
+> The lines below are kept only as a record of how this server used to be
+> updated. **Do not copy one.**
+
 - Deploy (clean — discards local edits in BOTH backend and web, then installs any new deps before building):
 
   cd /opt/sunaar-erp && git checkout -- web/package-lock.json backend/package.json backend/package-lock.json && git pull && cd backend && npm install && cd .. && cd web && npm install && npm install motion && npm run build && cd .. && pm2 restart sunaar-erp-api --update-env
