@@ -18,6 +18,7 @@ import { orgCount, orgFullCount } from './orgReportModel.js';
 import { USER_STATUS_OPTIONS, isEmployeeRole, allowsMultiBranch, userRole, userStatus, userKey, userRoleOptions, userBranchIds, userAssignments, userForm, userDraftForm, userDraftContext, userRecordFingerprint, userPayload, validateUserForm, userFilters, userFilterParams, emptyUserDirectoryDraft, sanitizeUserDirectoryDraft, safeAccountFailure, safeUserUploadResult } from './userModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
+import { isAccountCreateOnlyRole } from '../../utils/permissions.js';
 import '../../styles/org-pages.css';
 
 const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
@@ -30,7 +31,19 @@ export const UsersList = () => {
     return <UserDirectory key={actorKey} actor={user} actorKey={actorKey} />;
 };
 function UserDirectory({ actor, actorKey }) {
-    usePageHeaderSet({ label: 'Organisation', title: 'Users', tag: 'Employee login accounts and showroom access. Admin accounts appear in Admins.' });
+    /* Owner decision, sixteenth batch (22-Sep-2026): branch_manager, manager
+       and floor_manager may CREATE an account downwards, inside their own
+       showrooms — and nothing else. The directory listing, its export, the
+       bulk importer and every row action stay admin-only on the server
+       (`allow` / allowUserAccountMutation in backend/src/routes/org.routes.js
+       are untouched), so this screen offers those roles the Add form alone
+       rather than a table that the server would refuse. The screen is a
+       convenience: org.controller re-checks the same ladder and the showroom
+       subset on every create. */
+    const createOnly = isAccountCreateOnlyRole(actor);
+    usePageHeaderSet({ label: 'Organisation', title: 'Users', tag: createOnly
+        ? 'Add login accounts for your own showrooms. Existing accounts are managed by an administrator.'
+        : 'Employee login accounts and showroom access. Admin accounts appear in Admins.' });
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => userFilters(params), [params]);
     const [filterDraft, setFilterDraft] = useState(filters);
@@ -54,8 +67,9 @@ function UserDirectory({ actor, actorKey }) {
     const rosterQ = useApiQuery(['org', 'branches', 'user-lookup', actorKey], orgApi.branchesLookup, { refetchOnMount: 'always' });
     const branches = rosterQ.data || [];
     const rosterReady = Boolean(rosterQ.data) && !rosterQ.refreshError;
+    // Never requested for a create-only role: GET /org/users is admin-only and would refuse.
     const listQ = useApiQuery(['org', 'users', actorKey, { ...filters, page, perPage: PAGINATION_PAGE_SIZE }],
-        async () => ({ ...(await orgApi.usersList({ ...filters, page, perPage: PAGINATION_PAGE_SIZE })), applied: filters }), { placeholderData: (previous) => previous, refetchOnMount: 'always' });
+        async () => ({ ...(await orgApi.usersList({ ...filters, page, perPage: PAGINATION_PAGE_SIZE })), applied: filters }), { placeholderData: (previous) => previous, refetchOnMount: 'always', enabled: !createOnly });
     const data = listQ.data;
     const rows = data?.data || [];
     const pagination = data?.pagination;
@@ -211,7 +225,21 @@ function UserDirectory({ actor, actorKey }) {
         && !Object.keys(validateUserForm(userForm(rowAction.row), { actor, current: rowAction.row, branches, rosterReady })).length
         ? { label: 'Deactivate instead', onClick: () => { directory.update({ actionFailure: '' }); setRowAction({ ...rowAction, type: 'status' }); } }
         : null;
+    const creatableRoleNames = userRoleOptions(actor).map((option) => option.label).join(', ');
     return <PageContainer className="org-report-page org-users-page">
+        {createOnly && <SectionCard id="org-users-create" title="Add a user" sub="New login accounts for the showrooms you are assigned to">
+            <p className="org-report-note">You can add {creatableRoleNames ? `these roles: ${creatableRoleNames}.` : 'accounts below your own role.'} Each new account is given only the showrooms you are assigned to, and the server checks both before it is created.</p>
+            <p className="org-report-note">The full user directory, and any change or removal of an existing account, stay with an administrator.</p>
+            {/* Never blank and never a zero: the roster is either listed, stated as
+                empty, or reported as not loaded — with a way to retry. */}
+            {rosterReady && branches.length > 0 && <p className="org-report-note">Your showrooms: {branchOptions.map((option) => option.label).join(', ')}.</p>}
+            {rosterReady && branches.length === 0 && <p className="org-report-notice" role="status">No showroom is assigned to your account, so no account can be created. Ask an administrator to assign your showrooms.</p>}
+            {!rosterReady && <div className="org-report-notice" role="status">{rosterQ.loading ? 'Loading your showroom list.' : 'Your showroom list could not be loaded, so no account can be added yet.'}<AppButton variant="secondary" loading={rosterQ.isFetching} disabled={busy} onClick={rosterQ.refetch}>Refresh showrooms</AppButton></div>}
+            <div className="org-users-form-actions">
+                <AppButton ref={addRef} variant="primary" icon={<IconPlus size={13} />} disabled={busy || !rosterReady || !branches.length} onClick={() => openForm()}>Add user</AppButton>
+            </div>
+        </SectionCard>}
+        {!createOnly && <>
         <AppFilterBar className="org-users-filters" onApply={apply} onReset={() => applyFilters(EMPTY_FILTERS)} applyLabel="Apply user filters" activeFilters={activeFilters}
             actions={<><AppButton className="org-users-apply" variant="secondary" onClick={apply} disabled={busy}>Apply user filters</AppButton>
                 <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching || rosterQ.isFetching} disabled={busy} onClick={() => { listQ.refetch(); rosterQ.refetch(); }}>Refresh</AppButton>
@@ -240,6 +268,7 @@ function UserDirectory({ actor, actorKey }) {
                 emptyTitle={activeFilters.length ? 'No users match these filters' : 'No users yet'} emptyMessage="Change the filters or add an employee login account. Admin accounts appear in Admins."
                 pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
         </SectionCard>
+        </>}
         <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit user' : 'Add user'} sub="Choose the account role and showroom access. Passwords are never kept in navigation drafts."
             onClose={discard} isDirty={dirty} busy={busy} initialFocusRef={nameRef} fallbackFocusRef={addRef}
             discardTitle="Discard user changes?" discardMessage="Your unsaved account changes will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
@@ -270,9 +299,16 @@ function UserDirectory({ actor, actorKey }) {
             </form>
             {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
                 changed this record and when, from audit.entity_change_events. The panel
-                repeats this screen's admin scope itself, so it can only ever narrow it. */}
-            {drawer.editing && <EntityHistoryPanel entityType={drawer.editing.account_type === 'admin' ? 'admin' : 'employee'} entityId={drawer.editing.id} recordLabel="this account" />}
+                repeats this screen's admin scope itself, so it can only ever narrow it.
+                Since the sixteenth batch (22-Sep-2026) this route also admits the three
+                showroom rungs, so the panel is withheld from them EXPLICITLY, not merely
+                because they have no record to edit: GET /org/history is admin-only. */}
+            {!createOnly && drawer.editing && <EntityHistoryPanel entityType={drawer.editing.account_type === 'admin' ? 'admin' : 'employee'} entityId={drawer.editing.id} recordLabel="this account" />}
         </FormDrawer>
+        {/* Row actions and the bulk importer belong to the directory half: a
+            create-only role never reaches a row, and the server refuses both
+            regardless (allowUserAccountMutation and `allow` are unchanged). */}
+        {!createOnly && <>
         <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard user changes?" message="Your unsaved account changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
             onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
         <ConfirmDialog open={Boolean(rowAction)} busy={busy || Boolean(rowAction && listQ.isFetching)} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'}
@@ -289,6 +325,7 @@ function UserDirectory({ actor, actorKey }) {
             uploadState={{ pending: operation === 'upload', result: directory.state.uploadResult, failure: directory.state.uploadFailure }}
             onUploadReset={() => directory.update({ uploadResult: null, uploadFailure: '' })}
             onClose={() => directory.update({ bulkOpen: false, uploadResult: null, uploadFailure: '' })} onDownloadTemplate={orgApi.usersTemplate} onUpload={onBulkUpload} />
+        </>}
     </PageContainer>;
 }
 export default UsersList;

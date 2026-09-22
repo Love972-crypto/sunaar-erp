@@ -68,3 +68,36 @@ test('a stored refusal survives sanitizeUserDirectoryDraft; arbitrary stored tex
  const leaked = sanitizeUserDirectoryDraft({ ...emptyUserDirectoryDraft(), actionFailure: 'Row 4: fixture@example.invalid SyntheticPass123' });
  assert.equal(leaked.actionFailure, FALLBACK);
 });
+
+/* Owner decision, sixteenth batch (22-Sep-2026): who may CREATE an account.
+   The screen only OFFERS; the server decides and re-checks the same ladder
+   (ACCOUNT_CREATE_LADDER in backend/src/services/user.service.js, read by
+   allowUserCreate and by org.controller.assertAccountCreateAuthority). */
+test('the create-role choices are the signed-in account\u2019s own rung of the shared ladder', () => {
+ const offered = (role) => userRoleOptions({ role }).map(option => option.value);
+ assert.deepEqual(offered('branch_manager'), ['manager', 'floor_manager', 'user']);
+ assert.deepEqual(offered('manager'), ['floor_manager', 'user']);
+ assert.deepEqual(offered('floor_manager'), ['user']);
+ // No creator is offered its own role or above, nor any reserved role.
+ for (const role of ['branch_manager', 'manager', 'floor_manager']) {
+  assert.equal(offered(role).includes(role), false, `${role} offered its own role`);
+  for (const reserved of ['admin', 'super_admin', 'inventory', 'vendor']) {
+   assert.equal(offered(role).includes(reserved), false, `${role} offered ${reserved}`);
+  }
+ }
+ // Roles with no rung are offered nothing at all.
+ for (const role of ['user', 'inventory', 'vendor', undefined]) assert.deepEqual(offered(role), [], String(role));
+ // Unchanged: super_admin every role, admin every employee role.
+ assert.deepEqual(offered('super_admin'), ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
+ assert.deepEqual(offered('admin'), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
+});
+test('a create form asking for a role off the creator\u2019s rung is refused before it is sent', () => {
+ const form = { ...userForm(), emp_code: 'FX90', full_name: 'Synthetic new account', email: 'new@example.invalid', branch_ids: ['7'], password: 'SyntheticPass123', password2: 'SyntheticPass123' };
+ const context = { actor: { role: 'floor_manager' }, branches: [{ id: 7 }], rosterReady: true };
+ assert.deepEqual(validateUserForm(form, context), {}, 'the one role a floor manager may create');
+ for (const role of ['manager', 'floor_manager', 'branch_manager', 'inventory', 'admin', 'super_admin']) {
+  assert.match(validateUserForm({ ...form, role }, context).role, /available/, role);
+ }
+ // A showroom outside the creator's own roster is never offered, and is refused here too.
+ assert.match(validateUserForm({ ...form, branch_ids: ['8'] }, context).branch_ids, /active showroom roster/);
+});

@@ -271,3 +271,30 @@ A third item needs no answer unless the owner wants it changed: an RSO (`user`
 role) is **refused** this report rather than shown a partial one, because their
 C360 scope is `own_and_assigned_customers`, which cannot produce an honest
 showroom-wide new-versus-existing figure.
+
+## Sixteenth batch (22-Sep-2026, who may create a user account)
+
+Asked during the first production deployment. Today `POST /org/users` is gated by
+`allowUserCreate` in `backend/src/routes/org.routes.js:21`, which admits **only**
+`admin` and `super_admin` (and `super_admin` alone when the role being created is
+`admin` or `super_admin`). A branch manager, manager or floor manager cannot
+create a user at all.
+
+| Topic | Decision |
+|---|---|
+| May a showroom-level role create user accounts? | **Yes — but only downwards, and only inside their own showrooms.** The owner approved this ladder exactly: **branch_manager** may create `manager`, `floor_manager`, `user`; **manager** may create `floor_manager`, `user`; **floor_manager** may create `user`. |
+| Which roles stay out of reach | **`admin`, `super_admin`, `inventory` and `vendor` remain creatable by `admin`/`super_admin` only**, exactly as today (`admin`/`super_admin` still need `super_admin`). Nobody below `admin` may create any of them, and no creator may ever create their own role or above. |
+| Branch scope | The new account's branches must be a **subset of the creator's own branches**, enforced **server side** in the controller, not by hiding fields on the screen. A creator with no branch of their own creates nobody. |
+| Edit and delete | **Unchanged — "baki sab phele jesa" (owner, 22-Sep).** `PUT /org/users/:accountType/:id` and `DELETE` keep `allowUserAccountMutation` as it is: `admin`/`super_admin`, and `super_admin` for admin accounts. The three showroom roles may **create only**; they may not change or remove an account, nor change anyone's role or branches afterwards. |
+| Audit | Every creation records who created whom and when, through the existing account audit path. No new table. |
+| Role strings | **Never renamed.** They feed staff incentive payout maths. The ladder is expressed as a permitted-set lookup over the existing strings. |
+
+**The reason the ladder matters, recorded so it is not "simplified" later:** if a
+branch manager could create another `branch_manager`, they could grant that
+account any showroom — including showrooms they cannot see themselves — and the
+whole branch scoping becomes decorative. The ladder means an account can only
+ever be created at a level below its creator and inside the creator's own
+showrooms, so no path widens access.
+
+**Not yet built.** Recorded on 22-Sep during the deployment; the code, its tests
+and a separate deployment still follow. It is NOT part of the 22-Sep release.

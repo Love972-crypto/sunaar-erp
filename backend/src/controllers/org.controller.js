@@ -627,6 +627,56 @@ export const listUsers = async (req, res) => {
     } catch (err) { fail(res, err); }
 };
 
+/* ── Account creation authority (owner decision, sixteenth batch, 22-Sep-2026)
+   ─────────────────────────────────────────────────────────────────────────
+   The route gate (routes/org.routes.js allowUserCreate) already reads the same
+   ladder, but it reads it off req.body.role — REQUEST INPUT — so the ladder is
+   checked here too. ACCOUNT_CREATE_LADDER in services/user.service.js is the
+   one definition; it is never restated.
+
+   WHY THE LADDER MATTERS, recorded so nobody "simplifies" it later: if a
+   branch_manager could create another branch_manager, they could grant that
+   account any showroom — including showrooms they cannot see themselves — and
+   the branch subset below becomes decorative. A creator may never create its
+   own role or above, and never outside its own showrooms.
+
+   CREATE only. updateUser and deleteUser are untouched by this decision: the
+   three showroom rungs may add an account and nothing else. */
+const assertAccountCreateAuthority = (req) => {
+    const creatable = userSvc.rolesCreatableBy(req.user?.role);
+    const requested = String(req.body?.role ?? '');
+    /* An unrecognised or missing role string stays a VALIDATION answer for
+       every creator — the service's 422 'Role is invalid.', exactly as before
+       this decision. A role that exists and is not on this creator's rung is a
+       permission answer, and is refused here. A role with no rung at all
+       ('user', 'inventory', 'vendor', or an unknown account role) creates
+       nobody. */
+    if (!creatable.size || (userSvc.isAccountRole(requested) && !creatable.has(requested))) {
+        throw forbidden('You do not have permission to create an account with this role.');
+    }
+};
+
+/* The new account's showrooms must be a SUBSET of the creator's own, taken
+   from the signed-in account and never from the request: auth.middleware's
+   resolveClaims re-reads branch_ids off the account row on every request and
+   refuses a token whose branch set has gone stale. branchScopeSet returns null
+   for super_admin and admin, whose reach is unchanged by this decision.
+   The requested showrooms are read with the service's OWN normaliser, so a
+   legacy single `branch_id` is scoped exactly like a `branch_ids` array. A
+   request that names a showroom the creator does not hold is refused WHOLE —
+   never silently trimmed to the showrooms they do hold. */
+const assertAccountBranchScope = (req) => {
+    const allowed = branchScopeSet(req.user);
+    if (allowed === null) return;
+    if (!allowed.size) {
+        throw forbidden('No showroom access is assigned to your account, so you cannot create an account.');
+    }
+    const requested = userSvc.normaliseBranchIds(req.body || {});
+    if (requested.some((id) => !allowed.has(Number(id)))) {
+        throw forbidden('You can create an account only for your own showrooms.');
+    }
+};
+
 // Guard: only Super Admin can create / promote-to / demote-from super_admin.
 const guardSuperAdminMutation = (req, res, body) => {
     if (body?.role === 'super_admin' && req.user.role !== 'super_admin') {
@@ -639,6 +689,11 @@ const guardSuperAdminMutation = (req, res, body) => {
 export const createUser = async (req, res) => {
     try {
         if (!guardSuperAdminMutation(req, res, req.body)) return;
+        /* Owner decision, sixteenth batch: the ladder and the branch subset,
+           re-checked here so the route gate is not the only thing in the way.
+           Both are no-ops for admin and super_admin. */
+        assertAccountCreateAuthority(req);
+        assertAccountBranchScope(req);
         const context = changeContext(req, 'POST /api/org/users');
         const row = ['admin', 'super_admin'].includes(req.body?.role)
             ? await userSvc.createAdmin(req.body, requestActor(req), context)

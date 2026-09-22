@@ -101,6 +101,14 @@ const SUPER_ADMIN_ONLY = ['super_admin'];
    non-conversion list) stay SUPER_ADMIN_ONLY. */
 const CRM_DASHBOARD_ROLES = ['super_admin', 'admin'];
 const PRIV_ROLES   = ['super_admin', 'admin'];
+/* Owner decision, sixteenth batch (22-Sep-2026): the three showroom rungs may
+   CREATE a login account downwards, inside their own showrooms, so the Users
+   screen opens to them — as an Add form only. The directory listing, its
+   export, the importer, edit and delete all stay admin-only on the server
+   (org.routes.js `allow` and allowUserAccountMutation are unchanged), and
+   UsersList offers those roles nothing else. Equals the creating rungs of
+   ACCOUNT_CREATE_LADDER in backend/src/services/user.service.js. */
+const USER_CREATE_ROLES = [...PRIV_ROLES, 'branch_manager', 'manager', 'floor_manager'];
 const TARGET_SET_ROLES = ['super_admin', 'admin'];   // BM/manager/user are view-only
 const REFERENCE_VIEW_ROLES = CORE_STAFF_ROLES; // all staff — data is row-scoped server-side (RSO=own, mgr=branch, admin=all)
 const REVIEW_VIEW_ROLES = CORE_STAFF_ROLES; // Google Reviews + Data Fill: RSO ('user') sees only their own (scoped server-side); managers their branch; RSO is view-only on reviews
@@ -280,7 +288,7 @@ export default function App() {
                     <ProtectedRoute roles={PRIV_ROLES}><BranchesList /></ProtectedRoute>
                 }/>
                 <Route path="/org/users"       element={
-                    <ProtectedRoute roles={PRIV_ROLES}><UsersList /></ProtectedRoute>
+                    <ProtectedRoute roles={USER_CREATE_ROLES}><UsersList /></ProtectedRoute>
                 }/>
                 {/* Admin accounts are managed only by a Super Admin — an Admin
                     must not be able to edit or delete its own peers. */}

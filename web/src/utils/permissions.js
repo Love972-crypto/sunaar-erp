@@ -77,6 +77,43 @@ export const canExportStock = (user) =>
 export const canExportSales = (user) =>
     !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER].includes(user.role);
 
+/* ── Who may CREATE a login account (owner decision, sixteenth batch,
+   22-Sep-2026; docs/implementation/OWNER_DECISIONS_2026-09-14.md) ──────────
+   Mirrors ACCOUNT_CREATE_LADDER in backend/src/services/user.service.js, which
+   both allowUserCreate (routes/org.routes.js) and assertAccountCreateAuthority
+   (controllers/org.controller.js) read. This copy only decides what the Users
+   screen OFFERS: the server decides, and refuses regardless of this file.
+
+   The ladder must stay a ladder — a creator may never create its own role or
+   above. If a branch manager could create another branch manager, they could
+   grant that account showrooms they cannot themselves see, and the showroom
+   subset the server enforces would be decorative.
+
+   'vendor' is deliberately absent here: the server lists it on the admin rungs
+   only so that role keeps answering 422 'Role is invalid.', and vendor logins
+   are never offered on this screen. */
+export const ACCOUNT_CREATE_LADDER = Object.freeze({
+    [ROLES.SUPER_ADMIN]:    Object.freeze([ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.INVENTORY]),
+    [ROLES.ADMIN]:          Object.freeze([ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.INVENTORY]),
+    [ROLES.BRANCH_MANAGER]: Object.freeze([ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER]),
+    [ROLES.MANAGER]:        Object.freeze([ROLES.FLOOR_MANAGER, ROLES.USER]),
+    [ROLES.FLOOR_MANAGER]:  Object.freeze([ROLES.USER]),
+});
+
+/** The roles this signed-in account may create. Empty for every other role. */
+export const rolesCreatableBy = (user) => ACCOUNT_CREATE_LADDER[user?.role] || [];
+
+/** Can open the Users screen to add an account at all. */
+export const canCreateAccounts = (user) => rolesCreatableBy(user).length > 0;
+
+/* The rungs that may CREATE an account and nothing else. Edit and delete stay
+   admin/super_admin ("baki sab phele jesa", owner, 22-Sep): allowUserAccountMutation
+   in backend/src/routes/org.routes.js is unchanged, so the server refuses a
+   change or a removal from these roles whatever this screen shows. */
+export const ACCOUNT_CREATE_ONLY_ROLES = [ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER];
+export const isAccountCreateOnlyRole = (user) =>
+    !!user && ACCOUNT_CREATE_ONLY_ROLES.includes(user.role);
+
 /** Sees all branches (vs. only own assigned branches). */
 export const seesAllBranches = (user) =>
     !!user && [ROLES.SUPER_ADMIN, ROLES.ADMIN].includes(user.role);

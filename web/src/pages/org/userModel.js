@@ -1,3 +1,5 @@
+import { rolesCreatableBy } from '../../utils/permissions.js';
+
 export const EMPLOYEE_ROLE_OPTIONS = [
     { value: 'inventory', label: 'Inventory' }, { value: 'branch_manager', label: 'Branch Manager' },
     { value: 'manager', label: 'Manager' }, { value: 'floor_manager', label: 'Floor Manager' }, { value: 'user', label: 'User' },
@@ -9,9 +11,21 @@ export const allowsMultiBranch = (role) => ['branch_manager', 'inventory'].inclu
 export const userRole = (role) => [...ADMIN_ROLE_OPTIONS, ...EMPLOYEE_ROLE_OPTIONS].find((option) => option.value === role)?.label || role || 'Not recorded';
 export const userStatus = (value) => value === true ? 'Active' : value === false ? 'Inactive' : 'Not recorded';
 export const userKey = (row) => `${row?.account_type}:${row?.id ?? row?.sub}`;
-export const userRoleOptions = (actor, current = null) => current
-    ? current.account_type === 'admin' ? actor?.role === 'super_admin' ? ADMIN_ROLE_OPTIONS : [] : EMPLOYEE_ROLE_OPTIONS
-    : actor?.role === 'super_admin' ? [...ADMIN_ROLE_OPTIONS, ...EMPLOYEE_ROLE_OPTIONS] : EMPLOYEE_ROLE_OPTIONS;
+/* Creating: the roles offered are the signed-in account's own rung of the
+   shared create ladder (utils/permissions.js, mirroring
+   ACCOUNT_CREATE_LADDER in backend/src/services/user.service.js). Unchanged
+   for super_admin (every role) and admin (every employee role); the three
+   showroom rungs see only what they may create, and never their own role.
+   Editing an existing account is untouched by that decision. */
+export const userRoleOptions = (actor, current = null) => {
+    if (current) {
+        return current.account_type === 'admin'
+            ? actor?.role === 'super_admin' ? ADMIN_ROLE_OPTIONS : []
+            : EMPLOYEE_ROLE_OPTIONS;
+    }
+    const creatable = rolesCreatableBy(actor);
+    return [...ADMIN_ROLE_OPTIONS, ...EMPLOYEE_ROLE_OPTIONS].filter((option) => creatable.includes(option.value));
+};
 export const userBranchIds = (row) => {
     const ids = row?.branch_ids?.length ? row.branch_ids : row?.branch_id ? [row.branch_id] : (row?.branches || []).map((branch) => branch.id);
     return [...new Set(ids.filter((id) => Number.isSafeInteger(Number(id)) && Number(id) > 0).map(String))];

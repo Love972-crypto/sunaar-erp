@@ -168,9 +168,25 @@ test('OB-28: every screen the panel is mounted on is already admin-scoped', () =
     const app = read('src/App.jsx');
     assert.match(app, /const PRIV_ROLES\s+= \['super_admin', 'admin'\];/);
     assert.match(app, /const TARGET_SET_ROLES = \['super_admin', 'admin'\];/);
+    /* CHANGED PREMISE, 22-Sep-2026 (owner decision, sixteenth batch — who may
+       create a user account): /org/users is no longer routed behind PRIV_ROLES.
+       It now also admits branch_manager, manager and floor_manager, who may
+       CREATE a login account downwards inside their own showrooms. The OB-28
+       invariant is unchanged and is still proved, twice over:
+         - UsersList withholds the panel from those rungs EXPLICITLY (the
+           `!createOnly && drawer.editing &&` guard asserted below), rather than
+           relying on their having no record to edit; and
+         - maySeeEntityHistory already refuses all three (the test above), and
+           GET /api/org/history stays admin-only on the server.
+       USER_CREATE_ROLES is asserted to be exactly PRIV_ROLES plus those three,
+       so this cannot quietly widen further. */
+    assert.match(app, /const USER_CREATE_ROLES = \[\.\.\.PRIV_ROLES, 'branch_manager', 'manager', 'floor_manager'\];/);
+    assert.match(read('src/pages/org/UsersList.jsx'),
+        /\{!createOnly && drawer\.editing && <EntityHistoryPanel /,
+        'UsersList withholds the change-history panel from the create-only rungs');
     const mounted = [
         ['pages/org/BranchesList.jsx', 'BranchesList', 'PRIV_ROLES'],
-        ['pages/org/UsersList.jsx', 'UsersList', 'PRIV_ROLES'],
+        ['pages/org/UsersList.jsx', 'UsersList', 'USER_CREATE_ROLES'],
         ['pages/org/AdminsList.jsx', 'AdminsList', 'SUPER_ADMIN_ONLY'],
         ['pages/org/StaffList.jsx', 'StaffList', 'PRIV_ROLES'],
         ['pages/org/CategoriesList.jsx', 'CategoriesList', 'PRIV_ROLES'],

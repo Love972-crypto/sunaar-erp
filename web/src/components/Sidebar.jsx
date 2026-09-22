@@ -71,16 +71,23 @@ const NAV = [
         label: 'Organization',
         icon: IconBuilding,
         match: '/org',
-        rolesOnly: ['super_admin', 'admin'],
+        /* Owner decision, sixteenth batch (22-Sep-2026): branch_manager,
+           manager and floor_manager reach ONE entry in this group — Users —
+           because they may create a login account below their own role, for
+           their own showrooms. Every other entry keeps its own
+           rolesOnly: ['super_admin','admin'], and isAllowed() is evaluated per
+           node, so widening the group cannot widen a child. Equals
+           USER_CREATE_ROLES and the /org/users guard in App.jsx. */
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager'],
         children: [
-            { to: '/org/dashboard',  label: 'Organization Dashboard', icon: IconGauge },
-            { to: '/org/branches',   label: 'Branch',                 icon: IconStore },
+            { to: '/org/dashboard',  label: 'Organization Dashboard', icon: IconGauge, rolesOnly: ['super_admin', 'admin'] },
+            { to: '/org/branches',   label: 'Branch',                 icon: IconStore, rolesOnly: ['super_admin', 'admin'] },
             { to: '/org/users',      label: 'Users',                  icon: IconUsers },
             { to: '/org/admins',     label: 'Admins',                 icon: IconShield, rolesOnly: ['super_admin'] },
-            { to: '/org/staff',      label: 'Staff',                  icon: IconUserCheck },
-            { to: '/org/activity',   label: 'Recent Activity',        icon: IconClock },
-            { to: '/org/integrations/whatsapp', label: 'WhatsApp Business', icon: IconMessage },
-            { to: '/org/categories', label: 'Categories',             icon: IconTags  },
+            { to: '/org/staff',      label: 'Staff',                  icon: IconUserCheck, rolesOnly: ['super_admin', 'admin'] },
+            { to: '/org/activity',   label: 'Recent Activity',        icon: IconClock, rolesOnly: ['super_admin', 'admin'] },
+            { to: '/org/integrations/whatsapp', label: 'WhatsApp Business', icon: IconMessage, rolesOnly: ['super_admin', 'admin'] },
+            { to: '/org/categories', label: 'Categories',             icon: IconTags, rolesOnly: ['super_admin', 'admin'] },
         ],
     },
     {

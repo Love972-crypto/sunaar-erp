@@ -34,6 +34,54 @@ const ROLE_DISPLAY = {
 
 const validRole = (r) => ADMIN_ROLES.has(r) || EMP_ROLES.has(r);
 
+/* ── Who may CREATE a login account ───────────────────────────────────────
+   Owner decision, sixteenth batch (22-Sep-2026): "who may create a user
+   account", docs/implementation/OWNER_DECISIONS_2026-09-14.md.
+
+   ONE rule, written once here and read in BOTH places that need it:
+     - the route gate, routes/org.routes.js  → allowUserCreate
+     - the controller, controllers/org.controller.js → assertAccountCreateAuthority
+   The gate reads req.body.role, which is REQUEST INPUT, so the controller
+   checks the same ladder again; the gate is never the only thing standing in
+   the way.
+
+   WHY THIS IS A LADDER, and must not be "simplified" into one flat list of
+   roles that may create accounts: if a branch_manager could create another
+   branch_manager, they could grant that new account ANY showroom — including
+   showrooms they cannot see themselves — and the branch scoping in
+   org.controller.assertAccountBranchScope becomes decorative. An account may
+   therefore only ever be created at a rung BELOW its creator, and only inside
+   the creator's own showrooms.
+
+   admin and super_admin keep EXACTLY the authority they had before this
+   decision: super_admin creates any role (its own included, as it always
+   has); admin creates any role except admin and super_admin. 'vendor' is on
+   both their rungs because the owner recorded it as "creatable by
+   admin/super_admin only"; the service still answers 422 'Role is invalid.'
+   for it exactly as before, because vendor logins are not created on this
+   route. Listing it keeps that answer a validation answer, not a new refusal.
+
+   Role strings are NEVER renamed — they feed staff incentive payout maths. */
+export const ACCOUNT_ROLES = Object.freeze([
+    'super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'inventory', 'vendor',
+]);
+export const ACCOUNT_CREATE_LADDER = Object.freeze({
+    super_admin:    Object.freeze(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'inventory', 'vendor']),
+    admin:          Object.freeze(['branch_manager', 'manager', 'floor_manager', 'user', 'inventory', 'vendor']),
+    branch_manager: Object.freeze(['manager', 'floor_manager', 'user']),
+    manager:        Object.freeze(['floor_manager', 'user']),
+    floor_manager:  Object.freeze(['user']),
+});
+/* The showroom rungs this decision added. DERIVED from the ladder, so the two
+   can never drift apart. 'user', 'inventory' and 'vendor' create nobody. */
+export const SHOWROOM_ACCOUNT_CREATOR_ROLES = Object.freeze(new Set(
+    Object.keys(ACCOUNT_CREATE_LADDER).filter((role) => !ADMIN_ROLES.has(role))));
+/** A role string this application knows. An unknown one is a validation
+ *  question (422 'Role is invalid.'), never a permission question. */
+export const isAccountRole = (role) => ACCOUNT_ROLES.includes(role);
+/** The set of roles `creatorRole` may create. Unknown creator → empty set. */
+export const rolesCreatableBy = (creatorRole) => new Set(ACCOUNT_CREATE_LADDER[creatorRole] || []);
+
 // Normalise: accept legacy `branch_id` (single) or `branch_ids` (array).
 const normaliseBranchIds = (input) => {
     const values = input.branch_ids != null ? input.branch_ids
@@ -711,4 +759,7 @@ export const accountActivity = async ({ status = 'logged_in', from, to, q = '', 
     };
 };
 
-export { ROLE_DISPLAY, ADMIN_ROLES, EMP_ROLES };
+/* normaliseBranchIds is exported so org.controller's branch-subset check reads
+   a creation's requested showrooms through the SAME parser the write uses —
+   legacy `branch_id` and `branch_ids` alike (owner decision, sixteenth batch). */
+export { ROLE_DISPLAY, ADMIN_ROLES, EMP_ROLES, normaliseBranchIds };

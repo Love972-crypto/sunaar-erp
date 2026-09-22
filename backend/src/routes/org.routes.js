@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.middleware.js';
 import { requireExport } from '../middleware/exportPolicy.js';
+import { SHOWROOM_ACCOUNT_CREATOR_ROLES, rolesCreatableBy } from '../services/user.service.js';
 import * as c from '../controllers/org.controller.js';
 
 const router = Router();
@@ -17,10 +18,28 @@ const allowNormStructureEdit = requireRole('super_admin', 'admin', 'inventory');
    proposal until inventory or admin approves it (decreases apply at once). */
 const allowNormApprove = requireRole('super_admin', 'admin', 'inventory');
 const allowBranchLookup = requireRole('super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'inventory', 'user');
-// Generic Users routes must not bypass the dedicated Admins policy.
-const allowUserCreate = (req, res, next) => (
-    ['admin', 'super_admin'].includes(req.body?.role) ? allowSuperAdmin : allow
-)(req, res, next);
+/* Generic Users routes must not bypass the dedicated Admins policy.
+   Owner decision, sixteenth batch (22-Sep-2026): the three showroom rungs
+   (branch_manager, manager, floor_manager) may CREATE accounts downwards
+   only, and only inside their own showrooms. The ladder lives in ONE place,
+   ACCOUNT_CREATE_LADDER in services/user.service.js; this gate reads it, and
+   org.controller.createUser reads it AGAIN, because the role checked here
+   comes from the request body. Branch scope is not decided here at all: the
+   controller takes it from the signed-in account, never from the body.
+   CREATE only — allowUserAccountMutation below is deliberately untouched. */
+const allowUserCreate = (req, res, next) => {
+    if (SHOWROOM_ACCOUNT_CREATOR_ROLES.has(req.user?.role)) {
+        return rolesCreatableBy(req.user.role).has(String(req.body?.role ?? ''))
+            ? next()
+            : res.status(403).json({ message: 'You do not have permission to create an account with this role.' });
+    }
+    /* Unchanged since before that decision, for every other role: admin and
+       super_admin keep exactly the authority they had, and no one else is
+       admitted at all. Kept verbatim so no request's answer moves — including
+       a missing or unrecognised role, which still reaches the controller and
+       is answered 422 'Role is invalid.' rather than 403. */
+    return (['admin', 'super_admin'].includes(req.body?.role) ? allowSuperAdmin : allow)(req, res, next);
+};
 const allowUserAccountMutation = (req, res, next) => (
     req.params.accountType === 'admin' ? allowSuperAdmin : allow
 )(req, res, next);
