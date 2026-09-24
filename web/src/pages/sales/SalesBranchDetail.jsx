@@ -65,23 +65,6 @@ const coverageLabel = (data) => ({
     data_present: 'Sales records observed',
 }[data?.coverageState] || 'Coverage unavailable');
 
-function Section({ id, title, sub, children, loading, empty, emptyTitle, emptyBody, actions }) {
-    return (
-        <section className="ax-section" id={id} aria-label={title}>
-            <div className="ax-pagehead" style={{ marginBottom: 'var(--space-2)' }}>
-                <div>
-                    <h2 className="ax-section-title">{title}</h2>
-                    {sub ? <p className="ax-section-sub">{sub}</p> : null}
-                </div>
-                {actions ? <div className="ax-pagehead-actions">{actions}</div> : null}
-            </div>
-            {loading ? <SkeletonRows count={4} /> : null}
-            {!loading && empty ? <EmptyState title={emptyTitle} body={emptyBody} /> : null}
-            {!loading && !empty ? children : null}
-        </section>
-    );
-}
-
 export const SalesBranchDetail = () => {
     const { code: routeCode = '' } = useParams();
     const code = routeCode.trim().toUpperCase();
@@ -358,7 +341,7 @@ export const SalesBranchDetail = () => {
                         loading={loading}
                         empty={!loading && !data && !query.error}
                         emptyTitle="No showroom profile"
-                        emptyBody="Choose an authorized showroom to view its reporting status."
+                        emptyMessage="Choose an authorized showroom to view its reporting status."
                     >
                         {query.error ? (
                             <Banner

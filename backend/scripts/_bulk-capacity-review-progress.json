@@ -1,9 +1,9 @@
 {
-  "phase": "mappings",
-  "at": "2026-09-24T08:59:49.863Z",
+  "phase": "mappings_done",
+  "at": "2026-09-24T09:16:50.346Z",
   "summary": {
-    "mappings_created": 1000,
-    "mappings_already_active": 15214,
+    "mappings_created": 0,
+    "mappings_already_active": 48260,
     "mappings_skipped_no_name_match": 30,
     "mappings_skipped_other": {
       "PRODUCT_CATEGORY_MISMATCH": 4
