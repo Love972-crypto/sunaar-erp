@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -80,12 +80,12 @@ try {
             if (transactionMode === 'error') return route.fulfill({ status: 503, json: { message: 'Fixture voucher source unavailable' } });
             const number = Number(url.searchParams.get('page') || 1);
             report.requests.push({ endpoint, page: number, branchCodes: url.searchParams.get('branchCodes') });
-            data = { page: number, perPage: 15, total: 17, rows: Array.from({ length: number === 1 ? 15 : 2 }, (_, i) => ({
-                source_row_id: `source-${(number - 1) * 15 + i}`, unique_bill_id: '2026/900001/00001', doc_id: 'QA-repeated-doc',
-                date: '2026-08-12', branch_code: 'QA1', invoice_no: `000${(number - 1) * 15 + i}`, customer_id: '0000123', cut_name: 'Synthetic Customer',
+            data = { page: number, perPage: 50, total: 55, rows: Array.from({ length: number === 1 ? 50 : 5 }, (_, i) => ({
+                source_row_id: `source-${(number - 1) * 50 + i}`, unique_bill_id: '2026/900001/00001', doc_id: 'QA-repeated-doc',
+                date: '2026-08-12', branch_code: 'QA1', invoice_no: `000${(number - 1) * 50 + i}`, customer_id: '0000123', cut_name: 'Synthetic Customer',
                 rso_name: 'Synthetic RSO-900001', invoice_amt: 12.34, view_amount: 12.34, gep: 12.34,
             })) };
-            if (transactionMode === 'empty') data = { page: number, perPage: 15, total: 0, rows: [] };
+            if (transactionMode === 'empty') data = { page: number, perPage: 50, total: 0, rows: [] };
         }
         if (endpoint === '/payments/gep-issued') {
             report.requests.push({ endpoint, branchCodes: url.searchParams.get('branchCodes') });
@@ -148,7 +148,7 @@ try {
             await page.goto(`${base}/payments/${view}?from=2026-08-01&to=2026-08-31&branches=QA1,QA3`);
             const section = page.getByRole('region', { name: /Voucher Records$/ });
             await section.getByRole('button', { name: /Voucher Records/ }).click();
-            await section.getByText('Records: 17', { exact: false }).waitFor();
+            await section.getByText('Records: 55', { exact: false }).waitFor();
             const next = section.getByRole('button', { name: 'Next page', exact: true });
             await next.click();
             await section.getByText('Page 2 of 2', { exact: true }).waitFor();
@@ -169,15 +169,15 @@ try {
     const voucherFile = await allVouchers;
     const voucherCsv = await fs.readFile(await voucherFile.path(), 'utf8');
     /* The bill CSV opens with its '# key,value' metadata block (toReportCsv,
-       SEC-19) and a blank line; the header and all 17 voucher rows follow. */
+       SEC-19) and a blank line; the header and all 55 voucher rows follow. */
     const voucherLines = voucherCsv.replace(/^﻿/, '').split('\n');
     const voucherTableStart = voucherLines.indexOf('') + 1;
     assert.ok(voucherTableStart > 1, 'the bill CSV separates its metadata from the table with a blank line');
     assert.match(voucherLines[0], /^# Report,/);
     assert.ok(voucherLines.slice(0, voucherTableStart - 1).every(line => line.startsWith('# ')), 'only metadata precedes the blank line');
-    assert.ok(voucherLines.includes('# Rows,17'), 'the metadata row count equals the exported rows');
-    assert.equal(voucherLines.length - voucherTableStart, 18);
-    assert.match(voucherCsv, /source-16/);
+    assert.ok(voucherLines.includes('# Rows,55'), 'the metadata row count equals the exported rows');
+    assert.equal(voucherLines.length - voucherTableStart, 56);
+    assert.match(voucherCsv, /source-54/);
     assert.match(voucherCsv, /12\.34/);
     const scoped = report.requests.filter(request => request.branchCodes);
     assert.ok(scoped.some(request => request.endpoint === '/payments/gep-issued'));
@@ -250,7 +250,7 @@ try {
             assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, `Voucher state height at ${width}`);
             transactionMode = 'success';
             await vouchers.getByRole('button', { name: 'Try again', exact: true }).click();
-            await vouchers.getByText('Records: 17', { exact: false }).waitFor();
+            await vouchers.getByText('Records: 55', { exact: false }).waitFor();
             report.stateGeometry.push({ width, heights });
             issuedMode = 'error';
             await page.goto(`${base}/payments/gep?from=2026-08-01&to=2026-08-31`);
@@ -264,7 +264,7 @@ try {
         await page.goto(`${base}/payments/others?from=2026-08-01&to=2026-08-31`);
         const records = page.getByRole('region', { name: 'Other Amount Voucher Records', exact: true });
         await records.getByRole('button', { name: /Voucher Records/ }).click();
-        await records.getByText('Records: 17', { exact: false }).waitFor();
+        await records.getByText('Records: 55', { exact: false }).waitFor();
         let staleDownloads = 0;
         const staleDownload = () => { staleDownloads += 1; };
         page.on('download', staleDownload);
@@ -284,7 +284,7 @@ try {
     }
     assert.deepEqual(report.errors, []);
     report.checks = stateOnly ? ['voucher loading/empty/error stable geometry at360/1440', 'voucher retry', 'issued-source error retry', 'report-change aborts export', 'page error/empty states', 'held first load: KPI and section skeletons, no page loader (360/1440)']
-        : ['seven views across eight widths', 'canonical financial-year invoice expansion', 'roster registered/missing/observed zero', 'shared responsive tables and attached fixed15 pagination', 'page2 voucher identity', 'complete17-row decimal CSV', 'showroom CSV blank unknowns', 'multi-showroom API/export scope', 'GEP source availability and paired movement', 'retained-data refresh warning and retry', 'source error retry', 'held first load: KPI and section skeletons, no page loader (360/1440)', 'empty amount stays unknown'];
+        : ['seven views across eight widths', 'canonical financial-year invoice expansion', 'roster registered/missing/observed zero', 'shared responsive tables and attached fixed50 pagination', 'page2 voucher identity', 'complete55-row decimal CSV', 'showroom CSV blank unknowns', 'multi-showroom API/export scope', 'GEP source availability and paired movement', 'retained-data refresh warning and retry', 'source error retry', 'held first load: KPI and section skeletons, no page loader (360/1440)', 'empty amount stays unknown'];
 } catch (error) {
     report.failure = error.message;
     report.body = await page?.locator('body').innerText();

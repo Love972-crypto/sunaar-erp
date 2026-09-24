@@ -41,7 +41,7 @@ const output = evidenceDir();
 clearStaleFailure(output, 'crm-rso-board-failure.png');
 await assertFixtureServer(base);
 
-const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 15, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
+const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 50, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 50 } };
 const sessionUser = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'QA Fixture', branch_ids: [] };
 
 /* ── CRM Overview fixture ───────────────────────────────────────────────
@@ -60,7 +60,7 @@ const rsoRow = (n) => ({
     bills_with_return: n === 1 ? 1 : 0,
 });
 const RSOS = [
-    ...Array.from({ length: 18 }, (unused, index) => rsoRow(index + 1)),
+    ...Array.from({ length: 55 }, (unused, index) => rsoRow(index + 1)),
     { rso_name: 'ADMIN-9', rso_emp_code: '9', bills: 4, customers: 4, net_value: '3000.00', return_value: '0.00', bills_with_return: 0 },
 ];
 const ROW_CUSTOMER_SUM = RSOS.slice(0, 18).reduce((sum, row) => sum + row.customers, 0);   // 36
@@ -104,7 +104,7 @@ const RETURNS_CAPPED = {
     top_returners: Array.from({ length: 50 }, (unused, index) => returner(index + 1)),
     top_returners_limit: 50,
     full_bill_returns: [],
-    full_bill_pagination: { page: 1, perPage: 15, total: 0, pages: 1, largest_return: null },
+    full_bill_pagination: { page: 1, perPage: 50, total: 0, pages: 1, largest_return: null },
 };
 const RETURNS_SMALL = {
     ...RETURNS_CAPPED,
@@ -165,7 +165,7 @@ try {
     await table.locator('.sov-tr--click').first().waitFor();
 
     const pageOne = await table.locator('.sov-tr--click').count();
-    assert.equal(pageOne, 15, 'the first page shows a full 15 rows, so nothing is capped at ten');
+    assert.equal(pageOne, 50, 'the first page shows a full 50 rows, so nothing is capped at ten');
     check('rso-rows-page-1', pageOne);
 
     /* textContent, not innerText: the card CSS uppercases the sub note. */

@@ -1,8 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { AuthLayout } from '../components/AuthLayout.jsx';
-import { AppButton } from '../components/shared/AppButton.jsx';
-import { IconHome, IconLogin, IconLogout } from '../components/ui/Icons.jsx';
+import { Focus } from '../anvatrix/Chrome.jsx';
+import { Button } from '../anvatrix/Button.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { homeForRole } from '../utils/permissions.js';
 
@@ -18,48 +17,42 @@ export const Unauthorized = () => {
     const who = user ? [user.full_name, user.role_display].filter(Boolean).join(' · ') : '';
 
     const signOut = () => {
-        /* logout() clears this browser's session before its network call
-           settles, so the login page never sees the old account. */
         void logout();
         toast.success('Signed out.');
         navigate('/login', { replace: true });
     };
 
     return (
-        <AuthLayout
+        <Focus
             eyebrow="Access denied"
             title="No permission"
             sub="Your role does not have permission to open this page."
             footer={user ? (
-                <p className="auth2-note">
+                <p className="ax-focus-note">
                     {who ? <>Signed in as <strong>{who}</strong>. </> : null}
                     Ask an administrator if you need this page.
                 </p>
             ) : (
-                <p className="auth2-note">Sign in with an account that has access to this page.</p>
+                <p className="ax-focus-note">Sign in with an account that has access to this page.</p>
             )}
         >
-            <div className="auth2-stack">
+            <div className="ax-focus-stack">
                 {home ? (
-                    <AppButton fullWidth size="lg" icon={<IconHome size={16} />}
-                        onClick={() => navigate(home, { replace: true })}>
-                        Go to my home
-                    </AppButton>
+                    <Button label="Go to my home" size="lg" block onClick={() => navigate(home, { replace: true })} />
                 ) : !user ? (
-                    <AppButton fullWidth size="lg" icon={<IconLogin size={16} />}
-                        onClick={() => navigate('/login', { replace: true })}>
-                        Sign in
-                    </AppButton>
+                    <Button label="Sign in" size="lg" block onClick={() => navigate('/login', { replace: true })} />
                 ) : null}
-                {user && (
-                    <AppButton variant={home ? 'secondary' : 'primary'} fullWidth size="lg"
-                        icon={<IconLogout size={16} />} onClick={signOut}>
-                        Sign out
-                    </AppButton>
-                )}
+                {user ? (
+                    <Button
+                        label="Sign out"
+                        variant={home ? 'ghost' : 'primary'}
+                        size="lg"
+                        block
+                        onClick={signOut}
+                    />
+                ) : null}
             </div>
-        </AuthLayout>
+        </Focus>
     );
 };
-
 export default Unauthorized;

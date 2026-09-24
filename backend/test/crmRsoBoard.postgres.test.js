@@ -1,4 +1,4 @@
-/* GAP-04 — the CRM Overview RSO board (owner decision 20-Sep-2026, batch 14).
+﻿/* GAP-04 â€” the CRM Overview RSO board (owner decision 20-Sep-2026, batch 14).
  *
  * What it proves, against a real PostgreSQL planner rather than a stub:
  *   1. EVERY salesperson who billed in the window is listed. The old Top-10
@@ -9,8 +9,8 @@
  *   3. A shopper billed by SEVERAL salespeople counts ONCE in that total. The
  *      per-RSO customer column deliberately counts them in each row, which is
  *      exactly why the total can never be produced by adding that column up.
- *   4. ADMIN — the shared counter login, which is not an RSO (utils/rso.js,
- *      owner-locked) — never reaches the listed rows, and is reported on its
+ *   4. ADMIN â€” the shared counter login, which is not an RSO (utils/rso.js,
+ *      owner-locked) â€” never reaches the listed rows, and is reported on its
  *      own line, WITH its emp-code suffix form ("ADMIN-7"). The RSO total plus
  *      the ADMIN line reconcile exactly with the page's Net Purchase KPI, so
  *      the two cards on the screen agree.
@@ -59,7 +59,7 @@ const FIXTURE_SQL = `
     );
     -- Production shape (db/migrations/2026_08_19_branch_roster.sql): no is_active filter.
     CREATE VIEW core.v_active_branches AS
-        SELECT b.id, b.code, b.name, b.is_active, b.opened_on, b.opened_on AS active_since FROM core.branches b;
+        SELECT b.id, b.code, b.name, b.is_active, b.opened_on, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE crm.v_customers (
         unique_customer_id text PRIMARY KEY, branch_id int, kitty boolean, created_date date NOT NULL
     );
@@ -116,7 +116,7 @@ test('GAP-04: the RSO board lists every salesperson, totals them once per shoppe
                 'R01-101', 'R02-102',                                     // 1500 each (their own bill + the shared shopper)
                 'R04-104', 'R05-105', 'R06-106', 'R07-107', 'R08-108',    // 1000 each
                 'R09-109', 'R10-110', 'R11-111', 'R12-112',
-                'R03-103',                                                // 800 — the returned bill
+                'R03-103',                                                // 800 â€” the returned bill
                 '(UNASSIGNED)',                                           // 400
             ]);
 
@@ -136,7 +136,7 @@ test('GAP-04: the RSO board lists every salesperson, totals them once per shoppe
             assert.deepEqual(data.rso_totals, {
                 rsos: 13,
                 bills: 15,
-                customers: 14,                 // C01..C13 and the one shared shopper — never 15
+                customers: 14,                 // C01..C13 and the one shared shopper â€” never 15
                 net_value: '13200.00',
                 return_value: '200.00',
                 bills_with_return: 1,

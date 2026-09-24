@@ -15,6 +15,7 @@ const ROLE_DISPLAY = {
     floor_manager:  'Floor Manager',
     inventory:      'Inventory',
     user:           'User',
+    greeter:        'Greeter',
     vendor:         'Vendor',
 };
 

@@ -9,6 +9,7 @@ export const ROLES = {
     FLOOR_MANAGER:  'floor_manager',
     INVENTORY:      'inventory',
     USER:           'user',
+    GREETER:        'greeter',
     VENDOR:         'vendor',
 };
 
@@ -26,9 +27,14 @@ const DASHBOARD_HOME_ROLES = [
 export const homeForRole = (role) => {
     if (role === ROLES.VENDOR) return '/vendor/dashboard';
     if (role === ROLES.INVENTORY) return '/stock/dashboard';
+    if (role === ROLES.GREETER) return '/floor';
     if (DASHBOARD_HOME_ROLES.includes(role)) return '/dashboard';
     return null;
 };
+
+/** Sign-in opens this role's home and ignores a saved path. A greeter opens
+ *  the floor. An inventory user opens stock. */
+export const prefersHomeOnSignIn = (role) => role === ROLES.INVENTORY || role === ROLES.GREETER;
 
 /* Vendor orders raised from a showroom need head-office sign-off before the
    vendor is told. These two sets are disjoint on purpose — an approver's own
@@ -93,11 +99,11 @@ export const canExportSales = (user) =>
    only so that role keeps answering 422 'Role is invalid.', and vendor logins
    are never offered on this screen. */
 export const ACCOUNT_CREATE_LADDER = Object.freeze({
-    [ROLES.SUPER_ADMIN]:    Object.freeze([ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.INVENTORY]),
-    [ROLES.ADMIN]:          Object.freeze([ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.INVENTORY]),
-    [ROLES.BRANCH_MANAGER]: Object.freeze([ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER]),
-    [ROLES.MANAGER]:        Object.freeze([ROLES.FLOOR_MANAGER, ROLES.USER]),
-    [ROLES.FLOOR_MANAGER]:  Object.freeze([ROLES.USER]),
+    [ROLES.SUPER_ADMIN]:    Object.freeze([ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.INVENTORY]),
+    [ROLES.ADMIN]:          Object.freeze([ROLES.BRANCH_MANAGER, ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER, ROLES.INVENTORY]),
+    [ROLES.BRANCH_MANAGER]: Object.freeze([ROLES.MANAGER, ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER]),
+    [ROLES.MANAGER]:        Object.freeze([ROLES.FLOOR_MANAGER, ROLES.USER, ROLES.GREETER]),
+    [ROLES.FLOOR_MANAGER]:  Object.freeze([ROLES.USER, ROLES.GREETER]),
 });
 
 /** The roles this signed-in account may create. Empty for every other role. */

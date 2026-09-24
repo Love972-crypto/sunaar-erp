@@ -3,8 +3,8 @@ export { businessToday as stockToday } from './salesReporting.js';
 
 export const stockNumber = value => !['number','string'].includes(typeof value) || (typeof value==='string' && !value.trim()) || !Number.isFinite(Number(value)) ? null : Number(value);
 export const stockMoney = value => stockNumber(value) == null ? 'No data' : compactMoney(value);
-export const stockNumberLabel = (value,digits=0) => stockNumber(value) == null ? '—' : numberLabel(value,digits);
-export const stockPercentLabel = value => stockNumber(value) == null ? '—' : Number(value) === 0 ? '0%' : percentLabel(value);
+export const stockNumberLabel = (value,digits=0) => stockNumber(value) == null ? 'No data' : numberLabel(value,digits);
+export const stockPercentLabel = value => stockNumber(value) == null ? 'No data' : Number(value) === 0 ? '0%' : percentLabel(value);
 // Keep original digits beyond Number's safe range. Intl supplies the locale's
 // grouping sizes/separator; no BigInt runtime is required by the browser.
 const moneyGrouping = new Intl.NumberFormat('en-IN').formatToParts(123456789);

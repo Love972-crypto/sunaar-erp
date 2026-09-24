@@ -23,14 +23,14 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AppDatePicker, DisclosureButton, KpiCard, MobileDataCard, ResponsiveGrid } from '../shared/index.js';
+import { DisclosureButton, ResponsiveGrid } from '../shared/index.js';
+import { RecordList, Stat } from '../../anvatrix/Data.jsx';
+import { DateField } from '../../anvatrix/Fields.jsx';
 import { IconChevR } from '../ui/Icons.jsx';
 import { CAT_COLOR, SalesCategoryGrid } from './SalesCadenceParts.jsx';
 import { compactRs, formatPctKnown, fullN, fullRs, prettyDate } from '../../utils/numberFormat.js';
 import { reportingFilterError, reportingRange, writeReportingFilters } from '../../utils/salesReporting.js';
 import { describeTargetCoverage, isTargetConfigured, summarizeTargetHead, toPaise } from '../../utils/targetReporting.js';
-import './sales-reporting-filters.css';                 // the provenance chip the Kitty stamp uses
-import '../../styles/dashboard.css';
 
 /* The five disjoint reporting buckets (W8-06). Unclassified holds sales with no
    main category: its own bucket, so nothing unmapped hides inside Others. */
@@ -291,12 +291,19 @@ const istStamp = (at) => {
 
 /* ─── Kitty · MTD — the shared Kitty cards (OB-26) ─────────────────────── */
 
-/** Status chips in a card header (the reporting chip tones). */
-const StatusChip = ({ tone = 'provenance', children, ...rest }) => (
-    <span className={`sales-reporting-filters__chip sales-reporting-filters__chip--cell sales-reporting-filters__chip--${tone}`} {...rest}>
-        {children}
-    </span>
-);
+/** Status meta in a card header (Kitty sync / showroom-total notes). */
+const StatusChip = ({ tone = 'provenance', children, ...rest }) => {
+    const color = tone === 'danger' ? 'var(--danger)'
+        : tone === 'success' ? 'var(--success)'
+            : tone === 'warning' ? 'var(--warning)'
+                : tone === 'info' ? 'var(--info)'
+                    : undefined;
+    return (
+        <span className="ax-list-meta" style={color ? { color } : undefined} {...rest}>
+            {children}
+        </span>
+    );
+};
 
 /** The Kitty figures (owner answer, D-Main-Dashboard-desktop-1-5): gross new
  *  value with its target is the headline (OQ-13); new accounts (each queues a
@@ -360,44 +367,58 @@ export const KittyMtd = ({ targets, kittyHead, compact = false }) => {
                 {open ? 'Hide Kitty source fields' : compact ? 'More Kitty fields' : 'Show Kitty source fields'}
             </DisclosureButton>
             <div id="dbx-kitty-source" hidden={!open}>
-                <MobileDataCard title="Kitty source fields" meta={JEWELDB_AMOUNTS} fields={sourceFields} />
+                <RecordList
+                    items={[{
+                        id: 'kitty-source-fields',
+                        title: 'Kitty source fields',
+                        meta: JEWELDB_AMOUNTS,
+                        facts: sourceFields.map((field) => ({
+                            k: field.label,
+                            v: field.value ?? 'No data',
+                        })),
+                    }]}
+                />
             </div>
         </>
     );
 
-    /* Phones (D-Main-Dashboard-mobile-39-6): ONE Kitty card — the gross new
-       value headline, its achievement with the bar, then a short list — instead
-       of four stacked cards about 860px tall. */
+    /* Phones: gross new Kitty as Stat, details as RecordList — Kitty stays
+       its own block, never inside Total sales. */
     if (compact) {
         return (
             <div className="dbx-kitty-mtd">
                 {chips}
-                <MobileDataCard className="dbx-kitty-card"
-                    title={(
-                        <span className="dbx-kitty-card__head">
-                            <span className="dbx-kitty-card__label">Gross new Kitty value</span>
-                            <span className={`dbx-kitty-card__value${isKnown(summary?.grossNewValue) ? '' : ' is-missing'}`}
-                                title={moneyTitle(summary?.grossNewValue)}>
-                                {moneyText(summary?.grossNewValue)}
+                <div className="dbx-kitty-kpi dbx-kitty-kpi--headline" data-kitty="gross" title={moneyTitle(summary?.grossNewValue)}>
+                    <Stat
+                        label="Gross new Kitty value"
+                        value={isKnown(summary?.grossNewValue) ? moneyText(summary?.grossNewValue) : null}
+                        missing={!isKnown(summary?.grossNewValue) ? 'No data' : null}
+                        caption={(
+                            <span className="dbx-kpi-lines">
+                                <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" base-tier target" />
+                                {sourceState && <span>{sourceState}</span>}
                             </span>
-                        </span>
-                    )}
-                    meta={(
-                        <span className="dbx-kpi-lines">
-                            <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" base-tier target" />
-                            {sourceState && <span>{sourceState}</span>}
-                        </span>
-                    )}
-                    fields={[
-                        { key: 'accounts', label: 'New accounts opened', value: countText(summary?.newAccounts) },
-                        { key: 'collections', label: 'Collection · collection_value', value: collectionValue },
-                        { key: 'linked',
-                            label: linkedLabel,
-                            value: linkedAvailable
-                                ? <span title={moneyTitle(linked.value)}>{`${moneyText(linked.value)} · ${linkedNote}`}</span>
-                                : linkedValue },
-                        { key: 'showrooms', label: 'Showrooms with Kitty records', value: showroomsText },
-                    ]} />
+                        )}
+                    />
+                </div>
+                <RecordList
+                    items={[{
+                        id: 'kitty-mtd-facts',
+                        title: 'Kitty details',
+                        meta: 'Monthly source · not in Total sales',
+                        facts: [
+                            { k: 'New accounts opened', v: countText(summary?.newAccounts) },
+                            { k: 'Collection · collection_value', v: collectionValue },
+                            {
+                                k: linkedLabel,
+                                v: linkedAvailable
+                                    ? <span title={moneyTitle(linked.value)}>{`${moneyText(linked.value)} · ${linkedNote}`}</span>
+                                    : linkedValue,
+                            },
+                            { k: 'Showrooms with Kitty records', v: showroomsText },
+                        ],
+                    }]}
+                />
                 {disclosure}
             </div>
         );
@@ -406,31 +427,42 @@ export const KittyMtd = ({ targets, kittyHead, compact = false }) => {
         <div className="dbx-kitty-mtd">
             {chips}
             <ResponsiveGrid mobile={1} tablet={2} desktop={4} className="dbx-kitty">
-                <KpiCard accent="neutral" className="dbx-kitty-kpi dbx-kitty-kpi--headline" data-kitty="gross"
-                    label="Gross new Kitty value"
-                    value={moneyText(summary?.grossNewValue)} title={moneyTitle(summary?.grossNewValue)}
-                    missing={!isKnown(summary?.grossNewValue)}
-                    sub={(
-                        <span className="dbx-kpi-lines">
-                            <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" target" />
-                            {sourceState && <span>{sourceState}</span>}
-                        </span>
-                    )} />
-                <KpiCard accent="neutral" className="dbx-kitty-kpi" data-kitty="accounts"
-                    label="New accounts opened" value={countText(summary?.newAccounts)} missing={!isCount(summary?.newAccounts)}
-                    sub="Each one queues a thank-you call for the enrolling RSO" />
-                <KpiCard accent="neutral" data-kitty="collections" className="dbx-kitty-kpi"
-                    label="Collection · collection_value"
-                    value={collectionValue} missing={collectionMissing}
-                    sub={`Amount ${JEWELDB_SOURCE} · meaning not yet confirmed`} />
+                <div className="dbx-kitty-kpi dbx-kitty-kpi--headline" data-kitty="gross" title={moneyTitle(summary?.grossNewValue)}>
+                    <Stat
+                        label="Gross new Kitty value"
+                        value={isKnown(summary?.grossNewValue) ? moneyText(summary?.grossNewValue) : null}
+                        missing={!isKnown(summary?.grossNewValue) ? 'No data' : null}
+                        caption={(
+                            <span className="dbx-kpi-lines">
+                                <HeadTarget state="ready" summary={kittyHead} configured={configured} suffix=" target" />
+                                {sourceState && <span>{sourceState}</span>}
+                            </span>
+                        )} />
+                </div>
+                <div className="dbx-kitty-kpi" data-kitty="accounts">
+                    <Stat
+                        label="New accounts opened"
+                        value={isCount(summary?.newAccounts) ? countText(summary?.newAccounts) : null}
+                        missing={!isCount(summary?.newAccounts) ? 'No data' : null}
+                        caption="Each one queues a thank-you call for the enrolling RSO" />
+                </div>
+                <div className="dbx-kitty-kpi" data-kitty="collections">
+                    <Stat
+                        label="Collection · collection_value"
+                        value={collectionMissing ? null : collectionValue}
+                        missing={collectionMissing ? collectionValue : null}
+                        caption={`Amount ${JEWELDB_SOURCE} · meaning not yet confirmed`} />
+                </div>
                 {/* D-Main-Dashboard-mobile-39-7 (owner answer): the redeemed meaning
                     is stated only when the API says the source is available; over
                     'Source not configured' there is no sub-line asserting it. */}
-                <KpiCard accent="neutral" className="dbx-kitty-kpi" data-kitty="linked"
-                    label={linkedLabel}
-                    value={linkedValue} missing={!linkedAvailable}
-                    title={linkedAvailable ? moneyTitle(linked.value) : 'The linked invoice sales source is not connected yet'}
-                    sub={linkedAvailable ? linkedNote : undefined} />
+                <div className="dbx-kitty-kpi" data-kitty="linked" title={linkedAvailable ? moneyTitle(linked.value) : 'The linked invoice sales source is not connected yet'}>
+                    <Stat
+                        label={linkedLabel}
+                        value={linkedAvailable ? linkedValue : null}
+                        missing={!linkedAvailable ? linkedValue : null}
+                        caption={linkedAvailable ? linkedNote : undefined} />
+                </div>
             </ResponsiveGrid>
             {disclosure}
         </div>
@@ -579,8 +611,8 @@ export const useFtdFilter = ({ filters, today }) => {
     }, [setParams, today]);
     const renderFields = useCallback(({ draft, setDraft }) => (
         <div data-date-field="ftd">
-            <AppDatePicker label="FTD date" value={draft.ftd || fallback} max={today}
-                hint="For The Day: one IST business date, shown beside Today and MTD"
+            <DateField label="FTD date" value={draft.ftd || fallback} max={today}
+                help="For The Day: one IST business date, shown beside Today and MTD"
                 error={ftdDateError(draft.ftd || fallback, today) || undefined}
                 onChange={(ftd) => setDraft((current) => {
                     const rest = { ...current };
@@ -647,16 +679,20 @@ export const FtdKpiCard = ({ query, date, dateError = null, ownSales = false, ic
                 {figures.length > 0 && <span>{figures.join(' · ')}</span>}
             </span>
         ) : [dayText, ...figures].join(' · ');
+    const loading = !dateError && Boolean(query?.loading);
+    const figureMissing = NOT_A_FIGURE.includes(value);
     return (
-        <KpiCard accent="neutral" icon={icon} data-ftd={date} status={status}
-            label={`FTD · For the day${ownSales ? ' · My sales' : ''}`}
-            loading={!dateError && Boolean(query?.loading)}
-            value={value}
-            /* D-Main-Dashboard-desktop-1-18: a reason there is no figure is
-               quiet muted body text, never the display-size headline. */
-            missing={NOT_A_FIGURE.includes(value)}
-            title={failed ? (dateError || 'FTD sales could not load') : observed ? moneyTitle(totals.value) : 'Complete source coverage is not verified'}
-            sub={sub}
-            deltas={failed ? [] : ftdDeltas(report, date)} />
+        <div className="dbx-ftd-stat" data-ftd={date} title={failed ? (dateError || 'FTD sales could not load') : observed ? moneyTitle(totals.value) : 'Complete source coverage is not verified'}>
+            {status ? <div className="dbx-ftd-stat__status">{status}</div> : null}
+            {icon && !status ? <div className="dbx-ftd-stat__icon" aria-hidden>{icon}</div> : null}
+            <Stat
+                label={`FTD · For the day${ownSales ? ' · My sales' : ''}`}
+                value={loading || figureMissing ? null : value}
+                missing={loading ? 'Loading…' : figureMissing ? value : null}
+                caption={loading ? null : sub} />
+            {!failed && !loading && ftdDeltas(report, date).map((delta) => (
+                <span key={delta.label} className="dbx-ftd-delta" title={delta.title}>{formatPctKnown(delta.value)} {delta.label}</span>
+            ))}
+        </div>
     );
 };

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
-import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 /* Staff directory fixture. Synthetic data only. Writes: answerLiveEvents
    answers the realtime ticket (POST /api/events/ticket); staff writes are the
@@ -47,7 +47,7 @@ async function handleRoute(route) {
    const q = String(args.q || '').toLowerCase(); const roles = String(args.role || '').split(',').filter(Boolean); const branches = String(args.branch_id || '').split(',').filter(Boolean); const statuses = String(args.is_active || '').split(',').filter(Boolean);
    const all = listMode === 'empty' ? [] : records.filter(row => (!q || `${row.full_name} ${row.emp_code}`.toLowerCase().includes(q)) && (!roles.length || roles.includes(row.staff_role)) && (!branches.length || branches.includes(String(row.branch_id))) && (statuses.length !== 1 || statuses.includes(String(row.is_active))));
    const current = Number(args.page) || 1;
-   return route.fulfill({ json: { data: all.slice((current - 1) * 15, current * 15), pagination: { page: current, pages: Math.ceil(all.length / 15), total: all.length, perPage: 15 } } });
+   return route.fulfill({ json: { data: all.slice((current - 1) * 50, current * 50), pagination: { page: current, pages: Math.ceil(all.length / 50), total: all.length, perPage: 50 } } });
   }
   if (endpoint === '/api/org/staff/template') return route.fulfill({ contentType: 'text/csv', body: 'Employee Code,Branch Code,Name,Role\nFIXTURE,NEW,Fixture staff,Other Staff\n' });
   if (endpoint.startsWith('/api/org/staff') && req.method() !== 'GET') {
@@ -95,7 +95,7 @@ try {
   assert.equal(await page.getByRole('option', { name: /OLD.*current assignment/ }).getAttribute('aria-disabled'), 'true'); await page.getByRole('option', { name: 'NEW · Registered showroom', exact: true }).waitFor(); const assignmentBox = await options.boundingBox(); assert.ok(assignmentBox.x >= -1 && assignmentBox.x + assignmentBox.width <= width+1);
   await page.keyboard.press('Escape'); await overflow(`Staff drawer ${width}`); if ([360,1440].includes(width)) await screenshot(`staff-edit-${width}.png`); await edit.getByRole('button', { name: 'Cancel', exact: true }).click();
   await visibleButton('Bulk upload').click(); await bulk().waitFor(); await page.keyboard.press('Escape'); await bulk().waitFor({ state: 'hidden' });
-  report.checks.push({ width, fixed15AndAppliedRoleFilters: 'pass', popupViewport: 'pass', unknownStatusAndMissingMetadataVisible: 'pass', firstInvalidFocusAndDraftDiscard: 'pass', legacyRoleAndHistoricalAssignment: 'pass', overflow: 'none' });
+  report.checks.push({ width, fixed50AndAppliedRoleFilters: 'pass', popupViewport: 'pass', unknownStatusAndMissingMetadataVisible: 'pass', firstInvalidFocusAndDraftDiscard: 'pass', legacyRoleAndHistoricalAssignment: 'pass', overflow: 'none' });
  }
  console.log('Staff save and status recovery');
  records = seed(); await page.setViewportSize({ width: 360, height: 900 }); await page.goto(`${base}/org/staff`); await list().getByText('Records: 16', { exact: false }).waitFor();

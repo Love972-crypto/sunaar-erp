@@ -1,4 +1,4 @@
-import test, { after } from 'node:test';
+﻿import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as XLSX from 'xlsx';
@@ -76,7 +76,7 @@ function ledgerRowsRoster() {
     return Array.from({ length: 123 }, (_, index) => rosterRow(index + 1, `B${String(index + 1).padStart(3, '0')}`, `Branch ${String(index + 1).padStart(3, '0')}`));
 }
 
-test('daily-ledger pages distinct branches at fixed 15 without paging totals or anomalies', async () => {
+test('daily-ledger pages distinct branches at fixed 50 without paging totals or anomalies', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -101,9 +101,9 @@ test('daily-ledger pages distinct branches at fixed 15 without paging totals or 
         }, LEDGER_ROSTER);
 
         for (const expected of [
-            { page: 1, perPage: undefined, rows: 15, first: 'B001' },
-            { page: 2, perPage: 10, rows: 15, first: 'B016' },
-            { page: 3, perPage: 200, rows: 15, first: 'B031' },
+            { page: 1, perPage: undefined, rows: 50, first: 'B001' },
+            { page: 2, perPage: 10, rows: 50, first: 'B051' },
+            { page: 3, perPage: 200, rows: 23, first: 'B101' },
         ]) {
             const query = { date: '2026-07-21', page: String(expected.page) };
             if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
@@ -113,9 +113,9 @@ test('daily-ledger pages distinct branches at fixed 15 without paging totals or 
 
             assert.equal(state.status, 200);
             assert.equal(state.body.page, expected.page);
-            assert.equal(state.body.perPage, 15);
+            assert.equal(state.body.perPage, 50);
             assert.equal(state.body.total, 123);
-            assert.equal(state.body.pages, 9);
+            assert.equal(state.body.pages, 3);
             assert.equal(state.body.branch_total, 123);
             assert.equal(state.body.branches.length, expected.rows);
             assert.equal(state.body.branches[0]?.branch_code, expected.first);
@@ -156,7 +156,7 @@ test('daily-ledger branch search spans the full register while totals stay globa
         await getLedger({ query: { date: '2026-07-21', q: 'B123', page: '1', perPage: '10' } }, res);
 
         assert.equal(state.status, 200);
-        assert.equal(state.body.perPage, 15);
+        assert.equal(state.body.perPage, 50);
         assert.equal(state.body.total, 1);
         assert.equal(state.body.branches.length, 1);
         assert.equal(state.body.branches[0].branch_code, 'B123');
@@ -168,7 +168,7 @@ test('daily-ledger branch search spans the full register while totals stay globa
     }
 });
 
-/* ─── RCPT-24: verified inward vs unverified arrivals ───────────────── */
+/* â”€â”€â”€ RCPT-24: verified inward vs unverified arrivals â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const splitRows = [
     { _branch_id: 1, branch_code: 'A01', branch_name: 'Alpha', main_category: 'gold-plain', new_arrival_pcs: 3, new_arrival_weight: 6, open_pcs: 10, close_pcs: 13, recon_status: 'OK', computed_at: '2026-09-13T19:05:00.000Z' },
@@ -588,7 +588,7 @@ test('the XLSX export applies the showroom and category filters and adds the ver
         const wholeInfo = XLSX.utils.sheet_to_json(wholeBook.Sheets[wholeBook.SheetNames[0]], { header: 1 });
         const wholeValue = (label) => wholeInfo.find((row) => row[0] === label)?.[1];
         assert.match(wholeValue('Coverage'), /Built for 1 of 2 expected showrooms/);
-        assert.match(wholeValue('Missing showrooms'), /C03 — Gamma: no ledger rows for 2026-09-13/);
+        assert.match(wholeValue('Missing showrooms'), /C03 â€” Gamma: no ledger rows for 2026-09-13/);
     } finally {
         pool.query = originalQuery;
     }
@@ -611,7 +611,7 @@ test('every core.branches join in the ledger controller is a commented HISTORICA
         'the live roster is read only through rosterFor (is_active = TRUE)');
 });
 
-/* ─── Real PostgreSQL: the verified inward SQL on a disposable database ───
+/* â”€â”€â”€ Real PostgreSQL: the verified inward SQL on a disposable database â”€â”€â”€
  * Runs only with LEDGER_TEST_URL naming a newly created empty loopback
  * database (sunaar_ledger_test_*), with DB_* pointing at the same database. */
 const pg = await requireDisposableUrl('LEDGER_TEST_URL', /^sunaar_ledger_test_[a-z0-9_]+$/, {
@@ -639,7 +639,7 @@ test('PostgreSQL: 3 arrivals with 2 reflected receipts give verified inward 2 an
                 city text, opened_on date);
             -- Production shape: the view carries is_active and applies no filter.
             CREATE VIEW core.v_active_branches AS
-                SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since FROM core.branches b;
+                SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
             -- C03 is active and open with no ledger rows (the build missed it);
             -- D04 opens after the date; F06 is closed and has no rows.
             INSERT INTO core.branches VALUES (1, 'A01', 'Alpha', TRUE, NULL, '2026-01-01'), (2, 'B02', 'Beta', FALSE, NULL, '2026-01-01'),

@@ -7,7 +7,7 @@ import { useSalesReportingFilters } from '../../src/hooks/useSalesReportingFilte
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/shell.css';
+import '../../src/anvatrix/legacy-controls.css';
 
 /* A 90-character name: the closed showroom control truncates it, so its full
    label must stay readable as the control's tooltip (DASH-21). */

@@ -43,12 +43,12 @@ try {
             const query = Object.fromEntries(url.searchParams); report.requests.push(query);
             if (mode === 'hold') { readArrived?.(); await new Promise(resolve => { releaseRead = resolve; }); }
             if (mode === 'error') return route.fulfill({ status: 503, json: { message: 'Synthetic resource source unavailable' } });
-            if (mode === 'malformed') return route.fulfill({ json: { pagination: { page: 1, total: 0, pages: 1, perPage: 15 } } });
-            const pageNumber = Number(query.page || 1), total = mode === 'empty' ? 0 : 17;
+            if (mode === 'malformed') return route.fulfill({ json: { pagination: { page: 1, total: 0, pages: 1, perPage: 50 } } });
+            const pageNumber = Number(query.page || 1), total = mode === 'empty' ? 0 : 51;
             const all = Array.from({ length: total }, (_, index) => ({ id: index + 1, title: `Synthetic Resource ${index + 1} — ${query.q || 'All resources'} — a long readable title for the catalogue`,
                 topic: query.topic || 'Gold', resourceType: query.type || 'pdf', durationSeconds: query.type === 'video' ? 91 : null,
                 description: 'Synthetic training description. No source file or viewing session is contacted.', status: 'published' }));
-            return route.fulfill({ json: { data: all.slice((pageNumber - 1) * 15, pageNumber * 15), pagination: { page: pageNumber, total, pages: Math.max(1, Math.ceil(total / 15)), perPage: 15 } } });
+            return route.fulfill({ json: { data: all.slice((pageNumber - 1) * 50, pageNumber * 50), pagination: { page: pageNumber, total, pages: Math.max(1, Math.ceil(total / 50)), perPage: 50 } } });
         }
         return route.fulfill({ status: 503, json: { message: 'Unrelated fixture endpoint unavailable' } });
     });
@@ -68,7 +68,7 @@ try {
     for (const width of [360, 390, 430, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 900 });
         await page.getByText('Page 2 of 2', { exact: true }).waitFor();
-        assert.equal(await cards().count(), 2);
+        assert.equal(await cards().count(), 1);
         await openFilters();
         const search = page.getByRole('textbox', { name: 'Search', exact: true }).filter({ visible: true });
         const topic = page.getByRole('textbox', { name: 'Topic', exact: true }).filter({ visible: true });
@@ -78,9 +78,9 @@ try {
         assert.equal(new URL(page.url()).searchParams.get('q'), 'Alpha');
         await page.getByRole('button', { name: 'Apply filters', exact: true }).filter({ visible: true }).click();
         await page.waitForURL(url => url.searchParams.get('q') === 'Beta' && url.searchParams.get('topic') === 'Silver');
-        await ready(); assert.equal(await cards().count(), 15);
+        await ready(); assert.equal(await cards().count(), 50);
         assert.equal(new URL(page.url()).searchParams.get('page'), null);
-        assert.ok(report.requests.some(query => query.q === 'Beta' && query.topic === 'Silver' && query.type === 'pdf' && query.page === '1' && query.perPage === '15'));
+        assert.ok(report.requests.some(query => query.q === 'Beta' && query.topic === 'Silver' && query.type === 'pdf' && query.page === '1' && query.perPage === '50'));
         await page.goBack(); await ready(); await page.getByText('Page 2 of 2', { exact: true }).waitFor();
         await openFilters();
         assert.equal(await page.getByRole('textbox', { name: 'Search', exact: true }).filter({ visible: true }).inputValue(), 'Alpha');
@@ -102,7 +102,7 @@ try {
     }
     mode = 'error'; await page.getByRole('button', { name: 'Refresh', exact: true }).filter({ visible: true }).click();
     await page.getByText('Resources could not refresh. Previously loaded resources remain visible.', { exact: true }).waitFor();
-    assert.equal(await cards().count(), 2);
+    assert.equal(await cards().count(), 1);
     mode = 'success'; await page.getByRole('button', { name: 'Retry resources', exact: true }).click();
     await page.getByText('Resources could not refresh. Previously loaded resources remain visible.', { exact: true }).waitFor({ state: 'hidden' });
     for (const width of [360, 1440]) {

@@ -28,6 +28,7 @@ import vendorRoutes  from './src/routes/vendor.routes.js';
 import { vendorSelfRouter, vendorProductReviewRouter } from './src/routes/vendorProduct.routes.js';
 import { managerOrdersRouter, vendorOrdersRouter }     from './src/routes/vendorOrder.routes.js';
 import realtimeRoutes from './src/routes/realtime.routes.js';
+import floorRoutes from './src/routes/floor.routes.js';
 import masterRoutes   from './src/routes/master.routes.js';
 import photoRoutes, { createLegacyUploadsRouter } from './src/routes/photo.routes.js';
 import trainingRoutes from './src/routes/training.routes.js';
@@ -170,6 +171,7 @@ app.use('/api/vendor/orders',    vendorOrdersRouter);
    order status pushes, etc.). Auth via Bearer header or a 60s ticket from
    POST /api/events/ticket; the legacy ?token= query parameter works only
    while ALLOW_SSE_QUERY_TOKEN=1 and is removed next release. */
+app.use('/api/floor', floorRoutes);
 app.use('/api/events', realtimeRoutes);
 
 /* Static serve for uploaded vendor product photos, for local dev and the APK

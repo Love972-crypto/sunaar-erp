@@ -19,7 +19,7 @@
  *                       and only the history paragraph still says indigo.
  *   DESIGN-R2-G4-FU6    Icons.jsx has the canvas gift, and the occasion chip
  *                       uses it instead of a calendar.
- *   DESIGN-R1-G5-FU10   training-pages.css names no --emerald alias; the dead
+ *   DESIGN-R1-G5-FU10   training-pages.css is deleted (Anvatrix); the dead
  *                       BranchesList.css link in docs/redesign-branches.md is
  *                       unlinked and says where the styles went.
  *   DESIGN-R4-G4-FU2    the phone picker scrim carries the scrim token, not
@@ -200,15 +200,9 @@ test('DESIGN-R2-G3-FU3: Customer 360 names the two ninth-batch calling events as
     assert.match(readDoc('backend/src/services/customerWorkflow.service.js'), /'task_hand_over'/);
 });
 
-test('DESIGN-R1-G5-FU10: no emerald left in training-pages.css, and the dead BranchesList.css link is unlinked', () => {
-    const training = code(read('src/styles/training-pages.css'));
-    assert.doesNotMatch(training, /var\(--emerald(-soft)?\)/, 'the legacy alias is gone');
-    assert.doesNotMatch(training, /var\(--color-primary(-soft|-border|-hover)?\)/, 'and so is what it aliased');
-    assert.doesNotMatch(training, /\.training-type-mark--document\s*\{/,
-        'the Document override is deleted, so the mark takes the neutral base');
-    /* The two marks that carry meaning keep their tones. */
-    assert.match(rules(read('src/styles/training-pages.css'), '.training-type-mark--video'), /color:\s*var\(--info\)/);
-    assert.match(rules(read('src/styles/training-pages.css'), '.training-type-mark--pdf'), /color:\s*var\(--danger\)/);
+test('DESIGN-R1-G5-FU10: training-pages.css is deleted, and the dead BranchesList.css link is unlinked', () => {
+    assert.equal(fs.existsSync(new URL('../src/styles/training-pages.css', import.meta.url)), false,
+        'training pages use Anvatrix; the legacy stylesheet is gone');
     /* theme.css is why --emerald was never a Pearl colour: it is the emerald. */
     const theme = code(read('src/styles/theme.css'));
     assert.match(theme, /--emerald:\s*var\(--color-primary\);/);
@@ -257,7 +251,7 @@ test('CLEANUP-R2-G7-FU6: RULEBOOK sections 3 and 4 describe the Pearl controls; 
     /* The historical paragraph in section 1 keeps the record on purpose. */
     assert.match(rulebook.slice(0, rulebook.indexOf('## 3.')), /Anvatrix indigo language that used to be here/);
     /* And the code backs the three claims. */
-    const shell = code(read('src/styles/shell.css'));
+    const shell = code(read('src/anvatrix/legacy-controls.css'));
     assert.match(shell, /\.ss-opt\.is-hl,\s*\.ss-opt:hover \{\s*background: var\(--color-accent-soft\)/);
     const shared = read('src/components/shared/shared.css');
     assert.match(rules(shared, '.entity-filter-chip.is-active'), /background:\s*var\(--gold-soft\)/);

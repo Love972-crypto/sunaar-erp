@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+﻿import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import pg from 'pg';
@@ -27,7 +27,7 @@ before(async () => {
         await pool.query(statement[0]);
     }
     await pool.query(`ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS active_since date;
-        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
         `);
     await pool.query(await fs.readFile(new URL('../db/targets-schema.sql', import.meta.url), 'utf8'));
     await pool.query('CREATE SCHEMA IF NOT EXISTS audit');

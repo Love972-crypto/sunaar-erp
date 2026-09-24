@@ -1,16 +1,16 @@
-/* W6-03 + W8-02 — vendor-order cancellation: bulk, per line, and after the
+﻿/* W6-03 + W8-02 â€” vendor-order cancellation: bulk, per line, and after the
  * vendor has confirmed (owner decision OQ-10).
  *
  * Part 1 runs against a stubbed pool: the exact SQL each path issues is
  * recorded, so "no partial write" is proved by the absence of the write, not by
  * a later read. Part 2 runs the real transactions against a disposable
  * PostgreSQL database (VENDOR_ORDER_CANCELLATION_TEST_URL, name
- * sunaar_w8_02_test_* — the W6-03 sunaar_w6_03_test_* name is still accepted),
+ * sunaar_w8_02_test_* â€” the W6-03 sunaar_w6_03_test_* name is still accepted),
  * applying the approved capacity, receipt and dispatch migrations plus this
- * package's own additive vendors-schema.sql blocks — twice, so the DDL is
+ * package's own additive vendors-schema.sql blocks â€” twice, so the DDL is
  * proved idempotent. The W8-02 acceptance runs on real receipts: norm 100,
  * stock 70, order 20 confirmed, 12 received, verified and reconciled, then the
- * remaining 8 cancelled → committed 20, reflected 12, cancelled 8, allowance +8.
+ * remaining 8 cancelled â†’ committed 20, reflected 12, cancelled 8, allowance +8.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -85,7 +85,7 @@ const withSseClient = async (run, channels = ['staff:orders'], user = { account_
     } finally { removeClient(clientId); }
 };
 
-/* ─── Bulk cancellation ─────────────────────────────────────────────────── */
+/* â”€â”€â”€ Bulk cancellation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('bulk cancel: sent order cancelled, confirmed skipped, changed order skipped, commitments released only for the cancelled one', async () => {
     const previewedAt = new Date('2026-09-15T06:00:00.000Z');
@@ -161,7 +161,7 @@ test('bulk cancel refuses malformed input before touching the database', async (
     });
 });
 
-/* ─── Selection preview ─────────────────────────────────────────────────── */
+/* â”€â”€â”€ Selection preview â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('selection preview: a showroom actor may withdraw its pending order but not one the vendor already has', async () => {
     await withStubbedPool(async (sql) => {
@@ -234,7 +234,7 @@ test('selection preview: an approver may cancel a sent order, and a confirmed on
     });
 });
 
-/* ─── Line cancellation ─────────────────────────────────────────────────── */
+/* â”€â”€â”€ Line cancellation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /* The capacity and line reads a cancellation issues, answered the way the
    database would. `events` answers the decision-replay audit read. */
@@ -274,7 +274,7 @@ const lineCancelStub = ({ order = orderRow(), lines, commitments, heldLines = []
         return remaining >= 0 ? result([{ remaining_pcs: remaining }]) : empty;
     }
     /* A whole-order cancel that completes the order records every line's
-       released remainder in one statement: (order, line ids, pcs, …). */
+       released remainder in one statement: (order, line ids, pcs, â€¦). */
     if (/UPDATE vendors\.order_items oi[\s\S]*unnest\(\$2::int\[\], \$3::int\[\]\)/.test(sql)) {
         return result(params[1].filter((lineId) => lines.some((entry) => entry.id === lineId)).map((id) => ({ id })));
     }
@@ -345,7 +345,7 @@ test('line cancel releases exactly the named pieces, leaves the order open and r
         assert.equal(sqlOf(calls, /UPDATE vendors\.orders SET updated_at = NOW\(\)/).length, 1);
         assert.deepEqual(historyOf(calls), [{
             from: 'sent_to_vendor', to: 'sent_to_vendor',
-            remarks: 'Cancelled 8 pcs on 1 line(s): Gold Ring × 8. Order 20, received 12, cancel the remaining 8.',
+            remarks: 'Cancelled 8 pcs on 1 line(s): Gold Ring Ã— 8. Order 20, received 12, cancel the remaining 8.',
         }]);
         /* No vendor reference before confirmation, so the W8-02 column is not written. */
         assert.doesNotMatch(sqlOf(calls, /UPDATE vendors\.order_items/)[0].sql, /cancel_vendor_reference/);
@@ -359,7 +359,7 @@ test('an unspecified quantity cancels the UNRECEIVED remainder; with nothing els
         commitments: [commitmentFor(21, 20, 12)],
     }), async (calls) => {
         /* Ordered 20, received 12: "cancel the rest" is 8 pieces. Nothing else
-           is owed and 12 pieces really arrived, so the header is completed —
+           is owed and 12 pieces really arrived, so the header is completed â€”
            never cancelled, and never left active with nothing to fulfil. */
         const outcome = await cancelOrderLines(1, { all_eligible: true, reason: 'The vendor cannot supply the rest.' }, admin);
         assert.equal(outcome.results.length, 1);
@@ -434,7 +434,7 @@ test('cancel every eligible line when EVERY cancellable line is held answers CAN
     });
 });
 
-test('a named line held by an unresolved receipt still throws — the caller asked for that line by id', async () => {
+test('a named line held by an unresolved receipt still throws â€” the caller asked for that line by id', async () => {
     await withStubbedPool(lineCancelStub({
         lines: [RING],
         commitments: [commitmentFor(21, 20)],
@@ -448,7 +448,7 @@ test('a named line held by an unresolved receipt still throws — the caller ask
     });
 });
 
-/* ─── Live events ───────────────────────────────────────────────────────── */
+/* â”€â”€â”€ Live events â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('a PARTIAL line cancellation broadcasts order.lines_cancelled; closing the order broadcasts order.cancelled_by_manager', async () => {
     await withSseClient(async (events) => {
@@ -541,7 +541,7 @@ test('a selection preview filtered on receipt facts answers RECEIPTS_NOT_CONFIGU
     });
 });
 
-/* ─── After vendor confirmation (W8-02, owner decision OQ-10) ───────────── */
+/* â”€â”€â”€ After vendor confirmation (W8-02, owner decision OQ-10) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('the post-confirmation statuses are confirmed, dispatched and completed; the W6-03 name still lists them', () => {
     assert.deepEqual([...POST_CONFIRMATION_CANCEL_STATUSES], ['confirmed_by_vendor', 'dispatched', 'completed']);
@@ -551,7 +551,7 @@ test('the post-confirmation statuses are confirmed, dispatched and completed; th
     assert.equal(cancellationStage('cancelled_by_manager'), 'closed');
 });
 
-test('confirmed 20, received 12: inventory finalises "cancel remaining 8" with the vendor reference → cancelled 8, order completed', async () => {
+test('confirmed 20, received 12: inventory finalises "cancel remaining 8" with the vendor reference â†’ cancelled 8, order completed', async () => {
     for (const status of ['confirmed_by_vendor', 'dispatched', 'completed']) {
         await withSseClient(async (events) => {
             await withStubbedPool(lineCancelStub({
@@ -568,7 +568,7 @@ test('confirmed 20, received 12: inventory finalises "cancel remaining 8" with t
                 assert.equal(outcome.mode, 'finalised', status);
                 assert.deepEqual(outcome.results.map(({ line_id, status: lineStatus, cancelled_pcs, received_pcs }) =>
                     ({ line_id, lineStatus, cancelled_pcs, received_pcs })), [{ line_id: 21, lineStatus: 'cancelled', cancelled_pcs: 8, received_pcs: 12 }]);
-                assert.equal(outcome.final_status, 'completed', `${status}: remainder cancelled with pieces received → completed`);
+                assert.equal(outcome.final_status, 'completed', `${status}: remainder cancelled with pieces received â†’ completed`);
                 assert.equal(outcome.order_completed, status !== 'completed', status);
                 assert.deepEqual(sqlOf(calls, /UPDATE inventory\.order_commitments/).map(({ params }) => params), [[11, 8]], 'only the 8 unreceived pieces are released');
                 const lineWrite = sqlOf(calls, /UPDATE vendors\.order_items/)[0];
@@ -628,7 +628,7 @@ test('after confirmation a partial remainder cancellation keeps the status and w
         assert.deepEqual(sqlOf(calls, /UPDATE vendors\.orders SET\s+status/), []);
         assert.deepEqual(historyOf(calls), [{
             from: 'confirmed_by_vendor', to: 'confirmed_by_vendor',
-            remarks: 'Cancelled 2 pcs on 1 line(s): Gold Chain × 2. Vendor reference CALL-0918. Vendor can make 3 chains only.',
+            remarks: 'Cancelled 2 pcs on 1 line(s): Gold Chain Ã— 2. Vendor reference CALL-0918. Vendor can make 3 chains only.',
         }]);
     });
 });
@@ -671,7 +671,7 @@ test('who may finalise after confirmation: an approver without a reference recor
     const stub = () => lineCancelStub({ order: confirmedRow(), lines: [RING], commitments: [commitmentFor(21, 20, 12)] });
     await withStubbedPool(stub(), async (calls) => {
         const outcome = await cancelOrderLines(1, { all_eligible: true, expected_remaining: { 21: 8 }, reason: 'Waiting for the vendor credit note.' }, admin);
-        assert.equal(outcome.mode, 'requested', 'no vendor reference yet → a request, never a silent finalisation');
+        assert.equal(outcome.mode, 'requested', 'no vendor reference yet â†’ a request, never a silent finalisation');
         assert.deepEqual(sqlOf(calls, /UPDATE inventory\.order_commitments/), []);
     });
     await withStubbedPool(stub(), async (calls) => {
@@ -748,7 +748,7 @@ test('a pending request blocks any further cancellation until it is decided', as
     });
 });
 
-test('after confirmation a line without a commitment has an unknown received count: named → refused, every-eligible → reported', async () => {
+test('after confirmation a line without a commitment has an unknown received count: named â†’ refused, every-eligible â†’ reported', async () => {
     const legacy = { id: 23, quantity: 4, cancelled_qty: 0, snapshot_name: 'Legacy Bangle', snapshot_vendor_tag_id: 'L' };
     await withStubbedPool(lineCancelStub({
         order: confirmedRow(), lines: [legacy, CHAIN], commitments: [commitmentFor(22, 5)],
@@ -779,7 +779,7 @@ test('after confirmation a line without a commitment has an unknown received cou
     });
 });
 
-/* ─── Deciding a request ───────────────────────────────────────────────── */
+/* â”€â”€â”€ Deciding a request â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const requestedOrder = (overrides = {}) => confirmedRow({
     cancellation_request: {
@@ -876,7 +876,7 @@ test('decide: approvers only, the reference is required to accept, and a missing
     });
 });
 
-/* ─── Whole-order cancel: the same final-status rule ───────────────────── */
+/* â”€â”€â”€ Whole-order cancel: the same final-status rule â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('a whole-order cancel of a sent order with received pieces completes it; the retry is a replay', async () => {
     const order = orderRow();
@@ -902,7 +902,7 @@ test('a whole-order cancel of a sent order with received pieces completes it; th
         assert.deepEqual(sqlOf(calls, /status = 'cancelled_by_manager'/), []);
         assert.deepEqual(historyOf(calls).map(({ from, to }) => [from, to]), [['sent_to_vendor', 'completed']]);
         /* The completed order stays readable line by line, so its lines record
-           what the commitments released: ordered 20, received 12 → cancelled 8. */
+           what the commitments released: ordered 20, received 12 â†’ cancelled 8. */
         const lineWrites = sqlOf(calls, /UPDATE vendors\.order_items/);
         assert.equal(lineWrites.length, 1, 'one statement for every line, never one per line');
         assert.deepEqual(lineWrites[0].params, [1, [21], [8], 'Vendor stopped supplying.', 'admin', 1]);
@@ -965,7 +965,7 @@ test('a stale "Mark completed" after a cancellation completed the order is a sta
     });
 });
 
-/* ─── Policy, detail picture and timeline ──────────────────────────────── */
+/* â”€â”€â”€ Policy, detail picture and timeline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('lineCancellationPolicy: before confirmation the matrix, after it approvers finalise and everyone may request, then only a decision', () => {
     const at = (status, extra = {}) => ({ id: 1, vendor_id: 2, branch_id: 4, status, ...extra });
@@ -1062,7 +1062,7 @@ test('getOrder: staff lines carry received, unreceived and held figures plus the
         return undefined;
     }, async (calls) => {
         const staff = await getOrder(1, { actor: inventory });
-        assert.equal(sqlOf(calls, /FROM vendors\.order_items oi/).length, 2, 'full, then the W6-03 level — never down to base');
+        assert.equal(sqlOf(calls, /FROM vendors\.order_items oi/).length, 2, 'full, then the W6-03 level â€” never down to base');
         assert.equal(staff.items[0].cancelled_qty, 2);
         assert.equal(staff.line_cancellation.available, true);
         assert.equal(staff.line_cancellation.can_finalise, true);
@@ -1125,7 +1125,7 @@ test('getOrder: a closed order owes nothing (0 unreceived, every piece not recei
         assert.equal(staff.items[0].cancellation.reason_code, 'NOTHING_UNRECEIVED');
         assert.deepEqual(staff.line_cancellation.eligible_line_ids, []);
         const vendorView = await getOrder(1, { vendorId: 2 });
-        assert.equal(vendorView.items[0].cancelled_qty, 8, 'the vendor reads "8 cancelled · 12 to supply"');
+        assert.equal(vendorView.items[0].cancelled_qty, 8, 'the vendor reads "8 cancelled Â· 12 to supply"');
         assert.equal(vendorView.items[0].line_cancelled_pcs, undefined);
     });
 });
@@ -1138,14 +1138,14 @@ test('timeline: a status-history row whose status did not move reads "Pieces can
                 { source: 'status', source_rank: 0, id: 1, from_status: 'sent_to_vendor', to_status: 'confirmed_by_vendor', event_type: null, actor_type: 'vendor', actor_id: 2, actor_name: 'V', remarks: null, created_at: '2026-09-14T06:00:00Z', after_state: null },
                 { source: 'audit', source_rank: 1, id: 5, from_status: null, to_status: null, event_type: 'order_cancellation_requested', actor_type: 'employee', actor_id: 5, actor_name: 'Showroom QA', remarks: 'Please cancel.', created_at: '2026-09-16T05:00:00Z', after_state: { lines: [{ line_id: 21, quantity: 8 }] } },
                 { source: 'audit', source_rank: 1, id: 6, from_status: null, to_status: null, event_type: 'order_cancellation_declined', actor_type: 'admin', actor_id: 1, actor_name: 'Cancel QA', remarks: 'Still in production.', created_at: '2026-09-16T06:00:00Z', after_state: {} },
-                { source: 'status', source_rank: 0, id: 2, from_status: 'confirmed_by_vendor', to_status: 'confirmed_by_vendor', event_type: null, actor_type: 'admin', actor_id: 1, actor_name: 'Cancel QA', remarks: 'Cancelled 2 pcs on 1 line(s): Gold Chain × 2.', created_at: '2026-09-17T06:00:00Z', after_state: null },
+                { source: 'status', source_rank: 0, id: 2, from_status: 'confirmed_by_vendor', to_status: 'confirmed_by_vendor', event_type: null, actor_type: 'admin', actor_id: 1, actor_name: 'Cancel QA', remarks: 'Cancelled 2 pcs on 1 line(s): Gold Chain Ã— 2.', created_at: '2026-09-17T06:00:00Z', after_state: null },
             ]);
         }
         return undefined;
     }, async () => {
         const rows = await getOrderTimeline(1, { actor: admin });
         assert.deepEqual(rows.map((row) => row.to_status_display), ['Confirmed', 'Cancellation requested', 'Cancellation request declined', PIECES_CANCELLED_LABEL]);
-        assert.equal(rows[1].remarks, '8 pcs on 1 line(s) · Please cancel.');
+        assert.equal(rows[1].remarks, '8 pcs on 1 line(s) Â· Please cancel.');
         assert.equal(rows[3].status_unchanged, true);
         assert.equal(rows[0].status_unchanged, false);
     });
@@ -1173,7 +1173,7 @@ test('routes: line cancellation is open to ordering roles (the service decides),
         'owner decision OQ-10: no vendor acceptance step');
 });
 
-/* ─── Readiness scope (W5-03 widening) ──────────────────────────────────── */
+/* â”€â”€â”€ Readiness scope (W5-03 widening) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 /* Owner direction 18-Sep-2026: the capacity REVIEW readiness stays reviewer
    only (orderCapacity.test.js refuses showroom roles 403 before any
    connection); a showroom role's own-showroom view is the separate ordering
@@ -1183,7 +1183,7 @@ test('readiness: an ordering role never reads the cross-showroom unattributed co
     const readinessStub = async (sql) => {
         if (/FROM core\.v_active_branches/.test(sql)) {
             /* Registered but not yet trading, so readiness needs no stock proof
-               and no per-branch counts — this test is about the global read. */
+               and no per-branch counts â€” this test is about the global read. */
             return result([{ id: 4, code: 'TEST', name: 'Fixture Showroom', active_since: null }]);
         }
         if (/AS active_mappings/.test(sql)) return result([{ active_mappings: 2, unattributed_legacy_orders: 3 }]);
@@ -1256,7 +1256,7 @@ test('readiness routes: the review read is approvers only, the ordering read is 
         && paths.indexOf('get /capacity/readiness/mine') < paths.indexOf('get /:id'), 'the literal path is declared above /:id');
 });
 
-/* ─── Real PostgreSQL ───────────────────────────────────────────────────── */
+/* â”€â”€â”€ Real PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const disposable = await requireDisposableUrl('VENDOR_ORDER_CANCELLATION_TEST_URL', /^sunaar_w(?:6_03|8_02)_test_[a-z0-9_]+$/);
 
@@ -1278,7 +1278,7 @@ const prepareSchema = async (db) => {
             CREATE TABLE identity.admins(id INTEGER PRIMARY KEY,full_name TEXT,role TEXT);
             CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,role TEXT);
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));
@@ -1367,7 +1367,7 @@ test('disposable PostgreSQL: line cancellation releases only the unreceived rema
         const line = async (lineId) => (await db.query('SELECT quantity,cancelled_qty,cancel_reason,cancelled_by_type,cancelled_by_id,cancel_vendor_reference FROM vendors.order_items WHERE id=$1', [lineId])).rows[0];
         const orderStatus = async (id) => (await db.query('SELECT status FROM vendors.orders WHERE id=$1', [id])).rows[0].status;
 
-        /* Stock + Norms §11A: ordered 20, received 12, cancel the remaining 8. */
+        /* Stock + Norms Â§11A: ordered 20, received 12, cancel the remaining 8. */
         const remainder = await cancelOrderLines(1, { lines: [{ line_id: 21 }], reason: 'Received 12 of 20; the vendor cannot supply the rest.' }, actor);
         assert.equal(remainder.order_cancelled, false);
         assert.deepEqual(await commitment(21), { committed_pcs: 20, cancelled_pcs: 8, reflected_pcs: 12, remaining: 0 });
@@ -1397,7 +1397,7 @@ test('disposable PostgreSQL: line cancellation releases only the unreceived rema
         await db.query(`UPDATE inventory.stock_receipts SET state='rejected' WHERE id=500`);
 
         /* Every unreceived piece is now released and 12 pieces really arrived:
-           owner rule OQ-10 — the order is completed, not cancelled, and never
+           owner rule OQ-10 â€” the order is completed, not cancelled, and never
            left active with nothing to fulfil. */
         const closing = await cancelOrderLines(1, { all_eligible: true, reason: 'Vendor discontinued the remaining designs.' }, actor);
         assert.equal(closing.order_cancelled, false);
@@ -1484,7 +1484,7 @@ test('disposable PostgreSQL: line cancellation releases only the unreceived rema
                       (6,28,8,9,4,0,ARRAY[]::text[],'isolated-fixture','fixture-baseline');`);
         const figures = (order) => order.items.map(({ id, received_pcs, unreceived_pcs, line_cancelled_pcs }) => ({ id, received_pcs, unreceived_pcs, line_cancelled_pcs }));
 
-        /* Sent, 12 of 20 received, cancelled whole → completed (owner rule),
+        /* Sent, 12 of 20 received, cancelled whole â†’ completed (owner rule),
            and the line records the 8 the commitment released. */
         const completedWhole = await cancelOrder(5, { actor, remarks: 'Vendor closed the account.' });
         assert.equal(completedWhole.status, 'completed');
@@ -1495,12 +1495,12 @@ test('disposable PostgreSQL: line cancellation releases only the unreceived rema
         assert.deepEqual(figures(completedWhole), [{ id: 27, received_pcs: 12, unreceived_pcs: 0, line_cancelled_pcs: 8 }]);
         assert.equal(completedWhole.line_cancellation.stage, 'post_confirmation');
         assert.deepEqual(completedWhole.line_cancellation.eligible_line_ids, [], 'nothing is left to cancel');
-        assert.equal((await getOrder(5, { vendorId: 2 })).items[0].cancelled_qty, 8, 'the vendor reads 8 cancelled · 12 to supply');
+        assert.equal((await getOrder(5, { vendorId: 2 })).items[0].cancelled_qty, 8, 'the vendor reads 8 cancelled Â· 12 to supply');
         /* The retry is the same cancel: nothing is written twice. */
         assert.equal((await cancelOrder(5, { actor, remarks: 'Vendor closed the account.' })).status, 'completed');
         assert.equal((await line(27)).cancelled_qty, 8);
 
-        /* Sent, nothing received → cancelled; a withdrawn draft → cancelled.
+        /* Sent, nothing received â†’ cancelled; a withdrawn draft â†’ cancelled.
            Closed orders owe nothing: 0 unreceived, every piece cancelled. */
         const cancelledWhole = await cancelOrder(6, { actor, remarks: 'Not needed any more.' });
         assert.equal(cancelledWhole.status, 'cancelled_by_manager');
@@ -1571,7 +1571,7 @@ test('disposable PostgreSQL U195: receipt pieces settled by a disposition never 
     });
 });
 
-test('disposable PostgreSQL W8-02: confirmed 20, 12 received, verified and reconciled, cancel remaining 8 → committed 20, reflected 12, cancelled 8, allowance +8', {
+test('disposable PostgreSQL W8-02: confirmed 20, 12 received, verified and reconciled, cancel remaining 8 â†’ committed 20, reflected 12, cancelled 8, allowance +8', {
     skip: disposable.skip,
     timeout: 120000,
 }, async () => {
@@ -1656,7 +1656,7 @@ test('disposable PostgreSQL W8-02: confirmed 20, 12 received, verified and recon
         const outcome = await cancelOrderLines(80, {
             all_eligible: true, expected_remaining: { 800: 8 }, vendor_reference: 'CN-W802', reason: 'Vendor cannot make the last eight.',
         }, inventory);
-        assert.equal(outcome.final_status, 'completed', 'remaining cancelled with some received → completed');
+        assert.equal(outcome.final_status, 'completed', 'remaining cancelled with some received â†’ completed');
         assert.deepEqual(await commitment(800), { committed_pcs: 20, cancelled_pcs: 8, reflected_pcs: 12 });
         const after = await capacity();
         assert.deepEqual(after, { norm: 100, stock: 82, commitments: 0, allowance: 18 });

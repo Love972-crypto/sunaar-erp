@@ -43,6 +43,7 @@ ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS address    TEXT;
 ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS state      VARCHAR(80);
 ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS gmap_link  TEXT;
 ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS sells      BOOLEAN     NOT NULL DEFAULT TRUE;
 -- Name was a required column in v1; the Excel sheet doesn't carry one.
 -- Drop the NOT NULL so we can default it to `location` when absent.
 ALTER TABLE core.branches ALTER COLUMN name DROP NOT NULL;
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS hr.employees (
     email         VARCHAR(180) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     role          VARCHAR(20)  NOT NULL
-                  CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'inventory')),
+                  CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory')),
     branch_id     INTEGER      NOT NULL REFERENCES core.branches(id),
     is_active     BOOLEAN      NOT NULL DEFAULT TRUE,
     last_login_at TIMESTAMPTZ,
@@ -103,7 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_employees_branch      ON hr.employees (branch_id)
 ALTER TABLE hr.employees DROP CONSTRAINT IF EXISTS employees_role_check;
 ALTER TABLE hr.employees
     ADD CONSTRAINT employees_role_check
-    CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'inventory'));
+    CHECK (role IN ('branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory'));
 
 -- Multi-branch access: every employee carries a normalized array of branches.
 -- For manager / user / single-branch staff it'll have one element.

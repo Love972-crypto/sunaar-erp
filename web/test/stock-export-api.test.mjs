@@ -31,7 +31,7 @@ test('overview exports carry the on-screen date, search and sort and return the 
 test('the drill-down export sends the list filters without paging, keeps zero weight bounds and passes the abort signal', async () => {
     const controller = new AbortController();
     await stockApi.byCategoryExportXlsx('gold-plain', {
-        date: '2026-09-13', q: 'G1', page: 3, perPage: 15, limit: 50,
+        date: '2026-09-13', q: 'G1', page: 3, perPage: 50, limit: 50,
         product: 'Fixture Ring', branchId: '2', branchCode: 'QA02', vendor: 'Maker', karat: '22', mfgType: 'CAST', slabMin: 0, slabMax: '10',
     }, { signal: controller.signal });
     const { request, options } = last();
@@ -45,10 +45,10 @@ test('the drill-down export sends the list filters without paging, keeps zero we
 });
 
 test('the paged tag list keeps its query unchanged', async () => {
-    await stockApi.byCategory('diamond', { date: '2026-09-13', q: 'D', page: 2, perPage: 15, slabMin: '', slabMax: null }, {});
+    await stockApi.byCategory('diamond', { date: '2026-09-13', q: 'D', page: 2, perPage: 50, slabMin: '', slabMax: null }, {});
     const { request, options } = last();
     assert.equal(request.pathname, '/stock/by-category/diamond');
-    assert.deepEqual(Object.fromEntries(request.searchParams), { date: '2026-09-13', q: 'D', page: '2', perPage: '15' });
+    assert.deepEqual(Object.fromEntries(request.searchParams), { date: '2026-09-13', q: 'D', page: '2', perPage: '50' });
     assert.equal(options.timeout, 60_000);
     assert.equal(options.responseType, undefined);
 });

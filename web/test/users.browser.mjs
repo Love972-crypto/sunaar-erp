@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -39,7 +39,7 @@ try {
    const q = (args.q || '').toLowerCase(); const statuses = (args.is_active || '').split(',').filter(Boolean); const ids = (args.branch_id || '').split(',').filter(Boolean);
    const all = listMode === 'empty' ? [] : records.filter(row => (!q || [row.full_name, row.email, row.emp_code].join(' ').toLowerCase().includes(q)) && (statuses.length !== 1 || statuses.includes(String(row.is_active))) && (!ids.length || row.branch_ids.some(id => ids.includes(String(id)))));
    const current = Number(args.page) || 1;
-   return route.fulfill({ json: { data: all.slice((current-1)*15,current*15), pagination: { page: current, pages: Math.ceil(all.length/15), total: all.length, perPage: 15 } } });
+   return route.fulfill({ json: { data: all.slice((current-1)*50,current*50), pagination: { page: current, pages: Math.ceil(all.length/50), total: all.length, perPage: 50 } } });
   }
   if (endpoint === '/api/org/users/template') return route.fulfill({ contentType: 'text/csv', body: 'Employee Code,Branch Code,Name,Email,Password\nFIXTURE,NEW,Synthetic user,fixture@example.invalid,SyntheticPass123\n' });
   if (endpoint.startsWith('/api/org/users') && req.method() !== 'GET') {
@@ -84,7 +84,7 @@ try {
      focus instead of sampling it once. */
   await page.waitForFunction(()=>document.activeElement?.id==='org-users-full_name',null,{timeout:5000});await drawer.getByRole('textbox',{name:'Name',exact:true}).fill('Unsaved fixture');await drawer.getByText('Name is required.',{exact:true}).waitFor({state:'hidden'});assert.equal(await drawer.getByRole('textbox',{name:'Email',exact:true}).getAttribute('aria-invalid'),'true');await closeDirty(drawer);
   await list().getByRole('button',{name:'Edit Fixture user 1',exact:true}).click();let edit=editDialog();await edit.getByRole('combobox',{name:'Status',exact:true}).getByText('Not recorded · unchanged',{exact:true}).waitFor();await edit.getByRole('combobox',{name:'Role',exact:true}).click();assert.equal(await page.getByRole('option',{name:'Admin',exact:true}).count(),0);await page.keyboard.press('Escape');await edit.getByRole('combobox',{name:'Showroom access (multiple)',exact:true}).click();assert.equal(await page.getByRole('option',{name:/OLD.*current assignment/}).getAttribute('aria-disabled'),'true');await page.getByRole('option',{name:'NEW · Registered showroom',exact:true}).waitFor();await page.keyboard.press('Escape');await overflow(`Users drawer ${width}`);if([360,1440].includes(width))await screenshot(`users-edit-${width}.png`);await edit.getByRole('button',{name:'Cancel',exact:true}).click();if([360,1440].includes(width))await screenshot(`users-${width}.png`);
-  report.checks.push({width,fixed15:'pass',canonicalAssignmentsAndUnknownStatus:'pass',sameEmailDifferentAccountNotSelf:'pass',filtersAndPopup:'pass',firstInvalidAndDirtyDiscard:'pass',employeeRoleRestriction:'pass',historicalOptions:'pass',overflow:'none'});await fs.writeFile(path.join(output,'users-viewport-checkpoint.json'),JSON.stringify(report.checks,null,2));
+  report.checks.push({width,fixed50:'pass',canonicalAssignmentsAndUnknownStatus:'pass',sameEmailDifferentAccountNotSelf:'pass',filtersAndPopup:'pass',firstInvalidAndDirtyDiscard:'pass',employeeRoleRestriction:'pass',historicalOptions:'pass',overflow:'none'});await fs.writeFile(path.join(output,'users-viewport-checkpoint.json'),JSON.stringify(report.checks,null,2));
  }
  if(finalOnly){await page.goto(base+'/org/users');await list().getByText('Records: 16',{exact:false}).waitFor();}
  console.log('Users role policy and filtered clear');

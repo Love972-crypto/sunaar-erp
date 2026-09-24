@@ -1,0 +1,76 @@
+/* --- bridged from components/shared/search-bar.css --- */
+/* ============================================================
+   AppSearchBar — shared search input, clear action and focus ring
+   ============================================================ */
+
+.app-searchbar {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: min(100%, var(--cols-card-min));
+    min-width: 0;
+}
+
+.app-searchbar__icon {
+    position: absolute;
+    left: var(--space-3);
+    display: inline-flex;
+    color: var(--ink-muted);
+    pointer-events: none;
+}
+
+.app-searchbar input {
+    width: 100%;
+    height: var(--control-height-md);
+    padding: 0 var(--control-height-md) 0 var(--space-8);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-hover);
+    font-family: var(--font-sans);
+    font-size: var(--fs-sm);
+    font-weight: var(--font-weight-body);
+    letter-spacing: var(--ls-normal);
+    color: var(--ink);
+    outline: none;
+    transition: border-color var(--duration-fast) var(--ease-ios), background var(--duration-fast) var(--ease-ios);
+}
+
+.app-searchbar input::placeholder { color: var(--ink-muted); }
+
+.app-searchbar input:hover { border-color: var(--border-strong); }
+
+.app-searchbar input:focus {
+    background: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 var(--space-1) var(--accent-soft);
+}
+
+.app-searchbar:focus-within .app-searchbar__icon { color: var(--accent); }
+
+.app-searchbar__clear {
+    position: absolute;
+    right: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--touch-target);
+    height: var(--touch-target);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--ink-muted);
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-ios), color var(--duration-fast) var(--ease-ios);
+}
+
+.app-searchbar__clear:hover { background: var(--surface-sunken); color: var(--ink); }
+
+/* Optional form-labelled variant; existing unlabelled toolbar width is unchanged. */
+.app-searchbar-field { min-width: 0; }
+.app-searchbar-field > .app-searchbar { width: 100%; }
+.app-searchbar.is-disabled input,
+.app-searchbar.is-disabled .app-searchbar__clear { cursor: not-allowed; }
+.app-searchbar.is-disabled input { color: var(--ink-muted); background: var(--surface-sunken); }
+.app-searchbar.is-disabled input:hover { border-color: var(--border); }
+.app-searchbar.is-disabled .app-searchbar__clear:hover { color: var(--ink-muted); background: transparent; }
+.app-searchbar-field.is-error input { border-color: var(--danger); }

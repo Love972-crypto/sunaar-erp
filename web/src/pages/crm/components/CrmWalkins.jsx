@@ -30,8 +30,7 @@
 
 import { receptionVisitsApi } from '../../../api/receptionVisits.js';
 import { useApiQuery } from '../../../hooks/useApiQuery.js';
-import { KpiCard } from '../../../components/shared/index.js';
-import { IconStore } from '../../../components/ui/Icons.jsx';
+import { Stat } from '../../../anvatrix/Data.jsx';
 import { CrmMetrics, fmtN, isKnownNumber } from './CrmShared.jsx';
 
 export const WALKIN_LABEL = 'Walk-ins (reception register)';
@@ -88,48 +87,49 @@ export const walkinBasisSentence = (query) => {
 };
 
 /* The Walk-ins KPI card. It waits on, and fails with, its own query only. */
-export const WalkinKpiCard = ({ query, accent = 'info' }) => {
+export const WalkinKpiCard = ({ query }) => {
     const metrics = query.data;
     const coverage = walkinCoverage(metrics);
     const totals = metrics?.totals || {};
-    let value = NO_DATA;
-    let sub;
+    let value;
+    let missing;
+    let caption;
     let title;
     if (query.error) {
-        value = COULD_NOT_LOAD;
-        sub = 'Reception register figures are unavailable · Refresh to retry';
+        missing = COULD_NOT_LOAD;
+        caption = 'Reception register figures are unavailable · Refresh to retry';
+    } else if (!metrics && !query.error) {
+        missing = 'Loading';
     } else if (coverage === 'complete') {
-        value = isKnownNumber(metrics.kpis?.walkin_visits) ? fmtN(metrics.kpis.walkin_visits) : NO_DATA;
+        value = isKnownNumber(metrics.kpis?.walkin_visits) ? fmtN(metrics.kpis.walkin_visits) : null;
+        missing = value == null ? NO_DATA : undefined;
         title = isKnownNumber(totals.expected_showrooms)
             ? `${fmtN(totals.covered_showrooms)} of ${fmtN(totals.expected_showrooms)} showrooms fully imported`
             : undefined;
-        sub = 'Register visits · not customer IDs';
+        caption = 'Register visits · not customer IDs';
     } else if (coverage === 'partial') {
-        const missing = codesOf(totals.missing_showrooms);
+        const noImport = codesOf(totals.missing_showrooms);
         const partial = codesOf(totals.partial_showrooms);
-        value = 'Partial';
-        sub = [
-            missing.length ? `No import: ${joinCodes(missing)}` : '',
+        missing = 'Partial';
+        caption = [
+            noImport.length ? `No import: ${joinCodes(noImport)}` : '',
             partial.length ? `Part period: ${joinCodes(partial)}` : '',
         ].filter(Boolean).join(' · ') || 'Only part of the period is imported';
         title = 'Some showrooms are not fully imported for this period, so no walk-in total is shown.';
     } else if (metrics) {
-        sub = isKnownNumber(totals.expected_showrooms) && Number(totals.expected_showrooms) === 0
+        missing = NO_DATA;
+        caption = isKnownNumber(totals.expected_showrooms) && Number(totals.expected_showrooms) === 0
             ? 'No showroom trading in this period'
             : 'No reception register imported for this period';
     }
+    const fig = missing ? undefined : (title ? <span title={title}>{value}</span> : value);
     return (
-        <KpiCard
-            accent={accent}
-            icon={<IconStore size={16} />}
-            label={WALKIN_LABEL}
-            loading={!metrics && !query.error}
-            value={value}
-            title={title}
-            sub={sub}
+        <div
             data-walkin-basis={WALKIN_BASIS}
             data-walkin-coverage={query.error ? 'error' : (coverage || 'loading')}
-        />
+        >
+            <Stat label={WALKIN_LABEL} value={fig} missing={missing} caption={caption} />
+        </div>
     );
 };
 

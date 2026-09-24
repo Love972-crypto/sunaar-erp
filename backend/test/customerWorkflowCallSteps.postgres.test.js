@@ -1,4 +1,4 @@
-/* Call steps, queue search and queue counts on real PostgreSQL (DESIGN-R2-G3,
+﻿/* Call steps, queue search and queue counts on real PostgreSQL (DESIGN-R2-G3,
    20-Sep-2026; owner decisions, ninth batch, 19-Sep-2026):
      - D-Calling-workspace-deskto-4 / mobile-4: step 1 stores only whether
        the call got through (connected, no_answer, busy, switched_off,
@@ -39,7 +39,7 @@ after(() => disposable.close());
    is_active but does NOT filter on it), trimmed to what these checks touch. */
 const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE SCHEMA kitty; CREATE SCHEMA payments;
     CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, city TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE);
-    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since FROM core.branches b;
+    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,emp_code TEXT,is_active BOOLEAN,role TEXT,branch_id INTEGER,branch_ids INTEGER[]);
     CREATE TABLE crm.customers(id BIGINT PRIMARY KEY,branch_id INTEGER,cust_id TEXT,unique_customer_id TEXT,name TEXT,mobile TEXT,rso_emp_code INTEGER,
         /* created_date: the date this showroom's customer ID was created - production
@@ -123,7 +123,7 @@ test('call steps, linked callback, hand-over, queue search and counts on Postgre
 
         assert.deepEqual([...CALL_REACH_RESULTS], ['connected', 'no_answer', 'busy', 'switched_off', 'wrong_number']);
 
-        /* ── Step 3 "Complete and schedule a callback" ─────────────────── */
+        /* â”€â”€ Step 3 "Complete and schedule a callback" â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
         const created = await createTask({ user: admin, customerId: '7/0012', reason: 'Thank the customer for the ring', dueAt: inHours(2),
             assigneeId: 8, sourceType: 'sale', sourceRef: '2026/7/001182', requestKey: 'r2g3-create-task-a-01' });
         const taskA = Number(created.task.id);
@@ -169,7 +169,7 @@ test('call steps, linked callback, hand-over, queue search and counts on Postgre
         await assert.rejects(recordCall({ user: agent, taskId: taskC, version: 1, outcome: 'connected', nextState: 'teleport', requestKey: 'r2g3-refuse-00000004' }),
             (error) => error.status === 400 && error.field === 'nextState');
 
-        /* ── Step 3 "Hand over to someone else" ────────────────────────── */
+        /* â”€â”€ Step 3 "Hand over to someone else" â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
         const candidates = await assignees({ user: agent, taskId: taskB });
         assert.deepEqual(candidates.rows.map((row) => Number(row.id)), [9],
             'active team members of the task\'s showroom, without the current assignee, the other showroom or an inactive one');
@@ -210,7 +210,7 @@ test('call steps, linked callback, hand-over, queue search and counts on Postgre
         /* An older screen's business code is still accepted and reads as reached. */
         await recordCall({ user: agent, taskId: taskC, version: 1, outcome: 'interested', disposition: 'satisfied', requestKey: 'r2g3-legacy-code-0001' });
 
-        /* ── Queue search and counts ───────────────────────────────────── */
+        /* â”€â”€ Queue search and counts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
         const ids = (result) => result.rows.map((row) => Number(row.id)).sort((a, b) => a - b);
         assert.ok(ids(await listTasks({ user: admin, state: 'all', q: 'synthetic CUST' })).includes(taskA), 'name, any case');
         assert.ok(ids(await listTasks({ user: admin, state: 'all', q: '0012' })).includes(taskA), 'customer code');
@@ -262,7 +262,7 @@ test('call steps, linked callback, hand-over, queue search and counts on Postgre
         assert.equal(http.state.body.search, 'Legacy');
         assert.equal(http.state.body.counts.thank_you, 1);
 
-        /* ── MIS and bill RSO ──────────────────────────────────────────── */
+        /* â”€â”€ MIS and bill RSO â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
         const mis = await followUpMis({ user: admin });
         assert.equal(mis.connected_calls, null, 'no calling system: connected_calls stays unavailable');
         assert.equal(mis.connected_logged_calls, 2, 'staff-logged connected calls: the connected call and the older reached code');

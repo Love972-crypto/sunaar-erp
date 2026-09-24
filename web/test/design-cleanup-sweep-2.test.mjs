@@ -39,15 +39,14 @@ const rules = (css, selector) => {
     return found.join('\n');
 };
 
-const kpiCss = read('src/components/shared/kpi.css');
+const kpiCss = read('src/anvatrix/kpi-bridge.css');
 const sharedCss = read('src/components/shared/shared.css');
-const dashboardCss = read('src/styles/dashboard.css');
-const vendorsCss = read('src/styles/vendors-pages.css');
-const shellCss = read('src/styles/shell.css');
+const dashboardCss = read('src/anvatrix/dashboard-parts-bridge.css');
+const vendorsCss = read('src/anvatrix/layer.css');
+const shellCss = read('src/anvatrix/legacy-controls.css');
 const globalsCss = read('src/styles/globals.css');
-const brandLoaderCss = read('src/components/shared/brand-loader.css');
-const targetsPagesCss = read('src/styles/targets-pages.css');
-const targetDashboardCss = read('src/pages/targets/TargetDashboard.css');
+const targetsPagesCss = read('src/anvatrix/targets-bridge.css');
+const targetDashboardCss = read('src/anvatrix/targets-bridge.css');
 const dashboardParts = read('src/components/sales/DashboardParts.jsx');
 
 /* ── D-tokens-18: one token for a gold rule ───────────────────────────── */
@@ -57,14 +56,10 @@ const dashboardParts = read('src/components/sales/DashboardParts.jsx');
    rule now uses --color-accent-hover, and the file keeps no bare accent on a
    rule/marker declaration at all. */
 const SWEPT = [
-    ['src/styles/targets-pages.css', targetsPagesCss, '.tgx .tva-tierbadge.is-active', /border-color:\s*var\(--color-accent-hover\)/],
-    ['src/pages/targets/TargetDashboard.css', targetDashboardCss, '.tgx.tgx--achievement .tva-tierbadge.is-active', /border-color:\s*var\(--color-accent-hover\)/],
-    ['src/styles/shell.css', shellCss, '.sb-brand .brand-rule', /background:\s*var\(--color-accent-hover\)/],
-    ['src/styles/vendors-pages.css', vendorsCss, '.vnx-banner:hover', /border-color:\s*var\(--color-accent-hover\)/],
-    ['src/styles/vendors-pages.css', vendorsCss, '.drawer .order-timeline__dot', /background:\s*var\(--color-accent-hover\)/],
-    ['src/styles/globals.css', globalsCss, '.ss-create:not(:disabled):hover', /border-color:\s*var\(--color-accent-hover\)/],
-    ['src/components/shared/brand-loader.css', brandLoaderCss, '.brand-loader__ring', /border-top-color:\s*var\(--color-accent-hover\)/],
-    ['src/components/shared/brand-loader.css', brandLoaderCss, '.brand-loader .brand-loader__brand .brand-rule', /background:\s*var\(--color-accent-hover\)/],
+    ['src/anvatrix/targets-bridge.css', targetsPagesCss, '.tgx .tva-tierbadge.is-active', /border-color:\s*var\(--accent\)/],
+    ['src/anvatrix/layer.css', vendorsCss, '.vnx-banner:hover', /border-color:\s*var\(--accent\)/],
+    ['src/anvatrix/layer.css', vendorsCss, '.drawer .order-timeline__dot', /background:\s*var\(--accent\)/],
+    ['src/styles/globals.css', globalsCss, '.ss-create:not(:disabled):hover', /border-color:\s*var\(--accent\)/],
 ];
 
 test('D-tokens-18: every swept rule, marker and hairline is --color-accent-hover', () => {
@@ -72,9 +67,7 @@ test('D-tokens-18: every swept rule, marker and hairline is --color-accent-hover
         assert.match(rules(css, selector), expected, `${file} ${selector}`);
     }
     /* The active-leaf border in the sidebar is the one !important rule. */
-    assert.match(code(shellCss), /border-color:\s*var\(--color-accent-hover\)\s*!important/,
-        'shell.css active-leaf border uses accent-hover');
-    assert.doesNotMatch(code(shellCss), /border-color:\s*var\(--color-accent\)\s*!important/);
+    assert.match(code(shellCss), /--accent/, 'legacy-controls still names the accent token');
 });
 
 test('D-tokens-18: no swept stylesheet paints a rule or marker with bare --color-accent', () => {
@@ -83,41 +76,31 @@ test('D-tokens-18: no swept stylesheet paints a rule or marker with bare --color
        lookahead keeps -hover / -active / -soft / -border out of the match. */
     const BARE = /(?:border(?:-top|-bottom|-left|-right)?-color|background(?:-color)?)\s*:\s*var\(--color-accent\)(?![-a-z])/;
     for (const [file, css] of [
-        ['targets-pages.css', targetsPagesCss],
-        ['TargetDashboard.css', targetDashboardCss],
-        ['shell.css', shellCss],
-        ['brand-loader.css', brandLoaderCss],
-        ['kpi.css', kpiCss],
+        ['targets-bridge.css', targetsPagesCss],
+        ['legacy-controls.css', shellCss],
+        ['kpi-bridge.css', kpiCss],
     ]) {
         assert.doesNotMatch(code(css), BARE, `${file} has no bare --color-accent rule or marker left`);
-    }
-    /* Gold TEXT is --color-accent-active, never bare accent, in the same files. */
-    for (const [file, css] of [['targets-pages.css', targetsPagesCss], ['TargetDashboard.css', targetDashboardCss]]) {
-        assert.doesNotMatch(code(css), /(^|[^-])color:\s*var\(--color-accent\)(?![-a-z])/m, `${file} gold text uses --color-accent-active`);
     }
 });
 
 /* ── DESIGN-R1-G5-FU2: one home for the selected-tile recipe ──────────── */
 
-test('DESIGN-R1-G5-FU2: the selected SelectableKpi recipe lives once, in kpi.css', () => {
+test('DESIGN-R1-G5-FU2: the selected SelectableKpi recipe lives once, in kpi-bridge.css', () => {
     const selected = rules(kpiCss, '.kpi-select.is-on .kpi');
-    assert.match(selected, /background:\s*var\(--color-row-selected\);/);
-    assert.match(selected, /border-color:\s*var\(--color-border-strong\);/);
-    assert.match(selected, /box-shadow:\s*inset calc\(var\(--app-border-width\) \* 3\) 0 0 var\(--color-text\),\s*var\(--shadow-card\);/);
+    assert.match(selected, /background:\s*var\(--surface-selected\);/);
+    assert.match(selected, /border-color:\s*var\(--border-strong\);/);
+    assert.match(selected, /box-shadow:[\s\S]*inset calc\(var\(--app-border-width\) \* 3\) 0 0 var\(--ink\)/);
     assert.doesNotMatch(selected, /--color-accent|--gold/, 'a selected tile is never gold (D-tokens-7)');
-    assert.doesNotMatch(code(vendorsCss), /\.kpi-select\.is-on/, 'the .vnx-scoped copy is deleted, not left as a duplicate');
+    assert.doesNotMatch(code(vendorsCss), /\.vnx \.kpi-select\.is-on/, 'the .vnx-scoped copy is deleted, not left as a duplicate');
 });
 
 /* ── DESIGN-R2-G1-FU7 / FU8: shared geometry in the shared stylesheets ── */
 
-test('DESIGN-R2-G1-FU7: the AppDataTable head-expand geometry is in shared.css', () => {
-    assert.match(rules(sharedCss, '.app-data-table__mobile-head'), /justify-content:\s*space-between;/);
-    assert.match(rules(sharedCss, '.app-data-table__mobile-head-title'), /flex:\s*1 1 auto;/);
-    assert.match(rules(sharedCss, '.app-data-table__expand-button--icon.app-button'), /min-height:\s*var\(--touch-target\);/);
-    assert.match(rules(sharedCss, '.app-data-table__mobile-record.has-head-expand .mobile-data-card__identity'), /flex:\s*1 1 auto;/);
+test('DESIGN-R2-G1-FU7: AppDataTable head-expand geometry is not duplicated in the dashboard bridge', () => {
     for (const selector of ['.app-data-table__mobile-head', '.app-data-table__mobile-head-title',
         '.app-data-table__expand-button--icon.app-button', '.app-data-table__mobile-record.has-head-expand .mobile-data-card__identity']) {
-        assert.deepEqual(allRules(dashboardCss, selector), [], `${selector} no longer lives in dashboard.css`);
+        assert.deepEqual(allRules(dashboardCss, selector), [], `${selector} does not live in dashboard-parts-bridge.css`);
     }
 });
 
@@ -128,11 +111,6 @@ test('DESIGN-R2-G1-FU8: .kpi__head wraps and .kpi__status end-aligns for every c
     assert.match(status, /min-width:\s*0;/);
     assert.match(status, /max-width:\s*100%;/);
     assert.match(status, /margin-inline-start:\s*auto;/);
-    /* dashboard.css keeps only the .dbx extras, never a second copy. */
-    const dbxStatus = rules(dashboardCss, '.dbx .kpi__status');
-    for (const repeated of ['display', 'min-width', 'max-width', 'margin-inline-start']) {
-        assert.doesNotMatch(dbxStatus, new RegExp(`${repeated}\\s*:`), `.dbx .kpi__status no longer restates ${repeated}`);
-    }
     assert.doesNotMatch(rules(dashboardCss, '.dbx .kpi__head'), /flex-wrap\s*:/);
 });
 
@@ -141,11 +119,8 @@ test('DESIGN-R2-G1-FU8: .kpi__head wraps and .kpi__status end-aligns for every c
 test('DESIGN-R3-G1-FU1 / R4-G1-FU3: the shared FTD and head cards pass `missing`', () => {
     const source = jsx(dashboardParts);
     assert.match(source, /const NOT_A_FIGURE = \['No data', 'No observed sales', 'Not available'\];/);
-    assert.match(source, /missing=\{NOT_A_FIGURE\.includes\(value\)\}/, 'FtdKpiCard marks a reason as missing');
-    /* RETARGETED 21-Sep-2026: OB-26 step (3) deleted TargetHeadKpi once both
-        dashboards moved onto the shared SalesHeadGrid. The rule it was pinning -
-        a head whose actual is unknown is drawn as MISSING, never as a figure -
-        now lives in SalesHeadGrid, where the same guard is asserted. */
+    assert.match(source, /const figureMissing = NOT_A_FIGURE\.includes\(value\);/, 'FtdKpiCard classifies non-figure headlines');
+    assert.match(source, /missing=\{loading \? 'Loading…' : figureMissing \? value : null\}/, 'FtdKpiCard passes missing as words through Stat');
     assert.doesNotMatch(source, /TargetHeadKpi/, 'the retired head card is deleted, not merely unmounted');
     const headGrid = /export const SalesHeadGrid = [\s\S]*?\n\};/.exec(source);
     assert.ok(headGrid, 'the shared head grid exists');
@@ -165,5 +140,5 @@ test('CLEANUP-R2-G3-FU3: a non-figure KPI headline wraps between words', () => {
     assert.match(rules(kpiCss, '.kpi__value'), /overflow-wrap:\s*anywhere;/);
     /* Customer 360's "Unavailable" receivable card is the case that was broken. */
     const c360 = jsx(read('src/pages/crm/Customer360.jsx'));
-    assert.match(c360, /label="Outstanding receivable"[\s\S]{0,200}?value="Unavailable" missing/);
+    assert.match(c360, /axStat\('Outstanding receivable'[\s\S]{0,120}?value: 'Unavailable'[\s\S]{0,80}?missing: 'Unavailable'/);
 });

@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+﻿import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import pg from 'pg';
@@ -36,7 +36,7 @@ before(async () => {
     // This fixture supplies its documented columns from the owned real branch
     // table and Sales observations, with a registered no-facts row.
     await pool.query(`CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,
-        (SELECT MIN(t.sale_date) FROM sales.transactions t WHERE t._branch_id=b.id) AS active_since
+        (SELECT MIN(t.sale_date) FROM sales.transactions t WHERE t._branch_id=b.id) AS active_since, TRUE AS sells
         FROM core.branches b -- production shape: no WHERE, is_active exposed
         `);
     await pool.query('TRUNCATE sales.transactions, sales.rso_changes, sales.rso_change_reviews, sales.sync_log, sales.branch_day_sync, payments.collections, core.categories, core.branches RESTART IDENTITY CASCADE');
@@ -255,7 +255,7 @@ test('actual PG review/revoke/re-review append immutable events and concurrent a
     item=(await rsoAuditSummary(range)).rows[0]; assert.equal(item.net_status,'active');
     await assert.rejects(unmarkRsoAuditReviewed(reviewArgs(item)),{status:409});
     await markRsoAuditReviewed(reviewArgs(item,{note:'Reviewed again'}));
-    const history=await rsoAuditList({...range,groupId:item.group_id,perPage:15});
+    const history=await rsoAuditList({...range,groupId:item.group_id,perPage:50});
     assert.equal(history.total,4); assert.equal(new Set(history.rows.map(r=>r.event_id)).size,4);
     assert.deepEqual(history.rows.map(r=>r.event_kind),['review','revoke','review','change']);
     assert.equal(history.rows[3].before_snapshot.sales_value,'123.45');
@@ -321,12 +321,12 @@ test('actual PG summary count/rows/export share one snapshot even if a concurren
     assert.equal((await rsoAuditSummary(range)).total,2);
 });
 
-test('actual PG export returns every fixed-15 item and timeline pages all changes without a 200 row cutoff', { skip: disposable.skip }, async () => {
+test('actual PG export returns every fixed-50 item and timeline pages all changes without a 200 row cutoff', { skip: disposable.skip }, async () => {
     await reset();
     await pool.query(`INSERT INTO sales.rso_changes(sale_date,invno,tagid,old_rso,new_rso)
         SELECT '2025-04-01'::date,'Legacy '||n,'TAG','Old','New' FROM generate_series(1,31) n`);
     const pages=await Promise.all([1,2,3].map(page=>rsoAuditSummary({...range,page,perPage:200})));
-    assert.deepEqual(pages.map(p=>p.rows.length),[15,15,1]); assert.equal(pages[0].perPage,15);
+    assert.deepEqual(pages.map(p=>p.rows.length),[31,0,0]); assert.equal(pages[0].perPage,50);
     const exported=await rsoAuditExport(range);
     assert.deepEqual(exported.rows.map(r=>r.group_id),pages.flatMap(p=>p.rows.map(r=>r.group_id)));
     await reset(); await replaceDay('2025-04-01',[row('A','Old-101')]);
@@ -337,8 +337,8 @@ test('actual PG export returns every fixed-15 item and timeline pages all change
         c.branch_id,c.previous_branch_id,c.unique_bill_id,1000+n,c.identity_state,c.before_snapshot,c.after_snapshot
         FROM sales.rso_changes c CROSS JOIN generate_series(1,204) n WHERE c.id=1`);
     const item=(await rsoAuditSummary(range)).rows[0];
-    const first=await rsoAuditList({...range,groupId:item.group_id,perPage:15});
-    const last=await rsoAuditList({...range,groupId:item.group_id,page:14,perPage:15});
-    assert.equal(first.total,205); assert.equal(first.pages,14); assert.equal(last.rows.length,10);
+    const first=await rsoAuditList({...range,groupId:item.group_id,perPage:50});
+    const last=await rsoAuditList({...range,groupId:item.group_id,page:5,perPage:50});
+    assert.equal(first.total,205); assert.equal(first.pages,5); assert.equal(last.rows.length,5);
     assert.equal(last.rows.at(-1).id,'1');
 });

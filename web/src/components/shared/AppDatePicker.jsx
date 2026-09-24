@@ -1,9 +1,7 @@
-import { DateDisplayField } from '../ui/DateDisplayField.jsx';
+import { DateField } from '../../anvatrix/Fields.jsx';
 
-/* `placeholder` is optional and passes straight through. Without it
-   DateDisplayField picks the wording from where it is mounted — "Any day"
-   inside an .app-filter-bar / .entity-filter / [role=search], "Choose a date"
-   elsewhere — which a call site could not override before (DESIGN-R2-G2-FU4). */
+/* Shared date export name — Anvatrix DateField calendar (not Pearl native wrap).
+   `placeholder` passes through; omit it for the designed dd-MMM-yyyy empty state. */
 export const AppDatePicker = ({
     label,
     value,
@@ -11,27 +9,24 @@ export const AppDatePicker = ({
     min,
     max,
     disabled = false,
-    className = '',
-    id,
     error,
     hint,
     helper,
     placeholder,
-    'aria-describedby': describedBy,
+    className: _className,
+    id: _id,
+    'aria-describedby': _describedBy,
 }) => (
-    <DateDisplayField
+    <DateField
         label={label}
         value={value}
         onChange={onChange}
         min={min}
         max={max}
         disabled={disabled}
-        id={id}
         error={error}
-        hint={hint ?? helper}
+        help={hint ?? helper}
         placeholder={placeholder}
-        aria-describedby={describedBy}
-        className={['app-date-picker', className].filter(Boolean).join(' ')}
     />
 );
 

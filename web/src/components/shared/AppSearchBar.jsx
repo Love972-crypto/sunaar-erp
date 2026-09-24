@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { IconSearch, IconX } from '../ui/Icons.jsx';
-import './search-bar.css';
 
 /* Shared search: unlabelled toolbars retain their original span/width.
  * Applied filter forms may add a label, validation and guarded Enter action.

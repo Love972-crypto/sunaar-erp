@@ -4,7 +4,7 @@
  * discard calls this fixture asserts on — any other non-GET fails the run.
  *
  * Covers partial and not_expected coverage, "No data" (never 0) for a showroom
- * with no import, the other-identity-rule preview, history fixed-15 pagination
+ * with no import, the other-identity-rule preview, history fixed-50 pagination
  * and the ?page=2 deep link, the FormDrawer isDirty guard, the branch-manager
  * view without conversion, and the refusal of the manager role.
  *
@@ -80,7 +80,7 @@ const batch = (id, status, extra = {}) => ({
     failed_at: null, failure: status === 'failed' ? 'Publishing failed. No visit from this file was saved and earlier imports are unchanged. The batch is marked failed: publish it again or discard it.' : null,
     discarded_at: null, discarded_by_name: null, ...extra,
 });
-const HISTORY = Array.from({ length: 17 }, (_, i) => batch(5000 + i, i === 0 ? 'staged' : i === 1 ? 'failed' : i === 2 ? 'discarded' : 'published'));
+const HISTORY = Array.from({ length: 51 }, (_, i) => batch(5000 + i, i === 0 ? 'staged' : i === 1 ? 'failed' : i === 2 ? 'discarded' : 'published'));
 const ISSUES = [
     { row: 4, field: 'visit_date', severity: 'error', message: 'Visit date "31-02-2026" is not a date. Write it day first, for example 14-09-2026.' },
     { row: 7, field: 'showroom_code', severity: 'error', message: 'Unknown showroom code "XYZ".' },
@@ -123,14 +123,14 @@ const handle = async (route) => {
     if (endpoint === '/crm/visits/metrics') return state.metrics === 'error' ? json(route, { message: 'Synthetic failure' }, 500) : json(route, metrics(admin));
     if (endpoint === '/crm/visits/imports' && method === 'GET') {
         const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
-        return json(route, { storage: 'ok', rows: HISTORY.slice((page - 1) * 15, page * 15), total: HISTORY.length, page, perPage: 15, pages: 2 });
+        return json(route, { storage: 'ok', rows: HISTORY.slice((page - 1) * 50, page * 50), total: HISTORY.length, page, perPage: 50, pages: Math.max(1, Math.ceil(HISTORY.length / 50)) });
     }
     const detail = /^\/crm\/visits\/imports\/(\d+)$/.exec(endpoint);
     if (detail && method === 'GET') {
         const id = Number(detail[1]);
         const row = HISTORY.find((entry) => Number(entry.id) === id) || batch(id, state.published?.has(id) ? 'published' : 'staged');
         const current = state.published?.has(id) ? batch(id, 'published') : row;
-        return json(route, { storage: 'ok', batch: current, issues: { rows: ISSUES, total: 3, all_issues: 3, page: 1, perPage: 15, pages: 1 } });
+        return json(route, { storage: 'ok', batch: current, issues: { rows: ISSUES, total: 3, all_issues: 3, page: 1, perPage: 50, pages: 1 } });
     }
     if (endpoint === '/crm/visits/imports/preview' && method === 'POST') {
         const body = request.postDataBuffer()?.toString('utf8') || '';
@@ -153,7 +153,7 @@ const handle = async (route) => {
         return json(route, { batch: batch(Number(publish[1]), 'published'), replayed: false });
     }
     if (method !== 'GET') { report.unexpectedWrites.push({ method, endpoint }); return json(route, { message: 'Unexpected write' }, 500); }
-    return json(route, { rows: [], total: 0, pages: 0, page: 1, perPage: 15, data: [] });
+    return json(route, { rows: [], total: 0, pages: 0, page: 1, perPage: 50, data: [] });
 };
 
 await assertFixtureServer(base);
@@ -210,18 +210,18 @@ try {
 
     const history = page.locator('section.rv-history');
     await history.getByText('qa1-register-5000.csv').first().waitFor();
-    assert.equal(await history.locator('tbody tr').count(), 15, 'fixed 15 per page');
+    assert.equal(await history.locator('tbody tr').count(), 50, 'fixed 50 per page');
     await page.getByRole('navigation', { name: 'Import history pagination' }).getByRole('button', { name: 'Next page' }).click();
-    await history.getByText('qa1-register-5016.csv').first().waitFor();
+    await history.getByText('qa1-register-5050.csv').first().waitFor();
     assert.ok(requests.some((r) => r.endpoint === '/crm/visits/imports' && /page=2/.test(r.search)));
     await page.getByRole('navigation', { name: 'Import history pagination' }).getByRole('button', { name: 'First page' }).click();
     await history.getByText('qa1-register-5000.csv').first().waitFor();
-    report.checks.push('history fixed-15 pagination');
+    report.checks.push('history fixed-50 pagination');
 
     /* A deep link to page 2 stays on page 2 (no reset on mount). */
     requests.length = 0;
     await page.goto(`${base}/crm/reception-visits?page=2`);
-    await history.getByText('qa1-register-5016.csv').first().waitFor();
+    await history.getByText('qa1-register-5050.csv').first().waitFor();
     await page.waitForTimeout(400);
     assert.match(page.url(), /[?&]page=2\b/, 'the URL keeps page=2');
     const historyCalls = requests.filter((r) => r.endpoint === '/crm/visits/imports' && r.method === 'GET');

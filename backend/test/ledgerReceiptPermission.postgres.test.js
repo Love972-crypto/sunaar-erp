@@ -1,4 +1,4 @@
-/* U098 (W5-08): the real permission-denied path for ledger receipt
+﻿/* U098 (W5-08): the real permission-denied path for ledger receipt
  * verification, on a disposable PostgreSQL database.
  *
  * The loopback test role (sunaar_test) is a superuser, so it bypasses every
@@ -60,7 +60,7 @@ const seed = async (db) => {
             city text, opened_on date);
         -- Production shape: the view carries is_active and applies no filter.
         CREATE VIEW core.v_active_branches AS
-            SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since FROM core.branches b;
+            SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
         INSERT INTO core.branches VALUES (1, 'A01', 'Alpha', TRUE, NULL, '2026-01-01');
         INSERT INTO analytics.daily_stock_ledger (ledger_date, _branch_id, main_category, open_pcs, new_arrival_pcs, new_arrival_weight, close_pcs)
         VALUES ('${DATE}', 1, 'gold-plain', 10, 3, 6.000, 13);

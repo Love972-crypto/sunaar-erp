@@ -44,7 +44,9 @@
        admin          → ['staff:approval', 'staff:catalog', 'staff:orders', 'all']
        inventory      → ['staff:approval', 'staff:catalog', 'staff:orders', 'all']
        manager / floor_manager / branch_manager
-                      → ['staff:orders', 'all']
+                      → ['staff:orders', 'staff:floor', 'all']
+       greeter        → ['staff:floor', 'all']
+       user           → ['staff:floor', 'all']
        (anything else falls back to ['all'])
 
      `staff:orders` carries vendor-order and advance-order fulfilment
@@ -100,6 +102,7 @@ const APPROVAL_ROLES = new Set(['super_admin', 'admin', 'inventory']);
    don't approve products. */
 // inventory drives advance-order fulfilment now, so it subscribes to staff:orders too.
 const ORDER_ROLES    = new Set(['super_admin', 'admin', 'inventory', 'manager', 'floor_manager', 'branch_manager']);
+const FLOOR_ROLES    = new Set(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'greeter', 'user']);
 
 const channelsForUser = (user) => {
     if (!user) return ['all'];
@@ -113,6 +116,9 @@ const channelsForUser = (user) => {
     }
     if (ORDER_ROLES.has(user.role)) {
         channels.add('staff:orders');
+    }
+    if (FLOOR_ROLES.has(user.role)) {
+        channels.add('staff:floor');
     }
     return [...channels];
 };

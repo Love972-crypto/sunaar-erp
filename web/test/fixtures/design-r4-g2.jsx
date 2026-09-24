@@ -6,7 +6,7 @@ import { SalesReportingFilters } from '../../src/components/sales/SalesReporting
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/shell.css';
+import '../../src/anvatrix/legacy-controls.css';
 
 /* The report's as-of stamp (D-Main-Dashboard-mobile-39-21), mounted with the
    Main Dashboard's own two provenance props (web/src/pages/Dashboard.jsx):

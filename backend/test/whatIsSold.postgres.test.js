@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+﻿import crypto from 'node:crypto';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -126,7 +126,7 @@ test('PostgreSQL eligibility CTE handles returns, resales, duplicates, and inclu
         began = true;
         await client.query(`CREATE SCHEMA core;CREATE SCHEMA sales;CREATE SCHEMA vendors;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,location TEXT,is_active BOOLEAN,active_since DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE sales.transactions(id BIGSERIAL,sale_date DATE,code TEXT,invno TEXT,tagid TEXT,qty NUMERIC,_main_category TEXT,
                 cat TEXT,vendorname TEXT,vendortagno TEXT,gw NUMERIC,nw NUMERIC,dmdwt NUMERIC,age INTEGER,age_in_ho INTEGER,
                 _branch_id INTEGER,synced_at TIMESTAMPTZ DEFAULT NOW()) PARTITION BY RANGE(sale_date);
@@ -384,7 +384,7 @@ test('PostgreSQL capacity preview names an unmapped piece, sums one scope across
         created = true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA sales; CREATE SCHEMA vendors; CREATE SCHEMA inventory; CREATE SCHEMA audit;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, location TEXT, is_active BOOLEAN, active_since DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY, name TEXT, main_category TEXT, norm_type TEXT, is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY, product_id INTEGER, min_weight NUMERIC(12,3), max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY, slab_id INTEGER, branch_id INTEGER, norm_pcs INTEGER, UNIQUE(slab_id, branch_id));

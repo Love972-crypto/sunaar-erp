@@ -228,7 +228,7 @@ try {
     await openAs(admin, 'isolated-norm-coverage-behaviour');
 
     /* 1. The coverage screen reads /stock/norm-coverage with its category and
-          fixed-15 page, and renders the list with its states. */
+          fixed-50 page, and renders the list with its states. */
     await go('/stock/norm-coverage/gold-plain');
     await visible('Slabs open for ordering').waitFor({ timeout: 90000 });
     await page.locator('text=4.000 to under 6.000 g >> visible=true').first().waitFor();

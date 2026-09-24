@@ -1,0 +1,88 @@
+/* Vendor admin / vendor-portal chrome — page-scoped rhythm only.
+   Do not put Vendor Turn (`.page.vtx`) or My Products rules here. */
+
+/* Vendor Dashboard — `.vnx` already supplies the page gap; section
+   default margin-top stacked on Stat strip / insight cards. */
+.ax-section#vnx-status-mix,
+.ax-section#vnx-recent-activity {
+    margin-top: 0;
+}
+
+/* Vendor List (directory) — bare Surface `.page` has no column gap;
+   Tools / Banner sat flush on the RecordList. */
+.vendors-list-page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Vendor Orders — page gap covers Tools → meta; select-all / list / pager
+   lived in a fragment with a raw 8px marginBottom crutch. */
+.vnx-orders-results {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Catalog — `.vnx` already gaps; section default margin-top stacked on Tools. */
+.ax-section#vnx-catalog {
+    margin-top: 0;
+}
+
+/* Vendor My Products — same Tools → Products section stack on `.vnx` gap.
+   Locked: do not edit VendorMyProducts.jsx. */
+.ax-section#vnx-my-products {
+    margin-top: 0;
+}
+
+/* Approval Queue — same Tools → Queue section stack on `.vnx` gap. */
+.ax-section#vnx-approval-queue {
+    margin-top: 0;
+}
+
+/* Approval Queue cards — Anvatrix Button no longer wraps children in
+   .app-button__label, so meta / name / code were row-flexed flush (AGO
+   glued to the product name). Stack them on the button itself. */
+.vnx .vaq-card__main.ax-btn {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: var(--space-2);
+    height: auto;
+    min-width: 0;
+    width: 100%;
+    white-space: normal;
+}
+
+/* Vendor Order Detail — main/side columns already gap at space-3 in layer;
+   section default margin-top stacked on that. */
+.vnx .order-detail-main > .ax-section,
+.vnx .order-detail-side > .ax-section {
+    margin-top: 0;
+}
+
+/* Order Exceptions — bare Surface had no page gap; section default
+   margin stacked on the pageStack. Panel stack already gaps Tools → list. */
+.vendor-order-exceptions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.vendor-order-exceptions .ax-section {
+    margin-top: 0;
+}
+
+/* Capacity Review — same bare Surface + section margin stack as Exceptions. */
+.capacity-review {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.capacity-review .ax-section {
+    margin-top: 0;
+}

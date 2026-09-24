@@ -50,7 +50,7 @@ clearStaleFailure(output, 'design-r4-g4-tokens-failure.png');
    the picker scrim has to survive. */
 const SHEETS = [
     'styles/theme.css', 'styles/globals.css', 'styles/responsive-system.css',
-    'components/shared/shared.css', 'styles/shell.css',
+    'components/shared/shared.css', 'anvatrix/legacy-controls.css',
 ];
 
 /* The two pickers StockNorms renders on a phone, plus a drawer scrim to

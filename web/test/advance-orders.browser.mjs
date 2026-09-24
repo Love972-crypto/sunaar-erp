@@ -79,7 +79,7 @@ const pendingRow = (index) => {
         reference_photo_id: null,
     };
 };
-const PENDING_ROWS = Array.from({ length: 15 }, (_, index) => pendingRow(index));
+const PENDING_ROWS = Array.from({ length: 50 }, (_, index) => pendingRow(index));
 const SENT_ROWS = Array.from({ length: 3 }, (_, index) => ({
     ...pendingRow(index + 20), stage: 'sent_to_vendor', queue: 'awaiting_vendor', notification_status: 'sent',
     assigned_vendor: 'Sample Vendor One', is_delayed: false, sent_at: new Date(Date.now() - 5 * HOUR).toISOString(),
@@ -191,7 +191,7 @@ const apiRoute = async (route) => {
         return route.fulfill({ json: { to_confirm: 3, to_dispatch: 0 } });
     }
     if (url.pathname === '/api/advance-orders/fulfilment/vendor/list') {
-        return route.fulfill({ json: { total: VENDOR_ROWS.length, page: 1, perPage: 15, pages: 1, rows: VENDOR_ROWS } });
+        return route.fulfill({ json: { total: VENDOR_ROWS.length, page: 1, perPage: 50, pages: 1, rows: VENDOR_ROWS } });
     }
     if (url.pathname === '/api/advance-orders/fulfilment/ageing') {
         state.ageingCalls.push({ ...query, role: state.role });
@@ -201,9 +201,9 @@ const apiRoute = async (route) => {
         state.listCalls.push(query);
         if (state.listFail) return route.fulfill({ status: 500, json: { message: 'Failed to load advance orders.' } });
         const rows = query.queue === 'awaiting_vendor' ? SENT_ROWS : query.queue === 'needs_send' ? PENDING_ROWS : [];
-        return route.fulfill({ json: { total: rows.length, page: 1, perPage: 15, pages: 1, rows } });
+        return route.fulfill({ json: { total: rows.length, page: 1, perPage: 50, pages: 1, rows } });
     }
-    return route.fulfill({ json: { data: [], rows: [], resources: [], pagination: { page: 1, perPage: 15, total: 0, pages: 0 } } });
+    return route.fulfill({ json: { data: [], rows: [], resources: [], pagination: { page: 1, perPage: 50, total: 0, pages: 0 } } });
 };
 
 const until = async (predicate, message, timeout = 20_000) => {
@@ -290,7 +290,7 @@ try {
             };
         });
         assert.ok(geometry.scrollWidth <= geometry.clientWidth + 1, `table scrolls horizontally at ${width}: ${geometry.scrollWidth} > ${geometry.clientWidth}`);
-        assert.equal(geometry.buttons, 15, `15 Open actions at ${width}`);
+        assert.equal(geometry.buttons, 50, `50 Open actions at ${width}`);
         assert.deepEqual(geometry.outside, [], `every Open action is inside the table at ${width}`);
         assert.deepEqual(geometry.headers, ['ORDER', 'PRODUCT', 'SHOWROOM / RSO', 'VENDOR', 'STAGE', 'SLA / DELIVERY', 'NEXT ACTION', 'ACTIONS']);
         assert.ok(await noPageOverflow(page), `page overflows at ${width}`);
@@ -436,12 +436,12 @@ try {
     const notice = page.getByRole('status').filter({ hasText: 'Latest refresh failed' });
     await notice.waitFor({ timeout: 45_000 });
     assert.match(await notice.textContent(), /Latest refresh failed\. Showing the last loaded queue from \d{2}:\d{2} IST\./);
-    assert.equal(await page.locator('.aox-command-table tbody tr').count(), 15, 'rows stay visible');
+    assert.equal(await page.locator('.aox-command-table tbody tr').count(), 50, 'rows stay visible');
     await page.screenshot({ path: path.join(output, 'advance-orders-refresh-failed-1440.png') });
     state.listFail = false;
     await notice.getByRole('button', { name: 'Try again' }).click();
     await notice.waitFor({ state: 'hidden', timeout: 45_000 });
-    report.flows.push("A failed refetch keeps 15 rows and shows 'Latest refresh failed. Showing the last loaded queue from HH:MM IST.'; Try again clears it.");
+    report.flows.push("A failed refetch keeps 50 rows and shows 'Latest refresh failed. Showing the last loaded queue from HH:MM IST.'; Try again clears it.");
 
     /* 7. The mobile card is unchanged and sort is not counted on the trigger. */
     await page.setViewportSize({ width: 360, height: 800 });

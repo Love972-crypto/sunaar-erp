@@ -1,0 +1,22 @@
+{
+  "phase": "mappings",
+  "at": "2026-09-24T08:19:01.728Z",
+  "summary": {
+    "mappings_created": 13999,
+    "mappings_already_active": 1,
+    "mappings_skipped_no_name_match": 30,
+    "mappings_skipped_other": {},
+    "scopes_created": 0,
+    "scopes_already_active": 0,
+    "scopes_skipped_no_stock_name": 0,
+    "scopes_skipped_no_positive_slabs_branches": [],
+    "scopes_skipped_other": {},
+    "scopes_republish_failed": 0,
+    "scopes_republish_ok": 0,
+    "legacy_lines_committed": 0,
+    "legacy_orders_applied": 0,
+    "legacy_skipped": {},
+    "kho_sells_after": null,
+    "selling_showroom_send": null
+  }
+}

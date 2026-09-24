@@ -1,5 +1,17 @@
-import { DateDisplayField } from '../ui/DateDisplayField.jsx';
+import { DateField } from '../../anvatrix/Fields.jsx';
 
-export const SalesDateField = ({ label, value, onChange }) => (
-    <DateDisplayField label={label} value={value} onChange={onChange} className="sales-date-field" />
+/* Thin alias — Anvatrix DateField is the designed date control. */
+export const SalesDateField = ({ label, value, onChange, min, max, disabled, error, placeholder }) => (
+    <DateField
+        label={label}
+        value={value}
+        onChange={onChange}
+        min={min}
+        max={max}
+        disabled={disabled}
+        error={error}
+        placeholder={placeholder}
+    />
 );
+
+export default SalesDateField;

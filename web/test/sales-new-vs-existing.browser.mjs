@@ -8,7 +8,7 @@
  *     screen, the warning that the rows do not add up, the history window as
  *     the section's provenance line, and its own loading / empty / error
  *     states;
- *   - the card's own showroom table: the canonical fixed 15 rows with a REAL
+ *   - the card's own showroom table: the canonical fixed 50 rows with a REAL
  *     server page, so a company-wide bucket total never sits over a silently
  *     truncated list;
  *   - the basis note: a viewer whose C360 scope is not the whole business is
@@ -17,7 +17,7 @@
  *     not first-purchase-anywhere);
  *   - the Showroom Performance table's New-customers column (OB-22 item 3);
  *   - the Customer MIS section: the showroom-wise and RSO-wise table with a
- *     server-side search, sort and the canonical fixed 15 rows, and an export
+ *     server-side search, sort and the canonical fixed 50 rows, and an export
  *     whose rights are the view's because it reads the SAME endpoint.
  * Both pages are read-only: the ONE write allowed is the realtime stream
  * ticket, and any other write fails the fixture.
@@ -41,12 +41,12 @@ const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], un
 
 const user = { id: 999996, role: 'super_admin', account_type: 'admin', full_name: 'New vs existing QA', role_display: 'Super Admin' };
 const RANGE = { from: '2026-09-01', to: '2026-09-20' };
-const emptyEnvelope = { rows: [], data: [], items: [], total: 0, pages: 0, page: 1, perPage: 15 };
+const emptyEnvelope = { rows: [], data: [], items: [], total: 0, pages: 0, page: 1, perPage: 50 };
 
-/* 20 showrooms and 3 RSOs, so the branch grain needs a second page of 15 and
+/* 55 showrooms and 3 RSOs, so the branch grain needs a second page of 50 and
    the RSO grain does not. Every figure differs between the two bases, so a
    toggle that did nothing would fail. */
-const SHOWROOMS = Array.from({ length: 20 }, (_, index) => ({
+const SHOWROOMS = Array.from({ length: 55 }, (_, index) => ({
     code: `S${String(index + 1).padStart(2, '0')}`, name: `Synthetic showroom ${index + 1}`, activeSince: '2024-01-01',
 }));
 const bucket = (customers, bills, value, kittyAccounts, kittyValue) => ({
@@ -98,12 +98,12 @@ const nveResponse = (params) => {
     if (params.get('sortBy') === 'label_asc') rows = [...rows].sort((a, b) => a.label.localeCompare(b.label));
     if (params.get('sortBy') === 'value_desc') rows = [...rows].sort((a, b) => b.totals.value - a.totals.value);
     const total = rows.length;
-    const pages = Math.max(1, Math.ceil(total / 15));
+    const pages = Math.max(1, Math.ceil(total / 50));
     const page = Math.min(Math.max(1, Number(params.get('page')) || 1), pages);
     return {
         range: RANGE, basis,
         basisLabel: basis === 'sunaar' ? 'New to Sunaar' : 'New to this showroom',
-        groupBy: grain, page: all ? 1 : page, perPage: 15, total, pages: all ? 1 : pages,
+        groupBy: grain, page: all ? 1 : page, perPage: 50, total, pages: all ? 1 : pages,
         sortBy: params.get('sortBy') || 'new_value_desc', sortLabel: 'New-customer sales, high to low',
         query: term, truncated: false,
         buckets: COMPANY[basis],
@@ -111,7 +111,7 @@ const nveResponse = (params) => {
             bills: 88, value: 880000, customers: 59, kittyAccounts: 9,
             unlinkedBills: 4, unlinkedValue: 40000,
         },
-        rows: all ? rows : rows.slice((page - 1) * 15, page * 15),
+        rows: all ? rows : rows.slice((page - 1) * 50, page * 50),
         showrooms: SHOWROOMS,
         history: { configuredStart: '2024-01-01', state: 'configured', asOf: RANGE.to, rule: 'effective start per showroom' },
         links: { status: 'ok' },
@@ -160,7 +160,7 @@ try {
             } else data = nveResponse(url.searchParams);
         } else if (endpoint === '/sales/showrooms-range') {
             /* Two showrooms, so the New-customers column has rows to render. */
-            data = { page: 1, pages: 1, total: 2, perPage: 15,
+            data = { page: 1, pages: 1, total: 2, perPage: 50,
                 rows: [1, 2].map((index) => ({
                     _branch_id: index, branch_code: SHOWROOMS[index - 1].code, branch_name: SHOWROOMS[index - 1].name,
                     value: 100000 * index, bills: 10 * index, pieces: 20 * index, avg_ticket: 10000,
@@ -224,12 +224,12 @@ try {
     report.checks.push('Sales Dashboard card: three buckets for sales and for Kitty, count and value, basis named, warning shown, history provenance, unlinked bills stated');
 
     /* ── 1b. The card's showroom table is a REAL server page ─────────────── */
-    /* 20 showrooms and a fixed 15-row page: the bucket cards above are
-       company-wide, so a table that silently stopped at fifteen would invite
+    /* 55 showrooms and a fixed 50-row page: the bucket cards above are
+       company-wide, so a table that silently stopped at fifty would invite
        the reader to treat the visible rows as the whole company. */
     const cardTable = nveCard().locator('table tbody tr');
-    await page.waitForFunction(() => document.querySelectorAll('#sov-new-vs-existing table tbody tr').length === 15);
-    assert.equal(await cardTable.count(), 15, 'the canonical fixed 15 rows');
+    await page.waitForFunction(() => document.querySelectorAll('#sov-new-vs-existing table tbody tr').length === 50);
+    assert.equal(await cardTable.count(), 50, 'the canonical fixed 50 rows');
     const nextInCard = nveCard().getByRole('button', { name: 'Next page', exact: true });
     assert.equal(await nextInCard.count(), 1, 'and a pagination control, so every showroom is reachable');
     await nextInCard.click();
@@ -240,8 +240,8 @@ try {
     assert.equal(lastRequest().page, '2', 'the page number goes to the server, it is not a browser-side slice');
     assert.equal(await cardTable.count(), 5, 'page 2 holds the remaining five showrooms');
     await nveCard().getByRole('button', { name: 'Previous page', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('#sov-new-vs-existing table tbody tr').length === 15);
-    report.checks.push('the card\'s showroom table is the fixed 15 with a real server page, so the company totals never sit over a truncated list');
+    await page.waitForFunction(() => document.querySelectorAll('#sov-new-vs-existing table tbody tr').length === 50);
+    report.checks.push('the card\'s showroom table is the fixed 50 with a real server page, so the company totals never sit over a truncated list');
 
     /* ── 1c. OB-22 item (3): the Showroom Performance column ─────────────── */
     const showroomTable = page.locator('#sov-showrooms-table');
@@ -330,7 +330,7 @@ try {
     const misSection = page.getByRole('region', { name: 'New vs Existing Customers', exact: true });
     await misSection.waitFor();
     await misSection.getByText('S01', { exact: false }).first().waitFor();
-    assert.equal(await page.locator('#customer-mis-nve tbody tr').count(), 15, 'the canonical fixed 15 rows');
+    assert.equal(await page.locator('#customer-mis-nve tbody tr').count(), 50, 'the canonical fixed 50 rows');
     assert.match(await text(misSection.locator('[data-nve-basis-note]')), /Basis: New to Sunaar/);
     assert.match(await text(misSection.locator('[data-nve-basis-note]')), /History covers 01-Jan-2024/i);
     assert.match(await text(misSection.locator('[data-nve-company="new"]')), /12 customers/);
@@ -355,7 +355,7 @@ try {
     await page.getByRole('option', { name: 'Name, A to Z', exact: true }).click();
     await page.waitForTimeout(400);
     assert.equal(lastRequest().sortBy, 'label_asc');
-    report.checks.push('Customer MIS section: showroom-wise and RSO-wise, fixed 15 rows, server-side page, grain, search and sort');
+    report.checks.push('Customer MIS section: showroom-wise and RSO-wise, fixed 50 rows, server-side page, grain, search and sort');
 
     /* ── 5. The export reads the SAME endpoint, so rights equal the view ── */
     await misSection.getByRole('textbox', { name: 'Search new vs existing rows', exact: true }).fill('');

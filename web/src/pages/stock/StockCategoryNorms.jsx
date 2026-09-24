@@ -26,7 +26,6 @@ import { stockToday, stockCoverageText } from '../../utils/stockReporting.js';
 import { normMfgActorKey as normActorKey } from './normMfgEditorModel.js';
 import { normDecimal, normDifference, normValueTitle, normValueLabel, normSourceLabel, normTurnValue, categoryNormTotals, decodeCategoryNormGrid, confirmNormVisibility } from './categoryNormModel.js';
 import { prettyDate } from '../../utils/numberFormat.js';
-import '../../styles/stock-pages.css';
 
 /* Maps norm main_category → stock drill cat (used by StockDrilldownModal). */
 const STOCK_CAT_BY_MAIN = {
@@ -47,6 +46,7 @@ const CAT_META = {
 const fmt = normValueLabel;
 const diffClass = d => normDecimal(d) === null ? '' : Number(d) > 0 ? 'is-pos' : Number(d) < 0 ? 'is-neg' : 'is-zero';
 const diffFmt = (d, dp = 3) => (Number(d) > 0 ? '+' : '') + fmt(d, dp);
+const withUnit = (label, value, unit) => (normDecimal(value) === null ? 'Not available' : `${label} ${unit}`);
 const ALL_BRANCHES = '__all__';
 const maxToday = stockToday;
 const MONITORING_NOTICE = 'These targets are for monitoring; ordering limits use Product PCS norms.';
@@ -182,8 +182,8 @@ export const StockCategoryNorms = () => {
                         <span className="ng-row-label">AUTO NORM</span>
                         <span className={`ng-row-value ${normDecimal(autoNormV) === null ? 'cn-unavailable-metric' : 'ng-stack-norm-ro'}`}
                               data-unknown={normDecimal(autoNormV) === null || undefined}
-                              title={`${normValueTitle(autoNormV, unit)}. ${autoNormTitle || 'Auto norm = stored slab piece targets × stored average weight. Missing targets are not set.'}`}>
-                            {fmt(autoNormV, 3)} {unit}
+                              title={`${normValueTitle(autoNormV, unit)}. ${autoNormTitle || 'Auto norm = sum of slab piece targets × stored average weights. Missing targets are not set.'}`}>
+                            {withUnit(fmt(autoNormV, 3), autoNormV, unit)}
                         </span>
                     </div>
                     <div className="ng-row">
@@ -193,13 +193,13 @@ export const StockCategoryNorms = () => {
                                     className="ng-row-value ng-stack-act stock-metric-link"
                                     title={`${drillTitle || 'Open tag-level actual stock'}: ${normValueTitle(actV, unit)}`}
                                     onClick={onDrill}>
-                                {fmt(actV, 3)} {unit}
+                                {withUnit(fmt(actV, 3), actV, unit)}
                             </AppButton>
                         ) : (
                             <span className={`ng-row-value ${normDecimal(actV) === null ? 'cn-unavailable-metric' : 'ng-stack-act'}`}
                                   data-unknown={normDecimal(actV) === null || undefined}
                                   title={normValueTitle(actV, unit)}>
-                                {fmt(actV, 3)} {unit}
+                                {withUnit(fmt(actV, 3), actV, unit)}
                             </span>
                         )}
                     </div>
@@ -208,7 +208,7 @@ export const StockCategoryNorms = () => {
                         <span className={`ng-row-value ng-stack-diff ${diffClass(diffV)}`}
                               data-unknown={normDecimal(diffV) === null || undefined}
                               title={`${normValueTitle(diffV, unit)}. Difference requires a complete stock source and configured auto norm.`}>
-                            {diffFmt(diffV, 3)} {unit}
+                            {withUnit(diffFmt(diffV, 3), diffV, unit)}
                         </span>
                     </div>
                     {sourceState && <small className="cn-source-cell">{normSourceLabel(sourceState)}</small>}
@@ -218,11 +218,11 @@ export const StockCategoryNorms = () => {
                 <div className={`ng-col ng-col-sales ${salesZero ? 'is-zero' : ''}`}>
                     <div className="ng-row">
                         <span className="ng-row-label">ACTUAL SALE ({baseFyLabel})</span>
-                        <span className="ng-row-value ng-sale-pcs" data-unknown={normDecimal(saleQty) === null || undefined} title={normValueTitle(saleQty, 'pcs')}>{fmt(saleQty, 0)} pcs</span>
+                        <span className="ng-row-value ng-sale-pcs" data-unknown={normDecimal(saleQty) === null || undefined} title={normValueTitle(saleQty, 'pcs')}>{withUnit(fmt(saleQty, 0), saleQty, 'pcs')}</span>
                     </div>
                     <div className="ng-row">
                         <span className="ng-row-label">ACTUAL {wtLabel.toUpperCase()}</span>
-                        <span className="ng-row-value ng-sale-wt" data-unknown={normDecimal(saleWt) === null || undefined} title={normValueTitle(saleWt, unit)}>{fmt(saleWt, 3)} {unit}</span>
+                        <span className="ng-row-value ng-sale-wt" data-unknown={normDecimal(saleWt) === null || undefined} title={normValueTitle(saleWt, unit)}>{withUnit(fmt(saleWt, 3), saleWt, unit)}</span>
                     </div>
                     {d > 0 && (
                         <>
@@ -231,7 +231,7 @@ export const StockCategoryNorms = () => {
                                 <span className="ng-row-value ng-turn-pcs"
                                       data-unknown={normDecimal(turnQty) === null || undefined}
                                       title={`Approximate: signed sale pieces ÷ ${d}, rounded up. Source: ${normValueTitle(saleQty, 'pcs')}`}>
-                                    {fmt(turnQty, 0)} pcs
+                                    {withUnit(fmt(turnQty, 0), turnQty, 'pcs')}
                                 </span>
                             </div>
                             <div className="ng-row">
@@ -239,7 +239,7 @@ export const StockCategoryNorms = () => {
                                 <span className="ng-row-value ng-turn-wt"
                                       data-unknown={normDecimal(turnWt) === null || undefined}
                                       title={`Approximate: signed sale ${wtLabel.toLowerCase()} ÷ ${d}. Source: ${normValueTitle(saleWt, unit)}`}>
-                                    {fmt(turnWt, 3)} {unit}
+                                    {withUnit(fmt(turnWt, 3), turnWt, unit)}
                                 </span>
                             </div>
                         </>
@@ -461,7 +461,7 @@ export const StockCategoryNorms = () => {
                                             {mobileBranches.map((branch) => {
                                                 const bNorm = totals.byBranch[branch.id]?.norm ?? null;
                                                 const bAct = totals.byBranch[branch.id]?.actual ?? null;
-                                                const bDiff = totals.byBranch[branch.id]?.complete ? normDifference(bAct, bNorm) : null;
+                                                const bDiff = normDifference(bAct, bNorm);
                                                 const bOpen = !!openMobBranch[branch.id];
                                                 return (
                                                     <section key={branch.id} className={`mobile-branch-group ${bOpen ? 'is-open' : ''}`}>
@@ -499,7 +499,7 @@ export const StockCategoryNorms = () => {
                                                                                 aria-label={`Hide ${p.name}`} onClick={() => requestVisibility(p)} />}
                                                                         </div>
                                                                         <div className="mobile-norm-metrics">
-                                                                            <span title={normValueTitle(autoNormV, meta.unit)}><em>Auto Norm</em>{fmt(autoNormV, 3)} {meta.unit}</span>
+                                                                            <span title={normValueTitle(autoNormV, meta.unit)}><em>Auto Norm</em>{withUnit(fmt(autoNormV, 3), autoNormV, meta.unit)}</span>
                                                                             <AppButton variant="ghost" type="button"
                                                                                     className="mobile-norm-act-btn" disabled={normDecimal(actV) === null} title={normValueTitle(actV, meta.unit)}
                                                                                     onClick={() => openMatrixDrill({ product: p, branch })}>
@@ -511,7 +511,7 @@ export const StockCategoryNorms = () => {
                                                                         <div className={`mobile-norm-sales ng-stack-sales ${normDecimal(getSalesValue(p.id, branch.id)) === null ? 'is-unknown' : Number(getSalesValue(p.id, branch.id)) === 0 ? 'is-zero' : ''}`}
                                                                              title={`${productDivisor(p.id) > 0 ? 'Approximate turn from ' : 'Observed sales: '}${normValueTitle(isDiamond ? getSalesMetric(p.id, branch.id)?.carat : getSalesMetric(p.id, branch.id)?.netWeight, meta.unit)}. FY source unverified.`}>
                                                                             <span className="ng-sales-label">{salesWinLabel(p.id)}{productDivisor(p.id) > 0 ? ' ≈' : ''}</span>
-                                                                            <span className="ng-sales-wt">{fmt(getSalesValue(p.id, branch.id), 3)} {meta.unit}</span>
+                                                                            <span className="ng-sales-wt">{withUnit(fmt(getSalesValue(p.id, branch.id), 3), getSalesValue(p.id, branch.id), meta.unit)}</span>
                                                                         </div>
                                                                     </article>
                                                                 );
@@ -543,7 +543,7 @@ export const StockCategoryNorms = () => {
                                     {visibleProducts.map((p) => {
                                         const rN = totals.byProduct[p.id]?.norm ?? null;
                                         const rA = totals.byProduct[p.id]?.actual ?? null;
-                                        const rD = totals.byProduct[p.id]?.complete ? normDifference(rA, rN) : null;
+                                        const rD = normDifference(rA, rN);
                                         return (
                                         <tr key={p.id}>
                                             <td className="ng-slab">
@@ -576,7 +576,7 @@ export const StockCategoryNorms = () => {
                                                             sourceState: getActualState(p.id, b.id)?.state,
                                                             onDrill: () => openMatrixDrill({ product: p, branch: b }),
                                                             drillTitle: `${b.code} ${p.name} actual stock`,
-                                                            autoNormTitle: normDecimal(autoNormV) === null ? 'Not set: configure all slab piece targets and average weights.' : 'Computed from stored Product Norms targets and average weights.',
+                                                            autoNormTitle: normDecimal(autoNormV) === null ? 'Not set: store piece targets with average weights on Product Norms. A set pcs without avg stays not set.' : 'Computed as sum of slab piece targets × stored average weights for every slab that has both.',
                                                         })}
                                                     </td>
                                                 );
@@ -600,7 +600,7 @@ export const StockCategoryNorms = () => {
                                         {grid.branches.map((b) => {
                                             const n = totals.byBranch[b.id]?.norm ?? null;
                                             const a = totals.byBranch[b.id]?.actual ?? null;
-                                            const d = totals.byBranch[b.id]?.complete ? normDifference(a, n) : null;
+                                            const d = normDifference(a, n);
                                             const branchSales = totals.byBranch[b.id]?.sales;
                                             return (
                                                 <td key={b.id} className="ng-total ng-total-decision">
@@ -622,7 +622,7 @@ export const StockCategoryNorms = () => {
                                             {renderCatNormCell({
                                                 autoNormV: totals.grand.norm,
                                                 actV: totals.grand.actual,
-                                                diffV: totals.grand.complete ? normDifference(totals.grand.actual, totals.grand.norm) : null,
+                                                diffV: normDifference(totals.grand.actual, totals.grand.norm),
                                                 salesMetric: totals.grand.sales,
                                                 divisor: 0,
                                                 onDrill: null,

@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,7 +62,7 @@ const responseRecorder = () => {
     return { state, res };
 };
 
-test('scheme calling list is fixed at 15 and applies manager branch scope to KPIs and rows', async () => {
+test('scheme calling list is fixed at 50 and applies manager branch scope to KPIs and rows', async () => {
     const originalQuery = pool.query;
     const calls = [];
     try {
@@ -96,8 +96,8 @@ test('scheme calling list is fixed at 15 and applies manager branch scope to KPI
             page: 3,
         });
         assert.equal(result.page, 3);
-        assert.equal(result.perPage, 15);
-        assert.equal(result.pages, 3);
+        assert.equal(result.perPage, 50);
+        assert.equal(result.pages, 1);
         assert.equal(result.total, 31);
         assert.deepEqual(result.kpis, {
             total: 31,
@@ -123,16 +123,16 @@ test('scheme calling list is fixed at 15 and applies manager branch scope to KPI
         assert.match(data.sql, /t\.draw_date < \$2::date\) DESC NULLS LAST/);
         assert.match(data.sql, /ev\.id AS latest_event_id/);
         assert.deepEqual(summary.params.slice(2), [[7]]);
-        assert.deepEqual(data.params.slice(-2), [15, 30]);
+        assert.deepEqual(data.params.slice(-2), [50, 100]);
     } finally {
         pool.query = originalQuery;
     }
 });
 
-/* ─── Call appends: in-memory transactional store ───────────────────────
+/* â”€â”€â”€ Call appends: in-memory transactional store â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    Stands in for crm.scheme_call_tasks and crm.scheme_call_events with the two
-   locks appendCall relies on — the advisory lock per request key and the row
-   lock per task — both held until COMMIT or ROLLBACK, like PostgreSQL. An
+   locks appendCall relies on â€” the advisory lock per request key and the row
+   lock per task â€” both held until COMMIT or ROLLBACK, like PostgreSQL. An
    uncommitted insert is invisible to other transactions. `rowLocks: false`
    turns the row lock off to show the race the lock prevents. */
 
@@ -576,7 +576,7 @@ test('concurrent appends with the same expectedLatestEventId: exactly one succee
     });
 
     /* Control: without the task row lock both writers read event 7 and both
-       append — the race this test would miss if the lock were not exercised. */
+       append â€” the race this test would miss if the lock were not exercised. */
     await withCallStore({ events: [storedEvent()], rowLocks: false }, async (store) => {
         const { results } = await race(store);
         assert.equal(results.filter((result) => result.status === 'fulfilled').length, 2);
@@ -715,7 +715,7 @@ test('controller does not return database detail for a server error', async () =
     }
 });
 
-/* ─── Customer context in the scheme detail ─────────────────────────────
+/* â”€â”€â”€ Customer context in the scheme detail â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    The detail endpoint is open to every staff role, so it must never carry
    the CEO-only Customer 360 payload: no bills, category mix, address, GST,
    marital status or contact fields, and scope is checked before totals. */
@@ -764,7 +764,7 @@ const failedPurchaseHistory = () => ({
     eligible_bill_count: null, eligible_net: null, average_bill_value: null, last_bill: null,
 });
 /* OB-30 (owner decision 20-Sep-2026, batch 13): the calling context also
-   carries "Customer since" — the creation date of that showroom's customer ID,
+   carries "Customer since" â€” the creation date of that showroom's customer ID,
    with the OLDEST linked showroom's date leading (crmCustomer.linkedIdentity,
    in the viewer's own customer scope). The Calling workspace's meta line reads
    it; an absent one shows "Not available", never a zero. */
@@ -1064,7 +1064,7 @@ test('linked-bill totals follow the calling scope: admins all customers, manager
     }
 });
 
-/* ─── Disposable PostgreSQL ──────────────────────────────────────────────── */
+/* â”€â”€â”€ Disposable PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /* CLEANUP-R2-G6-FU5: the shared guard, not a hand-written copy of it. It
    checks the loopback host, the anchored database-name pattern and that the
@@ -1408,7 +1408,7 @@ test('disposable PostgreSQL: call appends replay by request key, refuse stale wr
     }
 });
 
-/* ═══ W11-02: call result and customer outcome (owner decision OQ-15) ═══ */
+/* â•â•â• W11-02: call result and customer outcome (owner decision OQ-15) â•â•â• */
 
 test('the call status splits into a call result and a customer outcome; one code per pair; impossible pairs are 400 on their field', () => {
     assert.deepEqual([...CALL_RESULTS], ['connected', 'no_answer', 'busy', 'switched_off', 'wrong_number']);
@@ -1660,7 +1660,7 @@ test('disposable PostgreSQL: the migration splits every stored status once, keep
         /* The restriction columns let a 'do not contact' answer be recorded;
            list() reads the roster view and the scheme sync log. */
         await db.query(`CREATE VIEW core.v_active_branches AS
-                SELECT b.id, b.code, b.name, NULL::text AS city, TRUE AS is_active, DATE '2020-01-01' AS active_since FROM core.branches b;
+                SELECT b.id, b.code, b.name, NULL::text AS city, TRUE AS is_active, DATE '2020-01-01' AS active_since, TRUE AS sells FROM core.branches b;
             CREATE TABLE kitty.scheme_calling_sync_log (status TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, raw_rows INTEGER,
                 normalized_rows INTEGER, actionable_rows INTEGER, missing_branch_ids INTEGER[], error TEXT);
             CREATE TABLE kitty.scheme_calling_branch_sync (branch_id INTEGER, coverage_state TEXT);

@@ -20,7 +20,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('Customer References register fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
+test('Customer References register fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const calls = [];
     const rows = [{ id: 1, referred_name: 'Test Customer', referred_mobile: '9876543210' }];
@@ -40,9 +40,9 @@ test('Customer References register fixes omitted, 10, 50, and 200 requests at 15
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 15 },
-            { page: 3, perPage: 50, offset: 30 },
-            { page: 4, perPage: 200, offset: 45 },
+            { page: 2, perPage: 10, offset: 50 },
+            { page: 3, perPage: 50, offset: 100 },
+            { page: 4, perPage: 200, offset: 150 },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page) };
@@ -58,9 +58,9 @@ test('Customer References register fixes omitted, 10, 50, and 200 requests at 15
             assert.deepEqual(state.body, {
                 range,
                 page: expected.page,
-                perPage: 15,
+                perPage: 50,
                 total: 123,
-                pages: 9,
+                pages: 3,
                 rows,
             });
 
@@ -69,7 +69,7 @@ test('Customer References register fixes omitted, 10, 50, and 200 requests at 15
             assert.ok(countCall);
             assert.ok(dataCall);
             assert.deepEqual(countCall.params, [range.from, range.to]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, 15, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, 50, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

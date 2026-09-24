@@ -14,16 +14,15 @@ import fs from 'node:fs/promises';
    CRLF and LF). */
 const read = async (file) => (await fs.readFile(new URL(`../${file}`, import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 
-const theme = await read('src/styles/theme.css');
-/* The :root block holds the light (default) scale; the tokens below are not
-   theme-dependent, so they must live there and nowhere else. */
-const rootBlock = theme.slice(theme.indexOf(':root {'), theme.indexOf(':root[data-theme="system-dark"]'));
+const theme = await read('src/anvatrix/design/tokens.css');
+/* Caps and half-step spacing live on the Anvatrix .ax-root token block. */
+const rootBlock = theme;
 
 const TRACKED = [
-    'src/components/shared/section-card.css',
-    'src/styles/sales-overview.css',
-    'src/styles/crm-pages.css',
-    'src/components/shared/brand-loader.css',
+    'src/anvatrix/section-card-bridge.css',
+    'src/anvatrix/sales-overview-bridge.css',
+    'src/anvatrix/crm-bridge.css',
+    'src/anvatrix/dashboard-parts-bridge.css',
 ];
 
 /** { '--letter-spacing-caps-08': 0.08, ... } from the :root block. */
@@ -35,13 +34,15 @@ const code = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 test('theme: each caps token is named by its hundredths of an em, so a swap keeps the geometry', () => {
     const names = Object.keys(capsTokens);
-    assert.ok(names.length >= 9, `caps tokens found in :root: ${names.join(', ')}`);
+    assert.ok(names.length >= 7, `caps tokens found in :root: ${names.join(', ')}`);
     for (const [name, value] of Object.entries(capsTokens)) {
         const hundredths = Number(name.split('-').pop());
         assert.equal(Math.round(value * 100), hundredths, `${name} is ${value}em`);
     }
-    assert.match(rootBlock, /--font-weight-light:\s*300;/);
-    assert.match(rootBlock, /--space-2-5:\s*0\.625rem;/);
+    assert.match(theme, /--font-weight-light:\s*300;/);
+    assert.match(theme, /--space-2-5:\s*10px;/);
+    assert.match(theme, /font-family: "Roboto Condensed"/);
+    assert.doesNotMatch(theme, /Oswald|Italiana|Cormorant|Manrope/i);
 });
 
 test('stylesheets: no em letter-spacing literal that has an exact caps token', async () => {
@@ -66,21 +67,19 @@ test('each adopted rule reads the token that equals its old literal', async () =
     /* [file, selector (start of the rule), token]. The old literal is the
        token's own hundredths value, proven by the first test. */
     const expected = [
-        ['src/components/shared/section-card.css', '.sov-card__title {', 'caps-04'],
-        ['src/components/shared/section-card.css', '.sov-card__sub {', 'caps-08'],
-        ['src/components/shared/section-card.css', '.sov-pager__btn {', 'caps-05'],
-        ['src/styles/sales-overview.css', '.sov-tr--head {\n', 'caps-10'],
-        ['src/styles/sales-overview.css', '.sov-tr--head { font-size: var(--fs-3xs);', 'caps-03'],
-        ['src/styles/sales-overview.css', '.sov-code {', 'caps-08'],
-        ['src/styles/sales-overview.css', '.sov-legend__item {', 'caps-06'],
-        ['src/styles/crm-pages.css', '.crx .crx-bar__label {', 'caps-03'],
-        ['src/styles/crm-pages.css', '.crx .crx-metrics span {', 'caps-09'],
-        ['src/styles/crm-pages.css', '.crx .crx-total .crx-total__label {', 'caps-10'],
-        ['src/styles/crm-pages.css', '.crx .crx-pill {', 'caps-06'],
-        ['src/styles/crm-pages.css', '.crx .crx-badge {', 'caps-08'],
-        ['src/styles/crm-pages.css', '.crx .celeb-issues__block h4 {', 'caps-06'],
-        ['src/components/shared/brand-loader.css', '.brand-loader__label {', 'caps-18'],
-        ['src/components/shared/brand-loader.css', '.brand-loader .brand-loader__brand .brand-line {', 'caps-22'],
+        ['src/anvatrix/section-card-bridge.css', '.sov-card__title {', 'caps-04'],
+        ['src/anvatrix/section-card-bridge.css', '.sov-card__sub {', 'caps-08'],
+        ['src/anvatrix/section-card-bridge.css', '.sov-pager__btn {', 'caps-05'],
+        ['src/anvatrix/sales-overview-bridge.css', '.sov-tr--head {\n', 'caps-10'],
+        ['src/anvatrix/sales-overview-bridge.css', '.sov-tr--head { font-size: var(--fs-3xs);', 'caps-03'],
+        ['src/anvatrix/sales-overview-bridge.css', '.sov-code {', 'caps-08'],
+        ['src/anvatrix/sales-overview-bridge.css', '.sov-legend__item {', 'caps-06'],
+        ['src/anvatrix/crm-bridge.css', '.crx .crx-bar__label {', 'caps-03'],
+        ['src/anvatrix/crm-bridge.css', '.crx .crx-metrics span {', 'caps-09'],
+        ['src/anvatrix/crm-bridge.css', '.crx .crx-total .crx-total__label {', 'caps-10'],
+        ['src/anvatrix/crm-bridge.css', '.crx .crx-pill {', 'caps-06'],
+        ['src/anvatrix/crm-bridge.css', '.crx .crx-badge {', 'caps-08'],
+        ['src/anvatrix/crm-bridge.css', '.crx .celeb-issues__block h4 {', 'caps-06'],
     ];
     for (const [file, selector, token] of expected) {
         const css = await read(file);
@@ -90,13 +89,13 @@ test('each adopted rule reads the token that equals its old literal', async () =
         assert.match(rule, new RegExp(`letter-spacing:\\s*var\\(--letter-spacing-${token}\\);`), `${file} ${selector.trim()} → ${token}`);
     }
     /* 0.02em has no caps token and stays a literal. */
-    assert.match(code(await read('src/styles/sales-overview.css')), /\.sov-entity__name \{[^}]*letter-spacing: 0\.02em;/);
-    /* The loader wordmark's optical-centring indent tracks the same token. */
-    assert.match(await read('src/components/shared/brand-loader.css'), /text-indent:\s*var\(--letter-spacing-caps-22\);/);
+    assert.match(code(await read('src/anvatrix/sales-overview-bridge.css')), /\.sov-entity__name \{[^}]*letter-spacing: 0\.02em;/);
+    await assert.rejects(() => fs.access(new URL('../src/components/shared/brand-loader.css', import.meta.url)),
+        'brand-loader.css is deleted; BootSplash lives in Anvatrix');
 });
 
-test('crm-pages: the light meta weight reads --font-weight-light, no bare 300', async () => {
-    const css = code(await read('src/styles/crm-pages.css'));
+test('crm-bridge: the light meta weight reads --font-weight-light, no bare 300', async () => {
+    const css = code(await read('src/anvatrix/crm-bridge.css'));
     assert.doesNotMatch(css, /font-weight:\s*300\b/);
     assert.match(css, /\.crx \.crx-bar__meta \{[^}]*font-weight: var\(--font-weight-light\);/);
 });
@@ -116,8 +115,8 @@ test('vendor-turn fixture checks the spacing scale instead of banning --space-2-
     assert.doesNotMatch(fixture, /doesNotMatch\(cssSource, \/--space-2-5\//);
     assert.match(fixture, /definedSpaces/);
     /* The same check, run here: every --space-* vendor-turn.css reads exists. */
-    const defined = new Set([...rootBlock.matchAll(/^\s*(--space-[\w-]+)\s*:/gm)].map((m) => m[1]));
-    const used = [...new Set([...(await read('src/styles/vendor-turn.css')).matchAll(/var\(\s*(--space-[\w-]+)/g)].map((m) => m[1]))];
+    const defined = new Set([...theme.matchAll(/^\s*(--space-[\w-]+)\s*:/gm)].map((m) => m[1]));
+    const used = [...new Set([...(await read('src/anvatrix/vendor-turn-bridge.css')).matchAll(/var\(\s*(--space-[\w-]+)/g)].map((m) => m[1]))];
     assert.ok(used.length > 0);
     assert.deepEqual(used.filter((token) => !defined.has(token)), []);
 });

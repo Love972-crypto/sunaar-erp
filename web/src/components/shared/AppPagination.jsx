@@ -20,9 +20,10 @@ const formatNumber = (value) => numberFormatter.format(value);
  * existing list pages compatible while they migrate to the shared contract.
  *
  * unknown — the counts are not known (the list is still loading or failed to
- * load). The footer reads "Total pages: — | Records: —" and "Page —", and
- * every page button is disabled, so a missing count is never shown as 0.
- * A list that loaded with no records keeps its real 0.
+ * load). The footer reads "Total pages: Not available | Records: Not available"
+ * and "Page Not available", and every page button is disabled, so a missing
+ * count is never shown as 0. A list that loaded with no records keeps its
+ * real 0.
  */
 export const AppPagination = (props) => {
     const unknown = Boolean(props.unknown);
@@ -32,7 +33,8 @@ export const AppPagination = (props) => {
         : Math.max(1, toWholeNumber(props.pageCount ?? props.totalPages, 1));
     const requestedPage = toWholeNumber(props.page ?? props.currentPage, 1);
     const current = records === 0 ? 0 : clamp(requestedPage, 1, pages);
-    const shown = (value) => (unknown ? '—' : formatNumber(value));
+    /* Missing count → bare "Not available" (never an em dash, never 0). */
+    const shown = (value) => (unknown ? 'Not available' : formatNumber(value));
     const onChange = typeof props.onChange === 'function'
         ? props.onChange
         : props.onPageChange;

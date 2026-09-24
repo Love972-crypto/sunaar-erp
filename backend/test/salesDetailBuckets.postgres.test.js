@@ -1,4 +1,4 @@
-/* U154 on real PostgreSQL: the showroom drill, the RSO drill and the showroom
+﻿/* U154 on real PostgreSQL: the showroom drill, the RSO drill and the showroom
  * grid carry five disjoint category buckets (Gold Plain, Diamond, Antique /
  * PJWS, mapped Others, Unclassified) that add up to the total. The contract
  * test mocks the database; this suite runs the real SQL, so a category scan
@@ -33,7 +33,7 @@ before(async () => {
     assert.equal((await pool.query('SELECT current_database() AS db')).rows[0].db, disposable.database);
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
         CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date);
-        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
+        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
     for (const file of ['sales-schema.sql', 'payments-schema.sql', 'payments-views.sql'])
         await pool.query(await fs.readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     await pool.query('CREATE TABLE IF NOT EXISTS sales.transactions_fixture PARTITION OF sales.transactions DEFAULT');

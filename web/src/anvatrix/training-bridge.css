@@ -1,0 +1,25 @@
+/* Training pages — bare Surface has no page flex/grid gap, so Tools /
+   muted notes / Banner sit flush on the next Stat strip or list. */
+.training-library,
+.training-manage,
+.training-reports {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* .ax-section's default margin-top would stack on the page gap. */
+.training-manage > .ax-section,
+.training-reports > .ax-section {
+    margin-top: 0;
+}
+
+/* Training Viewer — PageHeader sits flush on meta / Banner / stage;
+   content already gaps its own children in layer.css. */
+.ax-training-viewer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}

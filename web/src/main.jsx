@@ -13,9 +13,7 @@ import { queryClient } from './api/queryClient.js';
 import './styles/globals.css';
 import './styles/responsive-system.css';
 import './components/shared/shared.css';
-import './styles/auth.css';
-import './styles/shell.css';
-import './styles/sales-overview.css';
+import './anvatrix/anvatrix.css';
 
 /* ONE <Toaster> for the whole app (MASTER_COMPONENTS #20 forbids a second),
    and it stays above the drawer scrim. What changes below 768px is its

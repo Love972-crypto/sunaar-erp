@@ -1,0 +1,94 @@
+/* AppButton skin — loaded only with AppButton (and rare legacy className hooks). */
+.app-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--app-space-2);
+    min-height: var(--app-control-md);
+    padding: 0 var(--app-space-5);
+    border: var(--app-border-width) solid transparent;
+    border-radius: var(--r-md);
+    font-family: var(--font-sans);
+    font-size: var(--app-font-sm);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0;
+    white-space: nowrap;   /* labels never wrap to two lines (e.g. "Save Reference") */
+    cursor: pointer;
+    transition:
+        transform var(--app-motion-fast) var(--ease-ios),
+        box-shadow var(--app-motion-fast) var(--ease-ios),
+        border-color var(--app-motion-fast) var(--ease-ios),
+        background var(--app-motion-fast) var(--ease-ios);
+}
+.app-button:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+.app-button.is-loading {
+    cursor: wait;
+}
+.app-button__label:empty {
+    display: none;
+}
+.app-button.is-loading > .app-button__label,
+.app-button.is-loading > .app-button__icon {
+    visibility: hidden;
+}
+.app-button:not(:disabled):active {
+    transform: translateY(var(--app-space-1));
+}
+.app-button--secondary {
+    background: var(--surface);
+    color: var(--ink);
+    border-color: var(--border);
+}
+.app-button.app-button--text {
+    padding-inline: var(--app-space-2);
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--accent);
+}
+.app-button.app-button--text:not(:disabled):hover {
+    text-decoration: underline;
+    background: none;
+    border-color: transparent;
+}
+.app-button--secondary:not(:disabled):hover,
+.app-button--ghost:not(:disabled):hover {
+    background: var(--surface-sunken);
+    border-color: var(--border-strong);
+    color: var(--ink);
+}
+.app-button--sm {
+    min-height: var(--app-control-sm);
+    padding-inline: var(--app-space-4);
+    font-size: var(--app-font-xs);
+}
+@media (max-width: 47.9375rem) {
+.app-button.app-button--sm { min-height: var(--touch-target); }
+}
+.app-button--full {
+    width: 100%;
+}
+.app-button__icon,
+.app-button__spinner {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+}
+.app-button__spinner {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: var(--space-4);
+    height: var(--space-4);
+    border: var(--app-border-width) solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: app-spin 700ms linear infinite;
+}
+.app-button.drawer-x, .app-button.modal-x { padding: var(--space-0); gap: var(--space-0); }

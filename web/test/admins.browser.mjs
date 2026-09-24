@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require=createRequire(import.meta.url);const{chromium}=require(path.join(process.env.SUNAAR_QA_NODE_MODULES,'playwright'));
 const base=process.env.SUNAAR_QA_BASE||'http://127.0.0.1:5174';const output=evidenceDir();
@@ -27,7 +27,7 @@ try{
    if(secondPageFail&&Number(args.page)===2){secondPageFail=false;return route.fulfill({status:503,json:{message:'Synthetic second export page failure'}});}
    const q=(args.q||'').toLowerCase(),roles=(args.role||'').split(',').filter(Boolean),statuses=(args.is_active||'').split(',').filter(Boolean);
    const all=listMode==='empty'?[]:records.filter(row=>(!q||[row.full_name,row.email].join(' ').toLowerCase().includes(q))&&(!roles.length||roles.includes(row.role))&&(statuses.length!==1||statuses.includes(String(row.is_active))));
-   const current=Number(args.page)||1;return route.fulfill({json:{data:all.slice((current-1)*15,current*15),pagination:{page:current,perPage:15,pages:Math.ceil(all.length/15),total:all.length}}});
+   const current=Number(args.page)||1;return route.fulfill({json:{data:all.slice((current-1)*50,current*50),pagination:{page:current,perPage:50,pages:Math.ceil(all.length/50),total:all.length}}});
   }
   if(endpoint.startsWith('/api/org/admins')&&req.method()!=='GET'){
    const body=req.method()==='DELETE'?null:req.postDataJSON();lastMutation=body;
@@ -67,7 +67,7 @@ try{
   await drawer.getByRole('button',{name:'Add admin',exact:true}).click();await page.waitForFunction(()=>document.activeElement.id==='org-admins-full_name');await drawer.locator('#org-admins-full_name').fill('Unsaved admin');await drawer.getByText('Name is required.',{exact:true}).waitFor({state:'hidden'});await closeDirty(drawer);
   await list().getByRole('button',{name:'Edit Fixture admin 4',exact:true}).click();await edit().waitFor();assert.equal(await edit().getByRole('combobox',{name:'Role',exact:true}).isDisabled(),true);assert.equal(await edit().getByRole('combobox',{name:'Status',exact:true}).isDisabled(),true);await edit().getByRole('button',{name:'Cancel',exact:true}).click();
   await list().getByRole('button',{name:'Edit Fixture admin 1',exact:true}).click();await edit().getByRole('combobox',{name:'Status',exact:true}).getByText('Not recorded · unchanged',{exact:true}).waitFor();await overflow();if([360,1440].includes(width))await shot(`admins-edit-${width}.png`);await edit().getByRole('button',{name:'Cancel',exact:true}).click();if([360,1440].includes(width))await shot(`admins-${width}.png`);
-  report.checks.push({width,fixed15:'pass',unknownStatusAndIST:'pass',identityBasedSelfGuards:'pass',sameEmailOtherAccountAllowed:'pass',roleFilterPopup:'pass',emptyNamePointerAndFirstInvalid:'pass',dirtyDiscard:'pass',overflow:'none'});
+  report.checks.push({width,fixed50:'pass',unknownStatusAndIST:'pass',identityBasedSelfGuards:'pass',sameEmailOtherAccountAllowed:'pass',roleFilterPopup:'pass',emptyNamePointerAndFirstInvalid:'pass',dirtyDiscard:'pass',overflow:'none'});
   await fs.writeFile(path.join(output,'admins-viewport-checkpoint.json'),JSON.stringify(report.checks,null,2));
  }
  console.log('Admins cached error, clear search and complete scoped export');await page.setViewportSize({width:1440,height:900});await page.goto(base+'/org/admins?q=Fixture&view=retained');await list().getByText('Records: 16',{exact:false}).waitFor();

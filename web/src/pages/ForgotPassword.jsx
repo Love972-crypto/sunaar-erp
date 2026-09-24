@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { AuthLayout } from '../components/AuthLayout.jsx';
-import { AppButton, AppInput } from '../components/shared/index.js';
-import { IconSend, IconCheck, IconKey, IconArrowL, IconRotate } from '../components/ui/Icons.jsx';
+import { Focus } from '../anvatrix/Chrome.jsx';
+import { Button } from '../anvatrix/Button.jsx';
+import { TextField } from '../anvatrix/Fields.jsx';
 import { authApi } from '../api/auth.js';
 import { getApiErrorMessage } from '../utils/errorText.js';
 
@@ -88,7 +88,6 @@ export const ForgotPassword = () => {
         if (cooldown || !begin('resend')) return;
         try {
             await authApi.forgotPassword({ email });
-            // The server invalidates the previous unconsumed code on resend.
             setOtp(''); setCooldown(45); stageFocus.current = true; toast.success(SENT_COPY);
         } catch (error) { setFailure(getApiErrorMessage(error, 'Could not resend OTP. Try again.')); }
         finally { finish(); }
@@ -128,49 +127,111 @@ export const ForgotPassword = () => {
     };
 
     return (
-        <AuthLayout eyebrow={`Step ${stage + 1} of 3`} title={COPY[stage].title}
+        <Focus
+            eyebrow={`Step ${stage + 1} of 3`}
+            title={COPY[stage].title}
             sub={stage === STAGES.OTP ? <>If registered, a code was sent to <strong>{email}</strong>. Use the latest code.</> : COPY[stage].sub}
-            footer={<Link to="/login" className="auth2-link" aria-disabled={busy || undefined} tabIndex={busy ? -1 : undefined}
-                onClick={(event) => { if (pending.current) event.preventDefault(); }}><IconArrowL size={16} /> Back to sign-in</Link>}>
-            {failure && <p ref={failureRef} className="auth2-feedback" role="alert" tabIndex={-1}>{failure}</p>}
+            footer={(
+                <Link
+                    to="/login"
+                    className="ax-focus-link"
+                    aria-disabled={busy || undefined}
+                    tabIndex={busy ? -1 : undefined}
+                    onClick={(event) => { if (pending.current) event.preventDefault(); }}
+                >
+                    Back to sign-in
+                </Link>
+            )}
+        >
+            <div className="ax-focus-stack">
+            {failure ? <p ref={failureRef} className="ax-focus-feedback" role="alert" tabIndex={-1}>{failure}</p> : null}
             {stage === STAGES.EMAIL && (
-                <form className="auth2-form" onSubmit={submitEmail} noValidate aria-busy={busy || undefined}>
-                    <AppInput ref={emailRef} id="forgot-email" name="email" label="Registered email" type="email" placeholder="you@sunaar.com"
-                        value={email} onChange={change(setEmail, 'email')} error={errors.email} autoComplete="email"
-                        autoCapitalize="off" spellCheck={false} disabled={busy} />
-                    <AppButton type="submit" fullWidth size="lg" loading={operation === 'send'} icon={<IconSend size={16} />}>Send OTP</AppButton>
+                <form className="ax-focus-form" onSubmit={submitEmail} noValidate aria-busy={busy || undefined}>
+                    <TextField
+                        inputRef={emailRef}
+                        id="forgot-email"
+                        name="email"
+                        label="Registered email"
+                        type="email"
+                        placeholder="you@sunaar.com"
+                        value={email}
+                        onChange={change(setEmail, 'email')}
+                        error={errors.email}
+                        autoComplete="email"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        disabled={busy}
+                    />
+                    <Button type="submit" label={operation === 'send' ? 'Sending…' : 'Send OTP'} size="lg" block disabled={busy} />
                 </form>
             )}
             {stage === STAGES.OTP && (
-                <form className="auth2-form" onSubmit={submitOtp} noValidate aria-busy={busy || undefined}>
-                    <AppInput ref={otpRef} id="reset-otp" name="otp" label="6-digit code" value={otp}
+                <form className="ax-focus-form" onSubmit={submitOtp} noValidate aria-busy={busy || undefined}>
+                    <TextField
+                        inputRef={otpRef}
+                        id="reset-otp"
+                        name="otp"
+                        label="6-digit code"
+                        value={otp}
                         onChange={(value) => change(setOtp, 'otp')(value.replace(/\D/g, '').slice(0, 6))}
                         onPaste={(event) => {
                             const digits = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
                             if (digits) { event.preventDefault(); change(setOtp, 'otp')(digits); }
                         }}
-                        error={errors.otp} inputMode="numeric" autoComplete="one-time-code" maxLength={6}
-                        spellCheck={false} disabled={busy} hint="Enter or paste the complete code, including any leading zero." />
-                    <div className="auth2-actions">
-                        <AppButton variant="secondary" onClick={restart} disabled={busy} icon={<IconArrowL size={16} />}>Change email</AppButton>
-                        <AppButton variant="secondary" onClick={resendOtp} disabled={busy || cooldown > 0} loading={operation === 'resend'}
-                            icon={<IconRotate size={16} />}>{cooldown ? `Resend in ${cooldown}s` : 'Resend OTP'}</AppButton>
+                        error={errors.otp}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        spellCheck={false}
+                        disabled={busy}
+                        help="Enter or paste the complete code, including any leading zero."
+                    />
+                    <div className="ax-focus-actions">
+                        <Button label="Change email" variant="ghost" disabled={busy} onClick={restart} />
+                        <Button
+                            label={cooldown ? `Resend in ${cooldown}s` : (operation === 'resend' ? 'Sending…' : 'Resend OTP')}
+                            variant="ghost"
+                            disabled={busy || cooldown > 0}
+                            onClick={resendOtp}
+                        />
                     </div>
-                    <AppButton type="submit" fullWidth size="lg" disabled={busy} loading={operation === 'verify'} icon={<IconCheck size={16} />}>Verify OTP</AppButton>
+                    <Button type="submit" label={operation === 'verify' ? 'Verifying…' : 'Verify OTP'} size="lg" block disabled={busy} />
                 </form>
             )}
             {stage === STAGES.RESET && (
-                <form className="auth2-form" onSubmit={submitReset} noValidate aria-busy={busy || undefined}>
-                    <p className="auth2-password-help" id="reset-password-rules">Use at least 8 characters with an uppercase letter, a lowercase letter and a number.</p>
-                    <AppInput ref={passwordRef} id="new-pwd" name="new-password" label="New password" type="password" value={pwd}
-                        onChange={change(setPwd, 'pwd')} error={errors.pwd} autoComplete="new-password" aria-describedby="reset-password-rules" disabled={busy} />
-                    <AppInput ref={confirmationRef} id="confirm-pwd" name="confirm-password" label="Confirm new password" type="password" value={pwd2}
-                        onChange={change(setPwd2, 'pwd2')} error={errors.pwd2} autoComplete="new-password" disabled={busy} />
-                    <AppButton type="submit" fullWidth size="lg" loading={operation === 'reset'} icon={<IconKey size={16} />}>Update password</AppButton>
-                    <AppButton variant="secondary" fullWidth onClick={restart} disabled={busy}>Request a new OTP</AppButton>
+                <form className="ax-focus-form" onSubmit={submitReset} noValidate aria-busy={busy || undefined}>
+                    <p className="ax-focus-help" id="reset-password-rules">Use at least 8 characters with an uppercase letter, a lowercase letter and a number.</p>
+                    <TextField
+                        inputRef={passwordRef}
+                        id="new-pwd"
+                        name="new-password"
+                        label="New password"
+                        type="password"
+                        value={pwd}
+                        onChange={change(setPwd, 'pwd')}
+                        error={errors.pwd}
+                        autoComplete="new-password"
+                        aria-describedby="reset-password-rules"
+                        disabled={busy}
+                    />
+                    <TextField
+                        inputRef={confirmationRef}
+                        id="confirm-pwd"
+                        name="confirm-password"
+                        label="Confirm new password"
+                        type="password"
+                        value={pwd2}
+                        onChange={change(setPwd2, 'pwd2')}
+                        error={errors.pwd2}
+                        autoComplete="new-password"
+                        disabled={busy}
+                    />
+                    <Button type="submit" label={operation === 'reset' ? 'Updating…' : 'Update password'} size="lg" block disabled={busy} />
+                    <Button label="Request a new OTP" variant="ghost" block disabled={busy} onClick={restart} />
                 </form>
             )}
-        </AuthLayout>
+            </div>
+        </Focus>
     );
 };
 export default ForgotPassword;

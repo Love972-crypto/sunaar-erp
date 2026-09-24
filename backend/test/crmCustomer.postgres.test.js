@@ -888,11 +888,11 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
             });
             assert.equal(first.total, Object.values(perSource).reduce((sum, value) => sum + value, 0));
             assert.equal(first.total, 24);
-            assert.equal(first.pages, 2);
+            assert.equal(first.pages, 1);
             const second = await relatedRecords({ user: owner, uniqueCustomerId: '7/0077', section: 'timeline', page: 2 });
-            assert.equal(first.rows.length, 15);
-            assert.equal(second.rows.length, 9);
-            const events = [...first.rows, ...second.rows];
+            assert.equal(first.rows.length, 24);
+            assert.equal(second.rows.length, 0);
+            const events = first.rows;
             assert.equal(new Set(events.map((event) => event.event_id)).size, 24);
             for (let index = 1; index < events.length; index += 1) {
                 assert.ok(events[index - 1].sort_key.getTime() >= events[index].sort_key.getTime(),
@@ -1462,7 +1462,7 @@ test('disposable PostgreSQL: one bill identity and one purchase-history definiti
                       LEFT JOIN LATERAL (SELECT COUNT(*) FILTER (WHERE b.sale_net_qty IS NOT NULL)::int AS bill_count, MAX(b.bill_first_date) AS last_bill,
                              COALESCE(SUM(b.gross_invoice_amt),0) AS gross_value, COALESCE(SUM(b.gross_invoice_amt-b.sales_return_value),0) AS net_value
                         FROM payments.v_bill_net b WHERE b.linked_unique_customer_id=c.unique_customer_id) p ON TRUE
-                     WHERE ${where} ORDER BY ${LEGACY_SORTS[sort]} LIMIT 15 OFFSET 0`, params);
+                     WHERE ${where} ORDER BY ${LEGACY_SORTS[sort]} LIMIT 50 OFFSET 0`, params);
                 return { total, rows };
             };
             for (const q of [undefined, 'Synthetic']) {

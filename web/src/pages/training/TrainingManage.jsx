@@ -7,29 +7,12 @@ import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { canManageTraining } from '../../utils/permissions.js';
-import { AppButton } from '../../components/shared/AppButton.jsx';
-import { AppDataTable } from '../../components/shared/AppDataTable.jsx';
-import { AppDropdown } from '../../components/shared/AppDropdown.jsx';
-import { AppFilterBar } from '../../components/shared/AppFilterBar.jsx';
-import { AppInput } from '../../components/shared/AppInput.jsx';
-import { AppSearchBar } from '../../components/shared/AppSearchBar.jsx';
-import { AppTextarea } from '../../components/shared/AppTextarea.jsx';
-import { PageContainer } from '../../components/shared/PageContainer.jsx';
+import { Drawer, PageHeader, Surface, Tools } from '../../anvatrix/Chrome.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Banner, EmptyState, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
+import { FieldGrid, SelectField, TextAreaField, TextField } from '../../anvatrix/Fields.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
-import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
-import {
-    IconArchive,
-    IconArrowL,
-    IconCheck,
-    IconCheckCircle,
-    IconEdit,
-    IconFile,
-    IconInfo,
-    IconLock,
-    IconPlus,
-    IconRefresh,
-} from '../../components/ui/Icons.jsx';
 import {
     formatDateTime,
     formatDuration,
@@ -39,10 +22,18 @@ import {
     typeLabel,
 } from './trainingPageUtils.js';
 import { trainingLibraryPage, clearTrainingSearch } from './trainingLibraryModel.js';
-import { TRAINING_FORM_LIMITS, trainingManageFilters, trainingManageParams, trainingResourceForm,
-    trainingFormFingerprint, validateTrainingResourceForm, trainingResourcePayload,
-    decodeManagedTrainingResource, emptyTrainingManagementDraft, trainingManagementActorKey } from './trainingManageModel.js';
-import '../../styles/training-pages.css';
+import {
+    TRAINING_FORM_LIMITS,
+    trainingManageFilters,
+    trainingManageParams,
+    trainingResourceForm,
+    trainingFormFingerprint,
+    validateTrainingResourceForm,
+    trainingResourcePayload,
+    decodeManagedTrainingResource,
+    emptyTrainingManagementDraft,
+    trainingManagementActorKey,
+} from './trainingManageModel.js';
 
 const TYPE_OPTIONS = [
     { value: '', label: 'All types' },
@@ -60,22 +51,40 @@ const FILTER_STATUS_OPTIONS = [
 
 const FORM_STATUS_OPTIONS = FILTER_STATUS_OPTIONS.slice(1);
 
+const statusMetaStyle = (status) => {
+    if (status === 'published') return { color: 'var(--success)' };
+    if (status === 'draft') return { color: 'var(--warning)' };
+    return undefined;
+};
+
+const durationText = (row) => {
+    if (row.type !== 'video') return 'Not applicable';
+    if (!row.durationSeconds) return 'Not set';
+    return formatDuration(row.durationSeconds);
+};
+
 // An actor-owned in-memory draft also owns its pending request. Navigating away
 // and back cannot launch a second save while the original request is unresolved.
 function useManagementDraft(actorKey) {
     const key = useMemo(() => ['training', 'management-draft', actorKey], [actorKey]);
-    const { data } = useQuery({ queryKey: key, enabled: false, queryFn: emptyTrainingManagementDraft,
-        initialData: emptyTrainingManagementDraft, staleTime: Infinity, gcTime: Infinity });
+    const { data } = useQuery({
+        queryKey: key,
+        enabled: false,
+        queryFn: emptyTrainingManagementDraft,
+        initialData: emptyTrainingManagementDraft,
+        staleTime: Infinity,
+        gcTime: Infinity,
+    });
     const ownedQuery = queryClient.getQueryCache().find({ queryKey: key, exact: true });
     const isCurrent = () => queryClient.getQueryCache().find({ queryKey: key, exact: true }) === ownedQuery;
     const read = () => queryClient.getQueryData(key) || emptyTrainingManagementDraft();
-    const update = patch => {
+    const update = (patch) => {
         // Logout clears this query. A late response must not recreate its draft.
         if (!isCurrent()) return;
-        queryClient.setQueryData(key, current => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }));
+        queryClient.setQueryData(key, (current) => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) }));
     };
-    const setter = name => value => update(current => ({ [name]: typeof value === 'function' ? value(current[name]) : value }));
-    const begin = operation => {
+    const setter = (name) => (value) => update((current) => ({ [name]: typeof value === 'function' ? value(current[name]) : value }));
+    const begin = (operation) => {
         if (read().operation) return false;
         update({ operation });
         return true;
@@ -94,20 +103,14 @@ const SourceFileSummary = ({ file, locked = false, onChange }) => {
     ].filter(Boolean).join(' · ');
 
     return (
-        <div className={`training-source-file ${locked ? 'is-locked' : 'is-verified'}`} aria-live="polite">
-            <span className="training-source-file__mark" aria-hidden>
-                {locked ? <IconLock size={16} /> : <IconFile size={16} />}
-            </span>
-            <div className="training-source-file__identity">
+        <div className={`ax-training-source ${locked ? 'is-locked' : 'is-verified'}`} aria-live="polite">
+            <div className="ax-stack">
                 <strong title={fileName}>{fileName}</strong>
-                <span>{meta}</span>
+                {meta ? <small>{meta}</small> : null}
+                <small>{locked ? 'Source locked' : 'Link verified'}</small>
             </div>
-            <span className="training-source-file__state">
-                {locked ? <IconLock size={12} /> : <IconCheckCircle size={13} />}
-                {locked ? 'Source locked' : 'Link verified'}
-            </span>
             {!locked && onChange ? (
-                <AppButton variant="ghost" size="sm" onClick={onChange}>Change link</AppButton>
+                <Button label="Change link" variant="ghost" size="sm" onClick={onChange} />
             ) : null}
         </div>
     );
@@ -124,7 +127,6 @@ function TrainingManagement({ actorKey }) {
     const navigate = useNavigate();
     const mounted = useRef(true);
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-    const addResourceButtonRef = useRef(null);
     const driveLinkInputRef = useRef(null);
     const titleInputRef = useRef(null);
     const failureRef = useRef(null);
@@ -135,8 +137,10 @@ function TrainingManagement({ actorKey }) {
     const clearDraftRef = useRef(null);
     const page = trainingLibraryPage(params.get('page'));
     const management = useManagementDraft(actorKey);
-    const { drawerMode, selected, form, initialForm, formErrors, validatedFile, submitAttempted,
-        formFailure, archiveTarget, archiveFailure, conflict, latestResource, operation } = management.state;
+    const {
+        drawerMode, selected, form, initialForm, formErrors, validatedFile, submitAttempted,
+        formFailure, archiveTarget, archiveFailure, conflict, latestResource, operation,
+    } = management.state;
     const setForm = management.setter('form');
     const setFormErrors = management.setter('formErrors');
     const setValidatedFile = management.setter('validatedFile');
@@ -149,11 +153,11 @@ function TrainingManagement({ actorKey }) {
     const commit = (next, nextPage = 1, replace = false) => {
         if (!management.read().operation) setParams(trainingManageParams(params, next, nextPage), { replace });
     };
-    const setPage = next => commit(filters, next);
+    const setPage = (next) => commit(filters, next);
     const apply = () => commit(trainingManageFilters(new URLSearchParams(draft)));
     const query = useApiQuery(['training', 'manage', actorKey, filters, page], async ({ signal }) => {
         const response = await trainingApi.listResources({ ...filters, status: filters.status || 'all', page, perPage: PAGINATION_PAGE_SIZE }, signal);
-        return { ...response, data: response.data.map(row => decodeManagedTrainingResource(row)) };
+        return { ...response, data: response.data.map((row) => decodeManagedTrainingResource(row)) };
     }, { retry: false, staleTime: 0 });
     const result = query.data || { data: [], pagination: { page, perPage: PAGINATION_PAGE_SIZE, total: 0, pages: 1 } };
     const loading = query.isFetching;
@@ -172,7 +176,7 @@ function TrainingManagement({ actorKey }) {
         if (query.data && !loading && !error && page > result.pagination.pages) commit(filters, result.pagination.pages, true);
     }, [error, loading, page, result.pagination.pages]);
     useEffect(() => {
-        const onUnload = event => { if (dirty || management.read().operation) { event.preventDefault(); event.returnValue = ''; } };
+        const onUnload = (event) => { if (dirty || management.read().operation) { event.preventDefault(); event.returnValue = ''; } };
         window.addEventListener('beforeunload', onUnload);
         return () => window.removeEventListener('beforeunload', onUnload);
     }, [dirty]);
@@ -195,24 +199,6 @@ function TrainingManagement({ actorKey }) {
         [filters],
     );
 
-    const activeFilters = useMemo(() => [
-        filters.q.trim() ? {
-            key: 'search',
-            label: `Search: ${filters.q.trim()}`,
-            onRemove: () => commit({ ...filters, q: '' }),
-        } : null,
-        filters.type ? {
-            key: 'type',
-            label: `Type: ${typeLabel(filters.type)}`,
-            onRemove: () => commit({ ...filters, type: '' }),
-        } : null,
-        filters.status ? {
-            key: 'status',
-            label: `Status: ${statusLabel(filters.status)}`,
-            onRemove: () => commit({ ...filters, status: '' }),
-        } : null,
-    ].filter(Boolean), [filterKey, params, busy]);
-
     const clearFilters = () => {
         if (management.read().operation) return;
         setDraft({ q: '', type: '', status: '' });
@@ -227,15 +213,21 @@ function TrainingManagement({ actorKey }) {
     const openEdit = (resource) => {
         if (management.read().operation) return;
         const nextForm = trainingResourceForm(resource);
-        management.update({ ...emptyTrainingManagementDraft(), drawerMode: 'edit', selected: resource,
-            form: nextForm, initialForm: nextForm, validatedFile: resource });
+        management.update({
+            ...emptyTrainingManagementDraft(),
+            drawerMode: 'edit',
+            selected: resource,
+            form: nextForm,
+            initialForm: nextForm,
+            validatedFile: resource,
+        });
     };
 
     const closeDrawer = () => {
         management.update(emptyTrainingManagementDraft());
     };
 
-    /* FormDrawer owns the close path: isDirty opens its discard prompt and busy
+    /* Drawer owns the close path: isDirty opens its discard prompt and busy
        blocks Cancel, Escape, the scrim and the close button while an operation
        runs. The operation check here also covers one that started while the
        prompt was open. */
@@ -254,14 +246,25 @@ function TrainingManagement({ actorKey }) {
         const nextErrors = validateTrainingResourceForm(form, { create: drawerMode === 'create', verified: Boolean(validatedFile) });
         setFormErrors(nextErrors);
         const first = Object.keys(nextErrors)[0];
-        if (first) window.requestAnimationFrame(() => document.getElementById(`training-resource-${first}`)?.focus());
+        if (first) {
+            window.requestAnimationFrame(() => {
+                const node = document.getElementById(`training-resource-${first}`)
+                    || document.querySelector('#training-resource-form [role="combobox"]');
+                node?.focus();
+            });
+        }
         return Object.keys(nextErrors).length === 0;
     };
 
     const validateDriveLink = async () => {
         if (management.read().operation) return;
         if (!form.driveLink.trim() || form.driveLink.trim().length > TRAINING_FORM_LIMITS.driveLink) {
-            setFormErrors((current) => ({ ...current, driveLink: !form.driveLink.trim() ? 'Google Drive link is required' : 'Google Drive link must be 1000 characters or fewer' }));
+            setFormErrors((current) => ({
+                ...current,
+                driveLink: !form.driveLink.trim()
+                    ? 'Google Drive link is required'
+                    : 'Google Drive link must be 1000 characters or fewer',
+            }));
             driveLinkInputRef.current?.focus();
             return;
         }
@@ -273,7 +276,9 @@ function TrainingManagement({ actorKey }) {
             if (!response?.data || typeof response.data !== 'object'
                 || typeof (response.data.title ?? response.data.sourceName) !== 'string'
                 || !(response.data.title ?? response.data.sourceName).trim()
-                || !['video', 'pdf', 'document'].includes(response.data.type ?? response.data.resourceType)) throw new Error('Invalid Drive metadata');
+                || !['video', 'pdf', 'document'].includes(response.data.type ?? response.data.resourceType)) {
+                throw new Error('Invalid Drive metadata');
+            }
             const file = normalizeResource(response.data);
             setValidatedFile(file);
             setForm((current) => ({
@@ -329,12 +334,19 @@ function TrainingManagement({ actorKey }) {
             invalidateResources();
         } catch (requestError) {
             if (drawerMode === 'create' && requestError?.response?.status === 409) {
-                management.update({ formFailure: 'This Drive file is already in the library. Your details are retained. Choose another source link or check the existing resource.',
-                    validatedFile: null, conflict: '', latestResource: null });
+                management.update({
+                    formFailure: 'This Drive file is already in the library. Your details are retained. Choose another source link or check the existing resource.',
+                    validatedFile: null,
+                    conflict: '',
+                    latestResource: null,
+                });
                 return;
             }
-            management.update({ formFailure: friendlyError(requestError, 'Could not save the resource. Your changes are retained.'),
-                conflict: drawerMode === 'edit' && requestError?.response?.status === 409 ? 'edit' : '', latestResource: null });
+            management.update({
+                formFailure: friendlyError(requestError, 'Could not save the resource. Your changes are retained.'),
+                conflict: drawerMode === 'edit' && requestError?.response?.status === 409 ? 'edit' : '',
+                latestResource: null,
+            });
         } finally {
             management.finish();
         }
@@ -361,8 +373,10 @@ function TrainingManagement({ actorKey }) {
             management.update({ archiveTarget: null });
             invalidateResources();
         } catch (requestError) {
-            management.update({ archiveFailure: friendlyError(requestError, 'Could not archive the resource. Try again.'),
-                conflict: requestError?.response?.status === 409 ? 'archive' : '' });
+            management.update({
+                archiveFailure: friendlyError(requestError, 'Could not archive the resource. Try again.'),
+                conflict: requestError?.response?.status === 409 ? 'archive' : '',
+            });
         } finally {
             management.finish();
         }
@@ -376,21 +390,33 @@ function TrainingManagement({ actorKey }) {
             if (!management.isCurrent()) return;
             const latest = decodeManagedTrainingResource(response.data, target.id);
             if (conflict === 'archive') {
-                management.update({ archiveTarget: latest.status === 'archived' ? null : latest, conflict: '',
-                    archiveFailure: 'Latest details loaded. Review the resource name and confirm again.' });
+                management.update({
+                    archiveTarget: latest.status === 'archived' ? null : latest,
+                    conflict: '',
+                    archiveFailure: 'Latest details loaded. Review the resource name and confirm again.',
+                });
                 if (latest.status === 'archived' && mounted.current) toast.success('This resource is already archived');
             } else management.update({ latestResource: latest, formFailure: '' });
         } catch (requestError) {
-            management.update({ [conflict === 'archive' ? 'archiveFailure' : 'formFailure']:
-                friendlyError(requestError, 'Latest details could not load. Your changes are retained.') });
+            management.update({
+                [conflict === 'archive' ? 'archiveFailure' : 'formFailure']:
+                    friendlyError(requestError, 'Latest details could not load. Your changes are retained.'),
+            });
         } finally { management.finish(); }
     };
-    const acceptLatest = keepChanges => {
+    const acceptLatest = (keepChanges) => {
         if (!latestResource || latestResource.status === 'archived' || management.read().operation) return;
         const baseline = trainingResourceForm(latestResource);
-        management.update({ selected: latestResource, validatedFile: latestResource, initialForm: baseline,
+        management.update({
+            selected: latestResource,
+            validatedFile: latestResource,
+            initialForm: baseline,
             form: keepChanges ? { ...form, status: latestResource.status === 'published' ? 'published' : form.status } : baseline,
-            latestResource: null, conflict: '', formFailure: '', formErrors: {} });
+            latestResource: null,
+            conflict: '',
+            formFailure: '',
+            formErrors: {},
+        });
     };
 
     const availableFormStatusOptions = useMemo(() => {
@@ -417,186 +443,149 @@ function TrainingManagement({ actorKey }) {
             ? 'Publish resource'
             : 'Save draft';
 
-    const columns = useMemo(() => [
-        {
-            key: 'title',
-            header: 'RESOURCE',
-            width: 'minmax(var(--cols-card-min), 2fr)',
-            render: (row) => (
-                <div className="training-table-title" title={row.title}>
-                    <strong>{row.title}</strong>
-                    <span>{row.topic || 'General'}</span>
-                </div>
+    const items = (result.data || []).map((row) => {
+        const status = statusLabel(row.status);
+        return {
+            id: row.id,
+            title: row.title || 'Untitled resource',
+            meta: (
+                <>
+                    {[typeLabel(row.type), row.topic || 'General'].filter(Boolean).join(' · ')}
+                    {' · '}
+                    <span className="ax-list-meta" style={statusMetaStyle(row.status)}>{status}</span>
+                </>
             ),
-        },
-        {
-            key: 'type',
-            header: 'TYPE',
-            width: 'minmax(var(--cols-kpi-min), 1fr)',
-            render: (row) => <span className="training-badge">{typeLabel(row.type)}</span>,
-        },
-        {
-            key: 'status',
-            header: 'STATUS',
-            width: 'minmax(var(--cols-kpi-min), 1fr)',
-            render: (row) => <span className={`training-status training-status--${row.status}`}>{statusLabel(row.status)}</span>,
-        },
-        {
-            key: 'duration',
-            header: 'DURATION',
-            width: 'minmax(var(--cols-kpi-min), 1fr)',
-            render: (row) => row.type === 'video' && row.durationSeconds ? formatDuration(row.durationSeconds) : '-',
-        },
-        {
-            key: 'updatedAt',
-            header: 'UPDATED',
-            width: 'minmax(var(--cols-kpi-min), 1fr)',
-            render: (row) => formatDateTime(row.updatedAt || row.createdAt),
-        },
-    ], []);
+            figure: durationText(row) === 'Not applicable' || durationText(row) === 'Not set' ? null : durationText(row),
+            facts: [
+                { k: 'Type', v: typeLabel(row.type) },
+                { k: 'Topic', v: row.topic || 'General' },
+                { k: 'Status', v: status },
+                { k: 'Duration', v: durationText(row) },
+                { k: 'Updated', v: formatDateTime(row.updatedAt || row.createdAt) || 'Not recorded' },
+            ],
+            actions: row.status !== 'archived' ? (
+                <div className="ax-inline-actions">
+                    <Button label="Edit" variant="ghost" size="sm" disabled={busy} onClick={() => openEdit(row)} />
+                    <Button
+                        label="Archive"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => {
+                            if (!management.read().operation) management.update({ archiveTarget: row, archiveFailure: '', conflict: '' });
+                        }}
+                    />
+                </div>
+            ) : null,
+        };
+    });
 
     return (
-        <PageContainer
-            className="training-page training-manage-page"
-            title="Manage Training Resources"
-            subtitle="Keep staff learning material organised, searchable and up to date."
-            actions={(
-                <>
-                    <AppButton variant="ghost" size="sm" icon={<IconArrowL size={15} />} onClick={() => navigate('/training')}>
-                        Resource library
-                    </AppButton>
-                    <AppButton ref={addResourceButtonRef} icon={<IconPlus size={15} />} onClick={openCreate} disabled={busy}>Add resource</AppButton>
-                </>
-            )}
-        >
-            <AppFilterBar
-                className="training-manage-toolbar"
-                mobileTitle="Search & filters"
-                activeCount={activeFilterCount}
-                activeFilters={activeFilters}
-                onApply={apply}
-                onReset={clearFilters}
-                actions={<>
-                    <AppButton onClick={apply} disabled={busy} className="training-manage-apply">Apply filters</AppButton>
-                    <AppButton variant="secondary" icon={<IconRefresh size={15} />} loading={loading} disabled={busy} onClick={refreshResources}>Refresh</AppButton>
-                </>}
-                keyboardShortcut="/"
-                shortcutFocusSelector=".training-manage-search input"
-            >
-                <AppSearchBar
-                    className="training-manage-search"
-                    label="Search"
-                    value={draft.q}
-                    onChange={(q) => {
-                        if (management.read().operation) return;
-                        setDraft(current => ({ ...current, q }));
-                        if (!q && filters.q) {
-                            const cleared = clearTrainingSearch(filters, draft);
-                            clearDraftRef.current = { key: JSON.stringify(cleared.applied), draft: cleared.draft };
-                            commit(cleared.applied);
-                        }
-                    }}
-                    onSubmit={apply}
-                    maxLength={160}
-                    disabled={busy}
-                    placeholder="Search title or topic"
-                />
-                <AppDropdown
-                    label="Type"
-                    value={draft.type}
-                    onChange={(type) => setDraft((current) => ({ ...current, type }))}
-                    disabled={busy}
-                    options={TYPE_OPTIONS}
-                    searchable={false}
-                    allowClear={false}
-                />
-                <AppDropdown
-                    label="Status"
-                    value={draft.status}
-                    onChange={(status) => setDraft((current) => ({ ...current, status }))}
-                    disabled={busy}
-                    options={FILTER_STATUS_OPTIONS}
-                    searchable={false}
-                    allowClear={false}
-                />
-            </AppFilterBar>
-            {JSON.stringify(draft) !== filterKey && <p className="training-library-draft-note" role="status">Filters have changed. Apply them to update the resources.</p>}
-            {query.backgroundError && <div className="training-library-refresh-error" role="alert">
-                <p>Resources could not refresh. Previously loaded resources remain visible.</p>
-                <AppButton variant="secondary" onClick={refreshResources} disabled={busy}>Retry resources</AppButton>
-            </div>}
+        <Surface className="training-manage" themeControl={false}>
+            <PageHeader
+                title="Manage Training Resources"
+                subtitle="Keep staff learning material organised, searchable and up to date."
+                primary={<Button label="Add resource" disabled={busy} onClick={openCreate} />}
+                secondary={<Button label="Resource library" variant="ghost" onClick={() => navigate('/training')} />}
+            />
 
-            <section className="training-catalogue" aria-labelledby="training-catalogue-title">
-                <header className="training-catalogue__head">
-                    <div>
-                        <h2 id="training-catalogue-title">All resources</h2>
-                        <p>
-                            {error ? 'Resource count unavailable' : !query.data
-                                ? 'Loading resources…'
-                                : `${result.pagination.total.toLocaleString('en-IN')} ${result.pagination.total === 1 ? 'resource' : 'resources'}`}
-                        </p>
-                    </div>
-                </header>
-
-                <AppDataTable
-                    className="training-manage-table"
-                    caption="Training resources"
-                    columns={columns}
-                    rows={result.data}
-                    loading={query.loading && !error}
-                    refreshing={loading && Boolean(query.data)}
-                    density="compact"
-                    error={error}
-                    onRetry={refreshResources}
-                    emptyTitle={activeFilterCount ? 'No matching resources' : 'No resources yet'}
-                    emptyMessage={activeFilterCount
-                        ? 'Try clearing a filter or searching with a different title or topic.'
-                        : 'Add the first Drive video, PDF, Google Doc or Google Slides resource.'}
-                    emptyAction={!activeFilterCount ? (
-                        <AppButton size="sm" icon={<IconPlus size={13} />} onClick={openCreate}>Add resource</AppButton>
-                    ) : null}
-                    pagination={{
-                        page: result.pagination.page || page,
-                        pageCount: result.pagination.pages,
-                        totalRecords: result.pagination.total,
-                        onChange: setPage,
-                        loading,
-                        ariaLabel: 'Training resource pagination',
-                    }}
-                    mobileCard={(row) => ({
-                        title: row.title,
-                        meta: (
-                            <div className="training-mobile-resource-meta">
-                                <span className={`training-status training-status--${row.status}`}>{statusLabel(row.status)}</span>
-                                <span className="training-badge">{typeLabel(row.type)}</span>
-                            </div>
-                        ),
-                        fields: [
-                            { key: 'topic', label: 'Topic', value: row.topic || 'General' },
-                            ...(row.type === 'video' && row.durationSeconds
-                                ? [{ key: 'duration', label: 'Duration', value: formatDuration(row.durationSeconds) }]
-                                : []),
-                            { key: 'updated', label: 'Updated', value: formatDateTime(row.updatedAt || row.createdAt) },
-                        ],
-                    })}
-                    actions={(row) => row.status !== 'archived' ? (
-                        <>
-                            <AppButton variant="ghost" size="sm" icon={<IconEdit size={13} />} onClick={() => openEdit(row)} disabled={busy}>
-                                Edit
-                            </AppButton>
-                            <AppButton variant="ghost" size="sm" icon={<IconArchive size={13} />} disabled={busy} onClick={() => {
-                                if (!management.read().operation) management.update({ archiveTarget: row, archiveFailure: '', conflict: '' });
-                            }}>
-                                Archive
-                            </AppButton>
-                        </>
-                    ) : null}
+            <Tools
+                ariaLabel="Managed resource filters"
+                search={draft.q}
+                searchLabel="Search"
+                searchPlaceholder="Search title or topic"
+                onSearch={(q) => {
+                    if (management.read().operation) return;
+                    setDraft((current) => ({ ...current, q }));
+                    if (!q && filters.q) {
+                        const cleared = clearTrainingSearch(filters, draft);
+                        clearDraftRef.current = { key: JSON.stringify(cleared.applied), draft: cleared.draft };
+                        commit(cleared.applied);
+                    }
+                }}
+                filters={[
+                    {
+                        type: 'select',
+                        key: 'type',
+                        label: 'Type',
+                        value: draft.type,
+                        options: TYPE_OPTIONS,
+                        disabled: busy,
+                        onChange: (type) => setDraft((current) => ({ ...current, type })),
+                    },
+                    {
+                        type: 'select',
+                        key: 'status',
+                        label: 'Status',
+                        value: draft.status,
+                        options: FILTER_STATUS_OPTIONS,
+                        disabled: busy,
+                        onChange: (status) => setDraft((current) => ({ ...current, status })),
+                    },
+                ]}
+                actions={(
+                    <>
+                        <Button label="Apply filters" disabled={busy} onClick={apply} />
+                        <Button label="Refresh" variant="ghost" disabled={busy || loading} onClick={refreshResources} />
+                        {activeFilterCount ? <Button label="Clear filters" variant="ghost" disabled={busy} onClick={clearFilters} /> : null}
+                    </>
+                )}
+            />
+            {JSON.stringify(draft) !== filterKey ? (
+                <p className="ax-focus-help" role="status">Filters have changed. Apply them to update the resources.</p>
+            ) : null}
+            {query.backgroundError ? (
+                <Banner
+                    tone="danger"
+                    title="Resources could not refresh"
+                    body="Previously loaded resources remain visible."
+                    action={<Button label="Retry resources" variant="ghost" disabled={busy} onClick={refreshResources} />}
                 />
+            ) : null}
+
+            <section className="ax-section" aria-labelledby="training-catalogue-title">
+                <h2 id="training-catalogue-title" className="ax-section-title">All resources</h2>
+                <p className="ax-section-sub">
+                    {error ? 'Resource count unavailable' : !query.data
+                        ? 'Loading resources…'
+                        : `${result.pagination.total.toLocaleString('en-IN')} ${result.pagination.total === 1 ? 'resource' : 'resources'}`}
+                </p>
+
+                {error ? (
+                    <Banner
+                        tone="danger"
+                        title="Could not load resources"
+                        body={String(error.message || error || 'Could not load training resources. Try again.')}
+                        action={<Button label="Try again" variant="ghost" disabled={busy} onClick={refreshResources} />}
+                    />
+                ) : loading && !query.data ? (
+                    <SkeletonRows count={6} />
+                ) : !result.data.length ? (
+                    <EmptyState
+                        title={activeFilterCount ? 'No matching resources' : 'No resources yet'}
+                        body={activeFilterCount
+                            ? 'Try clearing a filter or searching with a different title or topic.'
+                            : 'Add the first Drive video, PDF, Google Doc or Google Slides resource.'}
+                        action={!activeFilterCount
+                            ? <Button label="Add resource" size="sm" disabled={busy} onClick={openCreate} />
+                            : <Button label="Clear filters" variant="ghost" disabled={busy} onClick={clearFilters} />}
+                    />
+                ) : (
+                    <>
+                        <RecordList items={items} empty="No resources yet" />
+                        <Pager
+                            page={result.pagination.page || page}
+                            pages={result.pagination.pages || 0}
+                            records={result.pagination.total || 0}
+                            recordLabel="Records"
+                            onGo={setPage}
+                        />
+                    </>
+                )}
             </section>
 
-            <FormDrawer
+            <Drawer
                 open={Boolean(drawerMode)}
-                className="training-resource-drawer"
                 title={drawerMode === 'create' ? 'Add Resource' : 'Edit Resource'}
                 sub={drawerMode === 'create'
                     ? 'Paste a shared Drive link, verify it, then add the staff-facing details.'
@@ -608,65 +597,72 @@ function TrainingManagement({ actorKey }) {
                 discardMessage="Your unsaved resource details will be lost."
                 discardConfirmLabel="Discard changes"
                 discardCancelLabel="Keep editing"
-                initialFocusRef={drawerMode === 'create' ? driveLinkInputRef : titleInputRef}
-                fallbackFocusRef={addResourceButtonRef}
                 footer={({ requestClose }) => (
-                    <div className="entity-form-foot training-resource-foot">
-                        <span
-                            className={`training-resource-foot__hint ${submitAttempted && hasVisibleFormErrors ? 'is-error' : ''}`}
-                            role="status"
-                        >
+                    <>
+                        <p className={`ax-muted${submitAttempted && hasVisibleFormErrors ? ' ax-training-foot-error' : ''}`} role="status">
                             {footerHint}
-                        </span>
-                        <div className="entity-form-foot__actions">
-                            <AppButton variant="ghost" onClick={requestClose} disabled={busy}>Cancel</AppButton>
-                            <AppButton
-                                type="submit"
-                                form="training-resource-form"
-                                loading={saving}
-                                disabled={busy || Boolean(conflict) || selected?.status === 'archived' || (drawerMode === 'create' && !validatedFile)}
-                                icon={<IconCheck size={14} />}
-                            >
-                                {saveLabel}
-                            </AppButton>
-                        </div>
-                    </div>
+                        </p>
+                        <Button label="Cancel" variant="ghost" disabled={busy} onClick={requestClose} />
+                        <Button
+                            label={saving ? 'Saving…' : saveLabel}
+                            disabled={busy || Boolean(conflict) || selected?.status === 'archived' || (drawerMode === 'create' && !validatedFile)}
+                            onClick={() => document.getElementById('training-resource-form')?.requestSubmit()}
+                        />
+                    </>
                 )}
             >
-                <form id="training-resource-form" className="training-drawer-form" onSubmit={submitResourceForm} noValidate>
-                    {formFailure && <div ref={failureRef} className="training-library-refresh-error" role="alert" tabIndex={-1}>{formFailure}</div>}
-                    {conflict === 'edit' && <section className="training-resource-review" aria-label="Review changed resource">
-                        <p>This resource changed after you opened it. Your draft is retained. Review its latest details before saving.</p>
-                        {!latestResource ? <AppButton variant="secondary" loading={operation === 'review'} onClick={reviewResource}>Load latest details</AppButton> : <>
-                            <dl>
-                                <div><dt>Latest title</dt><dd>{latestResource.title}</dd></div>
-                                <div><dt>Latest topic</dt><dd>{latestResource.topic}</dd></div>
-                                <div><dt>Latest description</dt><dd>{latestResource.description || 'No description'}</dd></div>
-                                <div><dt>Latest availability</dt><dd>{statusLabel(latestResource.status)}</dd></div>
-                            </dl>
-                            {latestResource.status === 'archived' ? <p>This resource is archived and cannot be edited. Your draft remains visible for reference.</p> : <div className="training-resource-review__actions">
-                                <AppButton variant="secondary" onClick={() => acceptLatest(false)}>Use latest details</AppButton>
-                                <AppButton onClick={() => acceptLatest(true)}>Keep my changes</AppButton>
-                            </div>}
-                        </>}
-                    </section>}
-                    {drawerMode === 'create' ? (
-                        <section className="training-resource-step" aria-labelledby="training-source-step-title">
-                            <header className="training-resource-step__head">
-                                <span className="training-resource-step__index" aria-hidden>1</span>
-                                <div>
-                                    <h4 id="training-source-step-title">Choose source file</h4>
-                                    <p>Videos, PDFs, Google Docs and Google Slides are supported.</p>
-                                </div>
-                            </header>
+                <form id="training-resource-form" className="ax-stack" onSubmit={submitResourceForm} noValidate>
+                    {formFailure ? (
+                        <div ref={failureRef} tabIndex={-1}>
+                            <Banner tone="danger" title="Could not save" body={formFailure} />
+                        </div>
+                    ) : null}
+                    {conflict === 'edit' ? (
+                        <section className="ax-stack" aria-label="Review changed resource">
+                            <Banner
+                                tone="warning"
+                                title="Resource changed"
+                                body="This resource changed after you opened it. Your draft is retained. Review its latest details before saving."
+                            />
+                            {!latestResource ? (
+                                <Button
+                                    label={operation === 'review' ? 'Loading…' : 'Load latest details'}
+                                    variant="ghost"
+                                    disabled={busy}
+                                    onClick={reviewResource}
+                                />
+                            ) : (
+                                <>
+                                    <dl className="ax-training-review">
+                                        <div><dt>Latest title</dt><dd>{latestResource.title}</dd></div>
+                                        <div><dt>Latest topic</dt><dd>{latestResource.topic}</dd></div>
+                                        <div><dt>Latest description</dt><dd>{latestResource.description || 'No description'}</dd></div>
+                                        <div><dt>Latest availability</dt><dd>{statusLabel(latestResource.status)}</dd></div>
+                                    </dl>
+                                    {latestResource.status === 'archived' ? (
+                                        <p className="ax-muted">This resource is archived and cannot be edited. Your draft remains visible for reference.</p>
+                                    ) : (
+                                        <div className="ax-inline-actions">
+                                            <Button label="Use latest details" variant="ghost" onClick={() => acceptLatest(false)} />
+                                            <Button label="Keep my changes" onClick={() => acceptLatest(true)} />
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </section>
+                    ) : null}
 
+                    {drawerMode === 'create' ? (
+                        <section className="ax-stack" aria-labelledby="training-source-step-title">
+                            <h4 id="training-source-step-title" className="ax-section-title">Choose source file</h4>
+                            <p className="ax-muted">Videos, PDFs, Google Docs and Google Slides are supported.</p>
                             {validatedFile ? (
                                 <SourceFileSummary file={validatedFile} onChange={busy ? undefined : changeDriveLink} />
                             ) : (
-                                <div className="training-link-entry">
-                                    <AppInput
-                                        ref={driveLinkInputRef}
+                                <FieldGrid>
+                                    <TextField
                                         id="training-resource-driveLink"
+                                        inputRef={driveLinkInputRef}
                                         maxLength={TRAINING_FORM_LIMITS.driveLink}
                                         label="Drive share link"
                                         value={form.driveLink}
@@ -676,56 +672,38 @@ function TrainingManagement({ actorKey }) {
                                         type="url"
                                         inputMode="url"
                                         autoCapitalize="none"
-                                        autoCorrect="off"
                                         required
                                         disabled={busy}
+                                        help="General access must be Anyone with the link (Viewer)."
                                     />
-                                    <div className="training-link-entry__support">
-                                        <span className="training-link-rule">
-                                            <IconInfo size={14} aria-hidden />
-                                            General access must be Anyone with the link (Viewer).
-                                        </span>
-                                        <AppButton
-                                            variant="secondary"
+                                    <div className="ax-inline-actions">
+                                        <Button
+                                            label={validating ? 'Verifying…' : 'Verify link'}
+                                            variant="ghost"
                                             size="sm"
                                             onClick={validateDriveLink}
-                                            loading={validating}
                                             disabled={!form.driveLink.trim() || busy}
-                                            icon={<IconCheckCircle size={14} />}
-                                        >
-                                            Verify link
-                                        </AppButton>
+                                        />
                                     </div>
-                                </div>
+                                </FieldGrid>
                             )}
                         </section>
                     ) : (
-                        <section className="training-resource-step" aria-labelledby="training-source-step-title">
-                            <header className="training-resource-step__head">
-                                <span className="training-resource-step__index is-locked" aria-hidden><IconLock size={14} /></span>
-                                <div>
-                                    <h4 id="training-source-step-title">Source file</h4>
-                                    <p>Source files stay locked so engagement history remains accurate.</p>
-                                </div>
-                            </header>
+                        <section className="ax-stack" aria-labelledby="training-source-step-title">
+                            <h4 id="training-source-step-title" className="ax-section-title">Source file</h4>
+                            <p className="ax-muted">Source files stay locked so engagement history remains accurate.</p>
                             <SourceFileSummary file={validatedFile || selected} locked />
                         </section>
                     )}
 
                     {showResourceDetails ? (
-                        <section className="training-resource-step training-resource-step--details" aria-labelledby="training-details-step-title">
-                            <header className="training-resource-step__head">
-                                <span className="training-resource-step__index" aria-hidden>2</span>
-                                <div>
-                                    <h4 id="training-details-step-title">Resource details</h4>
-                                    <p>Use clear details so staff can find the right material quickly.</p>
-                                </div>
-                            </header>
-
-                            <div className="training-resource-form-grid">
-                                <AppInput
-                                    ref={titleInputRef}
+                        <section className="ax-stack" aria-labelledby="training-details-step-title">
+                            <h4 id="training-details-step-title" className="ax-section-title">Resource details</h4>
+                            <p className="ax-muted">Use clear details so staff can find the right material quickly.</p>
+                            <FieldGrid>
+                                <TextField
                                     id="training-resource-title"
+                                    inputRef={titleInputRef}
                                     maxLength={TRAINING_FORM_LIMITS.title}
                                     label="Title"
                                     value={form.title}
@@ -735,7 +713,7 @@ function TrainingManagement({ actorKey }) {
                                     required
                                     disabled={busy}
                                 />
-                                <AppInput
+                                <TextField
                                     id="training-resource-topic"
                                     maxLength={TRAINING_FORM_LIMITS.topic}
                                     label="Topic"
@@ -746,60 +724,56 @@ function TrainingManagement({ actorKey }) {
                                     required
                                     disabled={busy}
                                 />
-                            </div>
-                            <AppTextarea
-                                id="training-resource-description"
-                                maxLength={TRAINING_FORM_LIMITS.description}
-                                error={formErrors.description}
-                                label="Description"
-                                value={form.description}
-                                onChange={(value) => updateForm('description', value)}
-                                placeholder="Briefly explain what staff will learn"
-                                rows={4}
-                                disabled={busy}
-                            />
-                            {availableFormStatusOptions.length > 1 ? (
-                                <AppDropdown
-                                    id="training-resource-status"
-                                    error={formErrors.status}
-                                    label="Availability"
-                                    hint={form.status === 'published'
-                                        ? 'Visible to all internal staff as soon as you save.'
-                                        : 'Hidden from staff until you publish it.'}
-                                    value={form.status}
-                                    onChange={(value) => updateForm('status', value)}
-                                    options={availableFormStatusOptions}
-                                    searchable={false}
-                                    allowClear={false}
+                                <TextAreaField
+                                    id="training-resource-description"
+                                    label="Description"
+                                    value={form.description}
+                                    onChange={(value) => updateForm('description', value)}
+                                    error={formErrors.description}
+                                    placeholder="Briefly explain what staff will learn"
+                                    rows={4}
                                     disabled={busy}
                                 />
-                            ) : (
-                                <div className="training-readonly-status">
-                                    <span className="app-field__label">Availability</span>
-                                    <div>
-                                        <span className="training-status training-status--published">Published</span>
-                                        <p>Archive this resource from the list if it should no longer be visible.</p>
+                                {availableFormStatusOptions.length > 1 ? (
+                                    <SelectField
+                                        label="Availability"
+                                        value={form.status}
+                                        onChange={(value) => updateForm('status', value)}
+                                        options={availableFormStatusOptions}
+                                        error={formErrors.status}
+                                        disabled={busy}
+                                        help={form.status === 'published'
+                                            ? 'Visible to all internal staff as soon as you save.'
+                                            : 'Hidden from staff until you publish it.'}
+                                    />
+                                ) : (
+                                    <div className="ax-stack">
+                                        <span className="ax-field-label">Availability</span>
+                                        <span className="ax-list-meta" style={{ color: 'var(--success)' }}>Published</span>
+                                        <p className="ax-muted">Archive this resource from the list if it should no longer be visible.</p>
                                     </div>
-                                </div>
-                            )}
+                                )}
+                            </FieldGrid>
                         </section>
                     ) : null}
                 </form>
-            </FormDrawer>
+            </Drawer>
 
             <ConfirmDialog
                 open={Boolean(archiveTarget)}
                 title="Archive Training Resource?"
-                message={archiveTarget ? <>
-                    This will remove “{archiveTarget.title}” from the staff library while keeping its engagement history.
-                    {archiveFailure && <span className="training-archive-failure" role="alert">{archiveFailure}</span>}
-                </> : ''}
+                message={archiveTarget ? (
+                    <>
+                        This will remove “{archiveTarget.title}” from the staff library while keeping its engagement history.
+                        {archiveFailure ? <span className="ax-training-foot-error" role="alert">{archiveFailure}</span> : null}
+                    </>
+                ) : ''}
                 confirmLabel={conflict === 'archive' ? 'Review latest resource' : 'Archive resource'}
                 tone="danger"
                 busy={archiving}
                 onConfirm={conflict === 'archive' ? reviewResource : archiveResource}
                 onCancel={() => { if (!management.read().operation) management.update({ archiveTarget: null, archiveFailure: '', conflict: '' }); }}
             />
-        </PageContainer>
+        </Surface>
     );
 }

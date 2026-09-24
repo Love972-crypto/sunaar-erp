@@ -26,12 +26,12 @@ const responseHarness = () => {
 
 const fixedPageCases = [
     { page: 1, perPage: undefined, offset: 0 },
-    { page: 2, perPage: 10, offset: 15 },
-    { page: 3, perPage: 50, offset: 30 },
-    { page: 4, perPage: 200, offset: 45 },
+    { page: 2, perPage: 10, offset: 50 },
+    { page: 3, perPage: 50, offset: 100 },
+    { page: 4, perPage: 200, offset: 150 },
 ];
 
-test('training resource register fixes omitted, small, and large page-size requests at 15', async () => {
+test('training resource register fixes omitted, small, and large page-size requests at 50', async () => {
     const originalQuery = pool.query;
     const originalConnect = pool.connect;
     const calls = [];
@@ -77,9 +77,9 @@ test('training resource register fixes omitted, small, and large page-size reque
                 data: [],
                 pagination: {
                     page: expected.page,
-                    perPage: 15,
+                    perPage: 50,
                     total: 123,
-                    pages: 9,
+                    pages: 3,
                 },
             });
 
@@ -88,7 +88,7 @@ test('training resource register fixes omitted, small, and large page-size reque
             const dataCall = calls.find(({ sql }) =>
                 /FROM training\.content_items/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.deepEqual(countCall.params, ['%Demo%', 'video']);
-            assert.deepEqual(dataCall.params, ['%Demo%', 'video', 15, expected.offset]);
+            assert.deepEqual(dataCall.params, ['%Demo%', 'video', 50, expected.offset]);
         }
         assert.deepEqual(transactionCalls, fixedPageCases.flatMap(() => ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']));
     } finally {
@@ -97,7 +97,7 @@ test('training resource register fixes omitted, small, and large page-size reque
     }
 });
 
-test('training session details fix omitted, small, and large page-size requests at 15', async () => {
+test('training session details fix omitted, small, and large page-size requests at 50', async () => {
     const originalQuery = pool.query;
     const originalConnect = pool.connect;
     const calls = [];
@@ -124,7 +124,13 @@ test('training session details fix omitted, small, and large page-size requests 
             throw new Error(`Unexpected SQL in training session pagination test: ${sql}`);
         };
 
-        for (const expected of fixedPageCases) {
+        /* Session details clamp a past-the-end page onto the last page (3 of 3). */
+        for (const expected of [
+            { page: 1, perPage: undefined, responsePage: 1, offset: 0 },
+            { page: 2, perPage: 10, responsePage: 2, offset: 50 },
+            { page: 3, perPage: 50, responsePage: 3, offset: 100 },
+            { page: 4, perPage: 200, responsePage: 3, offset: 100 },
+        ]) {
             calls.length = 0;
             const query = { from, to, page: String(expected.page) };
             if (expected.perPage !== undefined) query.perPage = String(expected.perPage);
@@ -136,10 +142,10 @@ test('training session details fix omitted, small, and large page-size requests 
             assert.deepEqual(state.body, {
                 data: [],
                 pagination: {
-                    page: expected.page,
-                    perPage: 15,
+                    page: expected.responsePage,
+                    perPage: 50,
                     total: 123,
-                    pages: 9,
+                    pages: 3,
                 },
             });
 
@@ -148,7 +154,7 @@ test('training session details fix omitted, small, and large page-size requests 
             const dataCall = calls.find(({ sql }) =>
                 /SELECT\s+es\.id,/i.test(sql) && /LIMIT \$\d+ OFFSET \$\d+/i.test(sql));
             assert.deepEqual(countCall.params, [from, to]);
-            assert.deepEqual(dataCall.params, [from, to, 15, expected.offset]);
+            assert.deepEqual(dataCall.params, [from, to, 50, expected.offset]);
         }
         assert.deepEqual(transactionCalls, fixedPageCases.flatMap(() => ['BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY', 'COMMIT', 'release']));
     } finally {

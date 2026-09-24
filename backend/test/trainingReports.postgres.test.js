@@ -76,15 +76,15 @@ test('IST boundaries, historical showroom snapshots and source filters select th
     assert.equal(none.summary.kpis.sessions, 0); assert.equal(none.sessions.pagination.total, 0);
 });
 
-test('fixed15 service paging clamps fractional and excessive requests to a real last page', { skip: disposable.skip }, async () => {
+test('fixed50 service paging clamps fractional and excessive requests to a real last page', { skip: disposable.skip }, async () => {
     for (let id = 3; id <= 17; id++) await insertSession(pool, id);
     const last = await listTrainingReportSessions({ ...range, page: 999999999999999, perPage: 1 });
-    assert.deepEqual(last.pagination, { page: 2, perPage: 15, total: 17, pages: 2 });
-    assert.deepEqual(last.data.map(row => row.sessionId), [2, 1]);
+    assert.deepEqual(last.pagination, { page: 1, perPage: 50, total: 17, pages: 1 });
+    assert.equal(last.data.length, 17);
     const fractional = await listTrainingReportSessions({ ...range, page: 1.5, perPage: 100 });
-    assert.equal(fractional.pagination.page, 1); assert.equal(fractional.data.length, 15);
+    assert.equal(fractional.pagination.page, 1); assert.equal(fractional.data.length, 17);
     const empty = await listTrainingReportSessions({ ...range, page: 3, q: 'No match' });
-    assert.deepEqual(empty.pagination, { page: 1, perPage: 15, total: 0, pages: 1 });
+    assert.deepEqual(empty.pagination, { page: 1, perPage: 50, total: 0, pages: 1 });
 });
 
 // Commit a real independent writer between this response's first and later

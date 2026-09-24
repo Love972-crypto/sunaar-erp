@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+﻿import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import pg from 'pg';
@@ -21,7 +21,7 @@ before(async () => {
     assert.equal(identity.rows[0].db, disposable.database);
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
         CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY, code text NOT NULL UNIQUE, name text, is_active boolean NOT NULL, active_since date);
-        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
         CREATE SCHEMA IF NOT EXISTS collections;
         CREATE TABLE IF NOT EXISTS collections.daily_performance(_branch_id int, store_code text);`);
     await pool.query(await fs.readFile(new URL('../db/sales-schema.sql', import.meta.url), 'utf8'));

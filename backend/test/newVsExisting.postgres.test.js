@@ -1,4 +1,4 @@
-/* OB-22 — new vs existing customer business, on real PostgreSQL.
+﻿/* OB-22 â€” new vs existing customer business, on real PostgreSQL.
  *
  * Owner decision, 20-Sep-2026 (OWNER_DECISIONS_2026-09-14.md, eleventh batch):
  * how much of a period's sales and Kitty came from NEW customers and how much
@@ -32,7 +32,7 @@
  *   - the viewer's C360 scope decides the showrooms, and the role whose scope
  *     is per-customer is refused rather than given a partial showroom figure;
  *     a viewer who cannot see the whole firm is told so beside the basis;
- *   - the page is the canonical fixed 15, and the filter and the sort are the
+ *   - the page is the canonical fixed 50, and the filter and the sort are the
  *     server's.
  */
 import test, { before, after } from 'node:test';
@@ -80,7 +80,7 @@ before(async () => {
     process.env.SALES_HISTORY_START = '2024-01-01';
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
         CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date);
-        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE`);
+        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE`);
     for (const file of ['sales-schema.sql', 'payments-schema.sql', 'payments-views.sql', 'crm-schema.sql', 'kitty-schema.sql'])
         await pool.query(await fs.readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     await pool.query('CREATE TABLE IF NOT EXISTS sales.transactions_fixture PARTITION OF sales.transactions DEFAULT');
@@ -269,9 +269,9 @@ test('PG: the roster is active-only, and the C360 scope decides the showrooms', 
     });
 });
 
-test('PG: the page is the fixed 15, and the filter and the sort are the server\'s', { skip }, async () => {
+test('PG: the page is the fixed 50, and the filter and the sort are the server\'s', { skip }, async () => {
     const report = await newVsExistingSummary({ user: superAdmin, ...WINDOW, groupBy: 'branch', sortBy: 'label_asc' });
-    assert.equal(report.perPage, 15);
+    assert.equal(report.perPage, 50);
     assert.equal(report.pages, 1);
     assert.deepEqual(report.rows.map((row) => row.label), ['AA', 'BB']);
     const desc = await newVsExistingSummary({ user: superAdmin, ...WINDOW, groupBy: 'branch', sortBy: 'value_desc' });

@@ -1,4 +1,4 @@
-/* W1-08 — Targets and Kitty config guards.
+﻿/* W1-08 â€” Targets and Kitty config guards.
    A save that does not carry the configuration the page loaded must never
    replace (DELETE) saved rows: 422 without config, 409 on a stale version or
    Kitty fingerprint, 400 naming the row for a value that is not a number.
@@ -76,7 +76,7 @@ before(async () => {
         await pool.query(statement[0]);
     }
     await pool.query(`ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS active_since date;
-        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
+        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
     await pool.query(await fs.readFile(new URL('../db/targets-schema.sql', import.meta.url), 'utf8'));
     await pool.query(await fs.readFile(new URL('../db/kitty-schema.sql', import.meta.url), 'utf8'));
     await pool.query('CREATE SCHEMA IF NOT EXISTS audit');
@@ -91,7 +91,7 @@ after(async () => {
     await disposable.close();
 });
 
-/* ───────────────────────── PostgreSQL ───────────────────────── */
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('PG: staff incentive save without the loaded config is refused before any delete; a stale version is 409 with rows unchanged', { skip }, async () => {
     const month = '2001-01', staff_class = 'store_manager';
@@ -249,7 +249,7 @@ test('PG: a non-numeric showroom target is refused naming the row and deletes no
         { branch_id: 1, head_slug: 'diamond', method: 'ratio_of_total_sale', param: 'nine' },
     ] } });
     assert.equal(invalid.status, 400);
-    assert.deepEqual(invalid.body, { message: 'Row 2 (showroom 1 · diamond): target value must be a number.', code: 'INVALID_TARGET_INPUT',
+    assert.deepEqual(invalid.body, { message: 'Row 2 (showroom 1 Â· diamond): target value must be a number.', code: 'INVALID_TARGET_INPUT',
         row: 2, branch_id: 1, head_slug: 'diamond', field: 'param' });
     for (const param of [Infinity, true, { value: 5 }, '1e999', '12abc']) {
         const reply = await call(saveStore, { body: { month, rows: [{ branch_id: 1, head_slug: 'sale', param }] } });
@@ -343,7 +343,7 @@ test('PG: Kitty cut-offs need the loaded fingerprint; a stale one is 409 and the
     }
     assert.deepEqual(await readCutoffs(), saved);
 
-    // OQ-16: numeric values keep today's clamp (blank or 0 → default, below 1 → 1, 7.5 → 7), and the reply lists each one.
+    // OQ-16: numeric values keep today's clamp (blank or 0 â†’ default, below 1 â†’ 1, 7.5 â†’ 7), and the reply lists each one.
     const clamped = await call(saveConfig, { body: { month, same: '', perScheme: [
         { scheme_name: 'BDN 20', prematured_inst_no: 0 },
         { scheme_name: 'YGS 12', prematured_inst_no: 7.5 },
@@ -376,7 +376,7 @@ test('PG: Kitty cut-offs need the loaded fingerprint; a stale one is 409 and the
     assert.equal((await readCutoffs()).length, 1);
 });
 
-/* ───────────────────────── stubbed database ───────────────────────── */
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ stubbed database â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('config saves that do not carry the loaded configuration are 422 before any database call', async () => {
     const calls = await withoutDatabase(async () => {
@@ -424,7 +424,7 @@ test('non-numeric target, incentive and scoring inputs are refused naming the ro
         };
         await expect400(saveStore, { rows: [{ branch_id: 1, head_slug: 'sale', param: 10 }, { branch_id: 1, head_slug: 'diamond', param: Number.NaN }] },
             { code: 'INVALID_TARGET_INPUT', row: 2, branch_id: 1, head_slug: 'diamond', field: 'param' });
-        await expect400(saveStore, { rows: [{ branch_id: 1, head_slug: 'sale', param: 1e12 }] }, { message: 'Row 1 (showroom 1 · sale): target value is too large.' });
+        await expect400(saveStore, { rows: [{ branch_id: 1, head_slug: 'sale', param: 1e12 }] }, { message: 'Row 1 (showroom 1 Â· sale): target value is too large.' });
         await expect400(saveStore, { rows: ['sale'] }, { message: 'Row 1 is not a showroom target row.' });
         await expect400(saveRso, { rows: [{ emp_code: '301', salary: {} }] }, { row: 1, emp_code: '301', field: 'salary' });
         await expect400(saveRso, { rows: [{ emp_code: '301', salary: 1, heads: { sale: 6 } }] }, { field: 'heads' });
@@ -555,8 +555,8 @@ test('Kitty backfill validates the range before anything starts', async () => {
         const [year, month] = now.split('-').map(Number);
         const next = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
         for (const [body, message] of [
-            [{ fromMonth: '2026-13', toMonth: '2026-01' }, 'Invalid month range — use YYYY-MM.'],
-            [{ fromMonth: '0000-01', toMonth: '0000-02' }, 'Invalid month range — use YYYY-MM.'],
+            [{ fromMonth: '2026-13', toMonth: '2026-01' }, 'Invalid month range â€” use YYYY-MM.'],
+            [{ fromMonth: '0000-01', toMonth: '0000-02' }, 'Invalid month range â€” use YYYY-MM.'],
             [{ fromMonth: '2025-06', toMonth: '2025-05' }, 'The From month must be on or before the To month.'],
             [{ fromMonth: now, toMonth: next }, 'Backfill months cannot be in the future.'],
             [{ fromMonth: '2023-01', toMonth: '2025-01' }, 'Backfill at most 24 months at a time (this range is 25 months).'],

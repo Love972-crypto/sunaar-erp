@@ -14,9 +14,8 @@ import paymentFixture from './figma-payments.json';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/daily-ledger.css';
 import '../../src/styles/auth.css';
-import '../../src/styles/shell.css';
+import '../../src/anvatrix/legacy-controls.css';
 import '../../src/styles/sales-overview.css';
 
 const user = { id: 999999, role: 'super_admin', account_type: 'admin', full_name: 'Synthetic Design Fixture' };

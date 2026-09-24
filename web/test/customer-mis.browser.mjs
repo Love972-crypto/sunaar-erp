@@ -4,7 +4,7 @@
  * segment filters and their chips (CRM-24), the lazily loaded breakdown,
  * Kitty and unlinked-bill sections (CRM-22, CRM-24), a full multi-page CSV
  * export with metadata rows (CRM-25) that reads BOUNDED export pages rather
- * than looping the screen's fixed 15 (GAP-07), the "Closed showroom" label (W2-04),
+ * than looping the screen's fixed 50 (GAP-07), the "Closed showroom" label (W2-04),
  * the "Never purchased" / "History unknown" history-age filters (U214) and
  * no page overflow from 360 to 1920 px.
  *
@@ -24,15 +24,15 @@ const evidenceDir = process.env.SUNAAR_QA_EVIDENCE_DIR ? path.resolve(process.en
 const report = { fixtureOnly: true, checks: [], pageErrors: [], requests: [], unexpectedWrites: [] };
 
 const user = { id: 999997, role: 'super_admin', account_type: 'admin', full_name: 'MIS QA Fixture', role_display: 'Super Admin' };
-const emptyEnvelope = { rows: [], total: 0, pages: 0, page: 1, perPage: 15 };
+const emptyEnvelope = { rows: [], total: 0, pages: 0, page: 1, perPage: 50 };
 
 const TOTAL_CUSTOMERS = 40;
 const SEGMENT_CUSTOMERS = 4;
 /* SALES_HISTORY_START as the service reports it (U214). null = not configured,
    so "Never purchased" must stay disabled; step 7 configures it. */
 let historyStart = null;
-/* 20 showrooms, so Showroom Coverage has two pages of the canonical 15. */
-const SHOWROOMS = Array.from({ length: 20 }, (_, index) => {
+/* 55 showrooms, so Showroom Coverage has two pages of the canonical 50. */
+const SHOWROOMS = Array.from({ length: 55 }, (_, index) => {
     const n = index + 1;
     return {
         branch_id: n, code: `S${String(n).padStart(2, '0')}`, name: `Synthetic showroom ${n}`,
@@ -59,7 +59,7 @@ const summary = {
     repeat_customers: 12, verified_new_customers: null,
 };
 /* GAP-07: the fixture answers the way the service does. The screen list keeps
-   the operational fixed 15; ?export=1 gets the bounded export page (clamped at
+   the operational fixed 50; ?export=1 gets the bounded export page (clamped at
    MIS_EXPORT_PAGE_SIZE, matching backend EXPORT_PAGE_SIZE), and a later export
    page carries its ROWS ONLY — summary and showrooms are null, never an
    empty object that would read as zeros. */
@@ -71,7 +71,7 @@ const misResponse = (params) => {
     const asked = Number(params.get('perPage'));
     const perPage = exporting
         ? Math.min(Number.isFinite(asked) && asked > 0 ? Math.trunc(asked) : MIS_EXPORT_PAGE_SIZE, MIS_EXPORT_PAGE_SIZE)
-        : 15;
+        : 50;
     const segmented = Boolean(params.get('minPeriodBills') || params.get('minPeriodNet'));
     const total = segmented ? SEGMENT_CUSTOMERS : TOTAL_CUSTOMERS;
     const first = (page - 1) * perPage + 1;
@@ -164,7 +164,7 @@ const unlinkedResponse = () => ({
         { unique_bill_id: '2024/7/U1', branch_id: 7, invoice_no: 'U1', purchase_date: '2024-06-21', last_movement: '2024-06-21', gross_amount: '500.00', return_amount: '0.00', net_amount: '500.00', link_state: 'unlinked' },
         { unique_bill_id: '2024/7/A2', branch_id: 7, invoice_no: 'A2', purchase_date: '2024-06-22', last_movement: '2024-06-22', gross_amount: '500.00', return_amount: '0.00', net_amount: '500.00', link_state: 'ambiguous' },
     ],
-    total: 5, page: 1, perPage: 15, pages: 1,
+    total: 5, page: 1, perPage: 50, pages: 1,
     summary: { unlinked_bills: 3, ambiguous_bills: 2, manually_linked_bills: 2, manually_unlinked_bills: 1,
         gross_amount: '1000.00', return_amount: '0.00', net_amount: '1000.00' },
     range: { from: '2024-06-01', to: '2024-06-30' }, filters: {}, timezone: 'Asia/Kolkata',
@@ -230,7 +230,7 @@ try {
             report.requests.push({ endpoint: 'unlinked', ...Object.fromEntries(url.searchParams) });
             data = unlinkedResponse();
         } else if (endpoint === '/crm/customer-mis/bills') {
-            data = { rows: [], total: 0, page: 1, perPage: 15, pages: 0 };
+            data = { rows: [], total: 0, page: 1, perPage: 50, pages: 0 };
         } else if (endpoint.startsWith('/crm/customer/')) {
             data = profile(decodeURIComponent(endpoint.slice('/crm/customer/'.length)));
         }
@@ -373,7 +373,7 @@ try {
     report.checks.push({ step: 'breakdown dimensions and Kitty MIS load lazily, ledger stays unavailable', status: 'pass' });
 
     /* 6. The export fetches every page and prepends the metadata block.
-          GAP-07: it must NOT loop the screen's fixed-15 page. This report's
+          GAP-07: it must NOT loop the screen's fixed-50 page. This report's
           page read rebuilds every customer's history over all available
           history, so one request per fifteen customers repeated that aggregate
           thousands of times and the file could never be produced. */
@@ -407,18 +407,18 @@ try {
     assert.ok(misRequests.slice(0, misRequestsBeforeExport).every((entry) => entry.export === undefined),
         'no screen read is ever marked as an export');
     const exportPageSize = Number(exportRequests[0].perPage);
-    assert.equal(exportPageSize, MIS_EXPORT_PAGE_SIZE, 'the export asks for the bounded export page, not 15');
+    assert.equal(exportPageSize, MIS_EXPORT_PAGE_SIZE, 'the export asks for the bounded export page, not 50');
     assert.ok(exportRequests.every((entry) => Number(entry.perPage) === exportPageSize));
-    assert.ok(exportRequests.length < Math.ceil(TOTAL_CUSTOMERS / 15),
-        `the export made ${exportRequests.length} reads, fewer than the ${Math.ceil(TOTAL_CUSTOMERS / 15)} a fixed-15 loop needs`);
+    assert.ok(exportRequests.length < Math.ceil(TOTAL_CUSTOMERS / 50),
+        `the export made ${exportRequests.length} reads, fewer than the ${Math.ceil(TOTAL_CUSTOMERS / 50)} a fixed-50 loop needs`);
     assert.equal(exportRequests.length, Math.ceil(TOTAL_CUSTOMERS / exportPageSize));
     /* The figure that decides whether the file can ever be produced: at this
-       page size a 50,000-customer base costs 50 reads, against 3,334 at fifteen. */
+       page size a 50,000-customer base costs 50 reads, against 1,000 at fifty. */
     assert.ok(Math.ceil(50000 / exportPageSize) <= 50,
         'the requested page size keeps a real customer base within tens of reads, not thousands');
     report.checks.push({ step: 'export reads bounded pages and writes all rows with metadata', status: 'pass',
         rows: TOTAL_CUSTOMERS, exportRequests: exportRequests.length, exportPageSize,
-        fixedFifteenWouldNeed: Math.ceil(TOTAL_CUSTOMERS / 15) });
+        fixedFiftyWouldNeed: Math.ceil(TOTAL_CUSTOMERS / 50) });
 
     if (evidenceDir) {
         await fs.mkdir(evidenceDir, { recursive: true });

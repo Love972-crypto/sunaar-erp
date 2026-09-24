@@ -71,7 +71,7 @@ test('static: the decided category nav icon set, and no gem/sparkle/ring icons',
 
 test('static: no hex colour in the owned JSX; category and age colour via classes and tokens', async () => {
     for (const file of ['src/pages/sales/VendorTurnDashboard.jsx', 'src/components/Sidebar.jsx', 'src/pages/Dashboard.jsx',
-        'src/pages/training/TrainingViewer.jsx', 'src/components/shared/BrandLoader.jsx']) {
+        'src/pages/training/TrainingViewer.jsx', 'src/anvatrix/Chrome.jsx']) {
         assert.doesNotMatch(await read(file), /#[0-9a-fA-F]{3,8}\b|rgba?\(/, `${file}: no hex/rgb colour`);
     }
     const theme = await read('src/styles/theme.css');
@@ -89,14 +89,16 @@ test('static: no hex colour in the owned JSX; category and age colour via classe
     const vt = await read('src/styles/vendor-turn.css');
     for (const token of ['normal', 'monitor', 'push', 'clearance', 'dead']) assert.match(vt, new RegExp(`--vtx-age-${token}: var\\(--color-age-${token}\\);`));
     assert.doesNotMatch(vt, /\.vtx \.sov-card__toggle/, 'page-scoped toggle override removed');
-    const ledger = await read('src/styles/daily-ledger.css');
-    for (const token of ['gold', 'diamond', 'pjws', 'others']) assert.match(ledger, new RegExp(`var\\(--color-category-${token}\\)`));
+    const ledgerPage = await read('src/pages/stock/DailyLedgerDashboard.jsx');
+    assert.match(ledgerPage, /from '..\/..\/anvatrix\//, 'daily ledger is on Anvatrix');
+    assert.doesNotMatch(ledgerPage, /daily-ledger\.css/, 'daily-ledger.css retired');
 });
 
-test('static: loader is typographic only; CRM tile wording; captions track wiring', async () => {
-    const loader = await read('src/components/shared/BrandLoader.jsx');
-    assert.doesNotMatch(loader, /anvatrix|<img|\.svg|\.png/i, 'no Anvatrix logo in the loader');
-    assert.match(loader, /BrandMark/);
+test('static: boot splash is typographic only; CRM tile wording; captions track wiring', async () => {
+    const splash = await read('src/anvatrix/Chrome.jsx');
+    assert.match(splash, /export function BootSplash/);
+    assert.match(splash, /Sunaar The Jeweller/);
+    assert.doesNotMatch(splash, /brand-loader__ring|<img|\.svg|\.png/i, 'no ring or logo asset in BootSplash');
     const dash = await read('src/pages/Dashboard.jsx');
     /* The CRM quick-access tile that carried this wording was removed with the
        whole 9-tile grid on the owner's 20-Sep answer

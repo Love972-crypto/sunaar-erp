@@ -1,8 +1,8 @@
-/* OB-15 — the Showroom detail page's BILLS section on real PostgreSQL.
+﻿/* OB-15 â€” the Showroom detail page's BILLS section on real PostgreSQL.
  *
  * Owner decision, 20-Sep-2026 (OWNER_DECISIONS_2026-09-14.md, tenth batch):
  * "Add a bills section to the existing Showroom detail page (server-side
- * filters, fixed 15 rows, export = view), then wire the dashboard link to it."
+ * filters, fixed 50 rows, export = view), then wire the dashboard link to it."
  *
  * Runs only against a freshly created, EMPTY loopback database named
  * sunaar_showroom_bills_test_*, given as SHOWROOM_BILLS_TEST_URL, with DB_*
@@ -14,7 +14,7 @@
  *     row carrying the whole bill's value, lines, weights and category count.
  *   - OQ-14: only real sale bills count. A source row with a blank invoice
  *     number is not a bill and is in no total here.
- *   - Fixed 15 rows (PAGINATION_PAGE_SIZE); the caller cannot widen the page.
+ *   - Fixed 50 rows (PAGINATION_PAGE_SIZE); the caller cannot widen the page.
  *   - The filters and the sort are the SERVER's: `q` matches a bill when any
  *     of its lines matches, `bucket` keeps bills that CONTAIN that reporting
  *     bucket, and both keep the WHOLE bill's amount - a filtered list never
@@ -55,7 +55,7 @@ before(async () => {
     assert.equal((await pool.query('SELECT current_database() AS db')).rows[0].db, disposable.database);
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
         CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date);
-        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE`);
+        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE`);
     for (const file of ['sales-schema.sql', 'payments-schema.sql', 'payments-views.sql'])
         await pool.query(await fs.readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     await pool.query('CREATE TABLE IF NOT EXISTS sales.transactions_fixture PARTITION OF sales.transactions DEFAULT');
@@ -79,8 +79,8 @@ before(async () => {
     await line(1, '2026-09-14', 'INV6', 'h', -400, 'gold-plain', { qty: -1 });
     /* A source row with a BLANK invoice number is not a bill (OQ-14). */
     await line(1, '2026-09-15', '', 'z', 9999, 'gold-plain');
-    /* Sixteen filler bills, so the canonical fixed 15 needs a second page. */
-    for (let index = 0; index < 16; index += 1) {
+    /* Fifty-one filler bills so named+fillers exceed one page of 50. */
+    for (let index = 0; index < 51; index += 1) {
         await line(1, '2026-09-20', `F${String(index).padStart(2, '0')}`, `f${index}`, 10 + index, 'gold-plain');
     }
     /* Another showroom, and a closed one, neither of which may leak in. */
@@ -96,9 +96,9 @@ test('PG: one row per BILL, carrying the whole bill, and a blank invoice is no b
     const report = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, sortBy: 'bill_asc', page: 1 });
     assert.equal(report.code, 'AA');
     assert.equal(report.name, 'Showroom A');
-    /* 6 named bills + 16 fillers; the blank-invoice row and the 31-Aug bill are
+    /* 6 named bills + 51 fillers; the blank-invoice row and the 31-Aug bill are
        not in it, and neither is another showroom's. */
-    assert.equal(report.total, 22, 'six named bills and sixteen fillers, nothing else');
+    assert.equal(report.total, 57, 'six named bills and fifty-one fillers, nothing else');
     assert.equal(report.matchedTotals.bills, 22);
     assert.equal(codesOf(report).includes(''), false, 'a blank invoice number is not a bill');
 
@@ -120,20 +120,20 @@ test('PG: one row per BILL, carrying the whole bill, and a blank invoice is no b
     assert.equal(returned.lines, 2);
     assert.equal(returned.returnLines, 1);
     assert.equal(returned.value, 500, '900 sold less 400 returned, in one bill');
-    assert.equal(all.rows.length, 22, 'the export read returns every matching bill in one call');
+    assert.equal(all.rows.length, 57, 'the export read returns every matching bill in one call');
     assert.equal(all.truncated, false);
 });
 
-test('PG: the page is the canonical fixed 15 and the caller cannot widen it', { skip }, async () => {
+test('PG: the page is the canonical fixed 50 and the caller cannot widen it', { skip }, async () => {
     const page1 = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, sortBy: 'bill_asc', page: 1 });
-    assert.equal(page1.perPage, 15);
-    assert.equal(page1.rows.length, 15);
+    assert.equal(page1.perPage, 50);
+    assert.equal(page1.rows.length, 50);
     assert.equal(page1.pages, 2);
     const page2 = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, sortBy: 'bill_asc', page: 2 });
     assert.equal(page2.page, 2);
     assert.equal(page2.rows.length, 7, 'the remaining bills');
-    /* No page overlaps another: 22 distinct bills across the two pages. */
-    assert.equal(new Set([...codesOf(page1), ...codesOf(page2)]).size, 22);
+    /* No page overlaps another: 57 distinct bills across the two pages. */
+    assert.equal(new Set([...codesOf(page1), ...codesOf(page2)]).size, 57);
     /* A page past the end clamps to the last page rather than returning nothing. */
     const beyond = await insights.branchBills({ user: admin, code: 'AA', ...WINDOW, page: 99 });
     assert.equal(beyond.page, 2);

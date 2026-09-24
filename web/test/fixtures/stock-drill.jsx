@@ -9,7 +9,6 @@ import StockDrilldownModal from '../../src/components/stock/StockDrilldownModal.
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/stock-pages.css';
 
 const Fixture = () => {
     const [open, setOpen] = useState(false), [present, setPresent] = useState(true);

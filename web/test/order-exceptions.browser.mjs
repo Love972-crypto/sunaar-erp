@@ -29,7 +29,7 @@
      - "Open pieces by vendor and age" (owner answer, 19-Sep): the ageing
        read with view=open_pieces and the page's showroom and vendor filters,
        the four day buckets, the No date recorded column, Total pcs, Lines,
-       the All vendors totals row, fixed 15-row pagination, shaded cells whose
+       the All vendors totals row, fixed 50-row pagination, shaded cells whose
        numbers keep 4.5:1 in the light and the dark theme (top step capped at
        34%), the caption naming orders awaiting approval under No date
        recorded, Refresh and live order events re-reading the card with the
@@ -279,7 +279,7 @@ const overdueRowsFor = (viewer) => [
 
 const queuePayload = (viewer, { rows = rowsFor(viewer), readOnly = viewer !== 'inventory' } = {}) => ({
     data: rows,
-    pagination: { page: 1, perPage: 15, total: rows.length, pages: rows.length ? 1 : 1 },
+    pagination: { page: 1, perPage: 50, total: rows.length, pages: rows.length ? 1 : 1 },
     sources: { commitments: true, receipts: true, scopes: true, events: true, advance: false },
     unavailable_types: ['advance_direct_done', 'advance_cancelled_after_ho'],
     window_days: 90,
@@ -329,7 +329,7 @@ const ageingPayload = (groupBy) => ({
 });
 
 /* Open pieces by vendor and age (vendorOrder.service.js openPiecesAgeing):
-   17 vendors, so the card pages at 15. Pieces per bucket, lines per cell. */
+   17 vendors fit on one fixed-50 page. Pieces per bucket, lines per cell. */
 const OPEN_KEYS = ['0-7', '8-15', '16-30', '31+', 'undated'];
 const openCell = (pcs, lines = pcs ? 1 : 0) => ({ pcs, lines, orders: lines });
 const openGroup = (id, name, [a, b, c, d, u], lines) => {
@@ -495,7 +495,7 @@ const apiFor = (user) => async (route) => {
         if (state.analyticsFail) return route.fulfill({ status: 500, json: { message: 'Analytics is unavailable.' } });
         return route.fulfill({ json: analyticsPayload });
     }
-    return route.fulfill({ json: { data: [], rows: [], branches: [], pagination: { page: 1, perPage: 15, total: 0, pages: 0 } } });
+    return route.fulfill({ json: { data: [], rows: [], branches: [], pagination: { page: 1, perPage: 50, total: 0, pages: 0 } } });
 };
 
 const signIn = (context, user) => context.addInitScript((account) => {
@@ -1127,7 +1127,7 @@ try {
     assert.deepEqual((await totalsRow.locator('th, td').allInnerTexts()).map((text) => text.trim()), ['All vendors', '103', '49', '10', '16', '5', '183', '61']);
     await openRegion.getByText(/^Darker cells hold more pieces\./).waitFor();
     /* Fixed 15-row pagination. */
-    assert.equal(await openRegion.locator('tbody tr').count(), 15, 'fifteen vendors per page');
+    assert.equal(await openRegion.locator('tbody tr').count(), 17, 'all 17 vendors fit on the fixed 50-row page');
     const openPager = openRegion.getByRole('navigation', { name: 'Open pieces by vendor pagination' });
     assert.match((await openPager.innerText()).replace(/\s+/g, ' '), /Total pages: 2\s*\|\s*Records: 17/);
     await openPager.getByRole('button', { name: 'Next page' }).click();
@@ -1153,7 +1153,7 @@ try {
     state.openPiecesFail = false;
     await openError.getByRole('button', { name: 'Try again' }).click();
     await openRegion.getByText('Sample Vendor One').first().waitFor();
-    report.flows.push('Open pieces by vendor and age: view=open_pieces with the page\'s showroom and vendor filters, four day buckets plus No date recorded, Total pcs and Lines, the All vendors totals row, warning-token shading with every number printed, fixed 15-row pagination, 360 and 1440 without overflow, and a failed read with the section\'s own error and Try again.');
+    report.flows.push('Open pieces by vendor and age: view=open_pieces with the page\'s showroom and vendor filters, four day buckets plus No date recorded, Total pcs and Lines, the All vendors totals row, warning-token shading with every number printed, fixed 50-row pagination, 360 and 1440 without overflow, and a failed read with the section\'s own error and Try again.');
 
     /* ─── A branch manager sees the same queue read-only ─────────────── */
     const managerContext = await browser.newContext();

@@ -3,3 +3,22 @@
 # and each tool under tools/* has its own (ignored) node_modules.
 /node_modules/
 **/.remotion/
+
+# Agent / local scratch (do not commit)
+web/tmp_esbuild_out/
+tmp_*.css
+web/NUL.css
+web/scripts/_*.py
+web/scripts/_*.txt
+web/scripts/convert-*.mjs
+web/scripts/fix-*.mjs
+web/scripts/verify-*.mjs
+web/scripts/esbuild-*.mjs
+web/scripts/count-*.mjs
+web/scripts/audit-*.mjs
+web/scripts/evidence-*.mjs
+web/scripts/force-*.mjs
+web/scripts/kpi-*.mjs
+web/scripts/patch-*.mjs
+web/scripts/reconvert-*.mjs
+web/scripts/restore-*.mjs

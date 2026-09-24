@@ -666,6 +666,7 @@ const overviewBranchListRead = async ({
         `SELECT ss._branch_id                                          AS branch_id,
                 b.code                 AS code,
                 COALESCE(b.name, '')                                   AS name,
+                COALESCE(b.sells, TRUE)                                AS sells,
                 COUNT(*)::int                                          AS pieces,
                 ${stockSumSql(`${stkVal}`)}::numeric                     AS value,
                 COUNT(*) FILTER (WHERE ${isDead})::int                 AS dead_pieces,
@@ -683,7 +684,7 @@ const overviewBranchListRead = async ({
            FROM stock_snapshots ss
       ${BRANCH_LABEL_JOIN}
           ${where}
-          GROUP BY ss._branch_id, b.code, b.name
+          GROUP BY ss._branch_id, b.code, b.name, b.sells
           ORDER BY ${orderClause} NULLS LAST, name ASC
 `,
         args,
@@ -718,6 +719,7 @@ const overviewBranchListRead = async ({
                 branchId: Number(b.branch_id) || null,
                 code:     b.code,
                 name:     b.name,
+                sells:    b.sells !== false,
                 pieces:   p,
                 value:    stockDecimal(b.value),
                 pct:      pctOf(p),

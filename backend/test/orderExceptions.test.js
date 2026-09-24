@@ -362,7 +362,7 @@ test('list, summary and export read the same statement and parameters inside one
     assert.equal(statements.some(({ text }) => /FOR UPDATE|pg_advisory|^\s*(INSERT|UPDATE|DELETE)/.test(text)), false);
 
     assert.equal(listed.pagination.total, 2);
-    assert.equal(listed.pagination.perPage, 15);
+    assert.equal(listed.pagination.perPage, 50);
     assert.equal(listed.read_only, true);
     assert.equal(listed.scope, 'Your assigned showrooms only (read-only)');
     assert.equal(summary.scope, listed.scope);

@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -31,7 +31,7 @@ try {
    const q = String(args.q || '').toLowerCase(); const main = String(args.main || '').split(',').filter(Boolean);
    const all = listMode === 'empty' ? [] : records.filter(row => (!q || `${row.category_name} ${row.main_category}`.toLowerCase().includes(q)) && (!main.length || main.includes(row.main_category)));
    const current = Number(args.page) || 1;
-   return route.fulfill({ json: { data: all.slice((current - 1) * 15, current * 15), pagination: { page: current, pages: Math.ceil(all.length / 15), total: all.length, perPage: 15 } } });
+   return route.fulfill({ json: { data: all.slice((current - 1) * 50, current * 50), pagination: { page: current, pages: Math.ceil(all.length / 50), total: all.length, perPage: 50 } } });
   }
   if (endpoint === '/api/org/categories/template') return route.fulfill(templateFail ? { status: 503, json: { message: 'Synthetic template unavailable' } } : { contentType: 'text/csv', body: 'Main Category,Category Name\npjws,Fixture\n' });
   if (endpoint.startsWith('/api/org/categories') && req.method() !== 'GET') {
@@ -83,7 +83,7 @@ try {
   await overflow(`Upload dialog ${width}`);
   if ([360,1440].includes(width)) await screenshot(`category-upload-${width}.png`);
   await page.keyboard.press('Escape'); await bulk().waitFor({ state: 'hidden' }); await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Bulk upload');
-  report.checks.push({ width, fixed15AndAppliedFilters: 'pass', filterPopupViewport: 'pass', firstInvalidFocus: 'pass', dirtyDiscard: 'pass', uploadFocusEscape: 'pass', overflow: 'none' });
+  report.checks.push({ width, fixed50AndAppliedFilters: 'pass', filterPopupViewport: 'pass', firstInvalidFocus: 'pass', dirtyDiscard: 'pass', uploadFocusEscape: 'pass', overflow: 'none' });
  }
  console.log('Category recovery cases');
  records = seed(); await page.setViewportSize({ width: 360, height: 900 }); await page.goto(`${base}/org/categories`); await list().getByText('Records: 16', { exact: false }).waitFor();

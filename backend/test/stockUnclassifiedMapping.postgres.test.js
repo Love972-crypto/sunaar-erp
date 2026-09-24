@@ -1,4 +1,4 @@
-/* GAP-06 part (2): the "N pieces need category mapping" banner must be able to fire.
+﻿/* GAP-06 part (2): the "N pieces need category mapping" banner must be able to fire.
  *
  * inventory.stock_snapshots keeps the SOURCE category text in `_category` and
  * the mapped slug in `_main_category`. The re-link (stockStorage.service.js
@@ -53,7 +53,7 @@ test('a blank category mapping with source text is counted as needing mapping; a
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA audit;
             CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN, active_since DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
             CREATE TABLE core.categories (id SERIAL PRIMARY KEY, main_category TEXT NOT NULL, category_name TEXT NOT NULL,
                 is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 UNIQUE (main_category, category_name));

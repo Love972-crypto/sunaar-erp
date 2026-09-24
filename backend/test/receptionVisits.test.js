@@ -398,7 +398,7 @@ test('preview writes nothing, reports row errors and keeps a leading-zero mobile
         await assert.rejects(svc.importDetail({ user: BM7, batchId: '1' }), { status: 409, errorCode: 'storage_not_configured' });
         const history = await svc.listImports({ user: BM7 });
         assert.deepEqual({ storage: history.storage, rows: history.rows, total: history.total, perPage: history.perPage },
-            { storage: 'not_configured', rows: [], total: null, perPage: 15 });
+            { storage: 'not_configured', rows: [], total: null, perPage: 50 });
         assert.deepEqual(statements.filter((sql) => WRITE_SQL.test(sql)), [], 'no statement writes');
     });
 
@@ -624,7 +624,7 @@ test('disposable PostgreSQL: staged, idempotent publish on visit_key; re-upload 
             assert.deepEqual([reused.reused, reused.batch.id], [true, batchA.id]);
             assert.equal(await batchCount(), 1);
             const detail = await svc.importDetail({ user: BM7, batchId: batchA.id });
-            assert.deepEqual([detail.issues.total, detail.issues.perPage, detail.issues.rows[0].row], [7, 15, 6]);
+            assert.deepEqual([detail.issues.total, detail.issues.perPage, detail.issues.rows[0].row], [7, 50, 6]);
         });
 
         let visitsAfterA;
@@ -672,7 +672,7 @@ test('disposable PostgreSQL: staged, idempotent publish on visit_key; re-upload 
                 [again.batch.id, 'chk-register-aug.csv', 'published', 0],
                 [batchA.id, 'chk-register-aug.csv', 'published', 7],
             ]);
-            assert.deepEqual([history.total, history.page, history.perPage, history.pages], [2, 1, 15, 1]);
+            assert.deepEqual([history.total, history.page, history.perPage, history.pages], [2, 1, 50, 1]);
 
             const changed = await svc.stageImport({ user: BM7, file: FILE_A2(), branchId: '7', mapping: JSON.stringify(MAPPING_A), requestKey: key('stage-a3') });
             const changedPublished = await svc.publishImport({ user: BM7, batchId: changed.batch.id, requestKey: key('publish-a3') });

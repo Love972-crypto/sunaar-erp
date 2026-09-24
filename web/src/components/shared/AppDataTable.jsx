@@ -6,6 +6,7 @@ import { AppButton } from './AppButton.jsx';
 import { AppCheckbox } from './AppCheckbox.jsx';
 import { MobileDataCard } from './MobileDataCard.jsx';
 import { AppPagination } from './AppPagination.jsx';
+import './AppDataTable.css';
 
 const selectedSetFrom = (selected) => {
     if (selected instanceof Set) return selected;

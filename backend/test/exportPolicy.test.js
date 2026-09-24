@@ -1,4 +1,4 @@
-/* Export permission policy (SEC-16; W7-06 scaffold, W10-07 roles and server
+﻿/* Export permission policy (SEC-16; W7-06 scaffold, W10-07 roles and server
  * stock exports) and the rest of W10-07's OQ-17 work.
  *
  * Owner decision OQ-17 (14-Sep-2026): export rights are the same as view
@@ -252,7 +252,7 @@ const BUTTON_GATED_DATASETS = {
     vendorTurn: { pages: 'VendorTurnDashboard (server XLSX)', gate: 'canExportStock' },
 };
 
-/* ─── Guard probing ───────────────────────────────────────────────────── */
+/* â”€â”€â”€ Guard probing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const sorted = (values) => [...values].sort();
 const difference = (left, right) => sorted(left.filter((value) => !right.includes(value)));
@@ -323,7 +323,7 @@ const exportRoutes = (router) => [...new Set(router.stack
     .filter((layer) => layer.route?.methods.get && EXPORT_PATH.test(layer.route.path))
     .map((layer) => layer.route.path))];
 
-/* ─── The frontend: App.jsx screens and page gates ────────────────────── */
+/* â”€â”€â”€ The frontend: App.jsx screens and page gates â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const webFile = (relative) => fs.readFile(new URL(`../../web/src/${relative}`, import.meta.url), 'utf8');
 const appSource = await webFile('App.jsx');
@@ -368,7 +368,7 @@ const frontendStockExportRoles = () => LOGIN_ROLES.filter((role) => canExportSto
 const frontendSalesExportRoles = () => LOGIN_ROLES.filter((role) => canExportSales({ role }));
 const FRONTEND_EXPORT_GATES = { canExportStock: frontendStockExportRoles, canExportSales: frontendSalesExportRoles };
 
-/* ─── 1. The policy module ────────────────────────────────────────────── */
+/* â”€â”€â”€ 1. The policy module â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('EXPORT_ROLES covers every planned dataset, is frozen and uses only real roles', () => {
     for (const dataset of ['stock', 'salesShowrooms', 'vendorTurn', 'advanceOrders', 'crm', 'crmDashboard', 'references', 'reviews', 'celebrations', 'payments', 'vendors', 'vendorOrders',
@@ -416,7 +416,7 @@ test('requireExport answers exactly like requireRole and refuses unknown dataset
     }
 });
 
-/* ─── 2. Route coverage ───────────────────────────────────────────────── */
+/* â”€â”€â”€ 2. Route coverage â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('every export route in the policy routers runs requireExport first, with exactly its dataset roles', () => {
     const covered = [];
@@ -546,7 +546,7 @@ test('U250: the org, ledger, training and staff vendor-order exports replaced th
     assert.equal(probe(routeGuard(guardChain(orgRouter, '/users/export')), 'inventory').status, 403);
     /* Added 22-Sep-2026 with the owner's follow-on: the three showroom rungs
        now READ the user directory, scoped to their own showrooms. The export
-       is NOT scoped — it is the whole directory in one file — so it stays
+       is NOT scoped â€” it is the whole directory in one file â€” so it stays
        refused to all three. See the OQ-17 exception below. */
     for (const role of ['branch_manager', 'manager', 'floor_manager']) {
         assert.equal(probe(routeGuard(guardChain(orgRouter, '/users/export')), role).status, 403, `${role} may not export the directory`);
@@ -565,7 +565,7 @@ test('advance-order ageing is served above the fulfilment reads, to inventory, a
     assert.ok(paths.indexOf('/fulfilment/ageing') < paths.indexOf('/fulfilment'), 'declared before the bare fulfilment read');
 });
 
-/* ─── 3. Export = view (OQ-17) ────────────────────────────────────────── */
+/* â”€â”€â”€ 3. Export = view (OQ-17) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /* OPENLY CHANGED PREMISE (22-Sep-2026, the owner's follow-on to the sixteenth
    batch). OQ-17 is "export rights equal view rights", and until today every
@@ -582,7 +582,7 @@ test('advance-order ageing is served above the fulfilment reads, to inventory, a
        is the WHOLE directory, admin accounts included.
 
    Giving the three rungs the export because they can see a list would
-   therefore hand them far more than their screen shows — the opposite of what
+   therefore hand them far more than their screen shows â€” the opposite of what
    OQ-17 protects. The export stays with an administrator (owner: the full
    directory, its export and its importer remain admin-only), so this route
    carries a named exception rather than a silent one, and the exception is
@@ -703,7 +703,7 @@ test('export routes outside the policy routers use requireExport', async (t) => 
     assert.deepEqual(missing, []);
 });
 
-/* ─── 4. Server stock exports through the real router ─────────────────── */
+/* â”€â”€â”€ 4. Server stock exports through the real router â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const MANAGER = Object.freeze({ id: 31, account_type: 'employee', role: 'branch_manager', is_active: true, emp_code: 'BM1',
     branch_ids: [1, 2], full_name: 'Synthetic manager', email: 'bm@example.invalid', session_version: 0 });
@@ -817,7 +817,7 @@ test('stock showroom export: user gets 403 with no read; a branch manager gets e
     });
 });
 
-test('stock vendor export: every fixed-15 page inside one snapshot, search and sort as on screen, admin sees source exceptions', async () => {
+test('stock vendor export: every fixed-50 page inside one snapshot, search and sort as on screen, admin sees source exceptions', async () => {
     const total = 38;
     const answer = (text, params) => {
         if (/COUNT\(DISTINCT/.test(text)) return { rows: [{ total }] };
@@ -842,7 +842,7 @@ test('stock vendor export: every fixed-15 page inside one snapshot, search and s
         assert.equal(rows[0][2], "'=Vendor 1", 'text cells are formula-safe');
         assert.equal(rows[0][5], null, 'an unknown stock value is blank');
         const pages = calls.filter((call) => /LIMIT \$\d+ OFFSET \$\d+/.test(call.sql)).map((call) => call.params.slice(-2));
-        assert.deepEqual(pages, [[15, 0], [15, 15], [15, 30]]);
+        assert.deepEqual(pages, [[50, 0]]);
         assert.ok(calls.filter((call) => /LIMIT \$\d+ OFFSET \$\d+/.test(call.sql)).every((call) => call.params.includes('%VEN%')), 'the screen search on every page');
         assert.match(calls.find((call) => /LIMIT \$\d+ OFFSET \$\d+/.test(call.sql)).sql, /AVG\([\s\S]+\) DESC NULLS LAST, name ASC/);
         assert.equal(calls.filter((call) => /^BEGIN/.test(call.sql)).length, 1);
@@ -945,7 +945,7 @@ test('stock dead-stock export: the list statement without LIMIT/OFFSET, counted 
         const query = 'date=2026-09-01&q=%20ring%20&sortBy=age_ho';
         const list = await get(`/dead-stock/diamond?${query}`);
         assert.equal(list.status, 200);
-        assert.equal(list.json().rows.length, 15, 'the screen pages 15 rows');
+        assert.equal(list.json().rows.length, 40, 'the screen pages up to 50 rows');
         const listCount = calls.find((call) => /^SELECT COUNT\(\*\)::int AS total FROM stock_snapshots ss WHERE/.test(call.sql));
         const listRows = calls.find((call) => /AS age_ho_days/.test(call.sql));
 
@@ -1010,11 +1010,13 @@ test('stock dead-stock export: the list statement without LIMIT/OFFSET, counted 
 
 test('stock grouped-list export: the page loop stops once the client has gone, and the snapshot is rolled back', async () => {
     let request;
+    /* 75 rows need two fixed-50 pages, so aborting during page 1 still leaves a second page unread. */
+    const total = 75;
     const answer = (text, params) => {
-        if (/COUNT\(DISTINCT/.test(text)) return { rows: [{ total: 38 }] };
+        if (/COUNT\(DISTINCT/.test(text)) return { rows: [{ total }] };
         if (/LIMIT \$\d+ OFFSET \$\d+/.test(text)) {
             const [perPage, offset] = params.slice(-2);
-            const rows = Array.from({ length: Math.min(perPage, 38 - offset) }, (_, index) => ({ name: `Vendor ${offset + index + 1}`, pieces: 1,
+            const rows = Array.from({ length: Math.min(perPage, total - offset) }, (_, index) => ({ name: `Vendor ${offset + index + 1}`, pieces: 1,
                 weight: '1', value: '1', dead_weight: '0', dead_value: '0', dead_pieces: 0, avg_age: '1', avg_age_ho: '1' }));
             if (offset !== 0) return { rows };
             request.destroy();   // the client gives up while page 1 is being read
@@ -1033,7 +1035,7 @@ test('stock grouped-list export: the page loop stops once the client has gone, a
             await new Promise((resolve) => setTimeout(resolve, 20));
         }
         const pages = calls.filter((call) => /LIMIT \$\d+ OFFSET \$\d+/.test(call.sql)).map((call) => call.params.slice(-2));
-        assert.deepEqual(pages, [[15, 0]], 'no page is read after the client has gone');
+        assert.deepEqual(pages, [[50, 0]], 'no page is read after the client has gone');
         assert.equal(calls.some((call) => call.sql === 'COMMIT'), false);
         assert.equal(calls.at(-1).sql, 'ROLLBACK', 'the snapshot is released');
     });
@@ -1051,7 +1053,7 @@ test('stock exports validate the category and never leak internal errors', async
         });
 });
 
-/* ─── 4b. CRM Dashboard through the real router (owner answer U254) ───── */
+/* â”€â”€â”€ 4b. CRM Dashboard through the real router (owner answer U254) â”€â”€â”€â”€â”€ */
 
 const crmAccount = (id, role) => Object.freeze({ id, account_type: 'employee', role, is_active: true, emp_code: `CR${id}`,
     branch_ids: [1, 2], full_name: `Synthetic ${role}`, email: `crm${id}@example.invalid`, session_version: 0 });
@@ -1115,7 +1117,7 @@ test('CRM Dashboard (U254): admin and super_admin get 200 over every showroom; l
     }
 });
 
-/* ─── 4c. U250 exports through the real routers ───────────────────────── */
+/* â”€â”€â”€ 4c. U250 exports through the real routers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('U250 exports through the real routers: a signed-in role outside the dataset gets 403 before any read; no session is 401', async () => {
     const reads = [];
@@ -1169,7 +1171,7 @@ test('U250 exports through the real routers: a signed-in role outside the datase
     }
 });
 
-/* ─── 5. Vendor account policy (OQ-17 sixth batch) ────────────────────── */
+/* â”€â”€â”€ 5. Vendor account policy (OQ-17 sixth batch) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('vendor open work lists dispatched orders as in transit, keeping the reviewed status list unchanged', async () => {
     const statements = [];
@@ -1200,7 +1202,7 @@ test('vendor open work lists dispatched orders as in transit, keeping the review
         'branch managers do not manage vendor accounts (OQ-17)');
 });
 
-/* ─── 6. Order exceptions ───────────────────────────────────────────────
+/* â”€â”€â”€ 6. Order exceptions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    The pure overdue-view tests (owner SLAs, filters, the one statement and the
    schema facts) live in orderExceptions.test.js (U251). The two actual
    PostgreSQL tests below stay here, under this file's disposable-database
@@ -1208,7 +1210,7 @@ test('vendor open work lists dispatched orders as in transit, keeping the review
 
 const NOW = new Date('2026-09-15T06:00:00.000Z'); // 11:30 IST
 
-/* ─── Actual PostgreSQL ───────────────────────────────────────────────── */
+/* â”€â”€â”€ Actual PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const pgTest = (name, fn) => test(`actual PG: ${name}`, { skip: disposable.skip, timeout: 60_000 }, fn);
 
@@ -1219,7 +1221,7 @@ const SHOWROOM_4 = Object.freeze({ sub: 31, account_type: 'employee', role: 'bra
 const buildFixture = async (db) => {
     await db.query(`CREATE SCHEMA core; CREATE SCHEMA vendors; CREATE SCHEMA inventory; CREATE SCHEMA audit; CREATE SCHEMA orders;
         CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
-        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE
+        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
         CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE);
         CREATE TABLE vendors.orders(id INTEGER PRIMARY KEY, order_no TEXT NOT NULL, vendor_id INTEGER NOT NULL, branch_id INTEGER, order_type TEXT NOT NULL DEFAULT 'catalog',
             status TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), submitted_at TIMESTAMPTZ, sent_at TIMESTAMPTZ, confirmed_at TIMESTAMPTZ,
@@ -1294,7 +1296,7 @@ pgTest('overdue view on real rows: IST-day boundaries, outstanding pieces, summa
         /* Four SLA-bearing types since GAP-01 part 2 (OWNER_DECISIONS batch 15,
            21-Sep): receipt_awaiting_stock_proof gained STOCK_PROOF_SLA_DAYS, so
            ?overdue=true now summarises it too. This fixture has no verified
-           receipt still awaiting stock proof, so it is present at zero — the
+           receipt still awaiting stock proof, so it is present at zero â€” the
            summary lists every SLA-bearing type, and a type at zero is not the
            same as a missing type. */
         assert.deepEqual(counts, { receipt_awaiting_verification: [1, 1], receipt_awaiting_stock_proof: [0, 0], vendor_confirmation_overdue: [3, 3], vendor_dispatch_overdue: [1, 1] });
@@ -1327,7 +1329,7 @@ pgTest('overdue view scope: inventory sees only orders it can open; a showroom m
         const refs = inventory.data.map((row) => row.entity.ref).sort();
         assert.ok(refs.includes('VO-106'), 'a replacement order is centrally visible');
         assert.ok(!refs.includes('VO-105'), 'a direct-sent order at another showroom is not');
-        assert.ok(refs.includes('VO-101'), 'an order at the inventory user’s own showroom is');
+        assert.ok(refs.includes('VO-101'), 'an order at the inventory userâ€™s own showroom is');
         const manager = await listOrderExceptions(normalizeExceptionFilters({ overdue: 'true' }), SHOWROOM_4, { now: NOW });
         assert.ok(manager.data.length > 0);
         assert.ok(manager.data.every((row) => row.branch?.id === 4 && row.action.allowed === false));
@@ -1351,7 +1353,7 @@ const STOCK_DATE = '2026-09-12';
 const buildStockFixture = async (db) => {
     await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA audit;
         CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN, active_since DATE);
-        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE
+        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
         INSERT INTO core.branches VALUES (1, 'B01', 'Showroom 1', TRUE, '2026-01-01'), (2, 'B02', 'Showroom 2', TRUE, '2026-01-01'),
             (3, 'B03', 'Closed showroom', FALSE, '2026-01-01'), (5, 'B05', 'Unassigned showroom', TRUE, '2026-01-01');
         CREATE TABLE inventory.stock_snapshots(id BIGSERIAL, snapshot_date DATE, _branch_id INTEGER, _branch_code TEXT, _tag_id TEXT, _category TEXT, _main_category TEXT,

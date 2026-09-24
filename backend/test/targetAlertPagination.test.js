@@ -33,7 +33,7 @@ const alphaKey = (value) => {
     return out;
 };
 
-test('missing employee-code queue fixes page-size overrides at 15', async () => {
+test('missing employee-code queue fixes page-size overrides at 50', async () => {
     const originalQuery = pool.query;
     const sourceRows = Array.from({ length: 123 }, (_, index) => ({
         branch_id: 1,
@@ -58,17 +58,17 @@ test('missing employee-code queue fixes page-size overrides at 15', async () => 
 
         assert.equal(state.status, 200);
         assert.equal(state.body.page, 3);
-        assert.equal(state.body.perPage, 15);
+        assert.equal(state.body.perPage, 50);
         assert.equal(state.body.total, 123);
-        assert.equal(state.body.pages, 9);
-        assert.equal(state.body.rows.length, 15);
-        assert.equal(state.body.rows[0].value, 93);
+        assert.equal(state.body.pages, 3);
+        assert.equal(state.body.rows.length, 23);
+        assert.equal(state.body.rows[0].value, 23);
     } finally {
         pool.query = originalQuery;
     }
 });
 
-test('active and inactive untargeted queues have independent fixed-15 pages', async () => {
+test('active and inactive untargeted queues have independent fixed-50 pages', async () => {
     const originalQuery = pool.query;
     const sourceRows = Array.from({ length: 196 }, (_, index) => ({
         rsoname: `RSO-${index + 1}`,
@@ -110,10 +110,10 @@ test('active and inactive untargeted queues have independent fixed-15 pages', as
         assert.equal(activeHarness.state.status, 200);
         assert.equal(activeHarness.state.body.status, 'active');
         assert.equal(activeHarness.state.body.page, 3);
-        assert.equal(activeHarness.state.body.perPage, 15);
+        assert.equal(activeHarness.state.body.perPage, 50);
         assert.equal(activeHarness.state.body.total, 123);
-        assert.equal(activeHarness.state.body.pages, 9);
-        assert.equal(activeHarness.state.body.rows.length, 15);
+        assert.equal(activeHarness.state.body.pages, 3);
+        assert.equal(activeHarness.state.body.rows.length, 23);
 
         const inactiveHarness = responseHarness();
         await getUntargeted({
@@ -125,10 +125,10 @@ test('active and inactive untargeted queues have independent fixed-15 pages', as
         assert.equal(inactiveHarness.state.status, 200);
         assert.equal(inactiveHarness.state.body.status, 'inactive');
         assert.equal(inactiveHarness.state.body.page, 2);
-        assert.equal(inactiveHarness.state.body.perPage, 15);
+        assert.equal(inactiveHarness.state.body.perPage, 50);
         assert.equal(inactiveHarness.state.body.total, 73);
-        assert.equal(inactiveHarness.state.body.pages, 5);
-        assert.equal(inactiveHarness.state.body.rows.length, 15);
+        assert.equal(inactiveHarness.state.body.pages, 2);
+        assert.equal(inactiveHarness.state.body.rows.length, 23);
     } finally {
         pool.query = originalQuery;
     }

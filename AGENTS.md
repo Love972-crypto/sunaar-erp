@@ -18,7 +18,7 @@ site, not a consumer app, not a portfolio.
 - Users are showroom owners, branch managers, RSOs. They repeat the same
   flows daily. Save them clicks, not pixels.
 - Beautiful but slow > ugly and fast is **wrong here**. We aim for **fast
-  AND quietly beautiful** (restrained iOS glass).
+  AND quietly beautiful** (restrained Anvatrix surface).
 
 ---
 
@@ -65,32 +65,27 @@ flag it to the user — don't pick silently.
 ## 3. Hard rules (one-line each, expanded in linked files)
 
 ### Design
-1. **Oswald is the only font.** No Italiana, Cormorant, Manrope, Inter, system. See [DESIGN_SYSTEM.md](docs/design-system/DESIGN_SYSTEM.md#typography).
-2. **Tokens only.** Never invent spacing, font-size, radius, color, or shadow. Use the CSS vars in [`web/src/styles/theme.css`](web/src/styles/theme.css) and [`web/src/styles/responsive-system.css`](web/src/styles/responsive-system.css).
-3. **iOS glass aesthetic.** Restrained, light, frosted. No ornate / editorial / heritage motifs. No gems, no diamond icons, no big animated wordmarks, no grain, no decorative corners.
-4. **No invented logo.** Brand renders as **"Sunaar The Jeweller"** typography only. No monogram, no S-tile, no glyph.
-5. **Gold is an accent, not the aesthetic.** Use sparingly for primary buttons, focus rings, hairlines.
+1. **Roboto Condensed is the only font.** Self-hosted from the Anvatrix layer. No Oswald, Italiana, Cormorant, Manrope, Inter, or system UI stacks on product screens.
+2. **Tokens only.** Never invent spacing, font-size, radius, color, or shadow. Use the CSS vars in [`web/src/anvatrix/design/tokens.css`](web/src/anvatrix/design/tokens.css) (and the Anvatrix layer). Light / dark / AI themes live on `data-theme`.
+3. **Anvatrix surface.** Page ground with the three glows; cards are `surface`, 12px radius, `shadow-sm`. No Pearl/Platinum glass restyle, no ornate / editorial / heritage motifs, no gems, no diamond icons, no big animated wordmarks, no grain, no decorative corners.
+4. **No invented logo.** Shell and client brand render as **"Sunaar The Jeweller"** typography only — no monogram, S-tile, or glyph. Sign-in may use the supplied Anvatrix app icon from [`web/src/anvatrix/brand/`](web/src/anvatrix/brand/); do not put that icon in the product side nav.
+5. **Accent is the action colour.** Primary buttons and focus rings use the Anvatrix accent. It is not a sales head and not a page wash. Old gold is not a design source.
 
 ### Components
-6. **Shared UI only.** All pages use `AppButton`, `AppInput`, `AppDropdown`, `AppDatePicker`, `AppFilterBar`, `AppPagination`, `AppDataTable`, `MobileDataCard`, `ResponsiveGrid`, `PageContainer`. No inline `<button>`, raw `<select>`, one-off pagination. See [COMPONENT_RULES.md](docs/design-system/COMPONENT_RULES.md).
-7. **Extend, don't fork.** A new variant = a new prop on the existing shared component. **Never** create `OrderButton.jsx` or `SalesDropdown.jsx`.
-8. **All states defined.** Every data-fetching component handles loading / empty / error. See [STATE_PATTERNS.md](docs/design-system/STATE_PATTERNS.md).
+6. **Anvatrix UI only for new work.** Screens use `Surface`, `PageHeader`, `Tools`, `RecordList`, `Stat`, `FieldGrid`, `TextField` / `SelectField` / `SearchField` / `MultiSelect` / `DateField`, `Button`, `Pager`, `Banner`, `EmptyState`, `SkeletonRows`, `Drawer`, `Focus`, `BootSplash` / `Splash`. Do not restyle legacy `AppButton` / `AppDataTable` as the migration path. No native `<select>`, no chip filters.
+7. **Extend, don't fork.** A new variant = a new prop on the existing Anvatrix component. **Never** create `OrderButton.jsx` or `SalesDropdown.jsx`.
+8. **All states defined.** Every data-fetching component handles loading / empty / error. Missing values are words (`No data`, `Target not set`, `Not available for your role`) — never `0`, `₹0`, or a dash that looks like a figure.
 
 ### Layout & responsive
-9. **Mobile is a redesign, not a compressed desktop.** Vertical flow, thumb zones, filter drawer (not stacked filters), sticky primary action. See [RESPONSIVE_RULES.md](docs/design-system/RESPONSIVE_RULES.md).
+9. **Mobile is a redesign, not a compressed desktop.** Vertical flow, thumb zones, filters in a sheet (not stacked chips), sticky primary action where the design requires it.
 10. **Desktop is dense, not whitespace-bloated.** Enterprise users want more visible data per viewport, not Stripe-marketing-page padding.
-11. **Test order: 360 → 390 → 430 → 768 → 1024 → 1280 → 1440.** Every UI change.
-12. **Tables have stable height.** Loading / empty / error render **inside** the same container. No layout jumps. Skeleton rows during loading.
+11. **Test order: 360 → 905 → 1240** (and light / dark / AI). Every UI change.
+12. **Lists have stable height.** Loading / empty / error render **inside** the same container. No layout jumps. Skeleton rows during loading.
 
 ### Behavior
-13. **Pagination uses the canonical fixed-15 footer.** Operational
-    lists show `Total pages: N | Records: N` on the left and first /
-    previous / `Page N` / next / last controls on the right, attached
-    below the data. Never render numbered / ellipsis pagination or a
-    page-size selector. Lookup / dropdown results and intentional top-N
-    analytics are excluded.
+13. **Pagination uses the Anvatrix `Pager` at 50.** Operational lists show `Total pages: N | Records: N | 50 per page` on the left and first / previous / `Page N` / next / last on the right, attached below the data. Never numbered / ellipsis pagination or a page-size selector. Lookup / dropdown results and intentional top-N analytics are excluded.
 14. **Large numbers are abbreviated.** `1.23M` in the cell, full value in tooltip. Use `Intl.NumberFormat` / `toLocaleString()` — never manual string math.
-15. **Predict intent.** Smart defaults, remembered filters, auto-suggest. Every click that can be eliminated, must be.
+15. **Predict intent.** Smart defaults, remembered filters, auto-suggest. Every click that can be eliminated, must be. Collections of records are `RecordList` rows; target / norm / scoring editors stay `FieldGrid`.
 
 ### Architecture
 16. **Read before write.** Never re-implement logic that exists. Search first.
@@ -144,15 +139,15 @@ Diagnostics: `node backend/scripts/check-heal-detectors.mjs` (read-only) proves 
 See [ANTI_PATTERNS.md](docs/design-system/ANTI_PATTERNS.md) for the full list. The top offenders:
 
 - "Let me rewrite the whole app to fix this" → **STOP**, propose phased plan.
-- "I'll create a Button just for this page" → **STOP**, extend `AppButton`.
-- Hardcoded `#c8a15a` / `padding: 12px` / `font-size: 17px` → **STOP**, use tokens.
-- Vertical filter stack on mobile → **STOP**, move to drawer.
+- "I'll create a Button just for this page" → **STOP**, extend Anvatrix `Button`.
+- Hardcoded `#c8a15a` / `padding: 12px` / `font-size: 17px` → **STOP**, use Anvatrix tokens.
+- Vertical filter stack on mobile → **STOP**, move to sheet / tools row.
 - Numbered / ellipsis pagination, a page-size selector, or a pager
-  detached from its data → **STOP**, use the canonical attached footer
-  with 15 records per page.
+  detached from its data → **STOP**, use Anvatrix `Pager` at 50 per page.
 - Claiming "task complete" with no verification steps → **STOP**, fill the report.
 - Inventing a logo / monogram / icon mark → **STOP**, typography only.
-- Adding Italiana / Cormorant / Manrope → **STOP**, Oswald only.
+- Adding Oswald / Italiana / Cormorant / Manrope → **STOP**, Roboto Condensed only.
+- Restyling `AppDataTable` instead of `RecordList` for a record collection → **STOP**.
 - `CREATE TABLE new_table (...)` (bare, no schema) → **STOP**, ask which schema. Never land in `public`.
 - `CREATE TABLE public.anything` → **STOP**, `public` is reserved empty.
 
@@ -168,7 +163,7 @@ See [ANTI_PATTERNS.md](docs/design-system/ANTI_PATTERNS.md) for the full list. T
 | Toast | react-hot-toast |
 | Backend | Node + Express + PostgreSQL + Nodemailer |
 | Mobile | Capacitor (Android APK) |
-| Fonts | Oswald (variable, self-hosted at `/fonts/oswald/`) |
+| Fonts | Roboto Condensed (variable, Anvatrix layer) |
 
 No Tailwind. No styled-components. No CSS-in-JS. Plain CSS + CSS vars.
 
@@ -186,7 +181,7 @@ When in doubt about *how something should feel*, study these — copy
 | **Notion** | Flexibility without chaos |
 | **Figma** | Collaborative density |
 | **ClickUp** | Dense productivity UX |
-| **Apple Wallet / Settings** | iOS glass, depth without noise |
+| **Apple Wallet / Settings** | Calm depth, clarity of hierarchy — not glass as a product look |
 
 Do **not** copy:
 - Their brand colors
@@ -202,15 +197,16 @@ We are an ERP. Their dashboards are the reference, not their landings.
 ```
 [ ] Used shared components only (no page-level forks)
 [ ] All values from tokens (spacing / font / radius / color / shadow)
-[ ] Tested at 360, 768, 1024, 1440
+[ ] Tested at 360, 905, 1240 in light / dark / AI
 [ ] Loading / empty / error states render inside same container
 [ ] Touch targets ≥ 44px on mobile
 [ ] Focus ring visible on all interactive controls
 [ ] No horizontal scroll on mobile (except scoped table containers)
 [ ] Long titles truncate or line-clamp — no overlap
 [ ] Numbers abbreviate, full value in tooltip
-[ ] Operational lists use the canonical attached pagination footer at 15 records per page
-[ ] Oswald everywhere — no other font family
+[ ] Operational lists use Anvatrix `Pager` at 50 records per page
+[ ] Roboto Condensed everywhere on product screens — no Oswald / other UI stacks
+[ ] Record collections use `RecordList` (not `AppDataTable`); editors use `FieldGrid`
 [ ] No new npm packages installed without asking
 [ ] Business logic / API calls untouched
 [ ] No new table created in `public` — every new table lives in identity/core/hr/audit/inventory/sales/payments (or a schema confirmed with user)

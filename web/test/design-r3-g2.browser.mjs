@@ -39,7 +39,7 @@ const output = evidenceDir();
    so it is injected first by hand. */
 const SHEETS = [
     'styles/theme.css', 'styles/globals.css', 'styles/responsive-system.css', 'components/shared/shared.css',
-    'styles/auth.css', 'styles/shell.css', 'styles/sales-overview.css', 'components/shared/section-card.css',
+    'styles/auth.css', 'anvatrix/legacy-controls.css', 'styles/sales-overview.css', 'components/shared/section-card.css',
     'styles/targets.css', 'styles/targets-pages.css', 'styles/advance-orders.css',
     'pages/targets/TargetDashboard.css', 'pages/crm/Customer360.css',
 ];

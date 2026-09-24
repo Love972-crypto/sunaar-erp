@@ -36,7 +36,7 @@ const installPoolStub = (calls, total = 125) => {
 const dataCallFrom = (calls) => calls.find(({ sql }) =>
     /ORDER BY o\.created_at DESC, o\.id DESC/i.test(sql));
 
-test('vendor order operational controllers force requests to 15 records', async () => {
+test('vendor order operational controllers force requests to 50 records', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -66,11 +66,11 @@ test('vendor order operational controllers force requests to 15 records', async 
                 assert.equal(state.status, 200);
                 assert.deepEqual(state.body.pagination, {
                     page: 2,
-                    perPage: 15,
+                    perPage: 50,
                     total: 125,
-                    pages: 9,
+                    pages: 3,
                 });
-                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [15, 15]);
+                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [50, 50]);
             }
         }
     } finally {
@@ -78,7 +78,7 @@ test('vendor order operational controllers force requests to 15 records', async 
     }
 });
 
-test('vendor order service defaults direct list calls to 15 records', async () => {
+test('vendor order service defaults direct list calls to 50 records', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -87,7 +87,7 @@ test('vendor order service defaults direct list calls to 15 records', async () =
 
         await listOrders({});
 
-        assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [15, 0]);
+        assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [50, 0]);
     } finally {
         pool.query = originalQuery;
     }

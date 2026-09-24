@@ -2,7 +2,7 @@ import { isShowroomAccountRole, rolesCreatableBy } from '../../utils/permissions
 
 export const EMPLOYEE_ROLE_OPTIONS = [
     { value: 'inventory', label: 'Inventory' }, { value: 'branch_manager', label: 'Branch Manager' },
-    { value: 'manager', label: 'Manager' }, { value: 'floor_manager', label: 'Floor Manager' }, { value: 'user', label: 'User' },
+    { value: 'manager', label: 'Manager' }, { value: 'floor_manager', label: 'Floor Manager' }, { value: 'user', label: 'User' }, { value: 'greeter', label: 'Greeter' },
 ];
 export const ADMIN_ROLE_OPTIONS = [{ value: 'super_admin', label: 'Super Admin' }, { value: 'admin', label: 'Admin' }];
 export const USER_STATUS_OPTIONS = [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }];
@@ -67,6 +67,43 @@ export const userPayload = (form, current = null) => ({
     ...(!current ? { is_active: true } : ['true', 'false'].includes(form.is_active) ? { is_active: form.is_active === 'true' } : {}),
     ...(form.password ? { password: form.password } : {}),
 });
+const kolkataToday = () => new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+}).format(new Date());
+
+/** A greeter's showroom is one that is already open for customers. A warehouse
+    is sells false. A showroom with no opening date, or a date still ahead, is
+    not open yet. Missing fields are left for the server. */
+export const greeterShowroomOpen = (branch, today = kolkataToday()) => {
+    if (!branch) return true;
+    if (branch.sells === false) return false;
+    const since = branch.active_since ?? branch.activeSince;
+    if (since == null) return !('active_since' in branch || 'activeSince' in branch);
+    return String(since).slice(0, 10) <= today;
+};
+
+/** One showroom when the role is not multi-branch. A greeter cannot keep a
+    warehouse or a showroom that has not opened, so that id is dropped. */
+export const branchIdsForRole = (role, branchIds, branches = []) => {
+    const ids = Array.isArray(branchIds) ? branchIds : [];
+    const kept = allowsMultiBranch(role) ? ids : ids.slice(0, 1);
+    if (role !== 'greeter') return kept;
+    return kept.filter((id) => greeterShowroomOpen(
+        (branches || []).find((branch) => String(branch.id) === String(id)),
+    ));
+};
+
+/** Once the roster is loaded, drop a greeter's warehouse or unopened showroom.
+    Returns null when nothing should change, including while the roster is still loading. */
+export const nextGreeterBranchIds = (role, branchIds, branches) => {
+    if (role !== 'greeter' || !(branches || []).length) return null;
+    const ids = Array.isArray(branchIds) ? branchIds : [];
+    const cleaned = branchIdsForRole('greeter', ids, branches);
+    const same = cleaned.length === ids.length
+        && cleaned.every((id, index) => String(id) === String(ids[index]));
+    return same ? null : cleaned;
+};
+
 export const validateUserForm = (form, { actor, current = null, branches = [], rosterReady = false, passwordReentry = false } = {}) => {
     const errors = {};
     if (!form.full_name.trim()) errors.full_name = 'Name is required.';
@@ -76,6 +113,10 @@ export const validateUserForm = (form, { actor, current = null, branches = [], r
     if (isEmployeeRole(form.role)) {
         if (!form.emp_code.trim()) errors.emp_code = 'Employee code is required.';
         if (!form.branch_ids.length) errors.branch_ids = 'At least one showroom is required.';
+        else if (form.role === 'greeter' && form.branch_ids.length !== 1) errors.branch_ids = 'A greeter belongs to one showroom.';
+        else if (form.role === 'greeter' && branches.some((branch) => String(branch.id) === String(form.branch_ids[0]) && !greeterShowroomOpen(branch))) {
+            errors.branch_ids = 'A greeter belongs to one showroom that is open for customers.';
+        }
         else {
             const old = new Set(userBranchIds(current));
             const added = form.branch_ids.filter((id) => !old.has(String(id)));
@@ -109,6 +150,8 @@ const SAFE_ACCOUNT_MESSAGES = new Set([
     'Name is required.', 'Valid email is required.', 'Role is invalid.', 'Role must be Admin or Super Admin.',
     'Password must be at least 8 characters.', 'Password must include an uppercase letter.', 'Password must include a lowercase letter.', 'Password must include a number.',
     'Employee Code is required for this role.', 'At least one branch is required for this role.',
+    'A greeter belongs to one showroom.',
+    'A greeter belongs to one showroom that is open for customers.',
     'Showroom assignments must contain valid showroom IDs.', 'Choose new showroom assignments from the active roster.',
     'This Employee Code already belongs to a Staff record. Remove it from Staff first.',
     'This is the last active Super Admin. Promote another admin to Super Admin first.',

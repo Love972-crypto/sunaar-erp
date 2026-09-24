@@ -1,4 +1,4 @@
-/* W9-02: contact opt-outs, restrictions and role-based masking
+﻿/* W9-02: contact opt-outs, restrictions and role-based masking
    (findings C360-13, CRM-17, SEC-20; owner decisions OQ-04, OQ-05, OQ-06 and
    OQ-17 in docs/implementation/OWNER_DECISIONS_2026-09-14.md).
 
@@ -60,7 +60,7 @@ const withQueries = async (responder, work) => {
     try { return await work(calls); } finally { pool.query = original; invalidateRoster(); }
 };
 
-/* ═══ Part 1: no database ═════════════════════════════════════════════════ */
+/* â•â•â• Part 1: no database â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 test('masking policy table: managers see full values, an RSO only on their own assigned calls, any other role never', () => {
     const cases = [
@@ -496,7 +496,7 @@ test('customer references: an RSO gets masked referred mobiles and an exact-only
         await referenceList({ user: rso, q: '90123 45678' });
         assert.match(calls[0].sql, /right\(regexp_replace\(COALESCE\(r\.referred_mobile, ''\), '\\D', '', 'g'\), 10\) = \$5/);
         assert.deepEqual(calls[0].params.slice(2), [42, '%90123 45678%', '9012345678']);
-        assert.deepEqual(calls[1].params.slice(-2), [15, 0], 'rows page after the search parameters');
+        assert.deepEqual(calls[1].params.slice(-2), [50, 0], 'rows page after the search parameters');
         calls.length = 0;
         await referenceList({ user: ADMIN, q: '12345' });
         assert.match(calls[0].sql, /r\.referred_mobile ILIKE \$3/);
@@ -555,7 +555,7 @@ test('non-conversion rows and their CSV: contacts follow the viewer policy and e
         calls.length = 0;
         await nonConversionList({ user: { role: 'user', branch_ids: [7] }, from: '2026-09-01', to: '2026-09-19', q: '9876543210' });
         assert.deepEqual(calls[0].params.slice(-1), ['9876543210']);
-        assert.deepEqual(calls[1].params.slice(-2), [15, 0]);
+        assert.deepEqual(calls[1].params.slice(-2), [50, 0]);
     });
 });
 
@@ -601,14 +601,14 @@ test('the CRM sync never writes the CRM-owned columns, and the schema adds them 
     assert.doesNotMatch(sql, /CREATE TABLE (?!IF NOT EXISTS )(?!crm\.)|CREATE TABLE IF NOT EXISTS (?!crm\.)/i, 'every table is schema-qualified');
 });
 
-/* ═══ Part 2: disposable PostgreSQL ═══════════════════════════════════════ */
+/* â•â•â• Part 2: disposable PostgreSQL â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA kitty; CREATE SCHEMA payments;
     CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(120) NOT NULL,
         city TEXT, location TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE);
     /* Production shape: the view exposes is_active but does not filter on it. */
     CREATE VIEW core.v_active_branches AS
-        SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since FROM core.branches b;
+        SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE hr.employees(id INTEGER PRIMARY KEY, full_name TEXT, emp_code TEXT, is_active BOOLEAN, role TEXT,
         branch_id INTEGER, branch_ids INTEGER[]);
     CREATE TABLE kitty.scheme_customer_accounts (source_record_key TEXT PRIMARY KEY, _branch_id INTEGER, branch_code TEXT, customer_id TEXT NOT NULL,

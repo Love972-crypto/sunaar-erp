@@ -40,8 +40,8 @@ try {
             if (mode === 'error') return route.fulfill({ status: 503, json: { message: 'Synthetic source unavailable' } });
             if (mode === 'malformed') return route.fulfill({ json: { data: [{}] } });
             const pageNumber = Number(query.page || 1), total = mode === 'empty' ? 0 : resources.length;
-            return route.fulfill({ json: { data: total ? resources.slice((pageNumber - 1) * 15, pageNumber * 15) : [],
-                pagination: { page: pageNumber, total, pages: Math.max(1, Math.ceil(total / 15)), perPage: 15 } } });
+            return route.fulfill({ json: { data: total ? resources.slice((pageNumber - 1) * 50, pageNumber * 50) : [],
+                pagination: { page: pageNumber, total, pages: Math.max(1, Math.ceil(total / 50)), perPage: 50 } } });
         }
         const resourceMatch = url.pathname.match(/^\/api\/training\/resources\/(\d+)$/);
         if (resourceMatch && request.method() === 'GET') return route.fulfill({ json: { data: resources.find(row => row.id === Number(resourceMatch[1])) } });

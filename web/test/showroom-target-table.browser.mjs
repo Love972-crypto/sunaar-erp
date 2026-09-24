@@ -70,8 +70,8 @@ try {
         assert.match(summary, /Kitty gross new · not in Total Sales ?₹40/);
         assert.match(summary, /2 of 3 targeted showrooms · 1 without actual records · 4 of 18 showrooms with sale records/);
 
-        assert.equal(await records(compact).count(), 15, `${width}: fixed 15-row page`);
-        /* U157: one footer row, outside the 15 records, pagination and selection. */
+        assert.equal(await records(compact).count(), 18, `${width}: all 18 showrooms fit on the fixed 50-row page`);
+        /* U157: one footer row, outside the records, pagination and selection. */
         assert.equal(await footer(compact).count(), 1, `${width}: one Observed total row`);
         assert.match(await text(footer(compact)), compact ? FOOTER_MOBILE : FOOTER_DESKTOP, `${width}: observed totals`);
         if (compact) {
@@ -215,7 +215,7 @@ try {
         report.viewports.push(width);
     }
     report.checks.push('Observed total footer row (tfoot / pinned summary card): ₹500, ₹400 base target, 87.5%, Kitty ₹40 · not in total, 4 of 5 open; body still 15 rows',
-        '87.5% overall from Σ actual ÷ Σ base-tier target at 8 widths', 'fixed 15-row pagination',
+        '87.5% overall from Σ actual ÷ Σ base-tier target at 8 widths', 'fixed 50-row pagination (18 rows fit on one page)',
         'keyboard Enter expansion: desktop category grid, 4 head blocks and Kitty detail; phones one compact card with the five buckets, Kitty gross new and share of selection',
         'registered showroom non-expandable',
         'Target not set vs Not available vs real zero', 'no horizontal page overflow 360-1920');
@@ -264,12 +264,10 @@ try {
     assert.match(await text(records(false).nth(0)), /QA2/);
     assert.match(await text(records(false).nth(1)), /QA5/);
     assert.match(await text(records(false).nth(2)), /QA1/);
-    await page.getByRole('button', { name: 'Next page' }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.app-data-table__table > tbody > tr:not(.app-data-table__expanded-row)').length === 3);
     assert.match(await text(records(false).last()), /QA4 · Synthetic Registered/, 'closed showrooms sort last');
-    assert.match(await text(footer(false)), FOOTER_DESKTOP, 'page 2 keeps the whole-selection total');
-    assert.match(await text(page.locator('.showroom-target-table .app-pagination')), /Total pages: ?2 ?\|? ?Records: ?18/, 'the total is not a record');
-    report.checks.push('sort by total sales; page 2 holds the remaining 3 records');
+    assert.match(await text(footer(false)), FOOTER_DESKTOP, 'the whole-selection total stays with one page');
+    assert.match(await text(page.locator('.showroom-target-table .app-pagination')), /Total pages: ?1 ?\|? ?Records: ?18/, 'the total is not a record');
+    report.checks.push('sort by total sales; all 18 records fit on one fixed-50 page');
 
     await page.goto(`${fixture}?state=loading`);
     await page.locator('.showroom-target-table .app-data-table.is-loading').waitFor();

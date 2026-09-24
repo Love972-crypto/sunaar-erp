@@ -7,7 +7,7 @@ const fixture = () => ({ data: { summary: { filters: { ...filters, q: null, reso
     kpis: { uniqueViewers: 1, sessions: 1, resourcesViewed: 1, totalActiveSeconds: 0 },
     byResource: [{ resourceId: 4, title: 'Safety', topic: null, resourceType: 'video', sessions: 1, uniqueViewers: 1, totalActiveSeconds: 0, averageActiveSeconds: 0 }],
     byUser: [{ accountType: 'employee', accountId: 7, userName: 'Example', employeeCode: null, role: 'retired_role', branchIds: [3, 8], branches: [{ id: 3, code: 'QA', name: 'Fixture' }], sessions: 1, resourcesViewed: 1, totalActiveSeconds: 0 }] },
-    sessions: { data: [{ sessionId: 10, accountType: 'employee', accountId: 7, userName: 'Example', employeeCode: null, role: 'retired_role', branchIds: [3, 8], branches: [{ id: 3, code: 'QA', name: 'Fixture' }], resourceId: 4, resourceTitle: 'Safety', topic: null, resourceType: 'video', startedAt: '2026-09-14T10:00:00+05:30', endedAt: null, elapsedSeconds: 0, activeSeconds: 0, lastPositionSeconds: 0, status: 'open', endReason: null }], pagination: { page: 1, perPage: 15, total: 1, pages: 1 } } } });
+    sessions: { data: [{ sessionId: 10, accountType: 'employee', accountId: 7, userName: 'Example', employeeCode: null, role: 'retired_role', branchIds: [3, 8], branches: [{ id: 3, code: 'QA', name: 'Fixture' }], resourceId: 4, resourceTitle: 'Safety', topic: null, resourceType: 'video', startedAt: '2026-09-14T10:00:00+05:30', endedAt: null, elapsedSeconds: 0, activeSeconds: 0, lastPositionSeconds: 0, status: 'open', endReason: null }], pagination: { page: 1, perPage: 50, total: 1, pages: 1 } } } });
 
 test('report URL filters validate real calendar dates and preserve historical role and unrelated URL state', () => {
     assert.deepEqual(trainingReportFilters(new URLSearchParams('resourceId=004&role=retired_role'), '2026-09-14'), { ...filters, resourceId: '4', role: 'retired_role' });
@@ -31,7 +31,7 @@ test('snapshot uses canonical identities and preserves recorded zero, unknown re
 });
 
 test('malformed, wrong-scope, incomplete and unreconciled report data fails explicitly', () => {
-    const mutations = [p => delete p.data.summary.kpis.sessions, p => p.data.summary.filters.q = 'other', p => p.data.sessions.pagination.perPage = 50,
+    const mutations = [p => delete p.data.summary.kpis.sessions, p => p.data.summary.filters.q = 'other', p => p.data.sessions.pagination.perPage = 15,
         p => p.data.sessions.data = [], p => p.data.summary.byResource.push(p.data.summary.byResource[0]), p => p.data.summary.byUser[0].sessions = 2,
         p => p.data.sessions.data[0].elapsedSeconds = -1, p => p.data.sessions.data[0].startedAt = '2026-09-14T10:00:00', p => p.data.sessions.data[0].status = 'active',
         p => p.data.sessions.data[0].sessionId = 0, p => p.data.summary.byUser[0].branchIds = [3, 3], p => p.data.summary.kpis.sessions = Number.MAX_SAFE_INTEGER + 1];
@@ -39,9 +39,9 @@ test('malformed, wrong-scope, incomplete and unreconciled report data fails expl
     assert.throws(() => decodeTrainingReportSnapshot(fixture().data, filters), /incomplete or inconsistent/);
 });
 
-test('fixed fifteen pagination accepts clamped empty scope and rejects partial pages', () => {
+test('fixed fifty pagination accepts clamped empty scope and rejects partial pages', () => {
     const empty = fixture(); empty.data.summary.kpis = { uniqueViewers: 0, sessions: 0, resourcesViewed: 0, totalActiveSeconds: 0 }; empty.data.summary.byResource = []; empty.data.summary.byUser = [];
-    empty.data.sessions = { data: [], pagination: { page: 1, perPage: 15, total: 0, pages: 1 } };
+    empty.data.sessions = { data: [], pagination: { page: 1, perPage: 50, total: 0, pages: 1 } };
     assert.equal(decodeTrainingReportSnapshot(empty, { ...filters, page: 9 }).sessions.pagination.page, 1);
     empty.data.sessions.pagination.total = 16;
     assert.throws(() => decodeTrainingReportSnapshot(empty, filters), /incomplete or inconsistent/);

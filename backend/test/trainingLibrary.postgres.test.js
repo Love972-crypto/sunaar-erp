@@ -77,24 +77,24 @@ test('same-status writers and archive/edit writers cannot silently overwrite ano
     }
 });
 
-test('actual resource list retains published-only visibility, admin lifecycle scope, fixed15 and stable ordering', { skip: disposable.skip }, async () => {
-    const first = await listTrainingResources({ page: 1, perPage: 15 }, staff);
-    const second = await listTrainingResources({ page: 2, perPage: 15 }, staff);
-    assert.equal(first.pagination.total, 17); assert.equal(first.data.length, 15); assert.equal(second.data.length, 2);
-    assert.deepEqual(first.data.map(row => row.id), Array.from({ length: 15 }, (_, i) => 17 - i));
+test('actual resource list retains published-only visibility, admin lifecycle scope, fixed50 and stable ordering', { skip: disposable.skip }, async () => {
+    const first = await listTrainingResources({ page: 1, perPage: 50 }, staff);
+    const second = await listTrainingResources({ page: 2, perPage: 50 }, staff);
+    assert.equal(first.pagination.total, 17); assert.equal(first.data.length, 17); assert.equal(second.data.length, 0);
+    assert.deepEqual(first.data.map(row => row.id), Array.from({ length: 17 }, (_, i) => 17 - i));
     assert.ok(first.data.every(row => !('sourceUrl' in row) && !('driveFileId' in row)));
-    const managed = await listTrainingResources({ page: 1, perPage: 15, status: 'all' }, admin);
+    const managed = await listTrainingResources({ page: 1, perPage: 50, status: 'all' }, admin);
     assert.equal(managed.pagination.total, 19);
-    const cannotEscalate = await listTrainingResources({ page: 1, perPage: 15, status: 'all' }, staff);
+    const cannotEscalate = await listTrainingResources({ page: 1, perPage: 50, status: 'all' }, staff);
     assert.equal(cannotEscalate.pagination.total, 17);
     await assert.rejects(listTrainingResources({}, { role: 'vendor', account_type: 'vendor', id: 900002 }), error => error.status === 403);
 });
 
 test('actual resource filters preserve full topic equality and title/source search with an honest empty result', { skip: disposable.skip }, async () => {
-    const exact = await listTrainingResources({ page: 1, perPage: 15, topic: 'gOlD', q: 'resource 17', type: 'pdf' }, staff);
+    const exact = await listTrainingResources({ page: 1, perPage: 50, topic: 'gOlD', q: 'resource 17', type: 'pdf' }, staff);
     assert.deepEqual(exact.data.map(row => row.id), [17]);
-    const empty = await listTrainingResources({ page: 1, perPage: 15, topic: 'Gol' }, staff);
-    assert.deepEqual(empty, { data: [], pagination: { page: 1, perPage: 15, total: 0, pages: 1 } });
+    const empty = await listTrainingResources({ page: 1, perPage: 50, topic: 'Gol' }, staff);
+    assert.deepEqual(empty, { data: [], pagination: { page: 1, perPage: 50, total: 0, pages: 1 } });
 });
 
 test('actual concurrent publication cannot split resource count and records across snapshots', { skip: disposable.skip }, async () => {
@@ -120,11 +120,11 @@ test('actual concurrent publication cannot split resource count and records acro
         };
     };
     try {
-        const result = await listTrainingResources({ page: 1, perPage: 15 }, staff);
+        const result = await listTrainingResources({ page: 1, perPage: 50 }, staff);
         assert.equal(result.pagination.total, 17);
         assert.ok(result.data.every(row => row.id !== 20));
         assert.equal(released, 1);
     } finally { pool.connect = originalConnect; await writer.end(); }
-    const later = await listTrainingResources({ page: 1, perPage: 15 }, staff);
+    const later = await listTrainingResources({ page: 1, perPage: 50 }, staff);
     assert.equal(later.pagination.total, 18); assert.equal(later.data[0].id, 20);
 });

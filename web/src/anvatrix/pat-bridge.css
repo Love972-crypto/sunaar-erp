@@ -1,0 +1,184 @@
+/* --- bridged from components/vendor/ProductActivityTimeline.css --- */
+/* ProductActivityTimeline
+ * Vertical activity log with iOS-glass icon badges connected by a single
+ * hairline rail. Tokens only — extend via theme.css.
+ */
+
+.pat-timeline {
+    width: 100%;
+    overflow-y: auto;
+    padding-right: var(--space-1);
+}
+
+.pat-list {
+    list-style: none;
+    margin: 0;
+    padding: var(--space-1) 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.pat-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    column-gap: var(--space-3);
+    padding: var(--space-2) var(--space-1) var(--space-2) 0;
+    border-radius: var(--radius-md);
+    transition: background var(--duration-base) var(--ease-standard);
+}
+
+.pat-row.is-fresh {
+    animation: pat-flash 1.2s var(--ease-standard) 1;
+}
+
+@keyframes pat-flash {
+    0%   { background: var(--accent-soft); }
+    100% { background: transparent; }
+}
+
+/* Vertical rail — drawn as a single 1px line down the icon column.
+ * Hidden on the final row's bottom half so the line ends cleanly. */
+.pat-rail {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 13px;
+    width: 1px;
+    background: var(--border);
+    z-index: 0;
+}
+
+.pat-row.is-last .pat-rail {
+    bottom: 50%;
+}
+
+.pat-event-icon {
+    position: relative;
+    z-index: 1;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface);
+    color: var(--ink-muted);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--elevation-1);
+}
+
+.pat-event-icon[data-tone="success"] {
+    background: var(--success-soft);
+    color: var(--success);
+    border-color: var(--success);
+}
+.pat-event-icon[data-tone="danger"] {
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-color: var(--danger);
+}
+.pat-event-icon[data-tone="info"] {
+    background: var(--brand-soft);
+    color: var(--brand-ink);
+    border-color: var(--brand-ink);
+}
+.pat-event-icon[data-tone="accent"] {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+}
+.pat-event-icon[data-tone="muted"] {
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+    border-color: var(--border);
+}
+
+.pat-event-body {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.pat-event-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.pat-event-line {
+    font-family: var(--font-sans);
+    font-weight: var(--font-weight-label);
+    font-size: var(--fs-body, 13px);
+    color: var(--ink);
+    line-height: var(--line-height-ui);
+    word-break: break-word;
+}
+
+.pat-event-time {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: help;
+}
+
+.pat-event-sub {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 11px;
+    color: var(--ink-muted);
+    flex-wrap: wrap;
+}
+
+.pat-status-flow {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+    flex-wrap: wrap;
+}
+
+.pat-status-arrow {
+    color: var(--ink-subtle);
+    font-size: 11px;
+}
+
+.pat-reason {
+    margin: var(--space-1) 0 0;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-style: italic;
+    color: var(--ink-muted);
+    line-height: var(--line-height-body);
+    border-left: 2px solid var(--border);
+    padding-left: var(--space-2);
+    word-break: break-word;
+}
+
+/* Mobile — keep the rail intact but compact a little */
+@media (max-width: 640px) {
+    .pat-row {
+        grid-template-columns: 24px minmax(0, 1fr);
+        column-gap: var(--space-2);
+    }
+    .pat-rail {
+        left: 11px;
+    }
+    .pat-event-icon {
+        width: 24px;
+        height: 24px;
+    }
+    .pat-event-head {
+        gap: var(--space-1);
+    }
+    .pat-event-time {
+        font-size: 10px;
+    }
+}

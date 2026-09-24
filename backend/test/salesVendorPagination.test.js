@@ -20,7 +20,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 with stable metadata and offsets', async () => {
+test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 50 with stable metadata and offsets', async () => {
     const originalQuery = pool.query;
     const restoreConnection=stubReportingConnection(pool,paginationRoster);
     const calls = [];
@@ -56,9 +56,9 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 wit
 
         for (const expected of [
             { page: 1, perPage: undefined, offset: 0 },
-            { page: 2, perPage: 10, offset: 15 },
-            { page: 3, perPage: 50, offset: 30 },
-            { page: 4, perPage: 200, offset: 45 },
+            { page: 2, perPage: 10, offset: 50 },
+            { page: 3, perPage: 50, offset: 100 },
+            { page: 4, perPage: 200, offset: 150 },
         ]) {
             calls.length = 0;
             const query = { ...range, page: String(expected.page), sortBy: 'value' };
@@ -82,9 +82,9 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 wit
             }, {
                 range,
                 page: expected.page,
-                perPage: 15,
+                perPage: 50,
                 total: 123,
-                pages: 9,
+                pages: 3,
                 sortBy: 'value',
                 grandValue: 2000,
             });
@@ -111,7 +111,7 @@ test('sales vendor leaderboard fixes omitted, 10, 50, and 200 requests at 15 wit
             assert.ok(dataCall);
             assert.deepEqual(countCall.params, [range.from, range.to, [7,8]]);
             assert.deepEqual(grandCall.params, [range.from, range.to, [7,8]]);
-            assert.deepEqual(dataCall.params, [range.from, range.to, [7,8], 15, expected.offset]);
+            assert.deepEqual(dataCall.params, [range.from, range.to, [7,8], 50, expected.offset]);
         }
     } finally {
         pool.query = originalQuery;

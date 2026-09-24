@@ -38,10 +38,10 @@ await assertFixtureServer(base);
 const user = { id: 999996, role: 'manager', account_type: 'employee', full_name: 'Directory QA Fixture', branch_ids: [7] };
 const SHOWROOMS = [{ branch_id: 7, code: 'S07', name: 'Synthetic showroom' }];
 const OWNERS = [{ rso_emp_code: 101, rso_name: 'Asha' }];
-/* A Kitty-status + owner segment: 33 customers, so a fixed-15 page would need
-   three reads and the export can be seen looping the whole segment. */
-const SEGMENT_TOTAL = 33;
-const ALL_TOTAL = 60;
+/* A Kitty-status + owner segment: 75 customers, so a fixed-50 page would need
+   two reads and the export can be seen looping the whole segment. */
+const SEGMENT_TOTAL = 75;
+const ALL_TOTAL = 100;
 const AS_OF = '2026-09-20';
 
 const customer = (n) => ({
@@ -67,13 +67,13 @@ const customer = (n) => ({
 
 /* The server side of the export page size lives in
    backend/src/services/crmCustomer.service.js, which this group does not own,
-   so the directory list is still clamped to the operational 15 there. The
+   so the directory list is still clamped to the operational 50 there. The
    fixture therefore runs BOTH servers: `honoursExport = false` is the server
-   as it is today (every page 15, whatever the client asks for) and `true` is
+   as it is today (every page 50, whatever the client asks for) and `true` is
    the server once that page-size change lands. The client must be correct
    under both — a complete, identical file either way — and must always ASK
    for the bounded page, which is what makes the download one read instead of
-   one per fifteen customers the moment the server honours it. */
+   one per fifty customers the moment the server honours it. */
 let honoursExport = false;
 const directoryResponse = (params) => {
     const page = Number(params.get('page')) || 1;
@@ -81,7 +81,7 @@ const directoryResponse = (params) => {
     const asked = Number(params.get('perPage'));
     const perPage = exporting && honoursExport
         ? Math.min(Number.isFinite(asked) && asked > 0 ? Math.trunc(asked) : 1000, 1000)
-        : 15;
+        : 50;
     const segmented = params.get('kittyStatus') === 'active' || Boolean(params.get('ownerEmpCode'));
     const empty = params.get('kittyStatus') === 'none';
     const total = empty ? 0 : (segmented ? SEGMENT_TOTAL : ALL_TOTAL);
@@ -158,7 +158,7 @@ try {
             report.requests.push({ endpoint: 'directory', ...Object.fromEntries(url.searchParams) });
             return route.fulfill({ status: 200, json: directoryResponse(url.searchParams) });
         }
-        return route.fulfill({ status: 200, json: { rows: [], total: 0, pages: 0, page: 1, perPage: 15 } });
+        return route.fulfill({ status: 200, json: { rows: [], total: 0, pages: 0, page: 1, perPage: 50 } });
     });
 
     page = await context.newPage();
@@ -205,11 +205,11 @@ try {
     };
 
     /* (a) The server as it is today: the directory list is still clamped to
-           the operational 15, so the loop takes three reads — and the file is
+           the operational 50, so the loop takes two reads — and the file is
            still complete and correct. */
     const clamped = await runDownload();
-    assert.equal(clamped.reads.length, Math.ceil(SEGMENT_TOTAL / 15),
-        'against a server that clamps to 15 the loop still walks the whole segment');
+    assert.equal(clamped.reads.length, Math.ceil(SEGMENT_TOTAL / 50),
+        'against a server that clamps to 50 the loop still walks the whole segment');
 
     /* (b) The same client against a server that honours the export page: ONE
            read for the whole segment. */
@@ -219,15 +219,15 @@ try {
     const csv = bounded.csv;
     assert.equal(exportReads.length, 1, 'once the server honours the export page the whole segment is one read');
     assert.ok(exportReads.length < clamped.reads.length);
-    assert.ok(exportReads.length < Math.ceil(SEGMENT_TOTAL / 15),
-        `the download made ${exportReads.length} read(s), fewer than the ${Math.ceil(SEGMENT_TOTAL / 15)} a fixed-15 loop needs`);
+    assert.ok(exportReads.length < Math.ceil(SEGMENT_TOTAL / 50),
+        `the download made ${exportReads.length} read(s), fewer than the ${Math.ceil(SEGMENT_TOTAL / 50)} a fixed-50 loop needs`);
 
     for (const reads of [clamped.reads, exportReads]) {
         assert.ok(reads.length > 0, 'the download issued its own reads');
         assert.ok(reads.every((entry) => entry.export === '1'),
             'every download read is marked as an export, so the server may give it the bounded page');
         assert.ok(reads.every((entry) => Number(entry.perPage) === 1000),
-            'the client always asks for the bounded export page, never the screen\u2019s 15');
+            'the client always asks for the bounded export page, never the screen\u2019s 50');
         assert.ok(reads.every((entry) => entry.kittyStatus === 'active' && entry.ownerEmpCode === '101'),
             'the download follows the APPLIED segment, not a draft or the unfiltered list');
     }

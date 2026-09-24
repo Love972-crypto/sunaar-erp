@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -617,7 +617,7 @@ test('republish restamps a scope only from a complete certified branch snapshot'
     assert.equal(certified.calls.filter(({ sql, params }) => sql.includes('INSERT INTO audit.stock_order_events') && params[0] === 'capacity_scope_republished').length, 1);
 });
 
-/* ─── W9-03: norm stock basis (OQ-09), over-norm approval (OQ-10b), staged lines ─── */
+/* â”€â”€â”€ W9-03: norm stock basis (OQ-09), over-norm approval (OQ-10b), staged lines â”€â”€â”€ */
 
 const eligibleScope = { stock_basis: 'eligible_tags', stock_eligibility_column: 'STATUS', stock_eligible_values: ['AVAILABLE', ' available '] };
 const approver = { account_type: 'employee', sub: 7, role: 'inventory', branch_ids: [4] };
@@ -721,7 +721,7 @@ test('OQ-09: receipt reconciliation reflects only received tags inside the scope
            padded with no-break spaces: a JavaScript trim would call it AVAILABLE,
            but BTRIM trims spaces only, so publication never counted it in S. */
         const stock = [{ _tag_id: 'NEW-1', _branch_id: 4, product: 'RING', category: 'gold-plain', measurement: '5', eligibility: ' available ', eligible: true },
-            { _tag_id: 'NEW-2', _branch_id: 4, product: 'RING', category: 'gold-plain', measurement: '6', eligibility: ' AVAILABLE ', eligible: false }];
+            { _tag_id: 'NEW-2', _branch_id: 4, product: 'RING', category: 'gold-plain', measurement: '6', eligibility: 'Â AVAILABLEÂ ', eligible: false }];
         const db = reviewClient([lockRow,
             [/SELECT \* FROM vendors\.orders WHERE id=\$1 FOR UPDATE/, [{ id: 99, branch_id: 4, status: 'sent_to_vendor' }]],
             branchRow,
@@ -1121,7 +1121,7 @@ test('publication chronology is enforced before any norm scope exists',async()=>
     }
 });
 
-/* ─── W4-03: readiness, review queue, scope remap, capacity map, legacy attribution ─── */
+/* â”€â”€â”€ W4-03: readiness, review queue, scope remap, capacity map, legacy attribution â”€â”€â”€ */
 
 const inventoryActor = { account_type: 'employee', sub: 7, role: 'inventory', branch_ids: [] };
 const READ_ONLY_BEGIN = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY';
@@ -1375,7 +1375,7 @@ test('legacy queue flags orders with no showroom as needing attribution; reviewi
     await withPool(draft.client, () => assert.rejects(reviewLegacyOrderCommitments(503, { reason: 'Fixture legacy review' }, reviewer), (error) => error.code === 'ORDER_NOT_COMMITTED'));
 });
 
-/* ─── W8-01: legacy line dispositions and showroom attribution (owner decision OQ-07) ─── */
+/* â”€â”€â”€ W8-01: legacy line dispositions and showroom attribution (owner decision OQ-07) â”€â”€â”€ */
 
 const legacyRing = { id: 71, order_id: 502, product_id: 3, quantity: 4, snapshot_net_weight: 5, snapshot_master_category: 'gold-plain', snapshot_vendor_tag_id: 'VT-3', snapshot_name: 'Fixture Ring' };
 // An Others item with no reviewed pieces-norm mapping.
@@ -1935,7 +1935,7 @@ test('a complete proposed slab layout plans every commitment of the norm product
     assert.deepEqual([plan.source_scope_ids, plan.blocked, plan.pending_receipt_order_ids], [[8, 12], [], []]);
     assert.deepEqual(plan.lines.map((line) => [line.commitment_id, line.moves, line.from_scope_id, line.to_scope_id, line.baseline_mode]),
         [[201, false, 8, 8, 'unchanged'], [202, true, 8, 12, 'extended'], [203, false, 12, 12, 'unchanged']]);
-    assert.deepEqual(plan.lines[1].after.baseline_stock_tag_ids, ['T1', 'T2', 'T5'], 'a moved baseline also covers the destination scope’s reviewed interval');
+    assert.deepEqual(plan.lines[1].after.baseline_stock_tag_ids, ['T1', 'T2', 'T5'], 'a moved baseline also covers the destination scopeâ€™s reviewed interval');
     assert.deepEqual(lockingOrWriting(planned.calls).map(({ sql }) => /FOR UPDATE OF [sc]\b/.test(sql)), [true, true], 'planning locks scopes and commitments and writes nothing');
 
     const applied = layoutClient(commitments);
@@ -2108,7 +2108,7 @@ test('disposable PostgreSQL: readiness before and after a manifest, retired mapp
         created = true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics; CREATE SCHEMA orders;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));
@@ -2331,7 +2331,7 @@ test('disposable PostgreSQL (W9-03): an eligibility filter counts only matching 
         created = true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics; CREATE SCHEMA orders;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));

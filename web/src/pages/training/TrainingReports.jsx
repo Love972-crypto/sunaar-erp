@@ -6,70 +6,49 @@ import { orgApi } from '../../api/org.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useOwnedDraft } from '../../hooks/useOwnedDraft.js';
-import { AppButton } from '../../components/shared/AppButton.jsx';
-import { AppDataTable } from '../../components/shared/AppDataTable.jsx';
-import { AppDatePicker } from '../../components/shared/AppDatePicker.jsx';
-import { AppDropdown } from '../../components/shared/AppDropdown.jsx';
-import { AppFilterBar } from '../../components/shared/AppFilterBar.jsx';
-import { AppSearchBar } from '../../components/shared/AppSearchBar.jsx';
-import { KpiCard } from '../../components/shared/KpiCard.jsx';
-import { MobileDataCard } from '../../components/shared/MobileDataCard.jsx';
-import { PageContainer } from '../../components/shared/PageContainer.jsx';
-import { ResponsiveGrid } from '../../components/shared/ResponsiveGrid.jsx';
-import { SectionCard } from '../../components/shared/SectionCard.jsx';
-import { IconArrowL, IconClock, IconDownload, IconFile, IconRefresh, IconReports, IconUsers } from '../../components/ui/Icons.jsx';
+import { PageHeader, Surface, Tools } from '../../anvatrix/Chrome.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat } from '../../anvatrix/Data.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { fetchAllPages } from '../../utils/csv.js';
 import { formatDateTime, isoToday } from './trainingPageUtils.js';
 import { clearTrainingSearch } from './trainingLibraryModel.js';
-import { REPORT_ROLES, REPORT_TYPES, copyTrainingReportFilters, decodeTrainingReportBranches, emptyTrainingReportExport, reportBranchText, reportCount, reportDuration, reportFullCount, reportKpiDuration, reportRole, reportSessionStatus, reportType, sanitizeTrainingReportExport, trainingReportActorKey, trainingReportDefaults, trainingReportFilterError, trainingReportFilters, trainingReportPage, trainingReportParams, trainingReportScope } from './trainingReportsModel.js';
-import '../../styles/training-pages.css';
+import {
+    REPORT_ROLES,
+    REPORT_TYPES,
+    copyTrainingReportFilters,
+    decodeTrainingReportBranches,
+    emptyTrainingReportExport,
+    reportBranchText,
+    reportCount,
+    reportDuration,
+    reportFullCount,
+    reportKpiDuration,
+    reportRole,
+    reportSessionStatus,
+    reportType,
+    sanitizeTrainingReportExport,
+    trainingReportActorKey,
+    trainingReportDefaults,
+    trainingReportFilterError,
+    trainingReportFilters,
+    trainingReportPage,
+    trainingReportParams,
+    trainingReportScope,
+} from './trainingReportsModel.js';
 
-const knownText = value => value || 'Not recorded';
-const countCell = value => <span title={reportFullCount(value)}>{reportCount(value)}</span>;
-const durationCell = value => <span title={value == null ? 'Not reported' : `${reportFullCount(value)} seconds`}>{reportDuration(value)}</span>;
-const dateText = value => value ? formatDateTime(value) : 'Not recorded';
-const resourceTitle = row => row.title || `Resource ${row.resourceId} · title not recorded`;
-const userTitle = row => row.userName || `Account ${row.accountType}:${row.accountId} · name not recorded`;
-const endedText = row => row.endedAt ? dateText(row.endedAt) : row.status === 'open' ? 'Not ended' : 'Not recorded';
-const resourceColumns = [
-    { key: 'title', header: 'RESOURCE', render: row => <span className="training-report-resource-title" title={resourceTitle(row)}>{resourceTitle(row)}</span> },
-    { key: 'resourceType', header: 'TYPE', render: row => reportType(row.resourceType) },
-    { key: 'uniqueViewers', header: 'VIEWERS', align: 'right', render: row => countCell(row.uniqueViewers) },
-    { key: 'sessions', header: 'SESSIONS', align: 'right', render: row => countCell(row.sessions) },
-    { key: 'totalActiveSeconds', header: 'ACTIVE TIME', align: 'right', render: row => durationCell(row.totalActiveSeconds) },
-];
-const userColumns = [
-    { key: 'userName', header: 'USER', render: row => <div className="training-table-title"><strong>{userTitle(row)}</strong><span>{knownText(row.employeeCode)}</span></div> },
-    { key: 'role', header: 'RECORDED ROLE', render: row => reportRole(row.role) },
-    { key: 'resourcesViewed', header: 'RESOURCES', align: 'right', render: row => countCell(row.resourcesViewed) },
-    { key: 'sessions', header: 'SESSIONS', align: 'right', render: row => countCell(row.sessions) },
-    { key: 'totalActiveSeconds', header: 'ACTIVE TIME', align: 'right', render: row => durationCell(row.totalActiveSeconds) },
-];
-const sessionColumns = [
-    { key: 'userName', header: 'USER', render: row => <div className="training-table-title"><strong>{userTitle(row)}</strong><span>{knownText(row.employeeCode)} · {reportRole(row.role)}</span></div> },
-    { key: 'resourceTitle', header: 'RESOURCE', render: row => <div className="training-table-title"><strong>{row.resourceTitle || `Resource ${row.resourceId} · title not recorded`}</strong><span>{reportType(row.resourceType)}</span></div> },
-    { key: 'branchIds', header: 'RECORDED SHOWROOMS', render: reportBranchText },
-    { key: 'startedAt', header: 'START · IST', render: row => dateText(row.startedAt) },
-    { key: 'endedAt', header: 'END · IST', render: endedText },
-    { key: 'elapsedSeconds', header: 'ELAPSED', align: 'right', render: row => durationCell(row.elapsedSeconds) },
-    { key: 'activeSeconds', header: 'ACTIVE TIME', align: 'right', render: row => durationCell(row.activeSeconds) },
-    { key: 'lastPositionSeconds', header: 'LAST POSITION', align: 'right', render: row => row.resourceType === 'video' ? durationCell(row.lastPositionSeconds) : row.resourceType ? 'Not applicable' : 'Not recorded' },
-    { key: 'status', header: 'STATUS', render: row => reportSessionStatus(row.status) },
-    { key: 'endReason', header: 'END REASON', render: row => knownText(row.endReason)?.replaceAll('_', ' ') },
-];
-const resourceMobileCard = row => <MobileDataCard title={resourceTitle(row)} meta={reportType(row.resourceType)} fields={[
-    { label: 'Viewers', value: countCell(row.uniqueViewers) }, { label: 'Sessions', value: countCell(row.sessions) }, { label: 'Active time', value: durationCell(row.totalActiveSeconds) },
-]} />;
-const userMobileCard = row => <MobileDataCard title={userTitle(row)} meta={`${knownText(row.employeeCode)} · ${reportRole(row.role)}`} fields={[
-    { label: 'Resources', value: countCell(row.resourcesViewed) }, { label: 'Sessions', value: countCell(row.sessions) }, { label: 'Active time', value: durationCell(row.totalActiveSeconds) },
-]} />;
-const sessionMobileCard = row => <MobileDataCard title={row.resourceTitle || `Resource ${row.resourceId} · title not recorded`} meta={`${userTitle(row)} · ${knownText(row.employeeCode)}`} fields={[
-    { label: 'Type', value: reportType(row.resourceType) }, { label: 'Recorded role', value: reportRole(row.role) }, { label: 'Recorded showrooms', value: reportBranchText(row) },
-    { label: 'Started · IST', value: dateText(row.startedAt) }, { label: 'Ended · IST', value: endedText(row) }, { label: 'Elapsed', value: durationCell(row.elapsedSeconds) },
-    { label: 'Active time', value: durationCell(row.activeSeconds) }, { label: 'Last position', value: row.resourceType === 'video' ? durationCell(row.lastPositionSeconds) : row.resourceType ? 'Not applicable' : 'Not recorded' },
-    { label: 'Status', value: reportSessionStatus(row.status) }, { label: 'End reason', value: knownText(row.endReason).replaceAll('_', ' ') },
-]} />;
+const knownText = (value) => value || 'Not recorded';
+const countText = (value) => reportCount(value);
+const durationText = (value) => reportDuration(value);
+const dateText = (value) => (value ? formatDateTime(value) : 'Not recorded');
+const resourceTitle = (row) => row.title || `Resource ${row.resourceId} · title not recorded`;
+const userTitle = (row) => row.userName || `Account ${row.accountType}:${row.accountId} · name not recorded`;
+const endedText = (row) => (row.endedAt ? dateText(row.endedAt) : row.status === 'open' ? 'Not ended' : 'Not recorded');
+const lastPositionText = (row) => {
+    if (row.resourceType === 'video') return durationText(row.lastPositionSeconds);
+    if (row.resourceType) return 'Not applicable';
+    return 'Not recorded';
+};
 
 export default function TrainingReports() {
     const { user } = useAuth();
@@ -91,26 +70,37 @@ function ReportWorkspace({ actorKey }) {
     const [userPage, setUserPage] = useState(1);
     const appliedError = trainingReportFilterError(filters);
     const draftError = attempted ? trainingReportFilterError(draft) : null;
-    const fieldError = field => draftError?.field === field ? draftError.message : undefined;
+    const fieldError = (field) => (draftError?.field === field ? draftError.message : undefined);
     const commit = (next, nextPage = 1, replace = false) => setParams(trainingReportParams(params, next, nextPage), { replace });
     useEffect(() => {
         setDraft(clearDraftRef.current?.key === filterKey ? clearDraftRef.current.draft : JSON.parse(filterKey));
-        clearDraftRef.current = null; setAttempted(false); setResourcePage(1); setUserPage(1);
+        clearDraftRef.current = null;
+        setAttempted(false);
+        setResourcePage(1);
+        setUserPage(1);
     }, [filterKey]);
-    const update = field => value => setDraft(current => ({ ...current, [field]: value }));
+    const update = (field) => (value) => setDraft((current) => ({ ...current, [field]: value }));
     const apply = () => {
         const next = trainingReportFilters(new URLSearchParams(draft), today);
-        const invalid = trainingReportFilterError(next); setAttempted(true);
+        const invalid = trainingReportFilterError(next);
+        setAttempted(true);
         if (invalid) {
-            requestAnimationFrame(() => [...document.querySelectorAll(`.training-report-field-${invalid.field} input, .training-report-field-${invalid.field} [role="combobox"]`)].find(node => node.offsetParent !== null)?.focus());
+            requestAnimationFrame(() => [...document.querySelectorAll(`.training-report-field-${invalid.field} input, .training-report-field-${invalid.field} [role="combobox"]`)].find((node) => node.offsetParent !== null)?.focus());
             return false;
         }
-        setDraft(next); setAttempted(false); commit(next);
+        setDraft(next);
+        setAttempted(false);
+        commit(next);
         if (JSON.stringify(next) === filterKey && page === 1) query.refetch();
         return true;
     };
-    const reset = () => { const next = trainingReportDefaults(today); setDraft(next); setAttempted(false); commit(next); };
-    const changeSearch = q => {
+    const reset = () => {
+        const next = trainingReportDefaults(today);
+        setDraft(next);
+        setAttempted(false);
+        commit(next);
+    };
+    const changeSearch = (q) => {
         update('q')(q);
         if (!q && filters.q) {
             const cleared = clearTrainingSearch(filters, draft);
@@ -119,8 +109,11 @@ function ReportWorkspace({ actorKey }) {
         }
     };
     const request = { ...filters, page, perPage: PAGINATION_PAGE_SIZE };
-    const query = useApiQuery(['training', 'report-snapshot', actorKey, request], ({ signal }) => trainingApi.reportSnapshot(request, signal),
-        { enabled: !appliedError, retry: false, staleTime: 0 });
+    const query = useApiQuery(
+        ['training', 'report-snapshot', actorKey, request],
+        ({ signal }) => trainingApi.reportSnapshot(request, signal),
+        { enabled: !appliedError, retry: false, staleTime: 0 },
+    );
     const result = query.data;
     const error = appliedError ? `${appliedError.message} Apply corrected filters to load the report.` : query.error;
     const loading = !error && !result;
@@ -136,20 +129,39 @@ function ReportWorkspace({ actorKey }) {
     }, [result, busy, error, page]);
 
     const resourceLookup = useApiQuery(['training', 'report-resource-lookup', actorKey], async ({ signal }) => {
-        const complete = await fetchAllPages(async args => {
+        const complete = await fetchAllPages(async (args) => {
             const response = await trainingApi.listResources(args, signal);
             return { rows: response.data, pagination: response.pagination };
         }, { status: 'all' }, { perPage: PAGINATION_PAGE_SIZE });
-        const options = complete.rows.map(row => ({ value: String(Number(row.id ?? row.resourceId ?? row.resource_id)), label: row.title || row.name || `Resource ${row.id ?? row.resourceId ?? row.resource_id}` }));
-        if (new Set(options.map(option => option.value)).size !== options.length) throw new Error('The resource list contains repeated identities. Retry the resource list.');
+        const options = complete.rows.map((row) => ({
+            value: String(Number(row.id ?? row.resourceId ?? row.resource_id)),
+            label: row.title || row.name || `Resource ${row.id ?? row.resourceId ?? row.resource_id}`,
+        }));
+        if (new Set(options.map((option) => option.value)).size !== options.length) {
+            throw new Error('The resource list contains repeated identities. Retry the resource list.');
+        }
         return options;
     }, { retry: false, staleTime: 0 });
-    const branchLookup = useApiQuery(['training', 'report-branch-lookup', actorKey], async () => decodeTrainingReportBranches(await orgApi.branchesLookup()), { retry: false, staleTime: 0 });
-    const withSaved = (options, value, label) => value && !options.some(option => option.value === value) ? [...options, { value, label, disabled: true }] : options;
-    const resourceOptions = withSaved([{ value: '', label: 'All resources' }, ...(resourceLookup.data || [])], draft.resourceId,
-        `Resource ${draft.resourceId} · ${resourceLookup.data ? 'outside current catalogue' : 'catalogue unavailable'}`);
-    const branchOptions = withSaved([{ value: '', label: 'All showrooms' }, ...(branchLookup.data || [])], draft.branchId,
-        `Showroom ${draft.branchId} · ${branchLookup.data ? 'outside active roster' : 'roster unavailable'}`);
+    const branchLookup = useApiQuery(
+        ['training', 'report-branch-lookup', actorKey],
+        async () => decodeTrainingReportBranches(await orgApi.branchesLookup()),
+        { retry: false, staleTime: 0 },
+    );
+    const withSaved = (options, value, label) => (
+        value && !options.some((option) => option.value === value)
+            ? [...options, { value, label, disabled: true }]
+            : options
+    );
+    const resourceOptions = withSaved(
+        [{ value: '', label: 'All resources' }, ...(resourceLookup.data || [])],
+        draft.resourceId,
+        `Resource ${draft.resourceId} · ${resourceLookup.data ? 'outside current catalogue' : 'catalogue unavailable'}`,
+    );
+    const branchOptions = withSaved(
+        [{ value: '', label: 'All showrooms' }, ...(branchLookup.data || [])],
+        draft.branchId,
+        `Showroom ${draft.branchId} · ${branchLookup.data ? 'outside active roster' : 'roster unavailable'}`,
+    );
     const roleOptions = withSaved(REPORT_ROLES, draft.role, `${reportRole(draft.role)} · saved role`);
     const exportOwner = useOwnedDraft(['training', 'report-export', actorKey], emptyTrainingReportExport, sanitizeTrainingReportExport, ['training', 'report-export']);
     const exportState = exportOwner.state;
@@ -162,71 +174,313 @@ function ReportWorkspace({ actorKey }) {
         try {
             const file = await trainingApi.exportReport(submitted);
             if (!exportOwner.current(ticket)) return;
-            downloadTrainingExport(file); exportOwner.reset(ticket);
+            downloadTrainingExport(file);
+            exportOwner.reset(ticket);
             if (exportOwner.visible()) toast.success('Complete engagement report downloaded');
         } catch {
-            if (exportOwner.current(ticket)) exportOwner.update({ failure: 'The report could not be downloaded. Retry when the connection is ready.', failedScope: submitted }, ticket);
+            if (exportOwner.current(ticket)) {
+                exportOwner.update({
+                    failure: 'The report could not be downloaded. Retry when the connection is ready.',
+                    failedScope: submitted,
+                }, ticket);
+            }
         } finally { exportOwner.finish(ticket); }
     };
-    const filterCount = Object.entries(filters).filter(([key, value]) => value && (key === 'from' ? value !== `${today.slice(0, 7)}-01` : key === 'to' ? value !== today : true)).length;
-    const summaryPager = (currentPage, total, pages, onChange, label) => ({ page: currentPage, totalRecords: result ? total : 0, pageCount: result ? pages : 0, onChange, loading: busy, ariaLabel: label });
-    const tableState = { loading, refreshing: busy && Boolean(result), error, onRetry: appliedError ? undefined : () => query.refetch(), minRows: 5 };
+
     const kpis = [
-        { key: 'uniqueViewers', label: 'Unique viewers', sub: 'Distinct recorded accounts', icon: IconUsers, accent: 'blue' },
-        { key: 'sessions', label: 'Sessions', sub: 'Started within the applied dates', icon: IconReports, accent: 'violet' },
-        { key: 'resourcesViewed', label: 'Resources viewed', sub: 'Resources with recorded sessions', icon: IconFile, accent: 'emerald' },
-        { key: 'totalActiveSeconds', label: 'Active time', sub: 'Recorded engagement time', icon: IconClock, accent: 'amber' },
+        { key: 'uniqueViewers', label: 'Unique viewers', caption: 'Distinct recorded accounts' },
+        { key: 'sessions', label: 'Sessions', caption: 'Started within the applied dates' },
+        { key: 'resourcesViewed', label: 'Resources viewed', caption: 'Resources with recorded sessions' },
+        { key: 'totalActiveSeconds', label: 'Active time', caption: 'Recorded engagement time' },
     ];
-    return <PageContainer as="section" className="training-page training-reports-page" title="Training Reports"
-        subtitle="Review recorded engagement across resources and staff."
-        actions={<><AppButton variant="secondary" icon={<IconArrowL size={15} />} onClick={() => navigate('/training')}>Resource library</AppButton>
-            <AppButton icon={<IconDownload size={15} />} loading={exportState.operation === 'export'} disabled={Boolean(appliedError || !result)} onClick={exportReport}>Export Excel</AppButton></>}>
-        <AppFilterBar className="training-report-filter" mobileTitle="Report filters" activeCount={filterCount} onApply={apply} onReset={reset}
-            keyboardShortcut="/" shortcutFocusSelector=".training-report-search input"
-            actions={<><AppButton className="training-report-apply" onClick={apply}>Apply filters</AppButton><AppButton variant="secondary" icon={<IconRefresh size={15} />} loading={busy} disabled={Boolean(appliedError)} onClick={() => query.refetch()}>Refresh</AppButton></>}>
-            <AppSearchBar label="User search" className="training-report-search training-report-field-q" value={draft.q} onChange={changeSearch} onSubmit={apply} maxLength={160} placeholder="Name or employee code" error={fieldError('q')} />
-            <AppDatePicker className="training-report-field-from" label="From" value={draft.from} onChange={update('from')} max={draft.to || undefined} error={fieldError('from')} />
-            <AppDatePicker className="training-report-field-to" label="To" value={draft.to} onChange={update('to')} min={draft.from || undefined} error={fieldError('to')} />
-            <AppDropdown className="training-report-field-resourceId" label="Resource" value={draft.resourceId} onChange={update('resourceId')} options={resourceOptions} disabled={!resourceLookup.data} error={fieldError('resourceId')} />
-            <AppDropdown className="training-report-field-type" label="Type" value={draft.type} onChange={update('type')} options={REPORT_TYPES} searchable={false} error={fieldError('type')} />
-            <AppDropdown className="training-report-field-branchId" label="Showroom" value={draft.branchId} onChange={update('branchId')} options={branchOptions} disabled={!branchLookup.data} error={fieldError('branchId')} />
-            <AppDropdown className="training-report-field-role" label="Role" value={draft.role} onChange={update('role')} options={roleOptions} error={fieldError('role')} />
-        </AppFilterBar>
-        <div className="training-report-context">
-            <p><strong>Applied report:</strong> {trainingReportScope(filters)}</p>
-            {JSON.stringify(draft) !== filterKey && <p role="status">Filters have changed. Apply them to update the report and export.</p>}
-            <p>Dates include sessions started during the selected days in IST. Active time records engagement; elapsed time can include idle time. Open sessions are measured when the report loads and do not confirm current activity.</p>
-        </div>
-        {[[resourceLookup, 'resource', 'Resource'], [branchLookup, 'showroom', 'Active showroom']].map(([lookup, key, label]) => lookup.refreshError
-            ? <div className="training-report-notice" role="alert" key={key}><p>{label} choices could not {lookup.data ? 'refresh. Previously loaded choices remain available.' : 'load. Saved report filters remain applied.'}</p><AppButton variant="secondary" onClick={() => lookup.refetch()}>Retry {key} list</AppButton></div>
-            : !lookup.data ? <p className="training-report-lookup-status" role="status" key={key}>Loading {label.toLowerCase()} choices…</p> : null)}
-        {query.backgroundError && <div className="training-report-notice" role="alert"><p>The report could not refresh. The last successful snapshot for these applied filters remains visible.</p><AppButton variant="secondary" onClick={() => query.refetch()}>Retry report</AppButton></div>}
-        {exportState.operation && <p className="training-report-notice" role="status">Preparing the complete Excel file for {trainingReportScope(exportState.submitted)}. The request continues if you move to another page.</p>}
-        {exportState.failure && <div className="training-report-notice" role="alert"><p>{exportState.failure} Failed request: {trainingReportScope(exportState.failedScope)}. Export Excel uses the currently applied filters.</p><AppButton variant="secondary" disabled={!result || Boolean(appliedError)} onClick={exportReport}>Retry export</AppButton></div>}
-        <ResponsiveGrid mobile={2} tablet={4} desktop={4} className="training-report-kpis" aria-busy={loading || undefined}>
-            {kpis.map(({ key, label, sub, icon: Icon, accent }) => <KpiCard key={key} label={label} sub={sub} icon={<Icon size={17} />} accent={accent}
-                value={loading ? <span className="training-skeleton-line" aria-label="Loading metric" /> : !result || result.summary.kpis[key] == null ? <span className="training-report-kpi-text">{result ? 'Not reported' : 'Unavailable'}</span> : key === 'totalActiveSeconds' ? reportKpiDuration(result.summary.kpis[key]) : reportCount(result.summary.kpis[key])}
-                title={result ? `${reportFullCount(result.summary.kpis[key])}${key === 'totalActiveSeconds' && result.summary.kpis[key] != null ? ' seconds' : ''}` : undefined} />)}
-        </ResponsiveGrid>
-        <div className="training-report-summaries">
-            <SectionCard id="training-resource-summary" title="By Resource" sub={result ? `${reportFullCount(resources.length)} resources with recorded sessions` : error ? 'Resource count unavailable' : 'Loading resources…'}>
-                <AppDataTable className="training-report-table training-report-summary-table" caption="Engagement summary by resource" columns={resourceColumns}
-                    rows={resources.slice((visibleResourcePage - 1) * PAGINATION_PAGE_SIZE, visibleResourcePage * PAGINATION_PAGE_SIZE)} {...tableState}
-                    emptyTitle="No resource activity found" emptyMessage="No resource sessions match the applied report filters." mobileCard={resourceMobileCard}
-                    pagination={summaryPager(visibleResourcePage, resources.length, resourcePages, setResourcePage, 'Resource engagement pagination')} />
-            </SectionCard>
-            <SectionCard id="training-user-summary" title="By User" sub={result ? `${reportFullCount(users.length)} viewers · role from each user's latest matching session` : error ? 'Viewer count unavailable' : 'Loading viewers…'}>
-                <AppDataTable className="training-report-table training-report-summary-table" caption="Engagement summary by staff member" columns={userColumns}
-                    rows={users.slice((visibleUserPage - 1) * PAGINATION_PAGE_SIZE, visibleUserPage * PAGINATION_PAGE_SIZE)} {...tableState}
-                    emptyTitle="No user activity found" emptyMessage="No staff sessions match the applied report filters." mobileCard={userMobileCard}
-                    pagination={summaryPager(visibleUserPage, users.length, userPages, setUserPage, 'User engagement pagination')} />
-            </SectionCard>
-        </div>
-        <SectionCard id="training-session-details" title="Session Details" sub={result ? `${reportFullCount(result.sessions.pagination.total)} matching sessions · role and showrooms recorded at session start` : error ? 'Session count unavailable' : 'Loading sessions…'}>
-            <AppDataTable className="training-report-table training-report-session-table" caption="Training engagement session details" columns={sessionColumns} rows={result?.sessions.data || []}
-                {...tableState} emptyTitle="No engagement sessions found" emptyMessage="Try a wider date range or clear a report filter." mobileCard={sessionMobileCard}
-                pagination={{ page: result?.sessions.pagination.page || page, pageCount: result?.sessions.pagination.pages || 0, totalRecords: result?.sessions.pagination.total || 0,
-                    loading: busy, onChange: nextPage => commit(filters, nextPage), ariaLabel: 'Training session pagination' }} />
-        </SectionCard>
-    </PageContainer>;
+
+    const resourceItems = resources
+        .slice((visibleResourcePage - 1) * PAGINATION_PAGE_SIZE, visibleResourcePage * PAGINATION_PAGE_SIZE)
+        .map((row) => ({
+            id: row.resourceId,
+            title: resourceTitle(row),
+            meta: reportType(row.resourceType),
+            figure: durationText(row.totalActiveSeconds),
+            facts: [
+                { k: 'Type', v: reportType(row.resourceType) },
+                { k: 'Viewers', v: countText(row.uniqueViewers) },
+                { k: 'Sessions', v: countText(row.sessions) },
+                { k: 'Active time', v: durationText(row.totalActiveSeconds) },
+            ],
+        }));
+
+    const userItems = users
+        .slice((visibleUserPage - 1) * PAGINATION_PAGE_SIZE, visibleUserPage * PAGINATION_PAGE_SIZE)
+        .map((row) => ({
+            id: `${row.accountType}:${row.accountId}`,
+            title: userTitle(row),
+            meta: `${knownText(row.employeeCode)} · ${reportRole(row.role)}`,
+            figure: durationText(row.totalActiveSeconds),
+            facts: [
+                { k: 'Recorded role', v: reportRole(row.role) },
+                { k: 'Resources', v: countText(row.resourcesViewed) },
+                { k: 'Sessions', v: countText(row.sessions) },
+                { k: 'Active time', v: durationText(row.totalActiveSeconds) },
+            ],
+        }));
+
+    const sessionItems = (result?.sessions.data || []).map((row) => {
+        const status = reportSessionStatus(row.status);
+        const open = row.status === 'open';
+        return {
+            id: row.sessionId,
+            title: row.resourceTitle || `Resource ${row.resourceId} · title not recorded`,
+            meta: (
+                <>
+                    {`${userTitle(row)} · ${knownText(row.employeeCode)}`}
+                    {' · '}
+                    <span style={open ? { color: 'var(--warning)' } : undefined}>{status}</span>
+                </>
+            ),
+            figure: durationText(row.activeSeconds),
+            facts: [
+                { k: 'Type', v: reportType(row.resourceType) },
+                { k: 'Recorded role', v: reportRole(row.role) },
+                { k: 'Recorded showrooms', v: reportBranchText(row) },
+                { k: 'Started · IST', v: dateText(row.startedAt) },
+                { k: 'Ended · IST', v: endedText(row) },
+                { k: 'Elapsed', v: durationText(row.elapsedSeconds) },
+                { k: 'Active time', v: durationText(row.activeSeconds) },
+                { k: 'Last position', v: lastPositionText(row) },
+                { k: 'Status', v: status },
+                { k: 'End reason', v: knownText(row.endReason)?.replaceAll('_', ' ') },
+            ],
+        };
+    });
+
+    const listBlock = ({ loading: listLoading, emptyTitle, emptyBody, items, page: listPage, pages, records, onGo }) => {
+        if (error) {
+            return (
+                <Banner
+                    tone="danger"
+                    title="Report unavailable"
+                    body={String(error.message || error)}
+                    action={appliedError ? undefined : <Button label="Try again" variant="ghost" onClick={() => query.refetch()} />}
+                />
+            );
+        }
+        if (listLoading) return <SkeletonRows count={5} />;
+        if (!items.length) return <EmptyState title={emptyTitle} body={emptyBody} />;
+        return (
+            <>
+                <RecordList items={items} empty={emptyTitle} />
+                <Pager page={listPage} pages={pages} records={records} recordLabel="Records" onGo={onGo} />
+            </>
+        );
+    };
+
+    return (
+        <Surface className="training-reports" themeControl={false}>
+            <PageHeader
+                title="Training Reports"
+                subtitle="Review recorded engagement across resources and staff."
+                primary={(
+                    <Button
+                        label={exportState.operation === 'export' ? 'Exporting…' : 'Export Excel'}
+                        disabled={Boolean(appliedError || !result || exportState.operation === 'export')}
+                        onClick={exportReport}
+                    />
+                )}
+                secondary={<Button label="Resource library" variant="ghost" onClick={() => navigate('/training')} />}
+            />
+
+            <Tools
+                ariaLabel="Training report filters"
+                search={draft.q}
+                searchLabel="User search"
+                searchPlaceholder="Name or employee code"
+                onSearch={changeSearch}
+                filters={[
+                    {
+                        type: 'date',
+                        key: 'from',
+                        label: 'From',
+                        value: draft.from,
+                        onChange: update('from'),
+                        error: fieldError('from'),
+                    },
+                    {
+                        type: 'date',
+                        key: 'to',
+                        label: 'To',
+                        value: draft.to,
+                        onChange: update('to'),
+                        error: fieldError('to'),
+                    },
+                    {
+                        type: 'select',
+                        key: 'resourceId',
+                        label: 'Resource',
+                        value: draft.resourceId,
+                        onChange: update('resourceId'),
+                        options: resourceOptions,
+                        disabled: !resourceLookup.data,
+                        error: fieldError('resourceId'),
+                    },
+                    {
+                        type: 'select',
+                        key: 'type',
+                        label: 'Type',
+                        value: draft.type,
+                        onChange: update('type'),
+                        options: REPORT_TYPES,
+                        error: fieldError('type'),
+                    },
+                    {
+                        type: 'select',
+                        key: 'branchId',
+                        label: 'Showroom',
+                        value: draft.branchId,
+                        onChange: update('branchId'),
+                        options: branchOptions,
+                        disabled: !branchLookup.data,
+                        error: fieldError('branchId'),
+                    },
+                    {
+                        type: 'select',
+                        key: 'role',
+                        label: 'Role',
+                        value: draft.role,
+                        onChange: update('role'),
+                        options: roleOptions,
+                        error: fieldError('role'),
+                    },
+                ]}
+                actions={(
+                    <>
+                        <Button label="Apply filters" onClick={apply} />
+                        <Button label="Reset" variant="ghost" onClick={reset} />
+                        <Button label="Refresh" variant="ghost" disabled={Boolean(appliedError) || busy} onClick={() => query.refetch()} />
+                    </>
+                )}
+            />
+            {fieldError('q') ? <p className="ax-field-error" role="alert">{fieldError('q')}</p> : null}
+
+            <div className="ax-stack">
+                <p className="ax-muted"><strong>Applied report:</strong> {trainingReportScope(filters)}</p>
+                {JSON.stringify(draft) !== filterKey ? (
+                    <p className="ax-focus-help" role="status">Filters have changed. Apply them to update the report and export.</p>
+                ) : null}
+                <p className="ax-muted">
+                    Dates include sessions started during the selected days in IST. Active time records engagement; elapsed time can include idle time. Open sessions are measured when the report loads and do not confirm current activity.
+                </p>
+            </div>
+
+            {[[resourceLookup, 'resource', 'Resource'], [branchLookup, 'showroom', 'Active showroom']].map(([lookup, key, label]) => (
+                lookup.refreshError ? (
+                    <Banner
+                        key={key}
+                        tone="danger"
+                        title={`${label} choices unavailable`}
+                        body={lookup.data
+                            ? 'Choices could not refresh. Previously loaded choices remain available.'
+                            : 'Choices could not load. Saved report filters remain applied.'}
+                        action={<Button label={`Retry ${key} list`} variant="ghost" onClick={() => lookup.refetch()} />}
+                    />
+                ) : !lookup.data ? (
+                    <p className="ax-focus-help" role="status" key={key}>Loading {label.toLowerCase()} choices…</p>
+                ) : null
+            ))}
+            {query.backgroundError ? (
+                <Banner
+                    tone="danger"
+                    title="Report could not refresh"
+                    body="The last successful snapshot for these applied filters remains visible."
+                    action={<Button label="Retry report" variant="ghost" onClick={() => query.refetch()} />}
+                />
+            ) : null}
+            {exportState.operation ? (
+                <Banner
+                    tone="info"
+                    title="Preparing export"
+                    body={`Preparing the complete Excel file for ${trainingReportScope(exportState.submitted)}. The request continues if you move to another page.`}
+                />
+            ) : null}
+            {exportState.failure ? (
+                <Banner
+                    tone="danger"
+                    title="Export failed"
+                    body={`${exportState.failure} Failed request: ${trainingReportScope(exportState.failedScope)}. Export Excel uses the currently applied filters.`}
+                    action={<Button label="Retry export" variant="ghost" disabled={!result || Boolean(appliedError)} onClick={exportReport} />}
+                />
+            ) : null}
+
+            <div className="ax-field-grid" aria-busy={loading || undefined}>
+                {kpis.map(({ key, label, caption }) => {
+                    const raw = result?.summary.kpis[key];
+                    const missing = loading
+                        ? 'Loading…'
+                        : !result || raw == null
+                            ? (result ? 'Not reported' : 'Unavailable')
+                            : undefined;
+                    const value = key === 'totalActiveSeconds'
+                        ? reportKpiDuration(raw)
+                        : <span title={reportFullCount(raw)}>{reportCount(raw)}</span>;
+                    return <Stat key={key} label={label} value={value} missing={missing} caption={caption} />;
+                })}
+            </div>
+
+            <section className="ax-section" id="training-resource-summary">
+                <h2 className="ax-section-title">By Resource</h2>
+                <p className="ax-section-sub">
+                    {result
+                        ? `${reportFullCount(resources.length)} resources with recorded sessions`
+                        : error ? 'Resource count unavailable' : 'Loading resources…'}
+                </p>
+                {listBlock({
+                    loading,
+                    emptyTitle: 'No resource activity found',
+                    emptyBody: 'No resource sessions match the applied report filters.',
+                    items: resourceItems,
+                    page: visibleResourcePage,
+                    pages: result ? resourcePages : 0,
+                    records: result ? resources.length : 0,
+                    onGo: setResourcePage,
+                })}
+            </section>
+
+            <section className="ax-section" id="training-user-summary">
+                <h2 className="ax-section-title">By User</h2>
+                <p className="ax-section-sub">
+                    {result
+                        ? `${reportFullCount(users.length)} viewers · role from each user's latest matching session`
+                        : error ? 'Viewer count unavailable' : 'Loading viewers…'}
+                </p>
+                {listBlock({
+                    loading,
+                    emptyTitle: 'No user activity found',
+                    emptyBody: 'No staff sessions match the applied report filters.',
+                    items: userItems,
+                    page: visibleUserPage,
+                    pages: result ? userPages : 0,
+                    records: result ? users.length : 0,
+                    onGo: setUserPage,
+                })}
+            </section>
+
+            <section className="ax-section" id="training-session-details">
+                <h2 className="ax-section-title">Session Details</h2>
+                <p className="ax-section-sub">
+                    {result
+                        ? `${reportFullCount(result.sessions.pagination.total)} matching sessions · role and showrooms recorded at session start`
+                        : error ? 'Session count unavailable' : 'Loading sessions…'}
+                </p>
+                {listBlock({
+                    loading,
+                    emptyTitle: 'No engagement sessions found',
+                    emptyBody: 'Try a wider date range or clear a report filter.',
+                    items: sessionItems,
+                    page: result?.sessions.pagination.page || page,
+                    pages: result?.sessions.pagination.pages || 0,
+                    records: result?.sessions.pagination.total || 0,
+                    onGo: (nextPage) => commit(filters, nextPage),
+                })}
+            </section>
+        </Surface>
+    );
 }

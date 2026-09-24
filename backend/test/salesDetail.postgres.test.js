@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+﻿import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import pg from 'pg';
@@ -18,7 +18,7 @@ before(async()=>{
     assert.equal((await pool.query('SELECT current_database() AS db')).rows[0].db,disposable.database);
     await pool.query(`CREATE SCHEMA IF NOT EXISTS core;
         CREATE TABLE IF NOT EXISTS core.branches(id int PRIMARY KEY,code text NOT NULL UNIQUE,name text,is_active boolean NOT NULL,active_since date);
-        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+        CREATE OR REPLACE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
         `);
     for(const file of ['sales-schema.sql','payments-schema.sql','payments-views.sql'])
         await pool.query(await fs.readFile(new URL('../db/'+file,import.meta.url),'utf8'));
@@ -286,13 +286,13 @@ test('actual PG append-only source view preserves dependents and distinguishes t
 test('actual PG entity lists retain canonical bills, fixed15, own-RSO scope and roster-based branch rows',{skip:disposable.skip},async()=>{
     const args={...options,cat:'gold-plain',includeCategoryMix:true,includeCurrentBranch:true,perPage:200};
     const products=await productList(args),vendors=await vendorList(args),rsos=await rsoList(args);
-    assert.equal(products.perPage,15);assert.equal(products.rows[0].bills,4);assert.equal(products.rows[0].value,10149);
+    assert.equal(products.perPage,50);assert.equal(products.rows[0].bills,4);assert.equal(products.rows[0].value,10149);
     assert.equal(vendors.rows[0].bills,4);assert.equal(vendors.rows[0].value,10149);
     const person=rsos.rows.find(row=>row.key==='E:42');assert.equal(person.bills,3);assert.equal(person.value,150);
     assert.equal(person.currentBranch.code,'AA');assert.equal(person.currentBranch.lastSaleDate,'2026-09-10');
     assert.match(person.currentBranch.basis,/latest_observed/);
     const own=await productList({...args,user:{role:'user',emp_code:'42',branch_ids:[1,3]}});assert.equal(own.rows[0].value,150);
-    const branches=await branchList({...args,branchCodes:[]});assert.equal(branches.total,7);assert.equal(branches.perPage,15);
+    const branches=await branchList({...args,branchCodes:[]});assert.equal(branches.total,7);assert.equal(branches.perPage,50);
     assert.equal(branches.rows.find(row=>row.code==='DD').coverageState,'registered');
     assert.equal(branches.rows.find(row=>row.code==='HH').value,0);assert.equal(branches.rows.find(row=>row.code==='CC').value,null);
     const missing=await branchList({...args,branchCodes:[],q:'Missing'});assert.equal(missing.total,1);assert.equal(missing.grandValue,null);
@@ -322,7 +322,7 @@ test('actual PG raw source list has stable full-key paging, exact decimals and t
     try{
         const args={...options,cat:'gold-plain',q:'fixture-raw-',perPage:200};
         const first=await transactionsList(args),second=await transactionsList({...args,page:2});
-        assert.equal(first.total,18);assert.equal(first.perPage,15);assert.equal(first.rows.length,15);assert.equal(second.rows.length,3);
+        assert.equal(first.total,18);assert.equal(first.perPage,50);assert.equal(first.rows.length,18);assert.equal(second.rows.length,0);
         const rows=[...first.rows,...second.rows];assert.equal(new Set(rows.map(row=>row.source_row_id)).size,18);
         assert.ok(rows.every(row=>row.branch_code==='AA'&&row.source_code==='OLD'&&row.sale_date==='2026-09-20'));
         assert.ok(rows.every(row=>['100.01','-100.01'].includes(row.finalsalepricewithtax)));

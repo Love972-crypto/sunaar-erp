@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 const source=await fs.readFile(new URL('../src/api/training.js',import.meta.url),'utf8');
 const transformed=source
  .replace("import { api } from './client.js';",`export const calls=[];const api={defaults:{baseURL:'/api'},post:async(url,payload,options)=>{calls.push({url,payload,options});return{data:{data:{sessionId:101}}};},patch:async(url,payload,options)=>{calls.push({url,payload,options});return{data:{data:{sessionId:101}}};}};`)
- .replace("import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';",'const PAGINATION_PAGE_SIZE=15;')
+ .replace("import { PAGINATION_PAGE_SIZE } from '../constants/pagination.js';",'const PAGINATION_PAGE_SIZE=50;')
  .replace("import { decodeTrainingResources } from '../pages/training/trainingLibraryModel.js';",'const decodeTrainingResources=()=>{throw new Error("Unexpected resource read");};')
  .replace("import { decodeTrainingReportSnapshot } from '../pages/training/trainingReportsModel.js';",'const decodeTrainingReportSnapshot=()=>{throw new Error("Unexpected report read");};');
 const module=await import(`data:text/javascript;base64,${Buffer.from(transformed).toString('base64')}`);

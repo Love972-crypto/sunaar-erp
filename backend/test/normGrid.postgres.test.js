@@ -1,4 +1,4 @@
-/* W3-02: norm grids report proven coverage with canonical columns, norm GETs
+﻿/* W3-02: norm grids report proven coverage with canonical columns, norm GETs
  * run read-only, slab writes refuse overlaps and stranded commitments, and the
  * norm schema consolidation migration is idempotent.
  *
@@ -44,7 +44,7 @@ const MIGRATION = new URL('../db/migrations/2026_09_16_norm_schema_consolidation
 const FIXTURE_DDL = `CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA sales;
     CREATE TABLE core.branches(id integer PRIMARY KEY, code text NOT NULL, name text, city text, is_active boolean NOT NULL DEFAULT TRUE,
         opened_on date, active_since date);
-    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE
+    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
     CREATE TABLE inventory.stock_snapshots(id bigserial PRIMARY KEY, snapshot_date date NOT NULL, source text, created_at timestamptz NOT NULL DEFAULT NOW(),
         _tag_id text, _branch_code text, _branch_id integer, _category text, _main_category text, "Product" text, "MFG_Type" text, "NW" text, "Carat" text);
     CREATE TABLE inventory.stock_norm_products(id serial PRIMARY KEY, main_category varchar(40) NOT NULL, name varchar(120) NOT NULL,
@@ -340,7 +340,7 @@ test('owned PostgreSQL: norm coverage, read-only GETs, slab guards and idempoten
                 const normWeight = details[0].indexOf('Norm Weight (g)');
                 assert.equal(details[1][normWeight], undefined, 'an unknown norm weight is a blank cell');
                 /* W5-04: the below-norm column carries the Norm Coverage label. */
-                assert.equal(details[1][details[0].indexOf('Physical Gap PCS (norm − stock)')], 2);
+                assert.equal(details[1][details[0].indexOf('Physical Gap PCS (norm âˆ’ stock)')], 2);
                 assert.equal(details[0].includes('Shortage PCS'), false);
                 const summary = new Map(XLSX.utils.sheet_to_json(workbook.Sheets.Summary, { header: 1, raw: true }));
                 assert.equal(summary.get('Norm Weight (g)'), undefined);
@@ -381,7 +381,7 @@ test('owned PostgreSQL: norm coverage, read-only GETs, slab guards and idempoten
                 assert.equal(above.rows.some((row) => row.productId === 3), false, 'stock without a norm value row never implies a zero norm');
                 assert.equal(above.rows.some((row) => row.branchId === 2 || row.branchId === 3), false, 'unproven and not-yet-open showrooms are not listed');
                 assert.equal(above.total, 3);
-                assert.equal(above.perPage, 15);
+                assert.equal(above.perPage, 50);
                 assert.equal(above.summary.excessPcs, 3);
                 assert.equal(above.coverage.coveredShowrooms, 2);
 

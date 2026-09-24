@@ -59,6 +59,10 @@ const run = async () => {
            file checks still run, every write answers 409
            storage_not_configured, and history and figures say the same. */
         'migrations/2026_09_22_reception_visits.sql', // Approved (OQ-04) reception register imports and walk-in visits (W11-01)
+        /* Needs hr.employees and core.branches from schema.sql, and the crm
+           schema from 00-schemas.sql. Does not replace crm.walkin_visits.
+           Apply before anyone can sign in as a greeter or open the floor. */
+        'migrations/2026_09_27_floor_greeter.sql', // Floor gate: greeter role, roster, rotation, visits, notes
         'integrations-schema.sql', // encrypted external-service connections (WhatsApp Business)
         'vendors-schema.sql',       // vendor module: accounts, products, orders, audit
         /* Needs identity.admins, hr.employees and vendors.accounts, so it runs
@@ -93,11 +97,18 @@ const run = async () => {
            violates the old CHECK and the missing showroom is never queued for
            heal. */
         'migrations/2026_09_23_ledger_sync_log_partial.sql', // Ledger build status 'partial' allowed (U096)
+        /* sells on core.branches. Before the roster view, which selects the
+           column and must stay last. KHO is set false here; other warehouses
+           are marked in the organisation UI. This file does not replace the
+           view — the roster file is the only definition, so a later deploy
+           cannot drop sells. */
+        'migrations/2026_09_28_branch_sells.sql',
         /* Branch roster — core.branches.opened_on + core.v_active_branches.
            MUST stay last: the view's active_since reads sales.transactions,
            inventory.stock_snapshots, payments.collections and
            collections.daily_performance, so every one of those schemas has
-           to exist first.
+           to exist first. It also selects sells, so the file above has to
+           have added that column already.
            Fully idempotent (ADD COLUMN IF NOT EXISTS / CREATE OR REPLACE
            VIEW / CREATE INDEX IF NOT EXISTS), so it is safe on every deploy.
            Listed here rather than left in migrations/ because the app now

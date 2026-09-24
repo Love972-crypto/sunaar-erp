@@ -1,38 +1,4 @@
-/* CRM Non-Conversion — the cold-lead call list.
- *
- * Customers whose customer ID was registered in the window and who have NO
- * bill and NO kitty: naam, mobile, branch, RSO, kitne din se thande. Row
- * click = Customer 360.
- *
- * Label basis (owner decision OQ-03, batch 6; W10-06): the window and the
- * date column are the CRM customer ID's created date. It is NOT a visit, so
- * the screen and the CSV say "Customer ID created", never walked-in. The API
- * keeps its legacy field name (days_since_walkin) and names the basis in its
- * `basis` field (U261); the page states it in the shared
- * RegistrationBasisNote (CrmShared) and the export in its date basis. This
- * list is not a visit register.
- * Walk-ins come only from imported reception register visits (U260): the
- * "Walk-ins (reception register)" card beside the Non-converters count reads
- * GET /crm/visits/metrics as its own query (components/CrmWalkins.jsx), so
- * its failure reads "Could not load" on that card only. The basis note and
- * the CSV "# Basis" row follow totals.coverage. No non-conversion figure is
- * ever computed from walk-ins.
- *
- * Data: /crm/non-conversion (paged + searchable q), branch-scoped
- * server-side. unique_customer_id is "branch_id/customer_id" — the
- * /crm/customer/* splat route takes it RAW (slashes intact).
- *
- * UI contract: .sov toolbar/table + AppSearchBar + canonical attached
- * pagination footer; CSV export preserved. First load renders the section's
- * layout-matched skeleton (SectionCard loading) until data EXISTS, so no
- * "0 non-converters" ever flashes (W7-02). Styles: styles/crm-pages.css.
- *
- * Contacts (W9-02, owner decisions OQ-05, OQ-06, OQ-17): the server masks
- * mobile and email for the viewer's role, and the export is built from the
- * same rows, so the file carries exactly the screen's masking. A cold lead
- * who asked not to be contacted is labelled Do not contact on screen and in
- * the file.
- */
+/* CRM Non-Conversion — Anvatrix lists. Same non-conversion APIs; walk-ins stay separate. */
 
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -40,49 +6,56 @@ import toast from 'react-hot-toast';
 
 import { crmApi } from '../../api/crm.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
 import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { SectionCard as Section, AppPagination, AppSearchBar, AppButton } from '../../components/shared/index.js';
-import { IconDownload, IconUserX } from '../../components/ui/Icons.jsx';
+import { Surface, PageHeader, Tools } from '../../anvatrix/Chrome.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat } from '../../anvatrix/Data.jsx';
+import { MISSING } from '../../anvatrix/format.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import {
-    CrmToolbar, CrmKpiCard, CrmErrorBanner, CrmEmptyState,
-    RsoCell, SoftChip, RegistrationBasisNote, registrationBasisOf,
+    RegistrationBasisNote, registrationBasisOf,
     firstOfMonthYMD, todayYMD,
     fmtN, formatDate,
     NO_DATA, known,
 } from './components/CrmShared.jsx';
 import { useWalkinMetrics, walkinBasisSentence, WalkinKpiCard } from './components/CrmWalkins.jsx';
-import '../../styles/crm-pages.css';
 
-/* Every export states what it is and how it was filtered, so a downloaded file
-   can still be read months later: the shared metadata preamble
-   (utils/csv.js toReportCsv, W7-05) replaced this page's local copy. Keys,
-   values and cells pass the same formula guard. */
-const CONTACT_LABELS = { unknown: 'Not recorded', allowed: 'Contact allowed', do_not_call: 'Do not call', do_not_contact: 'Do not contact' };
-const contactText = (contact) => (!contact ? '' : contact.storage === 'not_configured' ? 'Not set up' : CONTACT_LABELS[contact.restriction] || 'Not recorded');
+const CONTACT_LABELS = {
+    unknown: 'Not recorded',
+    allowed: 'Contact allowed',
+    do_not_call: 'Do not call',
+    do_not_contact: 'Do not contact',
+};
+const contactText = (contact) => (!contact
+    ? ''
+    : contact.storage === 'not_configured'
+        ? 'Not set up'
+        : CONTACT_LABELS[contact.restriction] || 'Not recorded');
 
-/* ─── Label basis (OQ-03) ───────────────────────────────────────────── */
-
-/* What the window and the date column rest on: CRM customer IDs by created
-   date (the response's `basis`; registrationBasisOf falls back to
-   crm_customer_created_date until it arrives). */
 const CREATED_LABEL = 'Customer ID created';
 const DAYS_LABEL = 'Days since customer ID created';
-/* The note's own sentence; the lead comes from RegistrationBasisNote. The
-   walk-in sentence follows the reception register's coverage (U260); the CSV
-   "# Basis" row carries the same sentence. */
 const BASIS_SUBJECT = 'This list holds customer IDs created in the window with no bill and no Kitty scheme, not showroom visits.';
 const CUSTOMER_BASIS = 'Customer ID creation date, not showroom visits.';
 
-export default function CrmNonConversion() {
-    usePageHeaderSet({
-        label: 'CRM',
-        title: 'Non-Conversion',
-        tag: 'Cold leads: customer IDs registered in the window with no bill and no kitty scheme.',
-    });
+function Section({ id, title, sub, children, loading, empty, emptyTitle, emptyBody, actions }) {
+    return (
+        <section className="ax-section" id={id} aria-label={title}>
+            <div className="ax-pagehead" style={{ marginBottom: 'var(--space-2)' }}>
+                <div>
+                    <h2 className="ax-section-title">{title}</h2>
+                    {sub ? <p className="ax-section-sub">{sub}</p> : null}
+                </div>
+                {actions || null}
+            </div>
+            {loading ? <SkeletonRows count={8} /> : null}
+            {!loading && empty ? <EmptyState title={emptyTitle} body={emptyBody} /> : null}
+            {!loading && !empty ? children : null}
+        </section>
+    );
+}
 
+export default function CrmNonConversion() {
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
     const [from, setFrom] = useState(searchParams.get('from') || firstOfMonthYMD());
@@ -112,10 +85,6 @@ export default function CrmNonConversion() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [from, to, qDebounced, page]);
 
-    /* React Query: every (range · page · canonical page size · search) variant caches
-       independently; placeholderData keeps the current page on screen while the
-       next loads. The DEBOUNCED query is what's in the key. (No mutations →
-       no invalidate.) */
     const listQ = useApiQuery(
         ['crm', 'non-conversion', { from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced }],
         () => crmApi.nonConversion({ from, to, page, perPage: PAGINATION_PAGE_SIZE, q: qDebounced }),
@@ -123,17 +92,12 @@ export default function CrmNonConversion() {
     );
     const data = listQ.data;
     const busy = listQ.isFetching;
-    const err  = listQ.error;
+    const err = listQ.error;
     const load = listQ.refetch;
-    /* First load: the section's skeleton, never "0 non-converters". */
     const firstLoad = !data && !err;
 
-    /* Surface load failures the way the old loader did (toast on error). */
     useEffect(() => { if (listQ.error) toast.error(listQ.error); }, [listQ.error]);
 
-    /* Walk-ins (reception register): an independent query for the same
-       window. Its failure shows on the walk-in card only. This page has no
-       showroom filter, so the server's own scope applies. */
     const walkins = useWalkinMetrics({ from, to });
     const refreshAll = () => { load(); walkins.refetch(); };
 
@@ -141,8 +105,6 @@ export default function CrmNonConversion() {
     const total = Number(data?.total) || 0;
     const totalPages = total > 0 ? Math.max(1, Math.ceil(total / PAGINATION_PAGE_SIZE)) : 0;
 
-    /* A filter can make a previously valid URL page too large. Wait for the
-       settled response because placeholder data is stale while fetching. */
     useEffect(() => {
         if (!data || listQ.isFetching) return;
         const responsePage = Math.max(1, Math.trunc(Number(data.page) || page));
@@ -150,9 +112,6 @@ export default function CrmNonConversion() {
         if (page !== nextPage) setPage(nextPage);
     }, [data, listQ.isFetching, page, totalPages]);
 
-    /* The whole filtered window, not the page on screen (SEC-17): every page is
-       fetched before anything is written, so a partial list can never be
-       downloaded as if it were the complete register. */
     const exportCsv = async () => {
         if (exporting) return;
         if (!total) { toast.error('No non-converters in this window to export.'); return; }
@@ -164,9 +123,6 @@ export default function CrmNonConversion() {
                 {},
                 { perPage: PAGINATION_PAGE_SIZE },
             );
-            /* Customer ID and mobile are identifiers: text columns keep their
-               leading zeros in a spreadsheet (W7-05). A missing date or day
-               count is left blank, never 0. */
             const cols = [
                 { key: 'customer_id', label: 'Customer ID', text: true },
                 { key: 'customer_name', label: 'Name' },
@@ -204,134 +160,162 @@ export default function CrmNonConversion() {
         }
     };
 
-    /* unique_customer_id carries a slash ("25/2215") — the splat route
-       wants it RAW, so no encodeURIComponent here. */
     const openCustomer = (row) => navigate(`/crm/customer/${row.unique_customer_id}`);
 
-    return (
-        <div className="page crx crm-non-conversion-page">
-
-            <CrmToolbar
-                from={from} to={to} onFrom={setFrom} onTo={setTo}
-                onRefresh={refreshAll} busy={busy || walkins.isFetching}
-                ariaLabel="Customer ID registration window"
-                end={
-                    <AppButton
-                        variant="secondary"
-                        size="sm"
-                        onClick={exportCsv}
-                        disabled={!total || exporting}
-                        loading={exporting}
-                        icon={<IconDownload size={13} />}
-                    >
-                        {exporting ? 'Preparing…' : 'Export CSV'}
-                    </AppButton>
-                }
-            />
-
-            {/* Label basis (OQ-03): shown in every state, loading included. */}
-            <RegistrationBasisNote basis={data?.basis} subject={BASIS_SUBJECT} walkinSentence={walkinBasisSentence(walkins)} />
-
-            {/* Two bases side by side, never mixed (U260): the cold-lead count
-               is customer IDs; walk-ins are reception register visits. */}
-            <div className="sov-kpis">
-                <CrmKpiCard
-                    accent="rose"
-                    icon={<IconUserX size={16} />}
-                    label="Non-converters"
-                    loading={firstLoad}
-                    value={known(data?.total) ? fmtN(data.total) : NO_DATA}
-                    sub={qDebounced
-                        ? 'Customer IDs matching the search · not visits'
-                        : 'Customer IDs with no bill or Kitty · not visits'}
+    const items = rows.map((row) => {
+        const restricted = row.contact_restriction?.restricted;
+        const days = known(row.days_since_walkin) ? `${fmtN(row.days_since_walkin)}d` : NO_DATA;
+        return {
+            id: row.unique_customer_id,
+            title: row.customer_name || 'Customer',
+            meta: (
+                <>
+                    {`${row.customer_id || '—'} · ${row.branch_code || '—'}`}
+                    {restricted ? (
+                        <>
+                            {' · '}
+                            <span className="ax-list-meta" style={{ color: 'var(--danger)' }}>
+                                {contactText(row.contact_restriction)}
+                            </span>
+                        </>
+                    ) : null}
+                </>
+            ),
+            figure: days,
+            facts: [
+                { k: 'Mobile', v: row.mobile || '—' },
+                { k: 'Email', v: row.email || '—' },
+                { k: 'Branch', v: row.branch_code || '—' },
+                { k: 'RSO', v: row.rso_name || '—' },
+                { k: CREATED_LABEL, v: row.created_date ? formatDate(row.created_date) : NO_DATA },
+                { k: DAYS_LABEL, v: days },
+                ...(restricted
+                    ? [{ k: 'Contact', v: contactText(row.contact_restriction) }]
+                    : []),
+            ],
+            actions: (
+                <Button
+                    label="Open customer"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openCustomer(row)}
                 />
-                <WalkinKpiCard query={walkins} />
-            </div>
+            ),
+        };
+    });
 
-            <Section
-                id="crx-coldleads"
-                title="Cold Leads"
-                sub={data
-                    ? `${fmtN(total)} non-converters${qDebounced ? ` · matching “${qDebounced}”` : ''}${data.contact_masked ? ' · contacts masked for your role' : ''}`
-                    : undefined}
-                loading={firstLoad}
-                skeletonRows={8}
-                right={
-                    <div className="crx-tools">
-                        <AppSearchBar
-                            value={q}
-                            onChange={setQ}
-                            placeholder="Search name, mobile or customer ID…"
-                            ariaLabel="Search non-conversion customers"
+    const rangeLabel = `${formatDate(from)} → ${formatDate(to)}`;
+    const listSub = data
+        ? `${fmtN(total)} non-converters${qDebounced ? ` · matching “${qDebounced}”` : ''}${data.contact_masked ? ' · contacts masked for your role' : ''} · ${rangeLabel}`
+        : rangeLabel;
+
+    return (
+        <Surface>
+            <div className="crx crm-non-conversion-page">
+                <PageHeader
+                    title="Non-Conversion"
+                    subtitle="Cold leads: customer IDs registered in the window with no bill and no kitty scheme."
+                    primary={(
+                        <Button
+                            label={busy || walkins.isFetching ? 'Refreshing…' : 'Refresh'}
+                            variant="secondary"
+                            disabled={busy || walkins.isFetching}
+                            onClick={refreshAll}
                         />
-                    </div>
-                }
-                footer={data ? (
-                    <AppPagination
-                        page={page}
-                        pageCount={totalPages}
-                        totalRecords={total}
-                        onChange={setPage}
-                        loading={busy}
-                        ariaControls="crx-coldleads-list"
-                        ariaLabel="Cold leads pagination"
+                    )}
+                    secondary={(
+                        <Button
+                            label={exporting ? 'Preparing…' : 'Export CSV'}
+                            variant="outline"
+                            disabled={!total || exporting}
+                            onClick={exportCsv}
+                        />
+                    )}
+                />
+
+                <Tools
+                    ariaLabel="Non-conversion filters"
+                    search={q}
+                    searchLabel="Search"
+                    searchPlaceholder="Search name, mobile or customer ID…"
+                    onSearch={setQ}
+                    filters={[
+                        {
+                            type: 'date',
+                            key: 'from',
+                            label: 'From',
+                            value: from,
+                            onChange: (value) => setFrom(value || firstOfMonthYMD()),
+                        },
+                        {
+                            type: 'date',
+                            key: 'to',
+                            label: 'To',
+                            value: to,
+                            onChange: (value) => setTo(value || todayYMD()),
+                        },
+                    ]}
+                />
+
+                <RegistrationBasisNote
+                    basis={data?.basis}
+                    subject={BASIS_SUBJECT}
+                    walkinSentence={walkinBasisSentence(walkins)}
+                />
+
+                {err && (
+                    <Banner
+                        tone="danger"
+                        title="Non-conversion could not load"
+                        body={String(err)}
+                        action={<Button label="Retry" variant="ghost" onClick={load} />}
                     />
-                ) : undefined}
-            >
-                <div id="crx-coldleads-list">
-                {err && <CrmErrorBanner message={err} onRetry={load} />}
-
-                {/* The section skeleton covers the first load; the table
-                   renders once data EXISTS. */}
-                {data && (
-                <div className={`sov-table sov-table--coldleads ${busy ? 'is-busy' : ''}`} role="table" aria-label="Non-converted customers">
-                    <div className="sov-tr sov-tr--head" role="row">
-                        <span role="columnheader">Customer</span>
-                        <span role="columnheader">Mobile</span>
-                        <span role="columnheader" className="hide-md">Email</span>
-                        <span role="columnheader" className="hide-sm">Branch</span>
-                        <span role="columnheader" className="hide-sm">RSO</span>
-                        <span role="columnheader" className="hide-md">{CREATED_LABEL}</span>
-                        <span role="columnheader" className="num" title={DAYS_LABEL}>Days</span>
-                    </div>
-
-                    {rows.map((row) => (
-                        <button
-                            type="button"
-                            key={row.unique_customer_id}
-                            className="sov-tr sov-tr--click"
-                            role="row"
-                            onClick={() => openCustomer(row)}
-                            title={`Open customer ${row.customer_id || ''} profile`}
-                        >
-                            <span className="sov-entity" role="cell">
-                                <SoftChip>{row.customer_id || '—'}</SoftChip>
-                                <span className="sov-entity__name">{row.customer_name || 'Customer'}</span>
-                                {row.contact_restriction?.restricted && <span className="pill pill-danger" title={row.contact_restriction.reason || undefined}>
-                                    {contactText(row.contact_restriction)}</span>}
-                            </span>
-                            <span className="crx-plain" role="cell">{row.mobile || '—'}</span>
-                            <span className="hide-md" role="cell">
-                                <span className="sov-entity__name" title={row.email || ''}>{row.email || '—'}</span>
-                            </span>
-                            <span className="hide-sm" role="cell">
-                                <span className="sov-code">{row.branch_code || '—'}</span>
-                            </span>
-                            <span className="hide-sm" role="cell">
-                                <RsoCell raw={row.rso_name} />
-                            </span>
-                            <span className="crx-plain hide-md" role="cell">{row.created_date ? formatDate(row.created_date) : NO_DATA}</span>
-                            {known(row.days_since_walkin)
-                                ? <span className="num strong crx-neg" role="cell" title={DAYS_LABEL}>{fmtN(row.days_since_walkin)}d</span>
-                                : <span className="num sov-muted" role="cell">{NO_DATA}</span>}
-                        </button>
-                    ))}
-
-                    {!rows.length && <CrmEmptyState>No non-converters in this window.</CrmEmptyState>}
-                </div>
                 )}
-                </div>
-            </Section>
-        </div>
+
+                {!err && (
+                    <>
+                        <div className="ax-field-grid">
+                            {firstLoad ? <SkeletonRows count={2} /> : (
+                                <>
+                                    <Stat
+                                        label="Non-converters"
+                                        value={known(data?.total) ? fmtN(data.total) : NO_DATA}
+                                        missing={!known(data?.total) ? MISSING.noData : undefined}
+                                        caption={qDebounced
+                                            ? 'Customer IDs matching the search · not visits'
+                                            : 'Customer IDs with no bill or Kitty · not visits'}
+                                    />
+                                    {/* Beside the cold-lead count, never mixed (U260). */}
+                                    <WalkinKpiCard query={walkins} />
+                                </>
+                            )}
+                        </div>
+
+                        <Section
+                            id="crx-coldleads"
+                            title="Cold Leads"
+                            sub={listSub}
+                            loading={firstLoad}
+                            empty={!firstLoad && !rows.length}
+                            emptyTitle="No non-converters"
+                            emptyBody="No non-converters in this window."
+                        >
+                            <div id="crx-coldleads-list" className={busy ? 'is-busy' : undefined}>
+                                <RecordList items={items} />
+                                {totalPages > 0 ? (
+                                    <Pager
+                                        page={page}
+                                        pages={totalPages}
+                                        records={total}
+                                        recordLabel="Records"
+                                        onGo={setPage}
+                                    />
+                                ) : null}
+                            </div>
+                        </Section>
+                    </>
+                )}
+            </div>
+        </Surface>
     );
 }

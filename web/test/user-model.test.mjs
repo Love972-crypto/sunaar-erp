@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canEditAccount } from '../src/utils/permissions.js';
-import { userForm, userBranchIds, userAssignments, userRoleOptions, userPayload, userDraftForm, userDraftContext, userRecordFingerprint, validateUserForm, userFilters, userFilterParams, userKey, safeAccountFailure, sanitizeUserDirectoryDraft, emptyUserDirectoryDraft } from '../src/pages/org/userModel.js';
+import { canEditAccount, prefersHomeOnSignIn } from '../src/utils/permissions.js';
+import { userForm, userBranchIds, userAssignments, userRoleOptions, userPayload, userDraftForm, userDraftContext, userRecordFingerprint, validateUserForm, userFilters, userFilterParams, userKey, safeAccountFailure, sanitizeUserDirectoryDraft, emptyUserDirectoryDraft, branchIdsForRole, nextGreeterBranchIds } from '../src/pages/org/userModel.js';
 const actor = { id: 1, account_type: 'admin', role: 'super_admin' };
 const row = { id: 1, account_type: 'employee', full_name: 'Synthetic login', email: 'fixture@example.invalid', emp_code: 'FX01', role: 'inventory', branch_id: 10, branch_ids: [10, 999, 7], branches: [{ id: 7, code: 'TEST', name: 'Trading showroom' }, { id: 10, code: 'OLD', name: 'Historical showroom' }], is_active: null, updated_at: '2024-06-01T00:00:00Z' };
 test('user identity and canonical assignments preserve missing metadata, order and null status', () => {
@@ -76,9 +76,9 @@ test('a stored refusal survives sanitizeUserDirectoryDraft; arbitrary stored tex
    allowUserCreate and by org.controller.assertAccountCreateAuthority). */
 test('the create-role choices are the signed-in account\u2019s own rung of the shared ladder', () => {
  const offered = (role) => userRoleOptions({ role }).map(option => option.value);
- assert.deepEqual(offered('branch_manager'), ['manager', 'floor_manager', 'user']);
- assert.deepEqual(offered('manager'), ['floor_manager', 'user']);
- assert.deepEqual(offered('floor_manager'), ['user']);
+ assert.deepEqual(offered('branch_manager'), ['manager', 'floor_manager', 'user', 'greeter']);
+ assert.deepEqual(offered('manager'), ['floor_manager', 'user', 'greeter']);
+ assert.deepEqual(offered('floor_manager'), ['user', 'greeter']);
  // No creator is offered its own role or above, nor any reserved role.
  for (const role of ['branch_manager', 'manager', 'floor_manager']) {
   assert.equal(offered(role).includes(role), false, `${role} offered its own role`);
@@ -87,15 +87,17 @@ test('the create-role choices are the signed-in account\u2019s own rung of the s
   }
  }
  // Roles with no rung are offered nothing at all.
- for (const role of ['user', 'inventory', 'vendor', undefined]) assert.deepEqual(offered(role), [], String(role));
+ for (const role of ['user', 'greeter', 'inventory', 'vendor', undefined]) assert.deepEqual(offered(role), [], String(role));
  // Unchanged: super_admin every role, admin every employee role.
- assert.deepEqual(offered('super_admin'), ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
- assert.deepEqual(offered('admin'), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
+ assert.deepEqual(offered('super_admin'), ['super_admin', 'admin', 'inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
+ assert.deepEqual(offered('admin'), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
 });
 test('a create form asking for a role off the creator\u2019s rung is refused before it is sent', () => {
  const form = { ...userForm(), emp_code: 'FX90', full_name: 'Synthetic new account', email: 'new@example.invalid', branch_ids: ['7'], password: 'SyntheticPass123', password2: 'SyntheticPass123' };
  const context = { actor: { role: 'floor_manager' }, branches: [{ id: 7 }], rosterReady: true };
- assert.deepEqual(validateUserForm(form, context), {}, 'the one role a floor manager may create');
+ assert.deepEqual(validateUserForm(form, context), {}, 'a role a floor manager may create');
+ assert.deepEqual(validateUserForm({ ...form, role: 'greeter' }, context), {}, 'a greeter, one showroom');
+ assert.match(validateUserForm({ ...form, role: 'greeter', branch_ids: ['7', '8'] }, { ...context, branches: [{ id: 7 }, { id: 8 }] }).branch_ids, /one showroom/);
  for (const role of ['manager', 'floor_manager', 'branch_manager', 'inventory', 'admin', 'super_admin']) {
   assert.match(validateUserForm({ ...form, role }, context).role, /available/, role);
  }
@@ -113,9 +115,9 @@ test('a create form asking for a role off the creator\u2019s rung is refused bef
 const employee = (over = {}) => ({ id: 70, account_type: 'employee', role: 'user', branch_ids: [7], ...over });
 test('editing offers a showroom rung only the roles it could have created, and an administrator every one', () => {
  const editOptions = (role, current) => userRoleOptions({ role }, current).map(option => option.value);
- assert.deepEqual(editOptions('branch_manager', employee()), ['branch_manager', 'manager', 'floor_manager', 'user'].slice(1));
- assert.deepEqual(editOptions('manager', employee()), ['floor_manager', 'user']);
- assert.deepEqual(editOptions('floor_manager', employee()), ['user']);
+ assert.deepEqual(editOptions('branch_manager', employee()), ['manager', 'floor_manager', 'user', 'greeter']);
+ assert.deepEqual(editOptions('manager', employee()), ['floor_manager', 'user', 'greeter']);
+ assert.deepEqual(editOptions('floor_manager', employee()), ['user', 'greeter']);
  // Never their own role or above, and never a reserved one — the promotion a
  // manager must never make is not even on the list.
  for (const role of ['branch_manager', 'manager', 'floor_manager']) {
@@ -125,8 +127,8 @@ test('editing offers a showroom rung only the roles it could have created, and a
  }
  // Unchanged for administrators: every employee role, and admin accounts stay
  // with the super admin exactly as before.
- assert.deepEqual(editOptions('admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
- assert.deepEqual(editOptions('super_admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user']);
+ assert.deepEqual(editOptions('admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
+ assert.deepEqual(editOptions('super_admin', employee()), ['inventory', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter']);
  assert.deepEqual(editOptions('super_admin', { account_type: 'admin' }), ['super_admin', 'admin']);
  assert.deepEqual(editOptions('branch_manager', { account_type: 'admin' }), []);
  // A form asking for a role off the rung is refused before it is sent.
@@ -175,4 +177,34 @@ test('a showroom rung is offered a change only on an account it could have creat
   assert.equal(canEditAccount({ role, branch_ids: [7] }, employee()), false, String(role));
  }
  assert.equal(canEditAccount(null, employee()), false);
+});
+
+test('a greeter sign-in ignores a saved path and opens the floor', () => {
+ assert.equal(prefersHomeOnSignIn('greeter'), true);
+ assert.equal(prefersHomeOnSignIn('inventory'), true);
+ for (const role of ['user', 'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin', 'vendor']) {
+  assert.equal(prefersHomeOnSignIn(role), false, role);
+ }
+});
+
+test('a greeter form refuses a warehouse', () => {
+ const form = {
+  ...userForm(),
+  full_name: 'Gate', email: 'gate@example.invalid', role: 'greeter', emp_code: 'G1',
+  branch_ids: ['9'], password: 'SyntheticPass123', password2: 'SyntheticPass123',
+ };
+ const context = { actor, rosterReady: true };
+ assert.match(validateUserForm(form, { ...context, branches: [{ id: 9, sells: false }] }).branch_ids, /open for customers/);
+ assert.match(validateUserForm(form, { ...context, branches: [{ id: 9, active_since: null }] }).branch_ids, /open for customers/);
+ assert.match(validateUserForm(form, { ...context, branches: [{ id: 9, active_since: '2999-01-01' }] }).branch_ids, /open for customers/);
+ assert.deepEqual(validateUserForm(form, { ...context, branches: [{ id: 9, sells: true, active_since: '2020-01-01' }] }), {});
+ assert.equal(safeAccountFailure(refusal(422, { message: 'A greeter belongs to one showroom that is open for customers.' }), FALLBACK), 'A greeter belongs to one showroom that is open for customers.');
+ const roster = [{ id: 8, sells: false, active_since: '2020-01-01' }, { id: 9, sells: true, active_since: '2020-01-01' }];
+ assert.deepEqual(branchIdsForRole('greeter', ['8', '9'], roster), [], 'a warehouse left over from another role is not kept');
+ assert.deepEqual(branchIdsForRole('greeter', ['9', '8'], roster), ['9'], 'an open showroom stays');
+ assert.deepEqual(branchIdsForRole('user', ['8', '9'], roster), ['8'], 'another role still keeps its first showroom');
+ assert.equal(nextGreeterBranchIds('greeter', ['8'], []), null, 'a roster that has not loaded yet leaves the showroom');
+ assert.deepEqual(nextGreeterBranchIds('greeter', ['8'], roster), [], 'a loaded roster drops the warehouse');
+ assert.equal(nextGreeterBranchIds('greeter', ['9'], roster), null, 'an open showroom is left as it is');
+ assert.equal(nextGreeterBranchIds('user', ['8'], roster), null);
 });

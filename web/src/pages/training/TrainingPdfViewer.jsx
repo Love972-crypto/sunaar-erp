@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url';
-import { AppButton } from '../../components/shared/AppButton.jsx';
 import { IconArrowL, IconArrowR, IconFile } from '../../components/ui/Icons.jsx';
 import { calculateFitPageScale } from './trainingPdfLayout.js';
 import { trainingPdfRenderMatches } from './trainingViewerModel.js';
+import { Button } from '../../anvatrix/Button.jsx';
+
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -306,7 +307,7 @@ export default function TrainingPdfViewer({
                     aria-label="Document controls"
                 >
                     <div className="training-pdf-viewer__toolbar-group">
-                        <AppButton
+                        <Button
                             variant="secondary"
                             icon={<IconArrowL />}
                             aria-label="Previous page"
@@ -314,7 +315,7 @@ export default function TrainingPdfViewer({
                             onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
                         >
                             Previous
-                        </AppButton>
+                        </Button>
                         <span
                             className="training-pdf-viewer__page-status"
                             role="status"
@@ -324,7 +325,7 @@ export default function TrainingPdfViewer({
                                 ? `${hasCurrentPage ? 'Page' : 'Loading page'} ${pageNumber} of ${pageCount}`
                                 : 'Loading pages'}
                         </span>
-                        <AppButton
+                        <Button
                             variant="secondary"
                             iconRight={<IconArrowR />}
                             aria-label="Next page"
@@ -332,16 +333,16 @@ export default function TrainingPdfViewer({
                             onClick={() => setPageNumber((value) => Math.min(pageCount, value + 1))}
                         >
                             Next
-                        </AppButton>
+                        </Button>
                     </div>
                     <div className="training-pdf-viewer__toolbar-group">
-                        <AppButton
+                        <Button
                             variant="secondary"
                             disabled={zoom <= MIN_ZOOM || controlsDisabled}
                             onClick={zoomOut}
                         >
                             Zoom out
-                        </AppButton>
+                        </Button>
                         <output
                             className="training-pdf-viewer__page-status"
                             aria-label="Zoom level"
@@ -349,13 +350,13 @@ export default function TrainingPdfViewer({
                         >
                             {zoom === 1 ? 'Fit page' : `${Math.round(zoom * 100)}%`}
                         </output>
-                        <AppButton
+                        <Button
                             variant="secondary"
                             disabled={zoom >= MAX_ZOOM || controlsDisabled}
                             onClick={zoomIn}
                         >
                             Zoom in
-                        </AppButton>
+                        </Button>
                     </div>
                 </div>
 
@@ -391,9 +392,9 @@ export default function TrainingPdfViewer({
                     <div className="training-pdf-viewer__error" role="alert">
                         <IconFile aria-hidden />
                         <span>{error}</span>
-                        <AppButton variant="secondary" onClick={retry} disabled={loading}>
+                        <Button variant="secondary" onClick={retry} disabled={loading}>
                             Try again
-                        </AppButton>
+                        </Button>
                     </div>
                 )}
             </div>

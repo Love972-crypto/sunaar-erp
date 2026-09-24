@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { AppButton, AppDatePicker, AppDropdown, AppFilterBar, useCompactView } from '../shared/index.js';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Tools } from '../../anvatrix/Chrome.jsx';
+import { useCompactView } from '../shared/index.js';
 import { IconClock } from '../ui/Icons.jsx';
 import { businessToday, normalizeShowrooms, reportingFilterError, reportingRange } from '../../utils/salesReporting.js';
 import { prettyDate } from '../../utils/numberFormat.js';
-import './sales-reporting-filters.css';
-import './sales-reporting-stamp.css';
 
 const presets = [
     { value: 'today', label: 'Today' },
@@ -18,6 +18,7 @@ const presets = [
    "CODE · Name" list is in its title. */
 const LISTED_CODES = 5;
 const CHIP_TONES = new Set(['provenance', 'warning', 'neutral']);
+const CHIP_META_COLOR = { warning: 'var(--warning)', danger: 'var(--danger)', success: 'var(--success)', info: 'var(--info)' };
 
 const istDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
 const istClock = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -99,17 +100,6 @@ const freshnessChips = (freshness, syncGap = true) => {
     return chips;
 };
 
-function ReportingDates({ draft, setDraft, error, today }) {
-    return <div className="sales-reporting-filters__dates">
-        <div data-date-field="from"><AppDatePicker label="From" value={draft.from} max={draft.to || today}
-            error={error?.field === 'from' ? error.message : undefined}
-            onChange={from => setDraft(current => ({ ...current, from }))} /></div>
-        <div data-date-field="to"><AppDatePicker label="To" value={draft.to} min={draft.from} max={today}
-            error={error?.field === 'to' ? error.message : undefined}
-            onChange={to => setDraft(current => ({ ...current, to }))} /></div>
-    </div>;
-}
-
 /**
  * Optional status props (other pages render exactly as before without them):
  * @param {object|null} [freshness]  reporting freshness; undefined hides it, null reads "Sync time unavailable"
@@ -172,8 +162,8 @@ export function SalesReportingFilters({ value, onApply, onReset, showrooms = [],
             setError(issue);
             requestAnimationFrame(() => {
                 const fields = wrapRef.current?.querySelectorAll(issue.field === 'showrooms'
-                    ? '.sales-reporting-filters__showrooms [role="combobox"]'
-                    : `[data-date-field="${issue.field}"] [role="button"]`);
+                    ? '.ax-ms-control, .ax-select-control, [aria-label="Showroom"], [aria-label="Showrooms"]'
+                    : '.ax-field-input, .ax-combo-control input');
                 [...(fields || [])].find(field => field.getClientRects().length)?.focus();
             });
             return false;
@@ -304,38 +294,100 @@ export function SalesReportingFilters({ value, onApply, onReset, showrooms = [],
     ];
 
     return <div ref={wrapRef} className={`sales-reporting-filters${card ? ' sales-reporting-filters--card' : ''}${renderFields ? ' has-extra-fields' : ''}`}>
-        <AppFilterBar mobileTitle={mobileTitle} onApply={apply} onReset={reset}
-            activeCount={value.branchCodes.length + (value.from !== reportingRange('mtd', today).from || value.to !== today ? 1 : 0) + additionalActiveCount} actions={actions}>
-            <AppDropdown className="sales-reporting-filters__preset" label="Period" value={preset}
-                searchable={false} allowClear={false} options={presets}
-                onChange={key => {
-                    setCustom(key === 'custom');
-                    if (key !== 'custom') setDraft(current => ({ ...current, ...reportingRange(key, today) }));
-                }} />
-            <ReportingDates draft={draft} setDraft={setDraft} error={error} today={today} />
-            <AppDropdown className="sales-reporting-filters__showrooms" label={singleShowroom ? 'Showroom' : 'Showrooms'} multiple={!singleShowroom}
-                value={singleShowroom ? draft.branchCodes[0] || '' : draft.branchCodes} allowClear={singleShowroom ? false : undefined}
-                options={options} loading={loading} disabled={loading || Boolean(rosterError)} placeholder={singleShowroom ? 'Choose showroom' : emptyShowroomsLabel}
-                error={error?.field === 'showrooms' ? error.message : undefined}
-                hint={showroomHint ?? (singleShowroom ? 'This profile reports one authorized showroom.' : 'No selection means all authorized showrooms.')}
-                onChange={branchCodes => setDraft(current => ({ ...current, branchCodes: normalizeShowrooms(branchCodes) }))} />
-            {renderFields?.({ draft, setDraft, apply, commitPatch })}
-            <AppButton className="sales-reporting-filters__apply" onClick={apply} disabled={!pending}>Apply filters</AppButton>
-        </AppFilterBar>
-        {rosterError && <p className="sales-reporting-filters__error" role="alert">Showroom choices could not load. {onRetry && <AppButton variant="ghost" onClick={onRetry}>Retry showrooms</AppButton>}</p>}
+        <Tools
+            filters={[
+                {
+                    type: 'select',
+                    key: 'period',
+                    label: 'Period',
+                    value: preset,
+                    options: presets,
+                    onChange: (key) => {
+                        setCustom(key === 'custom');
+                        if (key !== 'custom') setDraft((current) => ({ ...current, ...reportingRange(key, today) }));
+                    },
+                },
+                {
+                    type: 'date',
+                    key: 'from',
+                    label: 'From',
+                    value: draft.from,
+                    onChange: (from) => setDraft((current) => ({ ...current, from })),
+                },
+                {
+                    type: 'date',
+                    key: 'to',
+                    label: 'To',
+                    value: draft.to,
+                    onChange: (to) => setDraft((current) => ({ ...current, to })),
+                },
+                singleShowroom
+                    ? {
+                        type: 'select',
+                        key: 'showrooms',
+                        label: 'Showroom',
+                        value: draft.branchCodes[0] || '',
+                        options,
+                        placeholder: 'Choose showroom',
+                        disabled: loading || Boolean(rosterError),
+                        help: showroomHint ?? 'This profile reports one authorized showroom.',
+                        error: error?.field === 'showrooms' ? error.message : undefined,
+                        onChange: (code) => setDraft((current) => ({
+                            ...current,
+                            branchCodes: normalizeShowrooms(code ? [code] : []),
+                        })),
+                    }
+                    : {
+                        type: 'multi',
+                        key: 'showrooms',
+                        label: 'Showrooms',
+                        values: draft.branchCodes,
+                        options,
+                        placeholder: emptyShowroomsLabel,
+                        onChange: (branchCodes) => setDraft((current) => ({
+                            ...current,
+                            branchCodes: normalizeShowrooms(branchCodes),
+                        })),
+                    },
+            ]}
+            actions={(
+                <>
+                    <Button
+                        className="sales-reporting-filters__apply"
+                        label="Apply filters"
+                        onClick={apply}
+                        disabled={!pending}
+                    />
+                    <Button label="Reset filters" variant="ghost" onClick={reset} />
+                    {actions}
+                </>
+            )}
+        />
+        {renderFields?.({ draft, setDraft, apply, commitPatch })}
+        {rosterError && (
+            <p className="sales-reporting-filters__error" role="alert">
+                Showroom choices could not load.
+                {onRetry ? <Button label="Retry showrooms" variant="ghost" onClick={onRetry} /> : null}
+            </p>
+        )}
         <p className="sales-reporting-filters__summary" aria-live="polite">
             Applied: {appliedPreset && `${appliedPresetLabel} · `}{prettyDate(value.from)} – {prettyDate(value.to)} · IST · {appliedShowrooms}
             {pending && <strong> · Changes not applied</strong>}
         </p>
         {chips.length > 0 && (
             <ul className="sales-reporting-filters__chips" aria-label="Report status">
-                {chips.map(chip => (
+                {chips.map(chip => {
+                    const tone = CHIP_TONES.has(chip.tone) ? chip.tone : 'provenance';
+                    const color = CHIP_META_COLOR[tone];
+                    return (
                     <li key={chip.key} title={chip.title}
-                        className={`sales-reporting-filters__chip${chip.Icon ? ' sales-reporting-filters__chip--stamp' : ''} sales-reporting-filters__chip--${CHIP_TONES.has(chip.tone) ? chip.tone : 'provenance'}`}>
+                        className="ax-list-meta"
+                        style={color ? { color } : undefined}>
                         {chip.Icon && <chip.Icon size={12} />}
                         {chip.label}
                     </li>
-                ))}
+                    );
+                })}
             </ul>
         )}
     </div>;

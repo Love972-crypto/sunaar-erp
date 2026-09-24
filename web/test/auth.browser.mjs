@@ -17,13 +17,17 @@ import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
-import { homeForRole } from '../src/utils/permissions.js';
+import { homeForRole, prefersHomeOnSignIn } from '../src/utils/permissions.js';
 
 /* Each role's home is a page that role can open, so /unauthorized never
    sends anyone back through a gate that bounces them to it again. */
 assert.equal(homeForRole('vendor'), '/vendor/dashboard');
 assert.equal(homeForRole('inventory'), '/stock/dashboard');
 for (const role of ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user']) assert.equal(homeForRole(role), '/dashboard', role);
+assert.equal(homeForRole('greeter'), '/floor');
+assert.equal(prefersHomeOnSignIn('greeter'), true);
+assert.equal(prefersHomeOnSignIn('inventory'), true);
+assert.equal(prefersHomeOnSignIn('user'), false);
 for (const role of [undefined, null, '', 'synthetic_unknown_role']) assert.equal(homeForRole(role), null, String(role));
 /* Owner OQ-18: category nav icons are neutral line icons, not gems, sparkles or rings. */
 const sidebarSource = await fs.readFile(new URL('../src/components/Sidebar.jsx', import.meta.url), 'utf8');
@@ -94,6 +98,17 @@ try {
         /* The shell's stream-ticket POST (and its stream) is the only realtime traffic allowed. */
         const live = answerLiveEvents(route); if (live) return live;
         if (url.pathname.startsWith('/api/training/')) { const training = answerTraining(route, request, url); if (training) return training; }
+        /* A greeter's home is the floor. Answer the two reads that page makes so a 503
+           does not look like a failed sign-in. */
+        if (request.method() === 'GET' && url.pathname === '/api/floor/showrooms') {
+            return route.fulfill({ json: { showrooms: [{ id: 7, code: 'TST', name: 'Test showroom' }] } });
+        }
+        if (request.method() === 'GET' && url.pathname === '/api/floor/board') {
+            return route.fulfill({ json: {
+                branchId: 7, date: '2026-09-22', rosterMarked: false, giveEnabled: false,
+                people: [], visits: [], notes: [], queue: [],
+            } });
+        }
         if (!url.pathname.startsWith('/api/auth/')) {
             if (request.method() !== 'GET') report.unexpectedWrites.push(`${request.method()} ${url.pathname}`);
             else if (url.pathname.startsWith('/api/targets/')) report.targetReads.push(`${url.pathname}${url.search}`);
@@ -143,18 +158,18 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`${base}/login`); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
         await page.evaluate(() => document.fonts.ready);
-        assert.equal(await page.locator('.login-busy-veil, .auth2-hero, canvas').count(), 0);
+        assert.equal(await page.locator('.login-busy-veil, .ax-focus-hero, canvas').count(), 0);
         await noOverflow(`Sign in overflow ${width}`);
-        const geometry = await page.locator('.auth2-card').boundingBox();
+        const geometry = await page.locator('.ax-focus-card').boundingBox();
         assert.ok(geometry.x >= 0 && geometry.x + geometry.width <= width + 1);
-        const targets = await page.locator('.auth2 button, .auth2 a, .auth2 input').evaluateAll((elements) => elements.filter((element) => element.getBoundingClientRect().height > 0).map((element) => ({ name: element.id || element.getAttribute('aria-label') || element.innerText, height: element.getBoundingClientRect().height, font: getComputedStyle(element).fontFamily })));
-        assert.ok(targets.every((target) => (width >= 768 || target.height >= 44) && target.font.includes('Oswald')), `Touch/font contract ${width}: ${JSON.stringify(targets)}`);
+        const targets = await page.locator('.ax-focus button, .ax-focus a, .ax-focus input').evaluateAll((elements) => elements.filter((element) => element.getBoundingClientRect().height > 0).map((element) => ({ name: element.id || element.getAttribute('aria-label') || element.innerText, height: element.getBoundingClientRect().height, font: getComputedStyle(element).fontFamily })));
+        assert.ok(targets.every((target) => (width >= 768 || target.height >= 44) && target.font.includes('Roboto Condensed')), `Touch/font contract ${width}: ${JSON.stringify(targets)}`);
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `auth-login-${width}.png`), fullPage: true });
         await page.getByRole('link', { name: 'Forgot password?', exact: true }).click();
         await page.getByRole('button', { name: 'Send OTP', exact: true }).waitFor();
         await sendCode(); await noOverflow(`OTP overflow ${width}`);
         assert.equal(await page.getByLabel('6-digit code', { exact: true }).getAttribute('autocomplete'), 'one-time-code');
-        assert.match(await page.locator('.auth2-sub').innerText(), /If registered/);
+        assert.match(await page.locator('.ax-focus-sub').innerText(), /If registered/);
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `auth-otp-${width}.png`), fullPage: true });
         await verifyCode(); await noOverflow(`New password overflow ${width}`);
         assert.equal(await page.locator('form').getByLabel('New password', { exact: true }).getAttribute('autocomplete'), 'new-password');
@@ -163,7 +178,7 @@ try {
         await page.getByLabel('Confirm new password', { exact: true }).fill(password);
         await page.getByRole('button', { name: 'Update password', exact: true }).click();
         await page.waitForURL('**/login'); await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
-        report.checks.push({ width, immediateForm: 'pass', touchAndOswald: 'pass', emailOtpReset: 'pass', leadingZeroOtp: 'pass', overflow: 'none' });
+        report.checks.push({ width, immediateForm: 'pass', touchAndFont: 'pass', emailOtpReset: 'pass', leadingZeroOtp: 'pass', overflow: 'none' });
     }
     await page.setViewportSize({ width: 360, height: 900 });
     await page.getByRole('button', { name: 'Sign in', exact: true }).click(); await focused('email');
@@ -176,11 +191,11 @@ try {
     await page.locator('form').evaluate((form) => { form.requestSubmit(); form.requestSubmit(); }); await loginReady;
     assert.equal(await page.getByLabel('Email', { exact: true }).isDisabled(), true);
     assert.equal(await page.getByRole('link', { name: 'Forgot password?', exact: true }).getAttribute('aria-disabled'), 'true');
-    release(); await page.locator('.auth2-feedback').waitFor();
+    release(); await page.locator('.ax-focus-feedback').waitFor();
     assert.equal(report.authRequests.filter((name) => name === 'login').length, before + 1);
     assert.equal(await page.getByLabel('Email', { exact: true }).inputValue(), email);
     assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), password);
-    assert.equal(await page.locator('.auth2-feedback').evaluate((element) => element === document.activeElement), true);
+    assert.equal(await page.locator('.ax-focus-feedback').evaluate((element) => element === document.activeElement), true);
     planned = { endpoint: 'login', status: 401, body: { message: 'Invalid email or password.' } };
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByText('Invalid email or password.', { exact: true }).waitFor();
@@ -225,6 +240,20 @@ try {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/reports?synthetic_filter=kept#synthetic-section');
     report.checks.push({ authorizedReturnSearchAndHash: 'pass', missingDisplayNameDoesNotBreakSignIn: 'pass' });
+    /* A greeter who was sent to sign in from another page still opens the floor.
+       Leave the signed-in reports page first: a same-URL load keeps the session. */
+    user = { ...user, role: 'greeter', account_type: 'employee', full_name: 'Synthetic Greeter', branch_ids: [7] };
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(`${base}/login`);
+    await page.goto(`${base}/reports?synthetic_filter=kept#synthetic-section`);
+    await page.waitForURL('**/login');
+    await page.getByLabel('Email', { exact: true }).fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL(`${base}/floor`);
+    await page.getByRole('heading', { name: 'Floor', exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/floor', 'a saved path does not keep a greeter off the floor');
+    report.checks.push({ greeterIgnoresSavedPath: '/floor' });
     for (const [role, destination] of [['vendor', '/vendor/dashboard'], ['inventory', '/stock/dashboard'], ['super_admin', '/dashboard']]) {
         user = { ...user, role, account_type: role === 'vendor' ? 'vendor' : 'admin' };
         await page.evaluate(() => localStorage.clear());
@@ -249,11 +278,11 @@ try {
         return { title: node?.getAttribute('title') || '', text: node?.textContent?.trim() || '', href: node?.getAttribute('href') || '',
             inFlyout: !!node?.closest('.sb-flyout[role="group"]') };
     });
-    const onlyOswald = async (scope, label) => {
+    const onlyRoboto = async (scope, label) => {
         const fonts = await page.evaluate((selector) => [...document.querySelectorAll(selector)]
             .map((node) => ({ node: node.tagName + (node.className && typeof node.className === 'string' ? `.${node.className.split(' ')[0]}` : ''), font: getComputedStyle(node).fontFamily }))
-            .filter((entry) => !/^"?Oswald/.test(entry.font)), scope);
-        assert.deepEqual(fonts, [], `${label}: every element computes Oswald first`);
+            .filter((entry) => !/^"?Roboto Condensed/.test(entry.font)), scope);
+        assert.deepEqual(fonts, [], `${label}: every element computes Roboto Condensed first`);
     };
     const until = async (predicate, label, timeout = 5000) => {
         const deadline = Date.now() + timeout;
@@ -278,7 +307,7 @@ try {
     assert.equal(await page.locator('.role-chip .dot').count(), 0, 'Role chip has no decorative dot');
     assert.equal((await page.locator('.role-chip').textContent()).trim(), 'Super Admin');
     assert.equal(await page.locator('[role="menu"]').count(), 0, 'No role=menu in the shell');
-    await onlyOswald('body *', 'Dashboard shell 1440');
+    await onlyRoboto('body *', 'Dashboard shell 1440');
 
     // Collapsed rail: keyboard-only flyout.
     await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
@@ -454,16 +483,16 @@ try {
         await page.getByRole('heading', { name: 'No permission', exact: true }).waitFor();
         const view = await landmarks();
         assert.deepEqual([view.main, view.h1, view.h1Text], [1, 1, 'No permission'], `${label}: landmarks`);
-        assert.equal(await page.locator('.auth2-topline, .auth2-bg, .auth2-cta, .login-made-for').count(), 0, `${label}: no forked auth markup`);
+        assert.equal(await page.locator('.ax-focus-topline, .ax-focus-bg, .ax-focus-cta, .login-made-for').count(), 0, `${label}: no forked auth markup`);
         for (const width of [360, 1440]) {
             await page.setViewportSize({ width, height: 900 });
             await page.evaluate(() => document.fonts.ready);
             await noOverflow(`${label} overflow ${width}`);
-            const targets = await page.locator('.auth2 button, .auth2 a').evaluateAll((nodes) => nodes
+            const targets = await page.locator('.ax-focus button, .ax-focus a').evaluateAll((nodes) => nodes
                 .filter((node) => node.getBoundingClientRect().height > 0)
                 .map((node) => ({ name: node.textContent.trim(), height: node.getBoundingClientRect().height })));
             assert.ok(targets.length > 0 && targets.every((target) => target.height >= 44), `${label} targets ${width}: ${JSON.stringify(targets)}`);
-            await onlyOswald('.auth2, .auth2 *', `${label} ${width}`);
+            await onlyRoboto('.ax-focus, .ax-focus *', `${label} ${width}`);
             if (label === 'inventory') await page.screenshot({ path: path.join(output, `auth-unauthorized-${width}.png`), fullPage: true });
         }
     };
@@ -475,7 +504,7 @@ try {
         await page.goto(`${base}${role === 'admin' ? '/crm/customer-mis' : '/sales/dashboard'}`);
         await page.waitForURL(`${base}/unauthorized`);
         await unauthorizedChecks(role);
-        assert.match(await page.locator('.auth2-foot').innerText(), new RegExp(`Signed in as ${name}`));
+        assert.match(await page.locator('.ax-focus-foot').innerText(), new RegExp(`Signed in as ${name}`));
         assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).count(), 0);
         const visited = [];
         const track = (frame) => { if (frame === page.mainFrame()) visited.push(new URL(frame.url()).pathname); };

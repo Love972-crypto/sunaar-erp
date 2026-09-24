@@ -3,23 +3,35 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <!-- Browser chrome = the pearl canvas: theme.css --color-canvas (--color-neutral-50,
-         #f7f7f5). HTML cannot read CSS variables; public/manifest.webmanifest repeats
-         this value for theme_color and background_color (D-tokens-19). -->
-    <meta name="theme-color" content="#f7f7f5" />
+    <!-- Browser chrome = Anvatrix page ground (--surface-page #f4f6fa).
+         HTML cannot read CSS variables; public/manifest.webmanifest repeats
+         this value for theme_color and background_color. -->
+    <meta name="theme-color" content="#f4f6fa" />
     <meta name="description" content="Reports console crafted by Anvatrix for Sunaar The Jeweller." />
 
     <link rel="icon" type="image/svg+xml" href="/brand/anvatrix.svg" />
     <link rel="apple-touch-icon" href="/brand/anvatrix-logo.png" />
 
-    <!-- Oswald is THE app font (theme.css @font-face, font-display: swap).
-         Preload the workhorse weights so text doesn't re-measure (layout
-         shift) when the real font lands mid-paint. -->
-    <link rel="preload" as="font" type="font/ttf" crossorigin href="/fonts/oswald/static/Oswald-Regular.ttf" />
-    <link rel="preload" as="font" type="font/ttf" crossorigin href="/fonts/oswald/static/Oswald-Medium.ttf" />
-    <link rel="preload" as="font" type="font/ttf" crossorigin href="/fonts/oswald/static/Oswald-SemiBold.ttf" />
+    <!-- Roboto Condensed is the only product font (self-hosted via
+         anvatrix/design/tokens.css @font-face). No preload of legacy Oswald. -->
 
     <title>Anvatrix &times; Sunaar The Jeweller</title>
+    <!-- Saved theme on <html> before React so the cold splash ground is not a white flash. -->
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('sunaar-theme');
+          if (t === 'dark' || t === 'ai' || t === 'light') {
+            document.documentElement.setAttribute('data-theme', t);
+          }
+        } catch (e) { /* private mode */ }
+      })();
+    </script>
+    <style>
+      html, body { margin: 0; background: #f4f6fa; }
+      html[data-theme="dark"] { background: #070d18; }
+      html[data-theme="ai"] { background: #02050c; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

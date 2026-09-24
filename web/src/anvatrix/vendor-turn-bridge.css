@@ -1,0 +1,660 @@
+/* ============================================================
+   Vendor Turn (.vtx) — rotation scorecard per vendor.
+
+   W6-05 / UIA-22: Pearl & Platinum tokens only. No hex, no rgba,
+   no gradients, no px literals, no second font family. Colour
+   roles follow the palette contract:
+     • state    → --color-success / --color-warning / --color-danger
+                  (+ their -soft pairs) for verdicts and health
+     • category → --color-category-* (final, W10-05), through the
+                  .vtx-catdot--<slug> classes only; always paired with a
+                  text label, never colour alone
+     • age      → --color-age-* (final, W10-05), through the
+                  .vtx-age--<bucket> classes only; always labelled
+     • ink      → platinum neutrals carry text, figures and borders
+     • ice      → --color-provenance for freshness / as-of labels
+
+   Structure: the page is PageContainer + AppFilterBar + SectionCard +
+   AppDataTable, so layout, controls, focus rings and the phone
+   touch targets come from the shared layer. Everything here is scoped under
+   .vtx and only styles what the shared components do not:
+   the verdict pill, the filter chips, the scorecard cells and the
+   expanded per-vendor detail panel.
+   ============================================================ */
+
+.vtx {
+    /* Stock-age ramp — normal → dead, each shown with its label. The
+       theme owns the values (light and dark). */
+    --vtx-age-normal: var(--success);
+    --vtx-age-monitor: var(--warning);
+    --vtx-age-push: var(--accent);
+    --vtx-age-clearance: var(--danger);
+    --vtx-age-dead: var(--ink-muted);
+}
+
+/* ---------- Page rhythm ----------
+   PageContainer gives the page its max width and padding, but not the
+   vertical rhythm between the filter bar, the notices, the KPI strip and
+   the scorecard card — each migrated page owns that (.page.crx, .page.stx
+   do the same). --section-gap already steps down on tablet and phone. */
+.page.vtx {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+}
+
+/* Vendor scorecard — meta / notices / list must not sit flush. */
+.page.vtx #vtx-scorecard > .ax-section-body,
+.page.vtx #vtx-scorecard.ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+}
+
+/* ---------- Toolbar (AppFilterBar) ---------- */
+
+.vtx .vtx-freshness {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    color: var(--brand-ink);
+    font-family: var(--font-sans);
+    font-size: var(--fs-caption);
+    font-weight: var(--font-weight-label);
+    line-height: var(--line-height-ui);
+    white-space: nowrap;
+}
+
+/* square icon-only actions (reload, calculation guide) */
+.vtx .vtx-iconbtn {
+    width: var(--control-height-md);
+    min-width: var(--control-height-md);
+    min-height: var(--control-height-md);
+    padding: var(--space-0);
+}
+
+/* Secondary toolbar actions (Reload, Excel). From 48rem up the wrapper and
+   group dissolve into the toolbar row, so the buttons sit inline exactly
+   as before; the "More actions" toggle and the phone-only Reload caption
+   stay hidden. The phone layout is in the responsive block below. */
+.vtx .vtx-more,
+.vtx .vtx-more__group {
+    display: contents;
+}
+
+.vtx .vtx-more__toggle,
+.vtx .vtx-more__label {
+    display: none;
+}
+
+/* Wide enough for the field's hint to wrap to two lines instead of four,
+   which used to make the desktop filter bar twice as tall as it needs. */
+.vtx .vtx-num {
+    flex: 0 1 auto;
+    max-width: calc(var(--space-24) + var(--space-8));
+}
+
+/* chip rows sit on their own line inside the filter fields / drawer */
+.vtx .vtx-chips {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.vtx .vtx-chips__lab {
+    font-family: var(--font-sans);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    white-space: nowrap;
+}
+
+/* Filter chip — AppButton with aria-pressed. Active chips take their own
+   semantic tone (flat fill, no gradient, no shadow). */
+.vtx .vtx-chip {
+    --chip-tone: var(--ink);
+    --chip-tone-soft: var(--surface-sunken);
+    gap: var(--space-1-5);
+}
+
+.vtx .vtx-chip.is-on {
+    background: var(--chip-tone-soft);
+    border-color: var(--chip-tone);
+    color: var(--chip-tone);
+}
+
+.vtx .vtx-chip--green { --chip-tone: var(--success); --chip-tone-soft: var(--success-soft); }
+.vtx .vtx-chip--amber { --chip-tone: var(--warning); --chip-tone-soft: var(--warning-soft); }
+.vtx .vtx-chip--red   { --chip-tone: var(--danger);  --chip-tone-soft: var(--danger-soft); }
+
+/* coloured dot inside a chip — always beside its text label */
+.vtx .vtx-chipdot {
+    display: inline-block;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--ink-muted);
+    flex: 0 0 auto;
+}
+
+.vtx .vtx-chipdot--green { background: var(--success); }
+.vtx .vtx-chipdot--amber { background: var(--warning); }
+.vtx .vtx-chipdot--red   { background: var(--danger); }
+
+/* category swatch (chips, breakdown rows) */
+.vtx .vtx-catdot {
+    display: inline-block;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-dot);
+    background: var(--ink-muted);
+    flex: 0 0 auto;
+}
+
+.vtx .vtx-catdot--gold-plain        { background: var(--chart-4); }
+.vtx .vtx-catdot--diamond-jewellery { background: var(--chart-3); }
+.vtx .vtx-catdot--pjws              { background: var(--chart-2); }
+.vtx .vtx-catdot--others            { background: var(--chart-5); }
+
+.vtx .vtx-chipcount {
+    padding: var(--space-0) var(--space-1-5);
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+    color: inherit;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Page-level notices ---------- */
+
+/* The root gap owns the space below the stale note — the shared
+   .sov-card__stale margin would double it at page level. */
+.vtx .vtx-stale {
+    margin-block-end: var(--space-0);
+}
+
+/* Data-coverage / explanatory notice. Warning = "your numbers are
+   affected"; the --info variant is provenance-toned and explanatory. */
+.vtx .vtx-coverage {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    margin: var(--space-2) var(--space-0) var(--space-0);
+    padding: var(--space-2) var(--space-3);
+    border: var(--app-border-width) solid var(--warning);
+    border-radius: var(--radius-md);
+    background: var(--warning-soft);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: var(--fs-caption);
+    line-height: var(--line-height-body);
+}
+
+.vtx .vtx-coverage svg { flex: none; }
+
+.vtx .vtx-coverage--info {
+    border-color: var(--brand-ink);
+    background: var(--brand-soft);
+    color: var(--ink);
+}
+
+/* The margin above belongs to the copies that sit inside a section body;
+   a page-level notice is a root flex child and takes the root gap. */
+.vtx > .vtx-coverage {
+    margin-block-start: var(--space-0);
+}
+
+/* ---------- Section tools + result meta ---------- */
+
+.vtx .vtx-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.vtx .vtx-sort {
+    min-width: var(--space-24);
+    flex: 1 1 auto;
+}
+
+.vtx .vtx-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin-block-end: var(--space-2);
+    font-family: var(--font-sans);
+    font-size: var(--fs-label);
+    color: var(--ink-muted);
+    line-height: var(--line-height-ui);
+}
+
+.vtx .vtx-meta strong {
+    color: var(--ink);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Verdict pill ---------- */
+
+.vtx .vtx-pill {
+    --pill-tone: var(--ink-muted);
+    --pill-fill: var(--surface-sunken);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--pill-fill);
+    color: var(--pill-tone);
+    font-family: var(--font-sans);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.vtx .vtx-pill__dot {
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-pill);
+    background: currentColor;
+    flex: 0 0 auto;
+}
+
+.vtx .vtx-pill--green { --pill-tone: var(--success); --pill-fill: var(--success-soft); }
+.vtx .vtx-pill--amber { --pill-tone: var(--warning); --pill-fill: var(--warning-soft); }
+.vtx .vtx-pill--red   { --pill-tone: var(--danger);  --pill-fill: var(--danger-soft); }
+
+/* ---------- Scorecard (AppDataTable) ---------- */
+
+/* Sortable header button inside the shared <th>. */
+.vtx .vtx-th {
+    padding: var(--space-0);
+    min-height: var(--space-5);
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    text-align: inherit;
+}
+
+.vtx .vtx-th.is-on {
+    color: var(--ink);
+    font-weight: var(--font-weight-heading);
+    text-decoration: underline;
+    text-underline-offset: var(--space-1);
+}
+
+.vtx .app-data-table__table th.is-number .vtx-th { justify-content: flex-end; }
+
+.vtx .vtx-table .app-data-table__table td { vertical-align: top; }
+
+.vtx .vtx-table .app-data-table__table td.is-number {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* vendor cell */
+.vtx .vtx-vendor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    text-align: left;
+}
+
+.vtx .vtx-vendor strong {
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.vtx .vtx-vendor small {
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    color: var(--ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* numeric sub-line under a cell value (pcs, dead %, …) */
+.vtx .vtx-sub {
+    display: block;
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    color: var(--ink-muted);
+    white-space: nowrap;
+}
+
+.vtx .vtx-sub--hot {
+    color: var(--danger);
+    font-weight: var(--font-weight-heading);
+}
+
+/* turn headline cell */
+.vtx .vtx-turnval {
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.vtx .vtx-turnval small {
+    margin-left: var(--space-1);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    color: var(--ink-muted);
+}
+
+/* share bar behind the sell-through figure */
+.vtx .vtx-sharebar {
+    display: block;
+    width: 100%;
+    height: var(--space-1);
+    margin-block-end: var(--space-1);
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+    overflow: hidden;
+}
+
+.vtx .vtx-sharebar__fill {
+    display: block;
+    height: 100%;
+    border-radius: var(--radius-pill);
+    background: var(--brand-ink);
+}
+
+/* ---------- Expanded detail panel ---------- */
+
+.vtx .vtx-detail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.vtx .vtx-detail__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--cols-kpi-min)), 1fr));
+    gap: var(--space-2);
+    margin: var(--space-0);
+}
+
+.vtx .vtx-metric {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    min-width: 0;
+}
+
+.vtx .vtx-metric dt {
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}
+
+.vtx .vtx-metric dd {
+    margin: var(--space-0);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-heading);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.vtx .vtx-metric dd small {
+    font-weight: var(--font-weight-body);
+    color: var(--ink-muted);
+}
+
+/* "not applicable" notes inside the detail grid (sold-out vendors etc.) */
+.vtx .vtx-na {
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-body);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}
+
+/* sub-section caption with hairline */
+.vtx .vtx-caption {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-family: var(--font-sans);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}
+
+.vtx .vtx-caption::after {
+    content: "";
+    flex: 1;
+    height: var(--app-border-width);
+    background: var(--border);
+}
+
+.vtx .vtx-caption b {
+    color: var(--ink);
+    font-weight: var(--font-weight-heading);
+}
+
+/* ---------- Stock aging ---------- */
+
+.vtx .vtx-aging {
+    display: flex;
+    height: var(--space-3);
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+    background: var(--surface-sunken);
+}
+
+.vtx .vtx-aging span { display: block; height: 100%; }
+
+.vtx .vtx-aging-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    font-family: var(--font-sans);
+    font-size: var(--fs-label);
+    color: var(--ink-muted);
+}
+
+.vtx .vtx-aging-legend i {
+    display: inline-block;
+    width: var(--space-2);
+    height: var(--space-2);
+    margin-right: var(--space-1);
+    border-radius: var(--radius-dot);
+}
+
+.vtx .vtx-aging-legend strong {
+    color: var(--ink);
+    font-weight: var(--font-weight-heading);
+    font-variant-numeric: tabular-nums;
+}
+
+.vtx .vtx-age--normal    { background: var(--vtx-age-normal); }
+.vtx .vtx-age--monitor   { background: var(--vtx-age-monitor); }
+.vtx .vtx-age--push      { background: var(--vtx-age-push); }
+.vtx .vtx-age--clearance { background: var(--vtx-age-clearance); }
+.vtx .vtx-age--dead      { background: var(--vtx-age-dead); }
+
+/* ---------- Category breakdown rows ---------- */
+
+.vtx .vtx-cats {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1-5);
+}
+
+/* Category | Verdict | Turn | Sell-thru | Rotation | In stock | Window ₹ */
+.vtx .vtx-catrow {
+    display: grid;
+    grid-template-columns:
+        minmax(var(--space-20), 1fr) max-content max-content
+        max-content max-content max-content max-content;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    min-width: 0;
+}
+
+.vtx .vtx-catrow__name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-family: var(--font-sans);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--font-weight-label);
+    color: var(--ink);
+    min-width: 0;
+}
+
+.vtx .vtx-catrow .num {
+    font-size: var(--fs-body-sm);
+    color: var(--ink-muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.vtx .vtx-catrow .num.strong {
+    font-weight: var(--font-weight-heading);
+    color: var(--ink);
+}
+
+.vtx .vtx-catrow__empty {
+    font-size: var(--fs-caption);
+    color: var(--ink-muted);
+}
+
+/* no-activity category line: label + message, no metric columns */
+.vtx .vtx-catrow.is-empty {
+    grid-template-columns: minmax(var(--space-20), auto) 1fr;
+}
+
+/* Unit tag on each category breakdown row — every row is a single
+   category, so it can state its own unit (g / ct / pcs) unambiguously. */
+.vtx .vtx-catunit {
+    margin-left: var(--space-1-5);
+    padding: var(--space-0) var(--space-1);
+    border-radius: var(--radius-dot);
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label);
+    text-transform: lowercase;
+}
+
+/* skeleton while the 4-category breakdown loads */
+.vtx .vtx-catskel {
+    height: var(--control-height-sm);
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    animation: vtx-shimmer var(--duration-slow) var(--ease-standard) infinite alternate;
+}
+
+@keyframes vtx-shimmer {
+    to { background: var(--surface-hover); }
+}
+
+/* A failed breakdown is an error, never an empty category list. */
+.vtx .vtx-catserror {
+    margin: var(--space-0);
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 68.75rem) {
+    .vtx .vtx-catrow .hide-md { display: none; }
+
+    .vtx .vtx-catrow {
+        grid-template-columns:
+            minmax(var(--space-16), 1fr) max-content max-content max-content max-content;
+    }
+}
+
+@media (max-width: 47.9375rem) {
+    .vtx .vtx-catrow .hide-sm { display: none; }
+
+    .vtx .vtx-catrow {
+        grid-template-columns: minmax(var(--space-12), 1fr) max-content max-content;
+        row-gap: var(--space-1);
+    }
+
+    .vtx .vtx-num { max-width: none; flex: 1 1 100%; }
+    .vtx .vtx-tools { width: 100%; }
+    .vtx .vtx-freshness { white-space: normal; }
+
+    /* Phone: one full-width "More actions" button; opened, Reload and Excel
+       form a two-column row of full-width, labelled buttons (UIA-20). */
+    .vtx .vtx-more {
+        display: flex;
+        flex: 1 1 100%;
+        flex-direction: column;
+        gap: var(--space-2);
+        min-width: 0;
+    }
+
+    .vtx .vtx-more__toggle {
+        display: inline-flex;
+        width: 100%;
+        min-height: var(--touch-target);
+    }
+
+    .vtx .vtx-more__toggle[aria-expanded="true"] .app-button__icon {
+        transform: rotate(180deg);
+    }
+
+    .vtx .vtx-more__group {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-2);
+    }
+
+    .vtx .vtx-more__group.is-collapsed { display: none; }
+
+    .vtx .vtx-more__group .app-button,
+    .vtx .vtx-more__group .vtx-iconbtn {
+        width: 100%;
+        min-width: 0;
+        min-height: var(--touch-target);
+        padding-inline: var(--space-3);
+    }
+
+    .vtx .vtx-more__label { display: inline; }
+
+    /* (The SectionCard collapse toggle's phone touch target now comes from
+       components/shared/section-card.css, so there is no page-scoped copy.) */
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vtx .vtx-catskel { animation: none; }
+}

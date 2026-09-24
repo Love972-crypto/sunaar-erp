@@ -1,4 +1,5 @@
 import { forwardRef, useId } from 'react';
+import './AppButton.css';
 
 export const AppButton = forwardRef(({
     variant = 'primary',

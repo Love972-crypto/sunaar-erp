@@ -19,7 +19,7 @@ const store = (id, actual, target, state = 'data_present') => ({ branch_id: id, 
     heads: { sale: head(actual, target), diamond: head(actual == null ? null : 0), antique: head(actual == null ? null : 0), kitty: head(id === 1 ? 0 : null) } });
 const stores = [store(1, 100.25, 200), store(2, 900, null), store(3, null, 1000, 'missing'),
     store(4, null, null, 'registered'), store(5, null, 1000, 'not_open'), store(6, 0, 100),
-    ...Array.from({ length: 10 }, (_, i) => store(i + 7, null, null, 'missing'))];
+    ...Array.from({ length: 45 }, (_, i) => store(i + 7, null, null, 'missing'))];
 const rsos = [{ branch_code: 'QA1', rso_key: 'E:42', emp_code: '42', rso_name: 'Synthetic RSO', heads: { sale: head(0, 100), kitty: head(null, 100), collection: head(null, 100) } }];
 const report = { fixtureOnly: true, checks: [], pageErrors: [] };
 let mode = 'success', releaseSlow, slowPromise;
@@ -57,7 +57,7 @@ try {
         await page.setViewportSize({ width, height: 900 });
         await visit();
         await section.getByText('Registered · not yet trading', { exact: true }).waitFor();
-        assert.equal(await section.locator('.tva-rso-card').count(), 15);
+        assert.equal(await section.locator('.tva-rso-card').count(), 50);
         assert.match(await card(3).innerText(), /No data.*Achievement unavailable/s);
         assert.match(await card(6).innerText(), /0%/);
         assert.match(await card(2).innerText(), /Sale target not set/);
@@ -74,7 +74,7 @@ try {
         assert.ok(geometry.scroll <= width + 1, `Page overflow at ${width}`);
         assert.ok(geometry.fields.every(el => el.scroll <= el.width + 1), `Mini head overflow at ${width}`);
         await section.getByRole('button', { name: 'Next page', exact: true }).click();
-        await card(16).waitFor();
+        await card(51).waitFor();
         assert.equal(await section.locator('.tva-rso-card').count(), 1);
         await section.getByRole('button', { name: 'First page', exact: true }).click();
         await card(1).waitFor();

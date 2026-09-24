@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stockCsvNumber,stockMoney,stockMoneyTitle,stockStateLabel,stockCoverageText,stockSum,stockRatio,stockDecimalSum} from '../src/utils/stockReporting.js';
+import {stockCsvNumber,stockMoney,stockMoneyTitle,stockNumberLabel,stockPercentLabel,stockStateLabel,stockCoverageText,stockSum,stockRatio,stockDecimalSum} from '../src/utils/stockReporting.js';
 import {toCsv} from '../src/utils/csv.js';
 test('stock presentation preserves unknown, known zero and exact source decimals',()=>{
-    assert.equal(stockMoney(null),'No data');assert.equal(stockCsvNumber(null),'');assert.equal(stockCsvNumber(0),'0');
+    assert.equal(stockMoney(null),'No data');assert.equal(stockNumberLabel(null),'No data');assert.equal(stockPercentLabel(null),'No data');
+    assert.equal(stockNumberLabel(0),'0');assert.equal(stockPercentLabel(0),'0%');
+    assert.equal(stockCsvNumber(null),'');assert.equal(stockCsvNumber(0),'0');
     assert.equal(stockCsvNumber('9007199254740993.27'),'9007199254740993.27');
     assert.equal(stockMoneyTitle('9007199254740993.27'),'₹9,00,71,99,25,47,40,993.27');
     assert.equal(stockMoneyTitle('-001234567.0010'),'₹-12,34,567.0010');

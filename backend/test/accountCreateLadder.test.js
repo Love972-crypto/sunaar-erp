@@ -21,7 +21,7 @@ import {
     isAccountRole, rolesCreatableBy,
 } from '../src/services/user.service.js';
 
-const ROLE_STRINGS = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'inventory', 'vendor'];
+const ROLE_STRINGS = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor'];
 
 const creator = (role, branchIds = [7]) => ({ sub: 501, account_type: role === 'admin' || role === 'super_admin' ? 'admin' : 'employee', role, full_name: 'Synthetic creator', branch_ids: branchIds });
 const body = (overrides = {}) => ({
@@ -98,11 +98,11 @@ test('the create ladder is one lookup over the existing role strings, and nothin
 });
 
 test('the owner-approved ladder, exactly', () => {
-    assert.deepEqual([...rolesCreatableBy('branch_manager')].sort(), ['floor_manager', 'manager', 'user']);
-    assert.deepEqual([...rolesCreatableBy('manager')].sort(), ['floor_manager', 'user']);
-    assert.deepEqual([...rolesCreatableBy('floor_manager')].sort(), ['user']);
+    assert.deepEqual([...rolesCreatableBy('branch_manager')].sort(), ['floor_manager', 'greeter', 'manager', 'user']);
+    assert.deepEqual([...rolesCreatableBy('manager')].sort(), ['floor_manager', 'greeter', 'user']);
+    assert.deepEqual([...rolesCreatableBy('floor_manager')].sort(), ['greeter', 'user']);
     // The rungs that create nobody at all.
-    for (const role of ['user', 'inventory', 'vendor', 'nobody', '', undefined, null]) {
+    for (const role of ['user', 'greeter', 'inventory', 'vendor', 'nobody', '', undefined, null]) {
         assert.equal(rolesCreatableBy(role).size, 0, `${role} creates nobody`);
     }
     assert.deepEqual([...SHOWROOM_ACCOUNT_CREATOR_ROLES].sort(), ['branch_manager', 'floor_manager', 'manager']);
@@ -129,7 +129,7 @@ test('no showroom creator may create its own role or above, and none may reach a
 test('admin and super_admin keep exactly the authority they had', () => {
     assert.deepEqual([...rolesCreatableBy('super_admin')].sort(), [...ROLE_STRINGS].sort());
     assert.deepEqual([...rolesCreatableBy('admin')].sort(),
-        ['branch_manager', 'floor_manager', 'inventory', 'manager', 'user', 'vendor']);
+        ['branch_manager', 'floor_manager', 'greeter', 'inventory', 'manager', 'user', 'vendor']);
     assert.equal(rolesCreatableBy('admin').has('admin'), false);
     assert.equal(rolesCreatableBy('admin').has('super_admin'), false);
 });
@@ -147,7 +147,7 @@ test('the route gate admits the ladder and refuses everything else, without a da
             }
         }
         // Roles with no rung at all are refused by the unchanged admin policy.
-        for (const role of ['user', 'inventory', 'vendor']) {
+        for (const role of ['user', 'greeter', 'inventory', 'vendor']) {
             const result = routeGate({ user: creator(role), body: body({ role: 'user' }) });
             assert.equal(result.passed, false, `${role} creates nobody`);
             assert.equal(result.status, 403);
@@ -158,7 +158,7 @@ test('the route gate admits the ladder and refuses everything else, without a da
 
 test('admin and super_admin pass the gate exactly as they did before the decision', async () => {
     await withStubbedPool(async (counter) => {
-        for (const requested of ['branch_manager', 'manager', 'floor_manager', 'user', 'inventory']) {
+        for (const requested of ['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory']) {
             assert.equal(routeGate({ user: creator('admin', []), body: body({ role: requested }) }).passed, true, `admin -> ${requested}`);
             assert.equal(routeGate({ user: creator('super_admin', []), body: body({ role: requested }) }).passed, true, `super_admin -> ${requested}`);
         }
@@ -263,6 +263,7 @@ test('a permitted creation passes both controller guards and reaches the write p
             [creator('branch_manager', [7]), body({ role: 'floor_manager', branch_ids: [7] })],
             [creator('manager', [7]), body({ role: 'user', branch_ids: [7] })],
             [creator('floor_manager', [7]), body({ role: 'user', branch_ids: [7] })],
+            [creator('floor_manager', [7]), body({ role: 'greeter', branch_ids: [7] })],
             // Legacy single field, inside the creator's own showrooms.
             [creator('manager', [7]), { ...body({ role: 'floor_manager' }), branch_ids: undefined, branch_id: 7 }],
         ];
@@ -283,7 +284,7 @@ test('a permitted creation passes both controller guards and reaches the write p
    does — the test above proves that. */
 test('admin and super_admin controller behaviour is unchanged, except that the controller now refuses what the gate always refused', async () => {
     await withStubbedPool(async (counter) => {
-        for (const requested of ['branch_manager', 'manager', 'floor_manager', 'user', 'inventory']) {
+        for (const requested of ['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory']) {
             for (const role of ['admin', 'super_admin']) {
                 const before = counter.queries;
                 const result = await controllerCreate(creator(role, []), body({ role: requested, branch_ids: [4242] }));
@@ -392,7 +393,7 @@ test('the directory read admits the three rungs and refuses every other non-admi
             assert.equal(result.status, 500, 'the stubbed database, not a permission refusal');
         }
         // No rung at all: refused at the gate and, separately, in the controller.
-        for (const role of ['user', 'inventory', 'vendor']) {
+        for (const role of ['user', 'greeter', 'inventory', 'vendor']) {
             const gated = await invokeRoute('get', '/users', { user: creator(role) });
             assert.equal(gated.status, 403, `${role} is refused at the gate`);
             const direct = await controllerList(creator(role));
@@ -430,7 +431,7 @@ const capturedStatements = async (run) => {
    beside it. It is DERIVED from the ladder so it cannot become a fourth list
    that drifts from the other three. */
 test('the roles a showroom rung may see are derived from the ladder, and are the showroom roles only', () => {
-    assert.deepEqual([...SHOWROOM_ACCOUNT_ROLES].sort(), ['branch_manager', 'floor_manager', 'manager', 'user']);
+    assert.deepEqual([...SHOWROOM_ACCOUNT_ROLES].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'user']);
     // Every rung that may create, and everything those rungs may create.
     const derived = new Set([...SHOWROOM_ACCOUNT_CREATOR_ROLES,
         ...[...SHOWROOM_ACCOUNT_CREATOR_ROLES].flatMap((role) => [...rolesCreatableBy(role)])]);
@@ -460,7 +461,7 @@ test('a scoped listing is ANDed with every filter, never selects an admin, and c
         assert.match(sql, /e\.role = ANY\(\$1\)/, 'showroom roles only');
         assert.match(sql, /e\.branch_ids && \$2::int\[\]/, 'the viewer’s own showrooms');
         assert.equal(/FROM admins/.test(sql), false, 'no admin account is selected, in rows or in the count');
-        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'manager', 'user']);
+        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'user']);
         assert.deepEqual(params[1], [7]);
     }
     // include_admins cannot re-admit them: a scoped read is never head office's.
@@ -469,7 +470,7 @@ test('a scoped listing is ANDed with every filter, never selects an admin, and c
     });
     for (const { sql, params } of seen) {
         assert.equal(/FROM admins/.test(sql), false, 'include_admins cannot widen a scoped read');
-        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'manager', 'user']);
+        assert.deepEqual([...params[0]].sort(), ['branch_manager', 'floor_manager', 'greeter', 'manager', 'user']);
     }
 
     // A branch_id filter NARROWS: every condition is present, ANDed.
@@ -567,7 +568,7 @@ test('an edit is refused before any database read when the request itself would 
         }
         // A rung with no showroom of its own, and a role with no rung at all.
         assert.equal((await controllerUpdate(creator('manager', []), { id: 900 }, editBody())).status, 403);
-        for (const role of ['user', 'inventory', 'vendor']) {
+        for (const role of ['user', 'greeter', 'inventory', 'vendor']) {
             assert.equal((await controllerUpdate(creator(role, [7]), { id: 900 }, editBody())).status, 403, role);
         }
         assert.equal(counter.queries, 0, 'no refused edit reached a database, so nothing could be written');
@@ -592,10 +593,45 @@ test('an edit the request itself permits goes on to read the target account', as
     });
 });
 
+test('a greeter showroom must already be open for customers', async () => {
+    const query = pool.query;
+    const connect = pool.connect;
+    const answer = (open) => async (sql) => {
+        const text = String(sql);
+        if (text.includes('hr.staff')) return { rows: [] };
+        if (text.includes('sells = TRUE')) return { rows: open ? [{ id: 7 }] : [] };
+        if (text.includes('v_active_branches')) return { rows: [{ id: 7 }] };
+        throw new Error(`unexpected query: ${text}`);
+    };
+    pool.connect = async () => { throw new Error('SENTINEL: write path'); };
+    try {
+        pool.query = answer(false);
+        await assert.rejects(
+            () => userSvc.createUser(body({ role: 'greeter', branch_ids: [7] }), creator('admin')),
+            (error) => {
+                assert.equal(error.status, 422);
+                assert.equal(error.message, 'A greeter belongs to one showroom that is open for customers.');
+                return true;
+            },
+        );
+        pool.query = answer(true);
+        await assert.rejects(
+            () => userSvc.createUser(body({ role: 'greeter', branch_ids: [7] }), creator('admin')),
+            (error) => {
+                assert.match(String(error.message), /SENTINEL: write path/);
+                return true;
+            },
+        );
+    } finally {
+        pool.query = query;
+        pool.connect = connect;
+    }
+});
+
 test('admin and super_admin edit authority is untouched: no rung, no scope, no target read of their own', async () => {
     await withStubbedPool(async (counter) => {
         for (const role of ['admin', 'super_admin']) {
-            for (const requested of ['branch_manager', 'manager', 'floor_manager', 'user', 'inventory']) {
+            for (const requested of ['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory']) {
                 const before = counter.queries;
                 const result = await controllerUpdate(creator(role, []), { id: 900 },
                     editBody({ role: requested, branch_ids: [4242] }));

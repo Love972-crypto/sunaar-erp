@@ -1,4 +1,3 @@
-import './kpi.css';
 
 /* ───────────────────────────────────────────────────────────────────────
    KpiCard — THE single KPI card for the whole app.
@@ -38,7 +37,7 @@ import './kpi.css';
                   fixture can assert it without reading styles.
      sub        — small muted sub-line
      subTone    — the sub-line's tone, mirroring SectionCard's: "provenance"
-                  makes it ice-blue (.kpi__sub--provenance, var(--color-provenance))
+                  makes it ice-blue (.kpi__sub--provenance, var(--brand-ink))
                   for a scope, as-of or source label (OQ-18). Anything else keeps
                   the muted default, which is right for an ordering or a rule
                   ("Due on the day only") rather than provenance.

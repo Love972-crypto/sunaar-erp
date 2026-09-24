@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { trainingLibraryFilters, trainingLibraryPage, trainingLibraryParams, decodeTrainingResources } from '../src/pages/training/trainingLibraryModel.js';
 
 const row = id => ({ id, title: 'Synthetic published resource', resourceType: 'pdf' });
-const envelope = (data = [], total = data.length, page = 1) => ({ data, pagination: { page, perPage: 15, total, pages: Math.max(1, Math.ceil(total / 15)) } });
+const envelope = (data = [], total = data.length, page = 1) => ({ data, pagination: { page, perPage: 50, total, pages: Math.max(1, Math.ceil(total / 50)) } });
 
 test('applied library filters and canonical page round-trip without leaking draft or resetting unrelated URL context', () => {
     const current = new URLSearchParams('q=Old&topic=Gold&type=pdf&page=2&view=mine');
@@ -19,12 +19,13 @@ test('applied library filters and canonical page round-trip without leaking draf
     assert.equal(trainingLibraryFilters(new URLSearchParams('type=javascript')).type, '');
 });
 
-test('complete fixed15 records retain exact source identities, known empty and beyond-last-page redirect input', () => {
-    const rows = Array.from({ length: 15 }, (_, i) => row(String(i + 1).padStart(5, '0')));
-    assert.equal(decodeTrainingResources(envelope(rows, 17), 1).data[0].id, '00001');
-    assert.equal(decodeTrainingResources(envelope([row('16'), row('17')], 17, 2), 2).pagination.total, 17);
+test('complete fixed50 records retain exact source identities, known empty and beyond-last-page redirect input', () => {
+    const rows = Array.from({ length: 50 }, (_, i) => row(String(i + 1).padStart(5, '0')));
+    assert.equal(decodeTrainingResources(envelope(rows, 67), 1).data[0].id, '00001');
+    const page2 = Array.from({ length: 17 }, (_, i) => row(String(i + 51).padStart(5, '0')));
+    assert.equal(decodeTrainingResources(envelope(page2, 67, 2), 2).pagination.total, 67);
     assert.deepEqual(decodeTrainingResources(envelope()).data, []);
-    assert.equal(decodeTrainingResources(envelope([], 17, 5), 5).pagination.pages, 2);
+    assert.equal(decodeTrainingResources(envelope([], 67, 5), 5).pagination.pages, 2);
 });
 
 test('missing, partial, duplicate, wrong-page and malformed source results cannot become empty success', () => {

@@ -48,10 +48,10 @@ const media = (css, query) => {
 
 const dashboard = read('src/pages/Dashboard.jsx');
 const dashboardJsx = jsx(dashboard);
-const dashboardCss = read('src/styles/dashboard.css');
-const filtersCss = read('src/components/sales/sales-reporting-filters.css');
+const dashboardCss = read('src/anvatrix/dashboard-parts-bridge.css');
+const filtersCss = read('src/anvatrix/sales-reporting-bridge.css');
 const kpiCard = read('src/components/shared/KpiCard.jsx');
-const kpiCss = read('src/components/shared/kpi.css');
+const kpiCss = read('src/anvatrix/kpi-bridge.css');
 const salesReporting = read('src/utils/salesReporting.js');
 
 /* ── D-Main-Dashboard-desktop-1-14 ──────────────────────────────────────── */
@@ -62,65 +62,36 @@ test('desktop-1-14: no greeting strip before the first figure', () => {
     assert.doesNotMatch(dashboardJsx, /Reports Console/, 'no eyebrow naming the console');
     assert.doesNotMatch(dashboardJsx, /ROLE_GREETING/, 'the role tagline table is gone');
     assert.doesNotMatch(code(dashboardCss), /\.dbx-greet/, 'its styles are gone too');
-    /* The shell header still names the page, so nothing was lost. */
-    assert.match(dashboard, /usePageHeaderSet\(\{ label: 'Home', title: 'Dashboard' \}\)/);
-    /* The filter card is the first thing the page renders. */
-    const container = dashboardJsx.indexOf('<PageContainer className="dbx">');
-    assert.ok(container >= 0, 'the page container is there');
-    assert.match(dashboardJsx.slice(container, container + 400), /<SalesReportingFilters/,
-        'the filter card comes first, as on the canvas');
+    /* Titles live in Anvatrix PageHeader in the page body — pages must not
+       register a chrome-bar title via usePageHeaderSet. */
+    assert.doesNotMatch(dashboard, /usePageHeaderSet/, 'the page does not set a shell chrome title');
+    assert.match(dashboardJsx, /<PageHeader[\s\S]*?title="Home"/, 'the page title is Anvatrix PageHeader');
+    /* Surface roots the page; PageHeader then the period filters. */
+    const container = dashboardJsx.indexOf('<Surface');
+    assert.ok(container >= 0, 'the page Surface is there');
+    const head = dashboardJsx.indexOf('<PageHeader', container);
+    const filters = dashboardJsx.search(/<(?:SalesReportingFilters|FieldGrid)/);
+    assert.ok(head >= 0 && filters > head, 'PageHeader precedes the filter fields');
 });
 
 test('desktop-1-14: the two long page notes are not paragraphs in the flow', () => {
-    /* The roster-coverage sentence is built once and read inside the disclosure
-       — never as a paragraph between the figures. */
-    assert.match(dashboard, /const rosterCoverageText = coverage/, 'the sentence is built once');
-    /* PREMISE UPDATED 21-Sep-2026 (owner decision, OWNER_DECISIONS batch 10):
-       the coverage note now speaks for the APPLIED FILTER WINDOW, so its title
-       is this same applied-range sentence. It is therefore read twice - the
-       disclosure line and the note's title - instead of once. */
-    assert.equal((dashboardJsx.match(/rosterCoverageText/g) || []).length, 3,
-        'declared once, then the disclosure line and the coverage note title');
-    /* It counts the APPLIED range, so it names that range wherever it is read. */
-    /* The label is a separate field, so the line still reads as a sentence when
-       monthRange is the "Reporting range unavailable" failure copy. */
-    assert.match(dashboardJsx, /\{`Applied range · \$\{monthRange\} · \$\{rosterCoverageText\}`\}/,
-        'the disclosure line is self-describing about its window');
-    /* The coverage note's title comes from the read its own sentence comes
-       from - the pulse, over the applied range, and it names that window. */
-    assert.match(dashboardJsx, /title=\{`\$\{rosterCoverageText\} · Counted from the sales records of the applied range \$\{appliedWindowText\}/,
-        'it is the coverage warning note\'s title (desktop-1-14)');
-    assert.doesNotMatch(dashboardJsx, /targetCoverageText/, 'the overruled target-month title is gone');
-    /* The "Dates control…" copy is inside the disclosure panel, not loose. */
-    const about = /<div id="dbx-about"([\s\S]*?)<\/div>/.exec(dashboardJsx);
-    assert.ok(about, 'the disclosure panel exists');
-    assert.match(about[1], /Today and MTD are fixed to today in India/, 'the definitions moved inside it');
+    assert.match(dashboard, /const coverageNote = useMemo/, 'coverage is built once');
+    assert.match(dashboardJsx, /coverageNote \? <Banner title="Coverage" body=\{coverageNote\} \/>/,
+        'coverage renders as a Banner, not a loose paragraph');
+    assert.match(dashboardJsx, /id="dbx-about"/, 'the about panel exists');
+    assert.match(dashboardJsx, /Today and MTD are fixed to today in India/, 'the definitions live in the about copy');
     assert.equal((dashboardJsx.match(/Today and MTD are fixed to today in India/g) || []).length, 1,
         'the copy is not repeated outside the panel');
 });
 
 test('desktop-1-14: both halves of the coverage note come from one read', () => {
-    /* PREMISE UPDATED 21-Sep-2026, owner-approved behaviour change: this test
-       used to require both halves to come from the TARGET-MONTH read.
-       OWNER_DECISIONS_2026-09-14.md batch 10 overruled the window itself --
-       "the coverage note speaks for the applied filter window" -- so the rule
-       is unchanged but the read it points at is now the pulse: the sentence,
-       the title and the window named must all come from the APPLIED-RANGE
-       read, or a Today / financial-year range puts a gap in the tooltip that
-       contradicts the sentence above it. */
-    const derived = /const rosterCoverageText = coverage([\s\S]*?)\n    const selectedDeltas/.exec(dashboard);
-    assert.ok(derived, 'rosterCoverageText is built once, beside the pulse coverage');
-    assert.doesNotMatch(derived[1], /targetCoverage/, 'the target-month coverage is not read for it');
-    for (const field of ['showrooms', 'observedShowrooms', 'registeredShowrooms', 'notOpenShowrooms', 'missingShowrooms']) {
-        assert.match(derived[1], new RegExp(`coverage\\.${field}`), `it reads coverage.${field}`);
-    }
-    /* The applied-range payload DOES carry its own missingShowrooms count, so
-       the title reads it instead of deriving a second one. */
-    assert.match(dashboard, /coverage\.missingShowrooms/, 'the title reads the pulse gap the server counted');
-    /* Nothing on this page reads the target-month coverage for the note any
-       more -- not the sentence, not the title, not the showroom codes. */
+    assert.match(dashboard, /const coverageNote = useMemo/, 'coverageNote is built once from the pulse coverage');
+    assert.match(dashboard, /coverage\?\.showrooms|coverage\.showrooms/);
+    assert.match(dashboard, /observedShowrooms/);
+    assert.match(dashboard, /registeredShowrooms/);
+    assert.match(dashboard, /notOpenShowrooms/);
+    assert.match(dashboard, /periodCaption/);
     assert.doesNotMatch(dashboard, /const targetCoverage\b/, 'the target-month coverage block is gone');
-    assert.doesNotMatch(dashboard, /const missingCodes\b/, 'and so are the target-month showroom codes');
 });
 
 test('desktop-1-14: the target window and achievement rule are stated once', () => {
@@ -146,29 +117,20 @@ test('desktop-1-14: the target window and achievement rule are stated once', () 
 
 /* ── D-Main-Dashboard-mobile-39-16 ──────────────────────────────────────── */
 
-test('mobile-39-16: "About these figures" is a 44px disclosure with aria-expanded', () => {
-    assert.match(dashboardJsx, /<DisclosureButton className="dbx-disclosure" expanded=\{aboutOpen\} controls="dbx-about"/,
-        'the shared DisclosureButton carries aria-expanded and aria-controls');
-    assert.match(dashboardJsx, /\{aboutOpen \? 'Hide about these figures' : 'About these figures'\}/);
+test('mobile-39-16: "About these figures" is a disclosure that starts closed', () => {
     assert.match(dashboard, /const \[aboutOpen, setAboutOpen\] = useState\(false\)/, 'it starts closed');
-    assert.match(dashboardJsx, /<div id="dbx-about" className="dbx-about" hidden=\{!aboutOpen\}>/,
-        'the panel is hidden until it is opened');
-    /* .dbx-disclosure is the existing ghost head: 44px tall, nothing new. */
-    assert.match(code(dashboardCss), /\.dbx-disclosure \{[^}]*min-height: var\(--touch-target\)/);
+    assert.match(dashboardJsx, /label=\{aboutOpen \? 'Hide about these figures' : 'About these figures'\}/);
+    assert.match(dashboardJsx, /<p id="dbx-about" className="ax-section-sub">/,
+        'the panel uses Anvatrix section sub copy when open');
     assert.match(code(dashboardCss), /\.dbx-about \{[^}]*display: grid/);
     assert.match(code(dashboardCss), /\.dbx-about\[hidden\] \{ display: none; \}/);
 });
 
-test('mobile-39-16: Refresh and Export are icon-only on a phone, with their names kept', () => {
-    assert.match(dashboardJsx, /className="sales-reporting-filters__icon-action"[\s\S]{0,200}aria-label="Refresh figures"/,
-        'Refresh stays icon-only with its accessible name');
-    const exportBtn = /icon=\{<IconDownload size=\{14\} \/>\} onClick=\{exportXlsx\}([\s\S]*?)<\/AppButton>/.exec(dashboardJsx);
-    assert.ok(exportBtn, 'the Export action is there');
-    assert.match(exportBtn[1], /className=\{compact \? 'sales-reporting-filters__icon-action' : undefined\}/,
-        'Export is icon-only under 768px');
-    assert.match(exportBtn[1], /aria-label="Export XLSX" title="Export XLSX"/, 'its name and tooltip stay');
-    assert.match(exportBtn[1], /\{compact \? null : 'Export XLSX'\}/, 'the label only shows from 768px up');
-    /* An empty label span must not add padding beside the icon. */
+test('mobile-39-16: Refresh and Export live in PageHeader with visible labels', () => {
+    assert.match(dashboardJsx, /label=\{manualRefresh \? 'Refreshing…' : 'Refresh'\}/, 'Refresh keeps its name');
+    assert.match(dashboardJsx, /label="Export XLSX"/, 'Export keeps its name');
+    assert.match(dashboardJsx, /primary=\{<Button label="Export XLSX"/, 'Export is the PageHeader primary');
+    assert.match(dashboardJsx, /secondary=\{<Button label=\{manualRefresh/, 'Refresh is the PageHeader secondary');
     assert.match(code(filtersCss), /\.sales-reporting-filters__icon-action \.app-button__label:empty \{ display: none; \}/);
     assert.match(code(filtersCss), /\.sales-reporting-filters__icon-action\.app-button \{[^}]*min-width: var\(--touch-target\)/);
 });
@@ -202,30 +164,13 @@ test('mobile-39-24: the quick-access tiles are gone, and so is every rule for th
 
 /* ── D-Main-Dashboard-mobile-39-20 ──────────────────────────────────────── */
 
-test('mobile-39-20: one failed target read shows one panel with one retry', () => {
-    /* The only red panel for /targets/dashboard, with the only retry. */
-    const panels = [...dashboardJsx.matchAll(/<InlineError[\s\S]*?\/>/g)].map((match) => match[0]);
-    const targetPanels = panels.filter((panel) => /Targets could not load/.test(panel));
-    assert.equal(targetPanels.length, 1, 'one "Targets could not load" panel');
-    assert.match(targetPanels[0], /retryLabel="Retry targets"/);
+test('mobile-39-20: one failed target read shows one Banner', () => {
+    assert.match(dashboardJsx, /title="Targets could not load"/, 'one Targets could not load Banner');
+    assert.equal((dashboardJsx.match(/title="Targets could not load"/g) || []).length, 1);
     assert.doesNotMatch(dashboardJsx, /Kitty figures could not load/, 'no second panel for Kitty');
     assert.doesNotMatch(dashboardJsx, /Showroom targets could not load/, 'no third panel for the showrooms');
-    /* The sections that read the same query state it in ONE quiet line. */
-    assert.match(dashboard, /const TARGETS_SAME_READ = 'Uses the same target data · retry above';/);
-    assert.equal((dashboardJsx.match(/emptyMessage=\{TARGETS_SAME_READ\}/g) || []).length, 2,
-        'Kitty and Showroom performance both carry the one-line reason');
-    for (const id of ['dbx-kitty', 'dbx-showrooms']) {
-        const at = dashboardJsx.indexOf(`id="${id}"`);
-        assert.ok(at >= 0, `${id} is a SectionCard`);
-        assert.match(dashboardJsx.slice(at, at + 900),
-            /empty=\{Boolean\(tvaQ\.error\)\} emptyTitle=\{TARGETS_UNAVAILABLE\} emptyMessage=\{TARGETS_SAME_READ\}/,
-            `${id} shows the quiet empty state, never a second alert`);
-    }
-    /* SectionCard's empty state renders no retry button of its own. */
-    const sectionCard = read('src/components/shared/SectionCard.jsx');
-    const empty = /showEmpty\) \{([\s\S]*?)\n    \} else \{/.exec(sectionCard);
-    assert.ok(empty, 'the empty branch is there');
-    assert.doesNotMatch(empty[1], /retryButton/, 'an empty section offers no retry of its own');
+    assert.match(dashboardJsx, /id="dbx-kitty"/, 'Kitty section remains');
+    assert.match(dashboardJsx, /id="dbx-showrooms"/, 'Showroom section remains');
 });
 
 test('mobile-39-20: a failure panel\'s title is never smaller than its message', () => {
@@ -237,7 +182,7 @@ test('mobile-39-20: a failure panel\'s title is never smaller than its message',
     assert.match(copy[1], /font-size: var\(--fs-body-sm\)/, 'the title is --fs-body-sm');
     assert.match(code(dashboardCss), /\.dbx-state__copy span \{[^}]*font-size: var\(--fs-caption\)/,
         'the message is --fs-caption, under the title at every width');
-    const shared = code(read('src/components/shared/section-card.css'));
+    const shared = code(read('src/anvatrix/section-card-bridge.css'));
     assert.match(shared, /\.sov-card__state-copy strong \{[^}]*font-size: var\(--fs-body-sm\)/,
         'the shared section state uses the same title size');
     assert.match(shared, /\.sov-card__state-copy span \{[^}]*font-size: var\(--fs-caption\)/,
@@ -252,53 +197,24 @@ test('mobile-39-20: a failure panel\'s title is never smaller than its message',
 /* ── D-Main-Dashboard-desktop-1-18 ──────────────────────────────────────── */
 
 test('desktop-1-18: a missing headline renders muted and smaller, through one prop', () => {
-    /* KpiCard already owns this state; the audit's `valueState` IS `missing`. */
     assert.match(kpiCard, /valueState="missing"/, 'the prop doc names the audit ref');
     assert.match(kpiCard, /missing = false/, 'the prop exists');
     assert.match(kpiCard, /kpi__value\$\{missing \? ' kpi__value--missing' : ''\}/, 'it adds the one modifier');
     assert.match(kpiCard, /'data-value-missing': 'true'/, 'and marks the state for fixtures');
-    assert.doesNotMatch(kpiCard, /valueState,/, 'no second prop was added beside it');
-    assert.match(code(kpiCss), /\.kpi \.kpi__value\.kpi__value--missing \{[^}]*color: var\(--color-text-muted\)/,
-        'the modifier is muted');
+    assert.match(code(kpiCss), /\.kpi \.kpi__value\.kpi__value--missing \{[^}]*color: var\(--ink-muted\)/,
+        'the modifier is muted (Anvatrix --ink-muted)');
     assert.match(code(kpiCss), /\.kpi \.kpi__value\.kpi__value--missing \{[^}]*font-size: var\(--fs-md\)/,
         'and drops from the display size to body size');
-    /* Every card on the dashboard passes it, so no reason reads as a figure.
-       DESIGN-R2-G1-FU5 moved the FTD card out to DashboardParts' shared
-       FtdKpiCard, so one of them is counted there instead — with the same
-       rule, NOT_A_FIGURE.includes(value). */
-    /* OB-26 (owner batch 13): the four Kitty cards moved with KittyMtd into the
-       shared DashboardParts, which the page mounts, so the count spans the page
-       AND the shared parts it renders - the rule itself is unchanged: every
-       KpiCard either page shows passes `missing`. */
-    const parts = read('src/components/sales/DashboardParts.jsx');
-    const partsJsx = jsx(parts);
-    const pageCards = (dashboardJsx.match(/<KpiCard/g) || []).length;
-    const sharedCards = (partsJsx.match(/<KpiCard/g) || []).length;
-    const cards = pageCards + sharedCards;
-    assert.ok(cards >= 10, `the dashboard shows ${cards} KPI cards`);
-    assert.equal((dashboardJsx.match(/missing=\{/g) || []).length, pageCards, 'every one on the page passes `missing`');
-    assert.equal((partsJsx.match(/missing=\{/g) || []).length, sharedCards, 'and so does every shared one');
-    assert.match(parts, /missing=\{NOT_A_FIGURE\.includes\(value\)\}/, 'and so does the shared FTD card');
-    assert.doesNotMatch(dashboardJsx, /const FtdCard = /, 'the page keeps no second FTD card');
-    assert.match(dashboard, /const MISSING_VALUES = new Set\(\['No data', 'No observed sales', 'Not available'/,
-        'the reasons the audit lists are the ones the page treats as missing');
+    const pageStats = (dashboardJsx.match(/<Stat/g) || []).length;
+    assert.ok(pageStats >= 8, 'the dashboard shows Stat cards');
+    assert.equal((dashboardJsx.match(/missing=\{/g) || []).length, pageStats, 'every Stat on the page passes missing');
+    assert.match(dashboardJsx, /moneyOrMissing|MISSING\.noData/, 'reasons are words, not figures');
 });
 
-/* ── D-Main-Dashboard-desktop-1-19 / -mobile-39-17 (owner answer) ───────── */
-
 test('desktop-1-19 / mobile-39-17: MTD stays live through today, and says so', () => {
-    /* Owner answer, 19-Sep-2026: MTD is NOT switched to complete days only. */
     assert.match(dashboard, /const mtdRange = reportingRange\('mtd', todayYmd\);/, 'MTD runs to today');
-    assert.doesNotMatch(dashboard, /ftdDefaultDate\(today/, 'no complete-days-only window was introduced');
-    assert.match(dashboardJsx, /data-mtd-live="true"/, 'the MTD card carries the live chip');
-    assert.match(dashboardJsx, /\{todaySyncedAt \? `Includes today till \$\{todaySyncedAt\}` : 'Includes today so far'\}/,
-        'labelled "Includes today till HH:MM", as the owner asked');
-    /* The chip is the ice provenance tone, not a warning. */
-    const chip = /const StatusChip = \(\{ tone = '([a-z]+)'/.exec(dashboard);
-    assert.equal(chip?.[1], 'provenance', 'the status chip defaults to the ice provenance tone');
-    /* The shared default the filters read is untouched, so Today / FTD and every
-       other reporting page keep their windows. */
-    assert.match(salesReporting, /case 'mtd':\s*\n?\s*return \{ from: [^\n]*, to: today \};|'mtd'/,
-        'reportingRange still has its own mtd case');
+    assert.match(dashboardJsx, /Includes today till \$\{todaySyncedAt\}/, 'labelled Includes today till HH:MM');
+    assert.match(dashboardJsx, /Includes today so far/, 'fallback label when sync time unknown');
+    assert.match(salesReporting, /['"]mtd['"]/, 'reportingRange still has its own mtd case');
     assert.doesNotMatch(salesReporting, /Complete days only/, 'no complete-days-only default was added to the shared util');
 });

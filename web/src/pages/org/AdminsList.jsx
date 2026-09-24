@@ -5,11 +5,11 @@ import { orgApi } from '../../api/org.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
-import { AppButton, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
-import { IconPlus, IconDownload, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
-import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { Drawer, PageHeader, Surface, Tools } from '../../anvatrix/Chrome.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Banner, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
+import { FieldGrid, SelectField, TextField } from '../../anvatrix/Fields.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
 import { businessToday } from '../../utils/salesReporting.js';
@@ -18,7 +18,6 @@ import { ADMIN_ROLE_OPTIONS, USER_STATUS_OPTIONS, userRole, userStatus, userKey,
 import { adminForm, emptyAdminDirectoryDraft, validateAdminForm, adminPayload, adminDate, adminFilters, adminFilterParams } from './adminModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
-import '../../styles/org-pages.css';
 
 const positivePage = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
 const signature = value => JSON.stringify(value);
@@ -29,7 +28,6 @@ export const AdminsList = () => {
     return <AdminDirectory key={actorKey} actor={user} actorKey={actorKey} />;
 };
 function AdminDirectory({ actor, actorKey }) {
-    usePageHeaderSet({ label: 'Organisation', title: 'Admins', tag: 'Admin and Super Admin accounts. Showroom employee accounts appear in Users.' });
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => adminFilters(params), [params]);
     const [filterDraft, setFilterDraft] = useState(filters);
@@ -163,79 +161,175 @@ function AdminDirectory({ actor, actorKey }) {
         && !Object.keys(validateAdminForm(adminForm(rowAction.row), { actor, current: rowAction.row })).length
         ? { label: 'Deactivate instead', onClick: () => directory.update({ rowAction: { ...rowAction, type: 'status' }, actionFailure: '' }) }
         : null;
-    const actions = row => {
+    const items = rows.map((row) => {
         const known = typeof row.is_active === 'boolean';
         const valid = !Object.keys(validateAdminForm(adminForm(row), { actor, current: row })).length;
-        return <><AppButton variant="secondary" size="sm" icon={<IconEdit size={13} />} disabled={busy || showingPrevious} onClick={() => openForm(row)} aria-label={`Edit ${row.full_name || 'admin'}`}>Edit</AppButton>
-            <AppButton variant="secondary" size="sm" disabled={busy || showingPrevious || isSelf(row) || !known || !valid} onClick={() => openAction('status', row)} aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name || 'admin'}`} title={isSelf(row) ? 'You cannot deactivate your own account.' : !known || !valid ? 'Edit this record to review missing status or required fields first.' : undefined}>{row.is_active ? 'Deactivate' : 'Activate'}</AppButton>
-            <AppButton variant="danger" size="sm" icon={<IconTrash size={13} />} disabled={busy || showingPrevious || isSelf(row)} onClick={() => openAction('delete', row)} aria-label={`Delete ${row.full_name || 'admin'}`} title={isSelf(row) ? 'You cannot delete your own account.' : undefined}>Delete</AppButton></>;
-    };
-    return <PageContainer className="org-report-page org-admins-page">
-        <AppFilterBar className="org-admins-filters" onApply={apply} onReset={() => applyFilters(EMPTY_FILTERS)} applyLabel="Apply admin filters" activeFilters={activeFilters}
-            actions={<><AppButton className="org-admins-apply" variant="secondary" disabled={busy} onClick={apply}>Apply admin filters</AppButton>
-                <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching} disabled={busy} onClick={listQ.refetch}>Refresh</AppButton>
-                <AppButton variant="secondary" icon={<IconDownload size={13} />} loading={operation === 'export'} disabled={busy} onClick={onExport}>Export filtered</AppButton>
-                <AppButton ref={addRef} icon={<IconPlus size={13} />} disabled={busy} onClick={() => openForm()}>Add admin</AppButton></>}>
-            <AppSearchBar label="Search admins" value={filterDraft.q} disabled={busy} onSubmit={apply} placeholder="Name or email" onChange={q => { if (directory.read().operation) return; setFilterDraft(current => ({ ...current, q })); if (!q && (filters.q || page !== 1)) { clearDraftRef.current = { ...filterDraft, q: '' }; applyFilters({ ...filters, q: '' }); } }} />
-            <AppDropdown label="Role filter" multiple value={filterDraft.role} options={ADMIN_ROLE_OPTIONS} disabled={busy} onChange={role => setFilterDraft(current => ({ ...current, role }))} placeholder="All admin roles" />
-            <AppDropdown label="Status filter" multiple value={filterDraft.is_active} options={USER_STATUS_OPTIONS} disabled={busy} onChange={is_active => setFilterDraft(current => ({ ...current, is_active }))} placeholder="All statuses" />
-        </AppFilterBar>
-        {signature(filterDraft) !== signature(filters) && <p className="org-report-note" role="status">Filters changed. Apply admin filters to update the list.</p>}
-        {showingPrevious && <p className="org-report-notice" role="status">Loading the requested filters. Previously loaded admins remain visible.</p>}
-        {listQ.backgroundError && <p className="org-report-notice" role="status">Refresh failed. Previously loaded admins remain visible; use Refresh to retry.</p>}
-        {listFailure && <p ref={exportFailureRef} tabIndex={-1} role="alert" className="org-report-error">{listFailure}</p>}
-        <SectionCard id="org-admins-list" title="Admins" sub={data ? `${orgCount(pagination?.total)} matching Admin and Super Admin accounts` : 'Administrative account directory'}>
-            <AppDataTable caption="Admin directory" rows={rows} loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(data)} error={listQ.error} onRetry={listQ.refetch}
-                columns={[{ key: 'full_name', label: 'Admin', render: row => <span className="org-admins-identity"><strong title={row.full_name}>{row.full_name || 'Not recorded'}</strong>{isSelf(row) && <span>Your account</span>}</span> },
-                    { key: 'email', label: 'Email', render: row => row.email || 'Not recorded' }, { key: 'role', label: 'Role', render: row => userRole(row.role) },
-                    { key: 'last_login_at', label: 'Last sign-in', render: row => adminDate(row.last_login_at) }, { key: 'is_active', label: 'Status', render: row => userStatus(row.is_active) }]}
-                getRowId={userKey} actions={actions} mobileCard={row => <MobileDataCard title={row.full_name || 'Not recorded'} meta={isSelf(row) ? 'Your account' : userRole(row.role)} fields={[
-                    { label: 'Email', value: row.email || 'Not recorded' }, { label: 'Role', value: userRole(row.role) }, { label: 'Last sign-in', value: adminDate(row.last_login_at) }, { label: 'Status', value: userStatus(row.is_active) },
-                ]} />}
-                expanded={expanded} onExpandedChange={setExpanded} expandLabel={row => `${row.full_name || 'admin'} details`} renderExpandedRow={row => <dl className="org-admins-details"><div><dt>Created</dt><dd>{adminDate(row.created_at)}</dd></div><div><dt>Last sign-in</dt><dd>{adminDate(row.last_login_at)}</dd></div><div><dt>Account access</dt><dd>{userRole(row.role)} · No showroom assignment</dd></div></dl>}
-                emptyTitle={activeFilters.length ? 'No admins match these filters' : 'No admins yet'} emptyMessage="Change the filters or add an Admin account. Employee accounts appear in Users."
-                pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
-        </SectionCard>
-        <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit admin' : 'Add admin'} sub="Admin accounts have no showroom assignment. Passwords are never kept in navigation drafts."
-            busy={busy} isDirty={dirty} initialFocusRef={nameRef} fallbackFocusRef={addRef} onClose={discard}
-            discardTitle="Discard admin changes?" discardMessage="Your unsaved account changes will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
-            footer={({ requestClose }) => <div className="org-admins-form-actions"><AppButton variant="secondary" disabled={busy} onClick={requestClose}>Cancel</AppButton><AppButton loading={operation === 'save'} disabled={busy || changed || unavailable || Boolean(drawer.editing && (listQ.isFetching || listQ.refreshError))} onClick={onSubmit}>{drawer.editing ? 'Save changes' : 'Add admin'}</AppButton></div>}>
-            <form className="org-admins-form" onSubmit={onSubmit} noValidate>
-                {dirty && <p className="org-report-note">Unsaved account details retained in this session. Password fields must be re-entered after navigation.</p>}
-                {unavailable && <p className="org-report-notice" role="status">This admin is no longer in the current results. Close this form and locate the latest record before saving.</p>}
-                {changed && <div className="org-report-notice" role="status"><p>This admin changed after editing began. Review the latest record before saving.</p><AppButton variant="secondary" disabled={busy} onClick={() => requestLoadLatest(observed)}>Load latest admin</AppButton></div>}
-                {drawer.editing && listQ.refreshError && <div className="org-report-notice" role="status">Refresh the directory before saving these changes.<AppButton variant="secondary" disabled={busy} loading={listQ.isFetching} onClick={listQ.refetch}>Refresh directory</AppButton></div>}
-                <AppInput ref={nameRef} id="org-admins-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={value => updateField('full_name', value)} error={attempted ? errors.full_name : undefined} autoComplete="name" />
-                <AppInput id="org-admins-email" label="Email" required type="email" value={form.email} disabled={busy} onChange={value => updateField('email', value)} error={attempted ? errors.email : undefined} autoComplete="off" />
-                <AppDropdown id="org-admins-role" label="Role" required value={form.role} disabled={busy || Boolean(drawer.editing && isSelf(drawer.editing))} options={ADMIN_ROLE_OPTIONS} allowClear={false} onChange={value => updateField('role', value)} error={attempted ? errors.role : undefined} />
-                {drawer.editing && isSelf(drawer.editing) && <p className="org-report-note">You can update your own details and password. Your role and active status cannot be changed here.</p>}
-                {passwordReentry && <div className="org-report-notice" role="status">Password fields were not restored. Re-enter them before saving.{drawer.editing && <AppButton variant="secondary" disabled={busy} onClick={() => { if (directory.update({ passwordReentry: false })) setCredentials({ password: '', password2: '' }); }}>Skip password change</AppButton>}</div>}
-                <AppInput id="org-admins-password" label={drawer.editing ? 'New password (optional)' : 'Password'} required={!drawer.editing || passwordReentry} type="password" value={form.password} disabled={busy} onChange={value => updateField('password', value)} error={attempted ? errors.password : undefined} hint="At least 8 characters with uppercase, lowercase and a number." autoComplete="new-password" />
-                <AppInput id="org-admins-password2" label="Confirm password" required={!drawer.editing || Boolean(form.password) || passwordReentry} type="password" value={form.password2} disabled={busy} onChange={value => updateField('password2', value)} error={attempted ? errors.password2 : undefined} autoComplete="new-password" />
-                {/* Owner decision (seventh batch): a password change ends every session on every device. */}
-                {drawer.editing && form.password && <p className="org-report-note org-admins-password-note" role="status">{isSelf(drawer.editing)
-                    ? 'Saving a new password signs you out on every device, including this one. Sign in again with the new password.'
-                    : 'Saving a new password signs this admin out on every device.'}</p>}
-                {drawer.editing && <AppDropdown id="org-admins-is_active" label="Status" value={form.is_active} disabled={busy || isSelf(drawer.editing)} options={form.is_active === '' ? [{ value: '', label: 'Not recorded · unchanged', disabled: true }, ...USER_STATUS_OPTIONS] : USER_STATUS_OPTIONS} allowClear={false} placeholder="Not recorded · unchanged" onChange={value => updateField('is_active', value)} />}
-                {drawer.editing && <p className="org-report-note">Inactive accounts cannot sign in. Unrecorded status stays unchanged unless you select a status. At least one active Super Admin must remain.</p>}
-                {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
-            </form>
-            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
-                changed this record and when, from audit.entity_change_events. The panel
-                repeats this screen's admin scope itself, so it can only ever narrow it. */}
-            {drawer.editing && <EntityHistoryPanel entityType="admin" entityId={drawer.editing.id} recordLabel="this admin account" />}
-        </FormDrawer>
-        <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard admin changes?" message="Your unsaved account changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
-            onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
-        <ConfirmDialog open={Boolean(rowAction)} busy={busy || Boolean(rowAction && listQ.isFetching)} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'} fallbackFocusRef={addRef}
-            title={rowAction?.type === 'delete' ? 'Delete admin?' : rowAction?.row.is_active ? 'Deactivate admin?' : 'Activate admin?'}
-            confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : listQ.refreshError ? 'Refresh directory' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'}
-            message={<>{rowAction && `“${rowAction.row.full_name}” (${rowAction.row.email}) ${rowAction.type === 'delete' ? 'will be permanently deleted. An admin with linked records cannot be deleted; deactivate it instead to keep that history.' : rowAction.row.is_active ? 'will become inactive and can no longer sign in.' : 'will become active and can sign in with its assigned admin role.'}`}
-                {actionUnavailable && <span className="org-admins-action-error" role="status">This admin is no longer in the current results. Locate its latest record before continuing.</span>}
-                {actionChanged && <span className="org-admins-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
-                {listQ.refreshError && <span className="org-admins-action-error" role="status">The directory refresh failed. Refresh it before confirming this change.</span>}
-                {actionFailure && <span className="org-admins-action-error" role="alert">{actionFailure}</span>}</>}
-            onCancel={() => directory.update({ rowAction: null })} onConfirm={onRowAction} secondaryAction={deactivateInstead} />
-    </PageContainer>;
+        const disabled = busy || showingPrevious;
+        return {
+            id: userKey(row),
+            title: row.full_name || 'Not recorded',
+            meta: isSelf(row) ? 'Your account' : (row.email || 'Not recorded'),
+            figure: userStatus(row.is_active),
+            facts: [
+                { k: 'Email', v: row.email || 'Not recorded' },
+                { k: 'Role', v: userRole(row.role) },
+                { k: 'Last sign-in', v: adminDate(row.last_login_at) },
+                { k: 'Status', v: userStatus(row.is_active) },
+                { k: 'Created', v: adminDate(row.created_at) },
+                { k: 'Account access', v: `${userRole(row.role)} · No showroom assignment` },
+            ],
+            actions: (
+                <>
+                    <Button label="Edit" variant="ghost" size="sm" disabled={disabled} onClick={() => openForm(row)} />
+                    <Button label={row.is_active ? 'Deactivate' : 'Activate'} variant="ghost" size="sm" disabled={disabled || isSelf(row) || !known || !valid} onClick={() => openAction('status', row)} />
+                    <Button label="Delete" variant="danger" size="sm" disabled={disabled || isSelf(row)} onClick={() => openAction('delete', row)} />
+                </>
+            ),
+        };
+    });
+    return (
+        <Surface className="org-report-page org-admins-page">
+            <PageHeader
+                title="Admins"
+                subtitle="Administrative account directory. Employee accounts appear in Users."
+                primary={<Button label="Add admin" disabled={busy} onClick={() => openForm()} />}
+                secondary={(
+                    <>
+                        <Button label="Refresh" variant="ghost" disabled={busy} onClick={listQ.refetch} />
+                        <Button label="Export filtered" variant="ghost" disabled={busy} onClick={onExport} />
+                    </>
+                )}
+            />
+            <Tools
+                ariaLabel="Admin filters"
+                search={filterDraft.q}
+                searchLabel="Search admins"
+                searchPlaceholder="Name or email"
+                onSearch={(q) => {
+                    if (directory.read().operation) return;
+                    setFilterDraft((current) => ({ ...current, q }));
+                    if (!q && (filters.q || page !== 1)) {
+                        clearDraftRef.current = { ...filterDraft, q: '' };
+                        applyFilters({ ...filters, q: '' });
+                    }
+                }}
+                filters={[
+                    {
+                        type: 'multi',
+                        key: 'role',
+                        label: 'Role filter',
+                        values: filterDraft.role,
+                        options: ADMIN_ROLE_OPTIONS,
+                        onChange: (role) => { if (!busy) setFilterDraft((current) => ({ ...current, role })); },
+                        placeholder: 'All admin roles',
+                        disabled: busy,
+                    },
+                    {
+                        type: 'multi',
+                        key: 'status',
+                        label: 'Status filter',
+                        values: filterDraft.is_active,
+                        options: USER_STATUS_OPTIONS,
+                        onChange: (is_active) => { if (!busy) setFilterDraft((current) => ({ ...current, is_active })); },
+                        placeholder: 'All statuses',
+                        disabled: busy,
+                    },
+                ]}
+                actions={(
+                    <>
+                        <Button label="Apply admin filters" onClick={apply} disabled={busy} />
+                        <Button label="Reset" variant="ghost" disabled={busy} onClick={() => applyFilters(EMPTY_FILTERS)} />
+                    </>
+                )}
+            />
+            {signature(filterDraft) !== signature(filters) ? <Banner tone="info" title="Filters changed" body="Apply admin filters to update the list." /> : null}
+            {showingPrevious ? <Banner tone="info" title="Loading filters" body="Previously loaded admins remain visible." /> : null}
+            {listQ.backgroundError ? <Banner tone="warning" title="Refresh failed" body="Previously loaded admins remain visible; use Refresh to retry." action={<Button label="Refresh" variant="ghost" onClick={listQ.refetch} />} /> : null}
+            {listFailure ? <p ref={exportFailureRef} tabIndex={-1} role="alert"><Banner tone="danger" title="Export failed" body={listFailure} /></p> : null}
+
+            <div id="org-admins-list">
+                <h2 className="ax-section-title">Admins</h2>
+                <p className="ax-muted">{data ? `${orgCount(pagination?.total)} matching Admin and Super Admin accounts` : 'Administrative account directory'}</p>
+                {listQ.loading && !listQ.error && !data ? <SkeletonRows count={4} /> : null}
+                {listQ.error && !data ? <Banner tone="danger" title="Could not load admins" body={String(listQ.error)} action={<Button label="Try again" variant="ghost" onClick={listQ.refetch} />} /> : null}
+                {data ? (
+                    <>
+                        <RecordList items={items} empty={activeFilters.length ? 'No admins match these filters' : 'No admins yet'} />
+                        <Pager page={pagination?.page || page} pages={pagination?.pages ?? 0} records={pagination?.total ?? 0} recordLabel="Records" onGo={setPage} />
+                    </>
+                ) : null}
+            </div>
+
+            <Drawer
+                open={drawer.open}
+                title={drawer.editing ? 'Edit admin' : 'Add admin'}
+                sub="Admin accounts have no showroom assignment. Passwords are never kept in navigation drafts."
+                busy={busy}
+                isDirty={dirty}
+                onClose={discard}
+                discardTitle="Discard admin changes?"
+                discardMessage="Your unsaved account changes will be discarded."
+                discardConfirmLabel="Discard changes"
+                discardCancelLabel="Keep editing"
+                footer={({ requestClose }) => (
+                    <>
+                        <Button label="Cancel" variant="ghost" disabled={busy} onClick={requestClose} />
+                        <Button label={drawer.editing ? 'Save changes' : 'Add admin'} disabled={busy || changed || unavailable || Boolean(drawer.editing && (listQ.isFetching || listQ.refreshError))} onClick={onSubmit} />
+                    </>
+                )}
+            >
+                <form className="org-admins-form" onSubmit={onSubmit} noValidate>
+                    {dirty ? <Banner tone="info" title="Unsaved draft" body="Unsaved account details retained in this session. Password fields must be re-entered after navigation." /> : null}
+                    {unavailable ? <Banner tone="warning" title="Admin unavailable" body="This admin is no longer in the current results. Close this form and locate the latest record before saving." /> : null}
+                    {changed ? (
+                        <Banner tone="warning" title="Admin changed" body="This admin changed after editing began. Review the latest record before saving." action={<Button label="Load latest admin" variant="ghost" disabled={busy} onClick={() => requestLoadLatest(observed)} />} />
+                    ) : null}
+                    {drawer.editing && listQ.refreshError ? (
+                        <Banner tone="warning" title="Refresh required" body="Refresh the directory before saving these changes." action={<Button label="Refresh directory" variant="ghost" disabled={busy} onClick={listQ.refetch} />} />
+                    ) : null}
+                    <FieldGrid>
+                        <TextField id="org-admins-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} error={attempted ? errors.full_name : undefined} />
+                        <TextField id="org-admins-email" label="Email" required type="email" value={form.email} disabled={busy} onChange={(value) => updateField('email', value)} error={attempted ? errors.email : undefined} />
+                        <SelectField label="Role" value={form.role} disabled={busy || Boolean(drawer.editing && isSelf(drawer.editing))} options={ADMIN_ROLE_OPTIONS} onChange={(value) => updateField('role', value)} error={attempted ? errors.role : undefined} />
+                        {drawer.editing && isSelf(drawer.editing) ? <p className="ax-muted">You can update your own details and password. Your role and active status cannot be changed here.</p> : null}
+                        {passwordReentry ? (
+                            <Banner tone="warning" title="Password not restored" body="Password fields were not restored. Re-enter them before saving." action={drawer.editing ? <Button label="Skip password change" variant="ghost" disabled={busy} onClick={() => { if (directory.update({ passwordReentry: false })) setCredentials({ password: '', password2: '' }); }} /> : null} />
+                        ) : null}
+                        <TextField id="org-admins-password" label={drawer.editing ? 'New password (optional)' : 'Password'} required={!drawer.editing || passwordReentry} type="password" value={form.password} disabled={busy} onChange={(value) => updateField('password', value)} error={attempted ? errors.password : undefined} help="At least 8 characters with uppercase, lowercase and a number." />
+                        <TextField id="org-admins-password2" label="Confirm password" required={!drawer.editing || Boolean(form.password) || passwordReentry} type="password" value={form.password2} disabled={busy} onChange={(value) => updateField('password2', value)} error={attempted ? errors.password2 : undefined} />
+                        {drawer.editing && form.password ? (
+                            <p className="ax-muted" role="status">{isSelf(drawer.editing)
+                                ? 'Saving a new password signs you out on every device, including this one. Sign in again with the new password.'
+                                : 'Saving a new password signs this admin out on every device.'}</p>
+                        ) : null}
+                        {drawer.editing ? (
+                            <SelectField
+                                label="Status"
+                                value={form.is_active}
+                                disabled={busy || isSelf(drawer.editing)}
+                                options={form.is_active === '' ? [{ value: '', label: 'Not recorded · unchanged', disabled: true }, ...USER_STATUS_OPTIONS] : USER_STATUS_OPTIONS}
+                                placeholder="Not recorded · unchanged"
+                                onChange={(value) => updateField('is_active', value)}
+                            />
+                        ) : null}
+                    </FieldGrid>
+                    {drawer.editing ? <p className="ax-muted">Inactive accounts cannot sign in. Unrecorded status stays unchanged unless you select a status. At least one active Super Admin must remain.</p> : null}
+                    {formFailure ? <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p> : null}
+                </form>
+                {drawer.editing ? <EntityHistoryPanel entityType="admin" entityId={drawer.editing.id} recordLabel="this admin account" /> : null}
+            </Drawer>
+            <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard admin changes?" message="Your unsaved account changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
+                onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
+            <ConfirmDialog open={Boolean(rowAction)} busy={busy || Boolean(rowAction && listQ.isFetching)} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'}
+                title={rowAction?.type === 'delete' ? 'Delete admin?' : rowAction?.row.is_active ? 'Deactivate admin?' : 'Activate admin?'}
+                confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : listQ.refreshError ? 'Refresh directory' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'}
+                message={<>{rowAction && `“${rowAction.row.full_name}” (${rowAction.row.email}) ${rowAction.type === 'delete' ? 'will be permanently deleted. An admin with linked records cannot be deleted; deactivate it instead to keep that history.' : rowAction.row.is_active ? 'will become inactive and can no longer sign in.' : 'will become active and can sign in with its assigned admin role.'}`}
+                    {actionUnavailable && <span className="org-admins-action-error" role="status">This admin is no longer in the current results. Locate its latest record before continuing.</span>}
+                    {actionChanged && <span className="org-admins-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
+                    {listQ.refreshError && <span className="org-admins-action-error" role="status">The directory refresh failed. Refresh it before confirming this change.</span>}
+                    {actionFailure && <span className="org-admins-action-error" role="alert">{actionFailure}</span>}</>}
+                onCancel={() => directory.update({ rowAction: null })} onConfirm={onRowAction} secondaryAction={deactivateInstead} />
+        </Surface>
+    );
 }
 export default AdminsList;

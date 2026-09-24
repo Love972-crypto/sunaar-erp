@@ -4,12 +4,12 @@ import { fetchAllPages } from '../src/utils/csv.js';
 
 test('export traverses a total-only response with a server-capped page size', async () => {
     const calls = [];
-    const source = Array.from({ length: 32 }, (_, id) => ({ id, amount: id + 0.25 }));
+    const source = Array.from({ length: 120 }, (_, id) => ({ id, amount: id + 0.25 }));
     const result = await fetchAllPages(async args => {
         calls.push(args);
-        return { page: args.page, perPage: 15, total: 32, rows: source.slice((args.page - 1) * 15, args.page * 15) };
+        return { page: args.page, perPage: 50, total: 120, rows: source.slice((args.page - 1) * 50, args.page * 50) };
     }, { from: '2026-08-01', branchCode: 'QA1' });
-    assert.deepEqual(result, { rows: source, total: 32 });
+    assert.deepEqual(result, { rows: source, total: 120 });
     assert.deepEqual(calls.map(call => call.page), [1, 2, 3]);
     assert.ok(calls.every(call => call.from === '2026-08-01' && call.branchCode === 'QA1'));
 });

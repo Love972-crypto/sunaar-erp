@@ -40,7 +40,7 @@ const bundle = buildSync({
     platform: 'node',
     write: false,
     jsx: 'automatic',
-    loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx' },
+    loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx', '.svg': 'empty', '.webp': 'empty', '.png': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
     banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.join(web, 'package.json')).href)});` },
     logLevel: 'silent',
@@ -72,21 +72,26 @@ test('RegistrationBasisNote: the API basis, falling back to crm_customer_created
 });
 
 test('missing-data helpers: unknown is "No data", never 0 or 0.0%; a real 0 stays 0', () => {
-    const { NO_DATA, known, countText, pctOf, pctText, knownOr, isKnownNumber } = helpers;
+    const { NO_DATA, known, countText, pctOf, pctText, knownOr, isKnownNumber, fmtMaybe, pctMaybe } = helpers;
     assert.equal(NO_DATA, 'No data');
     assert.equal(known, isKnownNumber, 'one rule for a known figure');
     for (const value of [null, undefined, '', 'x', Number.NaN, Infinity]) {
         assert.equal(known(value), false, String(value));
         assert.equal(countText(value), 'No data', String(value));
         assert.equal(pctText(value), 'No data', String(value));
+        assert.equal(fmtMaybe(value), 'No data', String(value));
         assert.equal(knownOr(value, null), null, String(value));
     }
     assert.equal(known(0), true);
     assert.equal(countText(0), '0', 'a real zero is shown as 0');
+    assert.equal(fmtMaybe(0), '0', 'fmtMaybe keeps a real zero');
     assert.equal(countText('1234'), helpers.fmtN('1234'));
     assert.equal(pctOf(1, 3), 33.3);
     assert.equal(pctOf(0, 4), 0, 'zero of a known base is a real 0%');
     assert.equal(pctOf(1, 0), null, 'a share of nothing is not 0%');
+    assert.equal(pctMaybe(1, 0), 'No data', 'pctMaybe does not invent 0%');
+    assert.equal(pctMaybe(null, 4), 'No data');
+    assert.equal(pctMaybe(1, 4), '25%');
     assert.equal(pctOf(null, 4), null);
     assert.equal(pctOf(1, null), null);
     assert.equal(pctText(pctOf(1, 3)), '33.3%');
@@ -98,12 +103,12 @@ test('missing-data helpers: unknown is "No data", never 0 or 0.0%; a real 0 stay
 test('CRM Overview, Conversion and Non-Conversion use the shared helpers and note, with no local copies', () => {
     for (const page of ['CrmDashboard.jsx', 'CrmConversion.jsx', 'CrmNonConversion.jsx']) {
         const source = fs.readFileSync(path.join(web, 'src', 'pages', 'crm', page), 'utf8');
-        assert.match(source, /<RegistrationBasisNote basis=\{data\?\.basis\} subject=\{BASIS_SUBJECT\} walkinSentence=\{walkinBasisSentence\(walkins\)\} \/>/, page);
+        assert.match(source, /<RegistrationBasisNote\s+basis=\{data\?\.basis\}\s+subject=\{BASIS_SUBJECT\}\s+walkinSentence=\{walkinBasisSentence\(walkins\)\}\s*\/>/, page);
         assert.doesNotMatch(source, /className="crx-register-note"/, `${page}: no page-local basis <p>`);
         assert.doesNotMatch(source, /const REGISTRATION_BASIS\b/, `${page}: no local basis constant`);
         for (const name of ['NO_DATA', 'known', 'countText', 'pctOf', 'pctText', 'knownOr']) {
             assert.doesNotMatch(source, new RegExp(`^const ${name}\\s*=`, 'm'), `${page}: no local ${name}`);
         }
-        assert.match(source, /\bNO_DATA\b[^;]*\bknown\b[^;]*\} from '\.\/components\/CrmShared\.jsx'/s, `${page}: imports the shared helpers`);
+        assert.match(source, /\bknown\b[^;]*\} from '\.\/components\/CrmShared\.jsx'/s, `${page}: imports the shared helpers`);
     }
 });

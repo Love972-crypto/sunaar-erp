@@ -14,7 +14,7 @@
  *   2. A related list that loaded with no record shows no pager: the empty
  *      Timeline, the empty Possible related records and a bill's empty Return
  *      lines carry no "Total pages: 0 | Records: 0 · Page 0". A list with
- *      records keeps its fixed-15 footer (Records: 5, Page 1), and so do the
+ *      records keeps its fixed-50 footer (Records: 5, Page 1), and so do the
  *      bill's own item lines.
  *   3. Category Mix and Possible Related Records are short lists: their tables
  *      carry the compact frame, so one to four rows reserve no empty body
@@ -47,7 +47,7 @@ const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal:
 const state = { holdProfile: null };
 
 const modes = (values = {}) => Object.fromEntries(['cash', 'cc', 'cheque', 'cn', 'neft', 'upi', 'app', 'adv', 'bok', 'coa', 'gep', 'grn', 'ibt', 'sep', 'sls', 'credit'].map((key) => [key, values[key] ?? '0']));
-const envelope = (rows, extra = {}) => ({ rows, total: rows.length, pages: rows.length ? 1 : 0, page: 1, perPage: 15, status: 'ok', ...extra });
+const envelope = (rows, extra = {}) => ({ rows, total: rows.length, pages: rows.length ? 1 : 0, page: 1, perPage: 50, status: 'ok', ...extra });
 
 const identity = (empty) => ({
     id: empty ? '42' : '41', unique_customer_id: empty ? EMPTY_KEY : KEY, customer_id: empty ? '00999' : '00482',
@@ -247,7 +247,7 @@ try {
         assert.match(clean(await currentCard().locator('.sov-card__right').innerText()), /As of 14-Sep-2026/, `${width}: the as-of chip arrives with the profile`);
         assert.match(clean(await linkCoverage().innerText()), /Showroom customer ID 999\/00482/, `${width}: the loaded link coverage names the customer key`);
 
-        /* ── 2. Lists with records keep the fixed-15 footer ──────────────── */
+        /* ── 2. Lists with records keep the fixed-50 footer ──────────────── */
         const billsPanel = panel(/^Bills/);
         const billsTable = tableOf(billsPanel);
         await billsTable.locator('.app-pagination').first().waitFor();

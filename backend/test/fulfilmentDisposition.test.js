@@ -1,9 +1,9 @@
-/* Advance-order late closure, capacity contract and register reads (W9-06).
+﻿/* Advance-order late closure, capacity contract and register reads (W9-06).
  *
  * Owner decision OQ-11 (sixth batch):
  *   - cancelling after dispatch (dispatched, received_at_ho, sent_to_showroom)
- *     requires a disposition — returned_to_vendor | retained_at_ho |
- *     moved_to_showroom_stock — and a reference;
+ *     requires a disposition â€” returned_to_vendor | retained_at_ho |
+ *     moved_to_showroom_stock â€” and a reference;
  *   - an admin may mark an order done only with a receipt reference;
  *   - customer advance orders sit outside incoming commitments C: no
  *     fulfilment path takes the capacity gate or writes a commitment.
@@ -125,7 +125,7 @@ const withDb = async (db, work) => {
 const stageUpdates = (calls) => calls.filter((call) => /UPDATE orders\.advance_fulfilment SET stage=|SET stage='delivered'/.test(call.sql));
 const wrote = (calls) => calls.filter((call) => /^\s*(UPDATE|INSERT)\b/.test(call.sql));
 
-/* ─── Acceptance: cancel after dispatch needs a disposition ────────────── */
+/* â”€â”€â”€ Acceptance: cancel after dispatch needs a disposition â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('ACCEPTANCE: cancel at received_at_ho without a disposition is 400 and nothing moves', async () => {
     const db = fulfilmentDb({ stage: 'received_at_ho' });
@@ -210,7 +210,7 @@ test('before dispatch a reason is enough, and a disposition sent anyway is 409 (
         svc.cancel({ actor: BRANCH_MANAGER, key: KEY, reason: 'Customer cancelled' }), (error) => error.status === 403));
 });
 
-/* ─── Acceptance: admin mark-done needs a receipt reference ────────────── */
+/* â”€â”€â”€ Acceptance: admin mark-done needs a receipt reference â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('ACCEPTANCE: mark-done at dispatched without a receipt reference is 409 and nothing moves', async () => {
     const db = fulfilmentDb({ stage: 'dispatched' });
@@ -278,7 +278,7 @@ test('mark-done of a legacy order with no fulfilment row: 409 without a referenc
     }]);
 });
 
-/* ─── HTTP boundary ──────────────────────────────────────────────────── */
+/* â”€â”€â”€ HTTP boundary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const responseHarness = () => {
     const state = { status: 200, body: null };
@@ -332,7 +332,7 @@ test('controllers pass the disposition and receipt reference through, and answer
     }
 });
 
-/* ─── Norm capacity contract (OQ-11: outside C) ────────────────────────── */
+/* â”€â”€â”€ Norm capacity contract (OQ-11: outside C) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('CONTRACT: sending, reassigning, cancelling and closing an advance order never touch norm capacity', async () => {
     const calls = [];
@@ -395,10 +395,10 @@ test('CONTRACT: sending, reassigning, cancelling and closing an advance order ne
     assert.doesNotMatch(source, /from '\.\/orderCapacity\.service\.js'/, 'the fulfilment service does not import the capacity engine');
     assert.doesNotMatch(source, /\b(?:lockCapacityTx|enforceOrderCapacityTx|cancelOrderCommitmentsTx)\s*\(/);
     assert.doesNotMatch(source, /(?:INSERT\s+INTO|UPDATE)\s+inventory\.order_commitments/i);
-    assert.match(source, /CONTRACT — norm capacity \(owner decision OQ-11\)/, 'sendToVendor carries the recorded owner decision');
+    assert.match(source, /CONTRACT â€” norm capacity \(owner decision OQ-11\)/, 'sendToVendor carries the recorded owner decision');
 });
 
-/* ─── Send cycles (W2-02) ────────────────────────────────────────────── */
+/* â”€â”€â”€ Send cycles (W2-02) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('branch receiving confirms only this cycle\'s tags; the detail labels tags kept from an earlier cycle', async () => {
     const db = fulfilmentDb({ stage: 'sent_to_showroom' });
@@ -438,7 +438,7 @@ test('branch receiving confirms only this cycle\'s tags; the detail labels tags 
     assert.deepEqual(vendorView.tags, []);
 });
 
-/* ─── Branch reads (W2-10) ───────────────────────────────────────────── */
+/* â”€â”€â”€ Branch reads (W2-10) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('SQL contract: every branch read is schema-qualified; history joins say so; the roster read filters is_active', async () => {
     const source = await readFile(new URL('../src/services/fulfilment.service.js', import.meta.url), 'utf8');
@@ -454,7 +454,7 @@ test('SQL contract: every branch read is schema-qualified; history joins say so;
     assert.match(source, /const rosterWhere = \['is_active = TRUE'\]/);
 });
 
-/* ─── Vendor register search and month (W6-04) ───────────────────────── */
+/* â”€â”€â”€ Vendor register search and month (W6-04) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('vendor register: q and month search every page, and no filter keeps the original parameters', async () => {
     const calls = [];
@@ -471,7 +471,7 @@ test('vendor register: q and month search every page, and no filter keeps the or
         const plain = await svc.listVendorFulfilments({ user: VENDOR, status: 'confirm', page: 2 });
         assert.equal(plain.total, 21);
         assert.deepEqual(countCall().params, [7, ['sent_to_vendor']]);
-        assert.deepEqual(dataCall().params, [7, ['sent_to_vendor'], 15, 15]);
+        assert.deepEqual(dataCall().params, [7, ['sent_to_vendor'], 50, 50]);
         assert.match(dataCall().sql, /LIMIT \$3 OFFSET \$4/);
         assert.doesNotMatch(countCall().sql, /JOIN/, 'an unfiltered count stays a single-table count');
 
@@ -481,7 +481,7 @@ test('vendor register: q and month search every page, and no filter keeps the or
         const [count, data] = [countCall(), dataCall()];
         assert.deepEqual(count.params, [7, ['sent_to_vendor', 'confirmed_by_vendor', 'rejected_by_vendor', 'dispatched'], '%50\\%\\_off%', '2026-09-01']);
         assert.deepEqual(data.params.slice(0, 4), count.params, 'the count and the page filter the same rows');
-        assert.deepEqual(data.params.slice(4), [15, 0]);
+        assert.deepEqual(data.params.slice(4), [50, 0]);
         assert.match(count.sql, /LEFT JOIN core\.branches b/);
         for (const sql of [count.sql, data.sql]) {
             assert.match(sql, /f\.order_no ILIKE \$3/);
@@ -499,7 +499,7 @@ test('vendor register: q and month search every page, and no filter keeps the or
     }
 });
 
-/* ─── Advance-order ageing (RCPT-06) ─────────────────────────────────── */
+/* â”€â”€â”€ Advance-order ageing (RCPT-06) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('ageing: one grouped statement, showroom scope for managers, active roster, no RSO or vendor access', async () => {
     const calls = [];
@@ -541,7 +541,7 @@ test('ageing: one grouped statement, showroom scope for managers, active roster,
     }
 });
 
-/* ─── Real PostgreSQL ─────────────────────────────────────────────────── */
+/* â”€â”€â”€ Real PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 // Loopback only, sunaar_fulfilment_disposition_test_* only, still empty, and the application pool on that same database.
 const disposable = await requireDisposableUrl('FULFILMENT_DISPOSITION_TEST_URL', /^sunaar_fulfilment_disposition_test_[a-z0-9_]+$/, { appPool: pool });
@@ -559,7 +559,7 @@ test('real PostgreSQL: late cancel disposition, receipt-referenced mark-done, cy
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA vendors; CREATE SCHEMA inventory;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active FROM core.branches b; -- production shape: no is_active filter
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, TRUE AS sells FROM core.branches b; -- production shape: no is_active filter
             CREATE TABLE vendors.accounts(id INTEGER PRIMARY KEY, vendor_name TEXT, email TEXT, is_active BOOLEAN, main_categories TEXT[]);
             CREATE TABLE inventory.stock_snapshots(id BIGSERIAL PRIMARY KEY, snapshot_date DATE, _tag_id TEXT, _branch_id INTEGER, "AGE_HO" TEXT);`);
         const schema = await readFile(new URL('../db/orders-schema.sql', import.meta.url), 'utf8');
@@ -578,7 +578,7 @@ test('real PostgreSQL: late cancel disposition, receipt-referenced mark-done, cy
             ($1, 'T-NOW', NOW()), ($1, 'T-OLD', NOW() - INTERVAL '5 days'),
             ($2, 'S-NOW', NOW()), ($2, 'S-OLD', NOW() - INTERVAL '5 days')`, [ful[1001], ful[4004]]);
 
-        // 1001 at HO: no disposition → 400, nothing moves; with one → cancelled, recorded, current tags only.
+        // 1001 at HO: no disposition â†’ 400, nothing moves; with one â†’ cancelled, recorded, current tags only.
         await assert.rejects(svc.cancel({ actor: INVENTORY, key: key(1001), reason: 'Customer cancelled the booking.' }),
             (error) => error.status === 400 && error.code === 'CANCEL_DISPOSITION_REQUIRED');
         assert.equal((await row(1001)).stage, 'received_at_ho');
@@ -600,7 +600,7 @@ test('real PostgreSQL: late cancel disposition, receipt-referenced mark-done, cy
         await assert.rejects(db.query(`UPDATE orders.advance_fulfilment SET done_receipt_reference='ab' WHERE id=$1`, [ful[1001]]),
             (error) => error.code === '23514');
 
-        // 2002 dispatched: mark-done without a reference → 409; with one → delivered, direct_done.
+        // 2002 dispatched: mark-done without a reference â†’ 409; with one â†’ delivered, direct_done.
         await assert.rejects(svc.markDoneDirect({ actor: ADMIN, key: key(2002), note: 'Customer collected at the vendor counter.' }),
             (error) => error.status === 409 && error.code === 'MARK_DONE_RECEIPT_REFERENCE_REQUIRED');
         assert.equal((await row(2002)).stage, 'dispatched');

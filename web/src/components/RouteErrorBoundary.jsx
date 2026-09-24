@@ -1,7 +1,8 @@
 import { Component } from 'react';
 import { useLocation } from 'react-router-dom';
 
-import { SectionCard } from './shared/SectionCard.jsx';
+import { Banner } from '../anvatrix/Data.jsx';
+import { Button } from '../anvatrix/Button.jsx';
 
 /* RouteErrorBoundary — the app's only React error boundary (GAP-08).
  *
@@ -61,15 +62,12 @@ export class ErrorBoundary extends Component {
            that signal. */
         return (
             <div className="page route-error-page">
-                <SectionCard
-                    id="route-error-boundary"
-                    title="Something went wrong"
-                    error="screen-failed"
-                    errorTitle="This screen could not open"
-                    errorMessage={'This screen stopped before it could be drawn. Reload the page to try again. '
+                <Banner
+                    tone="danger"
+                    title="This screen could not open"
+                    body={'This screen stopped before it could be drawn. Reload the page to try again. '
                         + 'If it keeps happening, tell your administrator.'}
-                    onRetry={() => { window.location.reload(); }}
-                    retryLabel="Reload the page"
+                    action={<Button label="Reload the page" variant="secondary" onClick={() => { window.location.reload(); }} />}
                 />
             </div>
         );

@@ -1,0 +1,324 @@
+/* --- bridged from styles/sales-overview.css --- */
+/* ============================================================
+   Sales Overview (.sov) — shared report primitives
+   Surface cards on the shell canvas, grid tables that collapse
+   columns on small screens. Loaded globally (main.jsx), so the
+   .sov-* classes below are reused by the CRM, stock and targets
+   pages.
+
+   Pearl & Platinum tokens only (theme.css + responsive-system.css,
+   owner decision 14-Sep-2026): ink = data, ice = row hover and
+   selection, gold = the selected chip (action), semantic = state.
+   No hex, rgba or gradients. Geometry is the pre-token geometry
+   exactly: values off the 4px step are multiples of --space-1
+   (e.g. 10px = --space-1 × 2.5). Grid column tracks stay in px:
+   they are measured content widths, not spacing.
+
+   Controls are the shared AppDatePicker / AppButton / AppDropdown
+   (U131 retired the legacy .sov-date, .sov-chip and .sov-iconbtn
+   control styles, the unused total row and the .sov-table--showrooms
+   template; web/test/vendor-turn.browser.mjs asserts their absence).
+   ============================================================ */
+
+.sov {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(var(--space-3), 1.6vw, calc(var(--space-1) * 4.5));
+    padding-top: clamp(var(--space-3), 1.6vw, calc(var(--space-1) * 4.5));
+    padding-bottom: var(--space-7);
+}
+
+/* ---------- Toolbar ---------- */
+
+.sov-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: calc(var(--space-1) * 2.5) calc(var(--space-1) * 3.5);
+    padding: calc(var(--space-1) * 2.5) calc(var(--space-1) * 3.5);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+}
+
+.sov-toolbar__presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+}
+
+.sov-toolbar__dates {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space-1) * 1.75);
+}
+
+.sov-toolbar__arrow { color: var(--ink-subtle); font-size: var(--fs-sm); }
+
+.sov-toolbar__end {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space-1) * 2.5);
+    margin-left: auto;
+}
+
+/* ---------- KPI row ---------- */
+
+.sov-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(var(--cols-kpi-min), 1fr));
+    gap: clamp(calc(var(--space-1) * 2.5), 1.4vw, var(--space-4));
+}
+
+/* R3-008: 2-up KPI grid on phones (canonical Home-dashboard pattern) so every
+   .sov-kpis strip stays dense and consistent; 1-up only on very narrow phones
+   (≤359) where two columns would crush the value. */
+@media (max-width: 767px) {
+    .sov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 359px) {
+    .sov-kpis { grid-template-columns: 1fr; }
+}
+
+/* (SectionCard + Pager styles live in components/shared/section-card.css —
+   one shared component everywhere, per the uniformity mandate. The Sales
+   Dashboard category mix and daily trend render through the shared
+   SalesCategoryGrid and trend chart; #sov-cats / #sov-daily remain only as
+   section anchors, so their old class rules are gone.) */
+
+/* ---------- Tables (grid rows) ---------- */
+
+.sov-table { display: flex; flex-direction: column; }
+.sov-table.is-busy { opacity: 0.55; pointer-events: none; }
+
+.sov-tr {
+    display: grid;
+    align-items: center;
+    gap: calc(var(--space-1) * 2.5);
+    padding: calc(var(--space-1) * 2.25) calc(var(--space-1) * 2.5);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    font-family: var(--font-sans);
+    text-align: left;
+}
+
+.sov-tr:nth-child(even):not(.sov-tr--head) { background: var(--surface-hover); }
+
+.sov-tr--click { cursor: pointer; transition: background var(--duration-fast) var(--ease-standard); width: 100%; }
+.sov-tr--click:hover { background: var(--surface-hover); }
+
+.sov-tr--head {
+    padding-top: var(--space-1);
+    padding-bottom: calc(var(--space-1) * 1.75);
+    font-size: var(--fs-2xs);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--letter-spacing-caps-10);
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}
+
+/* R3-013 / R3-020: on very narrow phones (≤374) the tightest grid columns can
+   clip single-word uppercase headers (e.g. SHOWROOM, REFERENCES). Drop to the
+   micro font token + tighter tracking so the full word fits — no abbreviation,
+   no layout change above 374px. Applies to every .sov-table header app-wide. */
+@media (max-width: 374px) {
+    .sov-tr--head { font-size: var(--fs-3xs); letter-spacing: var(--letter-spacing-caps-03); }
+}
+
+/* column templates (measured content widths) */
+.sov-table--vendors   .sov-tr { grid-template-columns: minmax(170px, 1.6fr) 92px minmax(96px, 1fr) 64px 64px 84px; }
+.sov-table--rsos      .sov-tr { grid-template-columns: minmax(160px, 1.4fr) 100px 92px minmax(96px, 1fr) 58px 86px minmax(90px, 0.9fr); }
+
+.sov-tr .num { text-align: right; font-size: var(--fs-sm); font-weight: var(--font-weight-regular); color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.sov-tr .num.strong { font-weight: var(--font-weight-heading); color: var(--ink); }
+
+.sov-entity { display: inline-flex; align-items: center; gap: calc(var(--space-1) * 2.25); min-width: 0; }
+
+.sov-entity__name {
+    font-size: var(--fs-sm);
+    font-weight: var(--font-weight-label);
+    letter-spacing: 0.02em; /* no caps token at 0.02em; stays a literal (U238) */
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Showroom / employee / secondary codes — one neutral ink chip (design
+   canvas `.code`). The hairline is an inset shadow so the chip keeps its
+   exact box size. */
+.sov-code {
+    flex: 0 0 auto;
+    padding: calc(var(--space-1) * 0.75) var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface-sunken);
+    box-shadow: inset 0 0 0 var(--app-border-width) var(--border);
+    color: var(--ink);
+    font-size: var(--fs-2xs);
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--letter-spacing-caps-08);
+}
+
+.sov-code--emp { min-width: calc(var(--space-1) * 9.5); text-align: center; }
+
+.sov-code--soft {
+    background: var(--surface-sunken);
+    color: var(--ink);
+}
+
+.sov-rank {
+    flex: 0 0 auto;
+    display: inline-grid;
+    place-items: center;
+    width: var(--space-6);
+    height: var(--space-6);
+    border-radius: 50%;
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+    font-size: var(--fs-2xs);
+    font-weight: var(--font-weight-heading);
+}
+
+.sov-muted { color: var(--ink-muted); }
+
+/* share bar inside numeric cells (ink = data) */
+.sov-sharebar {
+    display: block;
+    height: calc(var(--space-1) * 1.25);
+    margin-bottom: var(--space-1);
+    border-radius: var(--radius-xs);
+    background: var(--surface-sunken);
+    overflow: hidden;
+}
+
+.sov-sharebar__fill {
+    display: block;
+    height: 100%;
+    border-radius: var(--radius-xs);
+    background: var(--ink-muted);
+}
+
+.sov-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5) var(--space-4);
+    margin-top: calc(var(--space-1) * 2.5);
+    padding: 0 calc(var(--space-1) * 2.5);
+}
+
+.sov-legend__item {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    font-size: var(--fs-2xs);
+    font-weight: var(--font-weight-regular);
+    letter-spacing: var(--letter-spacing-caps-06);
+    text-transform: uppercase;
+    color: var(--ink-muted);
+}
+
+.sov-legend__dot { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-dot); }
+
+.sov-empty {
+    padding: calc(var(--space-1) * 4.5) calc(var(--space-1) * 2.5);
+    text-align: center;
+    font-size: var(--fs-sm);
+    color: var(--ink-muted);
+}
+
+/* ---------- Section tools ---------- */
+
+.sov-rso-tools { display: flex; align-items: center; flex-wrap: wrap; gap: calc(var(--space-1) * 2.5); }
+
+/* ---------- Responsive column collapse ---------- */
+
+@media (max-width: 1100px) {
+    .sov-tr .hide-md, .sov-tr--head .hide-md { display: none; }
+    .sov-table--vendors   .sov-tr { grid-template-columns: minmax(150px, 1.6fr) 90px minmax(90px, 1fr) 80px; }
+    .sov-table--rsos      .sov-tr { grid-template-columns: minmax(150px, 1.4fr) 90px minmax(90px, 1fr) 84px minmax(80px, 0.9fr); }
+}
+
+@media (max-width: 760px) {
+    .sov-tr .hide-sm, .sov-tr--head .hide-sm { display: none; }
+    .sov-table--vendors   .sov-tr { grid-template-columns: minmax(130px, 1.6fr) 86px minmax(72px, 1fr); }
+    .sov-table--rsos      .sov-tr { grid-template-columns: minmax(120px, 1.5fr) 86px minmax(72px, 1fr); }
+
+    .sov-toolbar { padding: calc(var(--space-1) * 2.25) calc(var(--space-1) * 2.75); }
+    .sov-toolbar__end { margin-left: 0; }
+}
+
+/* Sales Category — Tools must not sit flush on the next Stat / list block. */
+#sc-day > .ax-appbar-wrap,
+#sc-vendors > .ax-appbar-wrap,
+#sc-products > .ax-appbar-wrap,
+#sc-transactions .ax-appbar-wrap {
+    margin-bottom: var(--space-3);
+}
+
+/* Sales Audit — Tools / banners must not sit flush on the Stat strip;
+   Stat strip must not sit flush on the item list. */
+.sales-audit > .ax-appbar-wrap,
+.sales-audit > .ax-banner {
+    margin-bottom: var(--space-3);
+}
+
+.sales-audit > .ax-field-grid + #sales-audit-items {
+    margin-top: var(--space-3);
+}
+
+/* Showroom bills — muted notes / Tools must not sit flush on the list. */
+#branch-bills > .ax-muted,
+#branch-bills > .ax-appbar-wrap {
+    margin-bottom: var(--space-3);
+}
+
+/* What Is Sold — queue body: freshness / banner / select / list not flush.
+   (Page-level .wis-page already gaps Tools → summary; section body did not.) */
+.wis-results .ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+}
+
+/* Sales RSO Detail — muted notes / search not flush on Stat strips and lists */
+.rso-detail > .ax-muted,
+.rso-detail > .ax-field-grid {
+    margin-bottom: var(--space-3);
+}
+
+#rso-showrooms > .ax-search,
+#rso-trend > .ax-muted {
+    margin-bottom: var(--space-3);
+}
+
+.rso-subcats {
+    display: grid;
+    gap: var(--space-3);
+}
+
+/* Sales Branch Detail — muted notes / search not flush on remaining lists
+   (#branch-bills Tools/muted already spaced in a prior pass) */
+#branch-coverage + .ax-field-grid {
+    margin-bottom: var(--space-3);
+}
+
+#branch-coverage + .ax-field-grid + .ax-muted,
+#branch-rsos > .ax-muted,
+#branch-rsos > .ax-search,
+#branch-products > .ax-search,
+#branch-trend > .ax-muted {
+    margin-bottom: var(--space-3);
+}
+
+#branch-products > .ax-muted {
+    margin-top: var(--space-3);
+}
+
+/* Very small phones — the 760px templates' fixed mins (120+86+72 + gaps
+   = 318px) overflow a 320px viewport; let the entity column shrink. */
+@media (max-width: 359px) {
+    .sov-tr { gap: calc(var(--space-1) * 1.75); padding: calc(var(--space-1) * 2.25) calc(var(--space-1) * 1.75); }
+    .sov-table--rsos      .sov-tr { grid-template-columns: minmax(0, 1.5fr) 78px minmax(60px, 1fr); }
+    .sov-table--vendors   .sov-tr { grid-template-columns: minmax(0, 1.6fr) 78px minmax(60px, 1fr); }
+}

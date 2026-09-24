@@ -1,4 +1,4 @@
-/* W3-08 (STOCK-28): N18 / newly opened branch coverage audit.
+﻿/* W3-08 (STOCK-28): N18 / newly opened branch coverage audit.
  *
  * A showroom is registered weeks before it trades (N18 opened 15-Aug-2026).
  * This suite audits that case end to end: master id and source code,
@@ -82,7 +82,7 @@ test('N18 missing from the source blocks only N18; CHK orders; cross-branch 403;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit;
             CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL, active_since DATE);
             -- Production shape (db/migrations/2026_08_19_branch_roster.sql): no WHERE clause, is_active exposed.
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b;
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
             CREATE TABLE core.categories (category_name TEXT NOT NULL, main_category TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE);
             -- schema.sql subsets plus session_version, as resolveSession reads them.
             CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, emp_code VARCHAR(40) UNIQUE NOT NULL, full_name VARCHAR(120) NOT NULL,
@@ -275,7 +275,7 @@ test('N18 missing from the source blocks only N18; CHK orders; cross-branch 403;
             assert.deepEqual(capacityOf(own.body.capacity), { norm: 100, stock: 3, commitments: 5, requested: 0, allowance: 92 },
                 'CHK capacity excludes the pending N18 obligation');
             assert.equal(own.body.products.length, 1);
-            assert.equal(own.body.pagination.perPage, 15);
+            assert.equal(own.body.pagination.perPage, 50);
 
             for (const actor of [ACTORS.n18Manager, ACTORS.multiManager]) {
                 const n18 = await normVendors(actor, 18);

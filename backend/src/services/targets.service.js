@@ -36,7 +36,10 @@ import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
 import { buildStoreDashboardRows, dashboardNumber, kittySummaryOf, ratioTargetKey, storeEligibleForMonth, STORE_ACTUAL_SCOPE, STORE_ACTUAL_SCOPE_LABEL } from './targetDashboard.rules.js';
 import * as crmDataFill from './crmDataFill.service.js';   // Phase-3 scoring: Data Fill Rate source
 import { branchHeadActuals } from './salesInsights.service.js';
-import { reportingSelection, normalizeReportingBranches } from './reportingScope.service.js';
+import { reportingSelection as reportingSelectionAll, normalizeReportingBranches } from './reportingScope.service.js';
+
+const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
+    reportingSelectionAll(user, branchCode, branchCodes, { ...opts, sellingOnly: true });
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
 import { writeEntityChangeTx, requireEntityActor } from './entityChange.service.js';
 import { appendReportInfoSheet, REPORT_INFO_SHEET } from '../utils/exportMeta.js';
@@ -2046,14 +2049,15 @@ const scoringConfigFor = async ({ month, staffClass }) => {
     return shape(defaultScoring(staffClass), 'default');
 };
 
-/* ROSTER: the scoring page's showroom list. Production's core.v_active_branches
-   has no is_active filter, so it is explicit. null = every active showroom. */
+/* ROSTER: the scoring page's showroom list. Selling showrooms only.
+   Production's core.v_active_branches has no is_active or sells filter, so
+   both are explicit. null = every selling showroom. */
 const scoringShowrooms = async (branchIds) => {
     if (branchIds !== null && !branchIds.length) return [];
     const scoped = branchIds !== null;
     const { rows } = await pool.query(
         `SELECT id, code, name FROM core.v_active_branches
-          WHERE is_active = TRUE ${scoped ? 'AND id = ANY($1::int[])' : ''}
+          WHERE is_active = TRUE AND sells = TRUE ${scoped ? 'AND id = ANY($1::int[])' : ''}
           ORDER BY code`, scoped ? [branchIds] : []);
     return rows;
 };
@@ -3089,20 +3093,22 @@ export const listHeads = async () => {
     return rows;
 };
 
-/** Branches the user may set/view targets for. ROSTER: the canonical active
- *  roster view, with is_active = TRUE explicit because production's
- *  core.v_active_branches applies no filter of its own. */
+/** Branches the user may set/view targets for. Selling showrooms only —
+ *  warehouses (sells = FALSE) are omitted, not listed as "Target not set".
+ *  ROSTER: the canonical active roster view, with is_active = TRUE and
+ *  sells = TRUE explicit because production's core.v_active_branches
+ *  applies no filter of its own. */
 export const listBranches = async (user) => {
     const allow = allowedBranchIds(user);
     const params = [];
-    let where = 'WHERE is_active = TRUE';
+    let where = 'WHERE is_active = TRUE AND sells = TRUE';
     if (allow !== null) {
         if (!allow.length) return [];
         params.push(allow);
         where += ` AND id = ANY($1::int[])`;
     }
     const { rows } = await pool.query(
-        `SELECT id, code, name FROM core.v_active_branches ${where} ORDER BY code`, params);
+        `SELECT id, code, name, sells FROM core.v_active_branches ${where} ORDER BY code`, params);
     return rows;
 };
 

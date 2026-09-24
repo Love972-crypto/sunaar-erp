@@ -33,11 +33,23 @@ import { removeUnmappedStockDuplicatesTx } from './stockStorage.service.js';
 
 /* Inline-able SQL for services that need the roster inside a larger CTE
    rather than as a JS array. $1 = int[] of allowed branch ids, or NULL for
-   "no restriction" (admin). Mirrors the branchScope() convention. */
+   "no restriction" (admin). Mirrors the branchScope() convention.
+   sells is on the row: callers that mean showrooms filter sells = TRUE;
+   stock and organisation keep every active row. */
 export const ROSTER_SQL = `
-    SELECT id, code, name, city, active_since
+    SELECT id, code, name, city, active_since, sells
       FROM core.v_active_branches
      WHERE is_active = TRUE
+       AND ($1::int[] IS NULL OR id = ANY($1::int[]))
+     ORDER BY code`;
+
+/** Same roster, selling showrooms only. Warehouses (sells = FALSE) are
+ *  absent — not "Target not set", not in averages. */
+export const SELLING_ROSTER_SQL = `
+    SELECT id, code, name, city, active_since, sells
+      FROM core.v_active_branches
+     WHERE is_active = TRUE
+       AND sells = TRUE
        AND ($1::int[] IS NULL OR id = ANY($1::int[]))
      ORDER BY code`;
 
@@ -59,8 +71,9 @@ const scopeIdsFor = (user) => {
 
 /**
  * The roster this user is allowed to see.
- * @returns {Promise<Array<{id,code,name,city,activeSince:string|null}>>}
+ * @returns {Promise<Array<{id,code,name,city,activeSince:string|null,sells:boolean}>>}
  *          activeSince is 'YYYY-MM-DD' or null (registered, not yet trading).
+ *          sells is false for a warehouse.
  */
 export const rosterFor = async (user) => {
     const ids = scopeIdsFor(user);
@@ -81,9 +94,16 @@ export const rosterFor = async (user) => {
         activeSince: r.active_since
             ? new Date(r.active_since).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
             : null,
+        sells: r.sells !== false,
     }));
     cache.set(key, { at: Date.now(), rows: mapped });
     return mapped;
+};
+
+/** Selling showrooms only — warehouses are omitted from the list. */
+export const sellingRosterFor = async (user) => {
+    const all = await rosterFor(user);
+    return all.filter((branch) => branch.sells !== false);
 };
 
 /** Drop the cache — call after a branch is created, renamed or deactivated

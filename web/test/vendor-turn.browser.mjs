@@ -11,7 +11,7 @@
  * Covers: static source guards (no raw control markup, no hex/gradient/second
  * font in the page or its stylesheet, no dead .vtx-foot); shared controls
  * (no <select>, shared date fields, AppDataTable instead of a
- * button-with-role=row); missing figures shown as "—" and never ₹0/0.0%;
+ * button-with-role=row); missing figures shown as "Not reported" and never ₹0/0.0%;
  * a failed category breakdown as a role=alert with a working Retry (never
  * "No activity"); a failed background refresh as a role=status stale note
  * while the freshness chip reads "updated"; one error surface with no toast;
@@ -116,7 +116,7 @@ const PAGE_TWO = [{
 const listBody = (url) => {
     const page = Number(url.searchParams.get('page')) || 1;
     return {
-        page, pages: 2, total: 18, perPage: 15,
+        page, pages: 1, total: 18, perPage: 50,
         minPieces: Number(url.searchParams.get('minPieces')) || 50,
         rows: page === 1 ? VENDORS : PAGE_TWO,
         summary: {
@@ -177,7 +177,7 @@ try {
             if (breakdownMode === 'fail500') return route.fulfill({ status: 500, json: { message: 'Breakdown service is unavailable.' } });
             return route.fulfill({ json: breakdownBody() });
         }
-        return route.fulfill({ json: { rows: [], total: 0, pages: 0, page: 1, perPage: 15 } });
+        return route.fulfill({ json: { rows: [], total: 0, pages: 0, page: 1, perPage: 50 } });
     });
 
     const freshPage = async (viewport = { width: 1440, height: 1000 }) => {
@@ -330,7 +330,7 @@ try {
     assert.equal(await page.locator('button[role="row"]').count(), 0, 'No button carries role=row.');
     assert.equal(await vtx().locator('.date-display-field').count(), 2, 'Both window dates are shared date fields.');
     assert.equal(await vtx().locator('table.app-data-table__table').count(), 1, 'The scorecard is a real table.');
-    assert.equal(await vtx().locator('.app-data-table .app-pagination').count(), 1, 'The attached fixed-15 pager belongs to the table.');
+    assert.equal(await vtx().locator('.app-data-table .app-pagination').count(), 1, 'The attached fixed-50 pager belongs to the table.');
     await vtx().locator('.app-pagination__summary').getByText('18', { exact: true }).waitFor();
 
     /* Page rhythm: .page.vtx is the only rule that spaces the root children
@@ -356,7 +356,7 @@ try {
     const betaRow = vtx().locator('tbody tr', { has: page.getByText('Synthetic vendor beta', { exact: true }) }).first();
     const betaText = await betaRow.innerText();
     assert.doesNotMatch(betaText, /0\.0%|₹0/, `A vendor with unreported figures never reads as 0: ${betaText.replace(/\n/g, ' | ')}`);
-    assert.match(betaText, /—/, 'Unreported figures render as an em dash.');
+    assert.match(betaText, /Not reported/, 'Unreported figures render as "Not reported".');
     const alphaRow = vtx().locator('tbody tr', { has: page.getByText('Synthetic vendor alpha', { exact: true }) }).first();
     assert.match(await alphaRow.innerText(), /90\.0%/, 'A reported sell-through still renders its measured value.');
     const gammaRow = vtx().locator('tbody tr', { has: page.getByText('Synthetic vendor gamma', { exact: true }) }).first();
@@ -365,7 +365,7 @@ try {
     assert.equal(await vtx().getByText(/^live /).count(), 0, 'The freshness chip says "updated", not "live".');
     await vtx().getByText('Stock snapshot is incomplete.', { exact: false }).waitFor();
     assert.equal(await toasts(), 0, 'Nothing is toasted on a successful load.');
-    check('shared controls, real table semantics, attached pager, "—" for unreported figures, measured zeros kept, "updated" chip');
+    check('shared controls, real table semantics, attached pager, "Not reported" for unreported figures, measured zeros kept, "updated" chip');
 
     /* ─── 2b. aria-sort on the scorecard's column headers (U106) ───────── */
     const sortedHeads = async () => vtx().locator('table.app-data-table__table thead th').evaluateAll((cells) => cells

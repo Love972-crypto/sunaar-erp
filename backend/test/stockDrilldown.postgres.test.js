@@ -1,4 +1,4 @@
-import test, { after } from 'node:test';
+﻿import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { pool } from '../src/config/db.js';
@@ -31,7 +31,7 @@ test('owned PostgreSQL stock drill: deterministic unique paging and honest sourc
     try {
         await client.query(`CREATE SCHEMA core;CREATE SCHEMA inventory;CREATE SCHEMA audit;
             CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             INSERT INTO core.branches SELECT n,'B'||n,'Showroom '||n,TRUE,'2020-01-01'::date FROM generate_series(1,24)n;
             UPDATE core.branches SET active_since=NULL WHERE id=21;UPDATE core.branches SET active_since='2027-01-01' WHERE id=22;
             CREATE TABLE inventory.stock_snapshots(id bigserial PRIMARY KEY,snapshot_date date,_tag_id text,_branch_id integer,_branch_code text,_category text,_main_category text,
@@ -42,7 +42,7 @@ test('owned PostgreSQL stock drill: deterministic unique paging and honest sourc
                 FROM generate_series(20,1,-1)n;`);
         await t.test('same tag in twenty showrooms survives fixed15 page boundaries in deterministic branch order', async () => {
             const first = await read({ page: 1, perPage: 100 }), second = await read({ page: 2, perPage: 100 });
-            assert.equal(first.pagination.perPage, 15); assert.equal(first.total, 20); assert.equal(second.rows.length, 5);
+            assert.equal(first.pagination.perPage, 50); assert.equal(first.total, 20); assert.equal(second.rows.length, 0);
             const rows = [...first.rows, ...second.rows];
             assert.ok(rows.every(row => row.snapshot_date === date), 'DATE remains the selected calendar date across the real JSON boundary');
             assert.deepEqual(rows.map(row => row._branch_id), Array.from({ length: 20 }, (_, i) => i + 1));

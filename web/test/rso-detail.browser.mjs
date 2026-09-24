@@ -2,7 +2,8 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
+
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(path.join(process.env.SUNAAR_QA_NODE_MODULES,'playwright'));
@@ -106,7 +107,7 @@ try {
  mode='invalid';await page.goto(`${url}&branches=OUTSIDE`);
  await page.getByRole('button',{name:'Reset report selection',exact:true}).waitFor();assert.equal(await monthly.count(),0);
  mode='missing';await page.goto(`${url}&branches=CC`);await monthly.waitFor();
- assert.equal(await page.locator('.kpi').filter({has:page.getByText('Sales value',{exact:true})}).locator('.kpi__value').innerText(),'No data');
+ assert.equal(await page.locator('.ax-stat').filter({has:page.getByText('Sales value',{exact:true})}).locator('.ax-stat-value').innerText(),'No data');
  assert.equal(await monthly.locator('circle[tabindex]').count(),0);assert.match(await monthly.innerText(),/No observed amounts/);
  mode='error';await page.goto(`${url}&branches=ERROR`);await showroom.getByRole('alert').waitFor({timeout:60000});
  assert.equal(await page.getByText('Loading RSO profile…',{exact:true}).count(),0);

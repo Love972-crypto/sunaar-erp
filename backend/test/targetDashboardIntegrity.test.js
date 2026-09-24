@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+﻿import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -39,7 +39,7 @@ const response = () => {
     return { state, res };
 };
 
-/* ───────────────────────── PostgreSQL ─────────────────────────
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ PostgreSQL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    Runs only against a newly created empty loopback database named by
    TARGET_DASHBOARD_TEST_URL (DB_* must point at the same database). Declared
    first so no stubbed test below has touched the pool. */
@@ -63,7 +63,7 @@ before(async () => {
         await pool.query(statement[0]);
     }
     await pool.query(`ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS active_since date;
-        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
+        CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
     for (const file of ['targets-schema.sql', 'kitty-schema.sql', 'collections-schema.sql', 'sales-schema.sql', 'payments-schema.sql', 'payments-views.sql'])
         await pool.query(await readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     await pool.query('CREATE TABLE IF NOT EXISTS sales.transactions_fixture PARTITION OF sales.transactions DEFAULT');
@@ -113,8 +113,8 @@ test('PG: a showroom target sale actual equals its showroom row, pulse total, ov
     const exported = await showroomsByRangeExportXlsx({ user: admin, ...pgMonth });
     const book = XLSX.read(exported.buffer, { type: 'buffer' });
     const sheet = XLSX.utils.sheet_to_json(book.Sheets.Overall);
-    assert.equal(sheet.reduce((sum, item) => sum + (item['Total ₹'] ?? 0), 0), 2450);
-    assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Headline, { defval: null }).find((item) => item.Measure === 'Total sales ₹').Value, 2450,
+    assert.equal(sheet.reduce((sum, item) => sum + (item['Total â‚¹'] ?? 0), 0), 2450);
+    assert.equal(XLSX.utils.sheet_to_json(book.Sheets.Headline, { defval: null }).find((item) => item.Measure === 'Total sales â‚¹').Value, 2450,
         'The Headline sheet, read in the same snapshot, equals the Overall sum');
     assert.equal(dashboard.stores.reduce((sum, item) => sum + (item.heads.sale.actual ?? 0), 0), 2450);
     const narrowed = await service.getDashboard({ month: '2025-03', user: admin, branchCodes: ['bb'] });
@@ -241,7 +241,7 @@ test('PG: Kitty rows never change sales totals; stores carry strict Kitty fields
         const sale = store('AA').heads.sale;
         assert.equal(sale.base_target, 1000); assert.equal(sale.base_achievement_pct, 150);
         assert.equal(sale.target, 2000); assert.equal(sale.active_tier, 2);
-        assert.equal(store('AA').heads.diamond.target, 188, 'ROUND(12.5 × 1500.00 ÷ 100) in NUMERIC rounds 187.5 away from zero');
+        assert.equal(store('AA').heads.diamond.target, 188, 'ROUND(12.5 Ã— 1500.00 Ã· 100) in NUMERIC rounds 187.5 away from zero');
         assert.equal(store('BB').heads.antique.target, 95, '10.05% of 950.00 is 95.475');
 
         const narrowed = await service.getDashboard({ month: '2025-03', user: admin, branchCodes: ['AA'] });
@@ -312,7 +312,7 @@ test('PG: freshness ignores unselected showrooms; unclassified stays in Others; 
 });
 
 /* W3-04 (DASH-24): money stays NUMERIC in SQL until the final figure. */
-test('PG: 10,000 lines of ₹0.10 plus ₹12,345,678.91 total exactly, and a ratio target resolves from that exact total', { skip: pgSkip }, async () => {
+test('PG: 10,000 lines of â‚¹0.10 plus â‚¹12,345,678.91 total exactly, and a ratio target resolves from that exact total', { skip: pgSkip }, async () => {
     const may = { from: '2025-05-01', to: '2025-05-31' };
     const { rows: [scheme] } = await pool.query(`INSERT INTO targets.schemes (period_month) VALUES ('2025-05-01') RETURNING id`);
     try {
@@ -334,7 +334,7 @@ test('PG: 10,000 lines of ₹0.10 plus ₹12,345,678.91 total exactly, and a rat
     }
 });
 
-/* ───────────────────────── Offline ───────────────────────── */
+/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Offline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('dashboard assembly retains the full active roster, source zero and separate target/coverage states', () => {
     const rows = assemble();
@@ -435,7 +435,7 @@ const exactText = (lines) => {
     const digits = (paise < 0n ? -paise : paise).toString().padStart(3, '0');
     return `${paise < 0n ? '-' : ''}${digits.slice(0, -2)}.${digits.slice(-2)}`;
 };
-/* ROUND(param × sale ÷ 100, 0) with NUMERIC(16,4) param and NUMERIC(…,2) sale: half away from zero. */
+/* ROUND(param Ã— sale Ã· 100, 0) with NUMERIC(16,4) param and NUMERIC(â€¦,2) sale: half away from zero. */
 const roundRatio = (param, total) => {
     const numerator = scaled(param, 4) * scaled(total, 2);
     const denominator = 10000n * 100n * 100n;
@@ -777,7 +777,7 @@ test('store rows carry four heads, category actuals, a showroom-total scope and 
 });
 
 /* W3-04 (DASH-24): ratio targets in SQL. */
-test('a ratio target is ROUND(param × exact sale actual ÷ 100, 0) evaluated in SQL from exact decimal text', async () => {
+test('a ratio target is ROUND(param Ã— exact sale actual Ã· 100, 0) evaluated in SQL from exact decimal text', async () => {
     const lines = [line(1, '2025-08-05', 12345678.91), line(1, '2025-08-06', 0, 'diamond-jewellery')];
     const saved = (branch, head, tier, method, param) => ({ branch_id: branch, head_slug: head, tier, method, param,
         resolved_value: method === 'absolute' ? param : '0.00', branch_code: branch === 1 ? 'A' : 'B', branch_name: 'Fixture' });
@@ -922,11 +922,11 @@ test('a showroom target import reply lists every row it did not save with its sh
     const db = storeSaveDb();
     try {
         const sheet = XLSX.utils.aoa_to_sheet([
-            ['Showroom Code', 'Showroom', 'Head', 'Unit (₹ or %)', 'Value'],
-            ['A', 'Observed', 'Sale', '₹', 1000],
-            ['ZZ', 'Unknown', 'Sale', '₹', 5],
-            ['A', 'Observed', 'Mystery', '₹', 5],
-            ['B', 'Missing', 'Sale', '₹', ''],
+            ['Showroom Code', 'Showroom', 'Head', 'Unit (â‚¹ or %)', 'Value'],
+            ['A', 'Observed', 'Sale', 'â‚¹', 1000],
+            ['ZZ', 'Unknown', 'Sale', 'â‚¹', 5],
+            ['A', 'Observed', 'Mystery', 'â‚¹', 5],
+            ['B', 'Missing', 'Sale', 'â‚¹', ''],
         ]);
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, sheet, 'Showroom Targets');

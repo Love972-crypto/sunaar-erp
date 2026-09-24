@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -115,7 +115,7 @@ test('disposable PostgreSQL reconciles duplicate receipts, returns, unknown buye
         assert.equal(JSON.parse(JSON.stringify(calendarProbe.rows[0])).instant, '2024-01-01T06:30:00.000Z');
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA crm; CREATE SCHEMA sales; CREATE SCHEMA payments;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             -- created_date, the occasion columns and the W9-02 contact_restriction columns are appended after the
             -- first five, so the positional inserts below still fill id, branch, code, key and name.
             CREATE TABLE crm.customers(id BIGINT PRIMARY KEY,branch_id INTEGER,cust_id TEXT,unique_customer_id TEXT,name TEXT,
@@ -375,7 +375,7 @@ test('disposable PostgreSQL reconciles duplicate receipts, returns, unknown buye
             assert.deepEqual(unlinked.rows.map((row) => row.link_state).sort(), ['ambiguous', 'unlinked']);
             assert.equal(Number(unlinked.summary.net_amount), 120);
             assert.equal(unlinked.basis.in_scope, true);
-            assert.equal(unlinked.perPage, 15);
+            assert.equal(unlinked.perPage, 50);
 
             /* Kitty counts are account states, and the ledger figures stay null. */
             const kitty = await customerMisKitty(branch);
@@ -439,7 +439,7 @@ test('disposable PostgreSQL reconciles duplicate receipts, returns, unknown buye
            months of prior history before a first purchase could count as new;
            the owner replaced it with NO history-length rule. So the 40-month
            showroom classifies new exactly as the N = 36 rule would, and the
-           12-month showroom (which that rule called unknown) is also new —
+           12-month showroom (which that rule called unknown) is also new â€”
            labelled "new within available history" with its history start. */
         await t.test('OQ-14: 40 and 12 months of history both classify a first purchase in the period as new; the reconciliation holds', async () => {
             const historyStart = calendarMonthsBefore('2024-06-01', 40);

@@ -1,0 +1,360 @@
+﻿@font-face { font-family: "Roboto Condensed"; src: url(fonts/RobotoCondensed-VF.woff2) format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Roboto Condensed"; src: url(fonts/RobotoCondensed-Italic-VF.woff2) format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
+/* Anvatrix tokens. Themes: light, dark, ai. data-theme sits on .ax-root. */
+:root {
+  color-scheme: light;
+  --surface-page: #f4f6fa;
+  --surface: #ffffff;
+  --surface-sunken: #e3e8f0;
+  --surface-hover: #f1f4f8;
+  --surface-selected: #dff2f8;
+  --border: #d2d9e4;
+  --border-strong: #748299;
+  --ink: #0a1526;
+  --ink-muted: #53607a;
+  --ink-subtle: #606b82;
+  --ink-inverse: #ffffff;
+  --brand: #007495;
+  --brand-hover: #005e79;
+  --brand-ink: #00637f;
+  --brand-soft: #dff2f8;
+  --accent: #bd410a;
+  --accent-soft: #fdeae0;
+  --success: #167b3d;
+  --success-soft: #e2f3e8;
+  --warning: #9a5c05;
+  --warning-soft: #fbf0d9;
+  --danger: #c01f3c;
+  --danger-soft: #fbe7ec;
+  --neutral-soft: #e9edf3;
+  --overlay: #0a1526a6;
+  --shadow-sm: 0 1px 2px rgba(10, 21, 38, 0.06), 0 3px 10px rgba(10, 21, 38, 0.07);
+  --shadow-md: 0 4px 14px rgba(10, 21, 38, 0.12), 0 1px 3px rgba(10, 21, 38, 0.08);
+  --shadow-lg: 0 18px 44px rgba(10, 21, 38, 0.2), 0 2px 8px rgba(10, 21, 38, 0.1);
+}
+
+.ax-root, .ax-root[data-theme="light"] {
+  --surface-page: #f4f6fa;
+  --surface: #ffffff;
+  --surface-sunken: #e3e8f0;
+  --surface-hover: #f1f4f8;
+  --surface-selected: #dff2f8;
+  --border: #d2d9e4;
+  --border-strong: #748299;
+  --ink: #0a1526;
+  --ink-muted: #53607a;
+  --ink-subtle: #606b82;
+  --ink-inverse: #ffffff;
+  --brand: #007495;
+  --brand-hover: #005e79;
+  --brand-ink: #00637f;
+  --brand-soft: #dff2f8;
+  --accent: #bd410a;
+  --accent-soft: #fdeae0;
+  --violet: #9300e4;
+  --violet-soft: #f4e6fd;
+  --success: #167b3d;
+  --success-soft: #e2f3e8;
+  --warning: #9a5c05;
+  --warning-soft: #fbf0d9;
+  --danger: #c01f3c;
+  --danger-soft: #fbe7ec;
+  --neutral-soft: #e9edf3;
+  --overlay: #0a1526a6;
+  --glow-1: #2ad0ff26;
+  --glow-2: #9300e40d;
+  --glow-3: #f358130f;
+  --chart-1: #00739a;
+  --chart-2: #d24b0c;
+  --chart-3: #19558a;
+  --chart-4: #b06a06;
+  --chart-5: #9300e4;
+  --chart-6: #068870;
+  --chart-seq-1: #39c1f0;
+  --chart-seq-2: #2fa6cf;
+  --chart-seq-3: #268caf;
+  --chart-seq-4: #1d7390;
+  --chart-seq-5: #145b73;
+  --chart-neutral: #8590a3;
+  --scrollbar-track: #eaeef4;
+  --scrollbar-thumb: #7888a3;
+  --scrollbar-thumb-hover: #5b6b86;
+  --shadow-sm: 0 1px 2px rgba(10, 21, 38, 0.06), 0 3px 10px rgba(10, 21, 38, 0.07);
+  --shadow-md: 0 4px 14px rgba(10, 21, 38, 0.12), 0 1px 3px rgba(10, 21, 38, 0.08);
+  --shadow-lg: 0 18px 44px rgba(10, 21, 38, 0.2), 0 2px 8px rgba(10, 21, 38, 0.1);
+  --glow-brand: 0 2px 8px rgba(0, 116, 149, 0.28);
+  --glow-text: none;
+}
+.ax-root[data-theme="dark"] {
+  --surface-page: #070d18;
+  --surface: #131f33;
+  --surface-sunken: #05090f;
+  --surface-hover: #1d2c47;
+  --surface-selected: #0f3348;
+  --border: #27344d;
+  --border-strong: #6b7b93;
+  --ink: #e6edf6;
+  --ink-muted: #9daabe;
+  --ink-subtle: #7d8aa1;
+  --ink-inverse: #06101d;
+  --brand: #2ad0ff;
+  --brand-hover: #63dcff;
+  --brand-ink: #63dcff;
+  --brand-soft: #06293a;
+  --accent: #f35813;
+  --accent-soft: #33180c;
+  --violet: #c04eff;
+  --violet-soft: #230c37;
+  --success: #43c477;
+  --success-soft: #0d2a1a;
+  --warning: #eb8c08;
+  --warning-soft: #2e2109;
+  --danger: #f2607e;
+  --danger-soft: #330f1a;
+  --neutral-soft: #1c2840;
+  --overlay: #000509bf;
+  --glow-1: #2ad0ff1a;
+  --glow-2: #c04eff1a;
+  --glow-3: #f3581312;
+  --chart-1: #079cd0;
+  --chart-2: #f35813;
+  --chart-3: #4e96cf;
+  --chart-4: #cb7909;
+  --chart-5: #bd46ff;
+  --chart-6: #0da694;
+  --chart-seq-1: #216d85;
+  --chart-seq-2: #2986a3;
+  --chart-seq-3: #32a0c2;
+  --chart-seq-4: #3bbbe2;
+  --chart-seq-5: #67d4f9;
+  --chart-neutral: #607190;
+  --scrollbar-track: #0b1322;
+  --scrollbar-thumb: #526a93;
+  --scrollbar-thumb-hover: #7087af;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.6), 0 2px 10px rgba(0, 0, 0, 0.45);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.72), 0 2px 8px rgba(0, 0, 0, 0.6);
+  --glow-brand: 0 2px 10px rgba(42, 208, 255, 0.22);
+  --glow-text: none;
+}
+.ax-root[data-theme="ai"] {
+  --surface-page: #02050c;
+  --surface: #0f1a2c;
+  --surface-sunken: #010206;
+  --surface-hover: #182a44;
+  --surface-selected: #07304a;
+  --border: #1e3050;
+  --border-strong: #4d7fa8;
+  --ink: #d8f4ff;
+  --ink-muted: #8fb6d4;
+  --ink-subtle: #7ba0bd;
+  --ink-inverse: #03060e;
+  --brand: #00e5ff;
+  --brand-hover: #6af2ff;
+  --brand-ink: #3de3ff;
+  --brand-soft: #05293c;
+  --accent: #ff6a2b;
+  --accent-soft: #331306;
+  --violet: #d46bff;
+  --violet-soft: #2a0a44;
+  --success: #2fe38a;
+  --success-soft: #042a1c;
+  --warning: #ffc043;
+  --warning-soft: #2e2005;
+  --danger: #ff5c7a;
+  --danger-soft: #340a18;
+  --neutral-soft: #18243c;
+  --overlay: #000308d9;
+  --glow-1: #00e5ff1b;
+  --glow-2: #d46bff22;
+  --glow-3: #ff6a2b14;
+  --chart-1: #09a0bd;
+  --chart-2: #ee5603;
+  --chart-3: #638ede;
+  --chart-4: #bd8206;
+  --chart-5: #c253ee;
+  --chart-6: #00a882;
+  --chart-seq-1: #216e7e;
+  --chart-seq-2: #29889c;
+  --chart-seq-3: #30a2ba;
+  --chart-seq-4: #38bdd9;
+  --chart-seq-5: #40d9f9;
+  --chart-neutral: #557393;
+  --scrollbar-track: #050b16;
+  --scrollbar-thumb: #3967a3;
+  --scrollbar-thumb-hover: #5384c3;
+  --shadow-sm: 0 0 0 1px rgba(0, 229, 255, 0.1), 0 2px 10px rgba(0, 229, 255, 0.07), 0 2px 8px rgba(0, 0, 0, 0.8);
+  --shadow-md: 0 0 20px rgba(0, 229, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.8);
+  --shadow-lg: 0 0 44px rgba(0, 229, 255, 0.16), 0 18px 44px rgba(0, 0, 0, 0.9);
+  --glow-brand: 0 0 12px rgba(0, 229, 255, 0.22);
+  --glow-text: 0 0 18px rgba(0, 229, 255, 0.35);
+}
+/* Structural + compatibility names used by legacy screens.
+   Colours stay on the theme blocks above. Remaps use Anvatrix roles only. */
+:root,
+.ax-root {
+  --app-color-scheme: light;
+  --app-border-width: 1px;
+  --app-motion-fast: 140ms;
+
+  --space-0: 0;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  --radius-dot: 2px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+  --r-sm: var(--radius-sm);
+  --r-md: var(--radius-md);
+  --r-xl: var(--radius-xl);
+
+  --bp-xs: 360px;
+  --bp-sm: 600px;
+  --bp-md: 905px;
+  --bp-lg: 1240px;
+  --bp-xl: 1600px;
+
+  --control-sm: 28px;
+  --control-md: 36px;
+  --control-lg: 44px;
+  --control-height-sm: var(--control-sm);
+  --control-height-md: var(--control-md);
+  --control-height-lg: var(--control-lg);
+  --touch-target: 44px;
+  --touch-target-min: var(--touch-target);
+
+  --nav-width: 248px;
+  --nav-width-collapsed: 64px;
+  --topbar-height: 56px;
+  --bottomnav-height: 56px;
+  --container-max: 1440px;
+  --container-readable: 44rem;
+  --container-form: 36rem;
+  --container-page-max: 112rem;
+  --container-wide-max: 128rem;
+  --grid-gutter-compact: var(--space-3);
+  --grid-gutter-medium: var(--space-4);
+  --grid-gutter-expanded: var(--space-5);
+  --grid-gutter-wide: var(--space-6);
+
+  --z-base: 0;
+  --z-sticky: 100;
+  --z-dropdown: 200;
+  --z-overlay: 300;
+  --z-toast: 400;
+  --layer-base: 0;
+  --layer-sticky: 200;
+  --layer-dropdown: 1200;
+  --layer-scrim: 1400;
+  --layer-drawer: 1450;
+  --layer-modal: 1500;
+  --layer-toast: 1600;
+
+  --font-sans: "Roboto Condensed", "Arial Narrow", system-ui, -apple-system, sans-serif;
+  --font: var(--font-sans);
+  --font-brand: var(--font-sans);
+  --font-display: var(--font-sans);
+  --font-heading: var(--font-sans);
+  --font-condensed: var(--font-sans);
+  --font-mono: var(--font-sans);
+
+  --font-weight-light: 300;
+  --font-weight-regular: 400;
+  --font-weight-body: 400;
+  --font-weight-label: 500;
+  --font-weight-control: 600;
+  --font-weight-heading: 600;
+  --font-weight-display: 700;
+
+  --fs-3xs: 10px;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+  --fs-3xl: 28px;
+  --fs-body-text: 13px;
+  --fs-body-text-phone: 12px;
+
+  --line-height-tight: 1.08;
+  --line-height-title: 1.16;
+  --line-height-body: 1.5;
+  --line-height-ui: 1.25;
+  --letter-spacing-normal: 0;
+  --letter-spacing-label: 0;
+  --letter-spacing-caps-03: 0.03em;
+  --letter-spacing-caps-04: 0.04em;
+  --letter-spacing-caps-05: 0.05em;
+  --letter-spacing-caps-06: 0.06em;
+  --letter-spacing-caps-08: 0.08em;
+  --letter-spacing-caps-09: 0.09em;
+  --letter-spacing-caps-10: 0.1em;
+
+  --duration-instant: 80ms;
+  --duration-fast: 140ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-decelerate: cubic-bezier(0, 0, 0, 1);
+  --ease-ios: var(--ease-emphasized);
+
+  --elevation-1: var(--shadow-sm);
+  --elevation-2: var(--shadow-md);
+  --elevation-3: var(--shadow-lg);
+  --elevation-dropdown: var(--shadow-md);
+  --elevation-drawer: var(--shadow-lg);
+  --elevation-modal: var(--shadow-lg);
+  --shadow-card: var(--shadow-sm);
+  --shadow-glass: var(--shadow-md);
+  --shadow-pop: var(--shadow-lg);
+
+  /* Compatibility remaps — Anvatrix roles only */
+  --info: var(--brand-ink);
+  --line: var(--border);
+  --text: var(--ink);
+  --text-soft: var(--ink-muted);
+  --text-muted: var(--ink-muted);
+  --text-faint: var(--ink-subtle);
+  --ink-3: var(--ink-muted);
+  --surface-2: var(--surface-hover);
+  --surface-3: var(--surface-sunken);
+  --bg-soft: var(--surface);
+}
+
+.ax-root .display-lg { font-family: var(--font-sans); font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
+.ax-root .display { font-family: var(--font-sans); font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -0.01em; }
+.ax-root .h1 { font-family: var(--font-sans); font-size: 24px; line-height: 30px; font-weight: 600; }
+.ax-root .h2 { font-family: var(--font-sans); font-size: 20px; line-height: 26px; font-weight: 600; }
+.ax-root .h3 { font-family: var(--font-sans); font-size: 17px; line-height: 24px; font-weight: 600; }
+.ax-root .h4 { font-family: var(--font-sans); font-size: 15px; line-height: 22px; font-weight: 600; }
+.ax-root .body { font-family: var(--font-sans); font-size: 15px; line-height: 22px; font-weight: 400; }
+.ax-root .body-strong { font-family: var(--font-sans); font-size: 15px; line-height: 22px; font-weight: 600; }
+.ax-root .body-sm { font-family: var(--font-sans); font-size: 13px; line-height: 20px; font-weight: 400; }
+.ax-root .label { font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 500; }
+.ax-root .caption { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.ax-root .overline { font-family: var(--font-sans); font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.08em; }
+.ax-root .metric { font-family: var(--font-sans); font-size: 28px; line-height: 32px; font-weight: 600; }
+.ax-root .metric-sm { font-family: var(--font-sans); font-size: 20px; line-height: 26px; font-weight: 600; }
+.ax-root .code { font-family: var(--font-sans); font-size: 13px; line-height: 20px; font-weight: 400; }
+

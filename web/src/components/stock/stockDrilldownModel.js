@@ -1,5 +1,6 @@
 import { stockDecimalSum, stockMoneyTitle } from '../../utils/stockReporting.js';
 import { prettyDate } from '../../utils/numberFormat.js';
+import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 
 const decimal = value => stockDecimalSum([value]);
 const id = value => ['string', 'number'].includes(typeof value) && /^[1-9][0-9]*$/.test(String(value));
@@ -8,27 +9,29 @@ export const drillFilters = filters => Object.fromEntries(['product', 'branchId'
     .filter(key => filters?.[key] !== undefined && filters[key] !== null && filters[key] !== '')
     .map(key => [key, String(filters[key]).trim()]));
 export const drillRowId = row => JSON.stringify([String(row.snapshot_date).slice(0, 10), String(row._tag_id), String(row._branch_id), String(row.id)]);
-export const drillNumber = (value, digits = 2) => decimal(value) === null ? '—'
+export const drillNumber = (value, digits = 2) => decimal(value) === null ? 'Not available'
     : !Number.isFinite(Number(value)) ? 'Large value'
     : new Intl.NumberFormat('en-IN', { notation: Math.abs(Number(value)) >= 100000 ? 'compact' : 'standard', maximumFractionDigits: digits }).format(Number(value));
 export const drillNumberTitle = (value, unit = '') => decimal(value) === null ? 'Not available'
     : `${Number.isFinite(Number(value)) ? stockMoneyTitle(decimal(value)).replace(/^₹/, '') : decimal(value)}${unit ? ` ${unit}` : ''}`;
+const numericColumn = column => /^(NW|Carat|CTS|DMDWT|Stock[_\s-]?Value|Net[_\s-]?Weight)$/i.test(column || '');
 export const drillValue = (value, column) => {
-    if (value === null || value === undefined || value === '') return '—';
+    if (value === null || value === undefined || value === '') return numericColumn(column) ? 'Not available' : '—';
     if (typeof value === 'object') return JSON.stringify(value);
     if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(T|$)/.test(value)) return prettyDate(value.slice(0, 10));
-    if (typeof value === 'number' || /^(NW|Carat|CTS|DMDWT|Stock[_\s-]?Value|Net[_\s-]?Weight)$/i.test(column)) return drillNumber(value);
+    if (typeof value === 'number' || numericColumn(column)) return drillNumber(value);
     return String(value);
 };
 
 export function decodeDrillResponse(raw, { cat, date, page }) {
     const fail = () => { throw new Error('Stock details did not match this selection. Reload the panel to check the source.'); };
+    const perPage = PAGINATION_PAGE_SIZE;
     if (!raw || raw.date !== date || raw.category !== cat || !Array.isArray(raw.rows)
         || !Array.isArray(raw.columns) || raw.columns.some(column => typeof column !== 'string')
         || new Set(raw.columns).size !== raw.columns.length || !whole(raw.total) || !whole(raw.branches)
         || !raw.sourceVersion || typeof raw.sourceVersion !== 'string' || !Array.isArray(raw.coverage?.branches)
-        || raw.pagination?.page !== page || raw.pagination?.perPage !== 15 || raw.pagination?.total !== raw.total
-        || raw.pagination?.pages !== Math.max(1, Math.ceil(raw.total / 15)) || raw.rows.length > 15) return fail();
+        || raw.pagination?.page !== page || raw.pagination?.perPage !== perPage || raw.pagination?.total !== raw.total
+        || raw.pagination?.pages !== Math.max(1, Math.ceil(raw.total / perPage)) || raw.rows.length > perPage) return fail();
     const allowed = new Set(raw.coverage.branches.map(branch => String(branch.branchId)));
     if (raw.rows.some(row => !id(row?.id) || !id(row?._branch_id) || typeof row._tag_id !== 'string'
         || String(row.snapshot_date).slice(0, 10) !== date || !allowed.has(String(row._branch_id)))) return fail();

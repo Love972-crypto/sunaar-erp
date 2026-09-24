@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
-import { answerLiveEvents } from './helpers/liveEvents.mjs';
+import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -46,7 +46,7 @@ try {
             if (failExportPage && requestedPage === 2) { failExportPage = false; return route.fulfill({ status: 503, json: { message: 'Synthetic second export page failed' } }); }
             const total = mode === 'empty' ? 0 : status === 'never' ? 3 : 16;
             const records = Array.from({ length: total }, (_, index) => account(index, status));
-            return route.fulfill({ json: { data: records.slice((requestedPage - 1) * 15, requestedPage * 15), pagination: { page: requestedPage, perPage: 15, total, pages: Math.ceil(total / 15) }, counts: { logged_in: mode === 'empty' ? 0 : 16, never: mode === 'empty' ? 0 : 3 }, range: { from: args.from, to: args.to } } });
+            return route.fulfill({ json: { data: records.slice((requestedPage - 1) * 50, requestedPage * 50), pagination: { page: requestedPage, perPage: 50, total, pages: Math.ceil(total / 50) }, counts: { logged_in: mode === 'empty' ? 0 : 16, never: mode === 'empty' ? 0 : 3 }, range: { from: args.from, to: args.to } } });
         }
         return route.fulfill({ status: 503, json: { message: 'Synthetic unrelated endpoint unavailable' } });
     });
@@ -78,7 +78,7 @@ try {
         assert.match(await page.getByRole('button', { name: /^No recorded login/ }).innerText(), /login · 3/);
         await noOverflow(`Organization activity filters/status overflow ${width}`);
         if ([360, 1440].includes(width)) await page.screenshot({ path: path.join(output, `org-activity-${width}.png`) });
-        report.checks.push({ width, dashboardUnknownVsZero: 'pass', activeRosterLabel: 'pass', activityPagination: 'fixed15', appliedUrlFilters: 'pass', statusScope: 'pass', overflow: 'none' });
+        report.checks.push({ width, dashboardUnknownVsZero: 'pass', activeRosterLabel: 'pass', activityPagination: 'fixed50', appliedUrlFilters: 'pass', statusScope: 'pass', overflow: 'none' });
     }
     await page.setViewportSize({ width: 360, height: 900 }); await page.goto(activityUrl); await activity().getByText('Records: 16', { exact: false }).waitFor();
     await openFilters(); await field('From date · IST').fill(''); const countBeforeValidation = requests.length;

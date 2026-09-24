@@ -1,4 +1,4 @@
-/* W1-04: norm structure authorization, norm change history and safe deletes.
+﻿/* W1-04: norm structure authorization, norm change history and safe deletes.
  *
  * Mock-pool scenarios run everywhere. The PostgreSQL scenario runs only against
  * an EMPTY loopback database named sunaar_norm_audit_test_* (NORM_AUDIT_TEST_URL,
@@ -208,7 +208,7 @@ test('saving two cells with one change writes exactly one audit row with old and
         const foreign = response();
         await saveNormValues({ user: MANAGER, body: { values: cells, reason: WHY } }, foreign.res);
         assert.equal(foreign.state.status, 403, 'a branch manager cannot write another showroom');
-        /* OQ-12: a branch manager's DECREASE (5 → 4) applies at once; an increase
+        /* OQ-12: a branch manager's DECREASE (5 â†’ 4) applies at once; an increase
            would only be proposed (normValidation.test.js covers proposals). */
         const missing = response();
         await saveNormValues({ user: MANAGER, body: { values: [{ slab_id: 7, branch_id: 2, norm_pcs: 4 }] } }, missing.res);
@@ -284,7 +284,7 @@ test('a product used by vendor mappings is refused with its counts, never cascad
     });
 });
 
-test('slab history is filtered in SQL, fixed at 15 per page, and prunes deleted values to the viewer showrooms', async () => {
+test('slab history is filtered in SQL, fixed at 50 per page, and prunes deleted values to the viewer showrooms', async () => {
     const event = { id: '12', event_type: 'norm_slab_changed', actor_type: 'admin', actor_id: 1, scope_id: null, reason: WHY,
         created_at: '2026-09-14T05:00:00+00:00',
         before_state: { action: 'deleted', slab_id: 3, values: [{ slab_id: 3, branch_id: 2, norm_pcs: 4 }, { slab_id: 3, branch_id: 5, norm_pcs: 8 }], mfg_values: [] },
@@ -293,14 +293,14 @@ test('slab history is filtered in SQL, fixed at 15 per page, and prunes deleted 
         const reply = response();
         await getNormSlabHistory({ user: MANAGER, params: { id: '3' }, query: { page: '2', perPage: '100' } }, reply.res);
         assert.equal(reply.state.status, 200);
-        assert.deepEqual(reply.state.body.pagination, { page: 2, perPage: 15, total: 16, pages: 2 });
+        assert.deepEqual(reply.state.body.pagination, { page: 2, perPage: 50, total: 16, pages: 1 });
         const [row] = reply.state.body.data;
         assert.equal(row.action, 'deleted');
         assert.equal(row.actor_name, 'Admin QA');
         assert.equal(row.branch_id, null);
         assert.deepEqual(row.before.values, [{ slab_id: 3, branch_id: 2, norm_pcs: 4 }], 'another showroom value is not disclosed');
-        assert.deepEqual(calls[0].params, ['3', ['norm_slab_changed', 'norm_value_changed', 'mfg_norm_value_changed'], false, ['2'], 15, 15]);
-        const admin = await listSlabHistory(3, ADMIN, { limit: 15, offset: 0 });
+        assert.deepEqual(calls[0].params, ['3', ['norm_slab_changed', 'norm_value_changed', 'mfg_norm_value_changed'], false, ['2'], 50, 50]);
+        const admin = await listSlabHistory(3, ADMIN, { limit: 50, offset: 0 });
         assert.equal(admin.rows[0].before.values.length, 2);
         assert.equal(calls[1].params[2], true);
     });
@@ -350,7 +350,7 @@ test('every roster read of core.v_active_branches in the norm files filters is_a
 
 const FIXTURE_DDL = `CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit;
     CREATE TABLE core.branches(id integer PRIMARY KEY, code text, name text, city text, is_active boolean NOT NULL DEFAULT TRUE, active_since date);
-    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE
+    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
     CREATE TABLE inventory.stock_norm_products(id serial PRIMARY KEY, main_category varchar(40) NOT NULL, name varchar(120) NOT NULL,
         is_active boolean NOT NULL DEFAULT TRUE, sort_order integer NOT NULL DEFAULT 0, created_at timestamptz NOT NULL DEFAULT NOW(),
         updated_at timestamptz NOT NULL DEFAULT NOW(), is_hidden boolean NOT NULL DEFAULT FALSE, norm_type varchar(20) NOT NULL DEFAULT 'product',
@@ -436,7 +436,7 @@ test('owned PostgreSQL: norm audit rows, capacity gate, safe deletes, history pa
         });
 
         await t.test('a missing reason gives 422 with no write, and a failed audit insert rolls the value back', async () => {
-            /* OQ-12: a branch manager's decrease (5 → 4) applies at once, so it
+            /* OQ-12: a branch manager's decrease (5 â†’ 4) applies at once, so it
                writes norm_value_changed; an increase would only be proposed. */
             const reply = response();
             await saveNormValues({ user: MANAGER, body: { values: [{ slab_id: 7, branch_id: 2, norm_pcs: 4 }] } }, reply.res);
@@ -550,7 +550,7 @@ test('owned PostgreSQL: norm audit rows, capacity gate, safe deletes, history pa
             assert.equal(await auditCount('norm_product_changed'), 4, 'product 12 delete, two creates and one visibility change');
         });
 
-        await t.test('slab history is newest first, fixed at 15 per page and branch-filtered for showroom roles', async () => {
+        await t.test('slab history is newest first, fixed at 50 per page and branch-filtered for showroom roles', async () => {
             for (let step = 1; step <= 10; step++) await upsertValues([{ slab_id: 10, branch_id: 2, norm_pcs: step }], ADMIN, { reason: `Showroom A step ${step}` });
             for (let step = 1; step <= 6; step++) await upsertValues([{ slab_id: 10, branch_id: 3, norm_pcs: step }], ADMIN, { reason: `Showroom B step ${step}` });
             await updateSlab(10, { avg_weight: 3, reason: 'Average reviewed' }, ADMIN);
@@ -561,12 +561,12 @@ test('owned PostgreSQL: norm audit rows, capacity gate, safe deletes, history pa
                 return reply.state.body;
             };
             const first = await read(ADMIN, 1), second = await read(ADMIN, 2);
-            assert.deepEqual(first.pagination, { page: 1, perPage: 15, total: 17, pages: 2 });
-            assert.equal(first.data.length, 15);
-            assert.equal(second.data.length, 2);
+            assert.deepEqual(first.pagination, { page: 1, perPage: 50, total: 17, pages: 1 });
+            assert.equal(first.data.length, 17);
+            assert.equal(second.data.length, 0);
             assert.equal(first.data[0].event_type, 'norm_slab_changed');
             assert.equal(first.data[0].reason, 'Average reviewed');
-            assert.equal(second.data.at(-1).reason, 'Showroom A step 1');
+            assert.equal(first.data.at(-1).reason, 'Showroom A step 1');
             const scoped = await read(MANAGER, 1);
             assert.equal(scoped.pagination.total, 11);
             assert.ok(scoped.data.every((row) => row.branch_id === null || row.branch_id === 2));

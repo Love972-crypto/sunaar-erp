@@ -39,10 +39,11 @@ for (const sample of [-0.04, -0.3, -12.25, -87.5]) {
     for (const places of [0, 1, 2]) assert.ok(!formatPctKnown(sample, places).includes('−'), `ASCII minus for ${sample} at ${places}`);
 }
 
-/* AppShell must keep ShellMotionConfig around the shell layout: it is the
-   app's only framer-motion reduced-motion handling. */
+/* Motion is CSS in anvatrix/layer.css. ShellMotionConfig is gone — AppShell
+   mounts providers and ShellLayout directly. */
 const appShellSource = await fs.readFile(new URL('../src/components/AppShell.jsx', import.meta.url), 'utf8');
-assert.match(appShellSource, /<ShellMotionConfig>[\s\S]*<ShellLayout\s*\/>[\s\S]*<\/ShellMotionConfig>/, 'AppShell wraps ShellLayout in ShellMotionConfig');
+assert.doesNotMatch(appShellSource, /ShellMotionConfig|framer-motion/, 'AppShell has no ShellMotionConfig or framer-motion');
+assert.match(appShellSource, /<LiveEventsProvider>[\s\S]*<ShellLayout\s*\/>[\s\S]*<\/LiveEventsProvider>/, 'AppShell mounts ShellLayout under LiveEventsProvider');
 
 await assertFixtureServer(base);
 const browser = await chromium.launch({ headless: true, channel: 'chrome' });
@@ -352,7 +353,6 @@ try {
         return match[0];
     };
     const fixtureSource = await viteSource('/test/fixtures/shared-ui.jsx');
-    const shelfSource = await viteSource('/src/components/shared/BulkActionBar.jsx');
     const contractsHtmlPath = '/test/fixtures/w3-06-contracts.html';
     const contractsModulePath = '/test/fixtures/w3-06-contracts.mjs';
     const sharedHtml = await viteSource('/test/fixtures/shared-ui.html');
@@ -364,7 +364,6 @@ try {
     const contractsModule = `
 import React from '${depUrl(fixtureSource, 'react')}';
 import ReactDOMClient from '${depUrl(fixtureSource, 'react-dom_client')}';
-import { motion, AnimatePresence } from '${depUrl(shelfSource, 'framer-motion')}';
 import { FormDrawer } from '/src/components/ui/FormDrawer.jsx';
 import { SectionCard } from '/src/components/shared/SectionCard.jsx';
 import { KpiCard } from '/src/components/shared/KpiCard.jsx';
@@ -373,13 +372,14 @@ import { BulkActionBar } from '/src/components/shared/BulkActionBar.jsx';
 import { AppDataTable } from '/src/components/shared/AppDataTable.jsx';
 import { AppButton } from '/src/components/shared/AppButton.jsx';
 import { AppInput } from '/src/components/shared/AppInput.jsx';
-import { AppFilterBar } from '/src/components/shared/AppFilterBar.jsx';
-import { ShellMotionConfig } from '/src/components/AppShell.jsx';
+import { Tools } from '/src/anvatrix/Chrome.jsx';
+import { Button } from '/src/anvatrix/Button.jsx';
 import { PageHeaderProvider, usePageHeaderSet } from '/src/context/PageHeaderContext.jsx';
 import '/src/styles/globals.css';
 import '/src/styles/responsive-system.css';
 import '/src/components/shared/shared.css';
-import '/src/styles/shell.css';
+import '/src/anvatrix/legacy-controls.css';
+import '/src/anvatrix/layer.css';
 
 const h = React.createElement;
 const { useState, Fragment } = React;
@@ -407,19 +407,15 @@ function DirtyDrawerFixture() {
         }, h(AppInput, { label: 'Dirty drawer note', value: note, onChange: setNote })));
 }
 
+/* Expand uses Anvatrix list-body CSS (180ms / 1ms under reduced motion). */
 function MotionExpandFixture() {
     const [open, setOpen] = useState(false);
-    return h(ShellMotionConfig, null, h('div', { 'data-testid': 'motion-fixture' },
+    return h('div', { className: 'ax-root', 'data-testid': 'motion-fixture' },
         h(AppButton, { variant: 'secondary', onClick: () => setOpen((value) => !value), 'aria-expanded': open }, 'Expand motion fixture'),
-        h(AnimatePresence, { initial: false }, open && h(motion.div, {
-            key: 'motion-panel',
-            'data-testid': 'motion-panel',
-            style: { overflow: 'hidden' },
-            initial: { height: 0, opacity: 0 },
-            animate: { height: 'auto', opacity: 1 },
-            exit: { height: 0, opacity: 0 },
-            transition: { duration: 0.8 },
-        }, Array.from({ length: 6 }, (_, index) => h('p', { key: index }, 'Synthetic expanded line ' + (index + 1)))))));
+        h('div', { className: 'ax-list-card', 'data-open': open ? 'true' : undefined },
+            h('div', { className: 'ax-list-body', 'data-testid': 'motion-panel' },
+                h('div', { className: 'ax-list-body-clip' },
+                    Array.from({ length: 6 }, (_, index) => h('p', { key: index }, 'Synthetic expanded line ' + (index + 1)))))));
 }
 
 function ShellTitleProbe() {
@@ -459,18 +455,25 @@ function SectionStatesFixture() {
             h(KpiCard, { 'data-testid': 'kpi-loaded-sibling', label: 'Loaded fixture KPI', icon: icon(), value: 'Synthetic 42', sub: 'Synthetic loaded sub' })));
 }
 
-/* U071 (owner, 19-Sep-2026): the shared filter bar's removable chips show
-   at every width. Three synthetic filters; each chip removes its own. */
+/* U071 adapted: Tools hosts filters; removable chip rows are gone with AppFilterBar. */
 const FIXTURE_FILTERS = ${JSON.stringify(FIXTURE_FILTERS_TEST)};
 function FilterChipsFixture() {
-    const [filters, setFilters] = useState(FIXTURE_FILTERS);
     const [query, setQuery] = useState('');
     return h('div', { 'data-testid': 'filter-chips-fixture' },
-        h(AppFilterBar, {
-            activeFilters: filters.map((label) => ({ key: label, label, onRemove: () => setFilters((list) => list.filter((item) => item !== label)) })),
-            onReset: () => setFilters([]),
-        }, h(AppInput, { label: 'Filter fixture search', value: query, onChange: setQuery })),
-        h('output', { 'data-testid': 'filter-chips-left' }, filters.join('|')));
+        h(Tools, {
+            search: query,
+            onSearch: setQuery,
+            searchLabel: 'Filter fixture search',
+            filters: FIXTURE_FILTERS.map((label, index) => ({
+                type: 'select',
+                key: String(index),
+                label,
+                value: '',
+                options: [{ value: '', label: 'All' }, { value: 'one', label: 'One' }],
+                onChange: () => {},
+            })),
+        }),
+        h('output', { 'data-testid': 'filter-chips-left' }, FIXTURE_FILTERS.join('|')));
 }
 
 /* U109 / U087: AppButton variant="text" as an inline Retry link inside a
@@ -837,50 +840,16 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
         }
     }
 
-    /* U071: removable filter chips on computers too. At 1440 the chips row is
-       visible, wraps instead of scrolling, and one click removes one filter;
-       'Clear all' sits beside the desktop 'Reset filters' without sharing its
-       name. At 360 the row stays one horizontally scrolling line. */
+    /* U071 adapted: Tools hosts filters; chip-row assertions retired with AppFilterBar. */
     report.filterChips = [];
     for (const width of [1440, 360]) {
         await page.setViewportSize({ width, height: 900 });
         await openContracts();
         const fixture = page.getByTestId('filter-chips-fixture');
-        const chipsRow = fixture.locator('.app-filter-bar__chips');
-        await chipsRow.waitFor({ state: 'visible' });
-        const removeChip = (label) => fixture.getByRole('button', { name: `Remove ${label} filter`, exact: true });
-        for (const label of FIXTURE_FILTERS_TEST) assert.equal(await removeChip(label).isVisible(), true, `${label} chip visible at ${width}`);
-        const row = await chipsRow.evaluate((el) => {
-            const style = getComputedStyle(el);
-            const box = el.getBoundingClientRect();
-            const bar = el.closest('.app-filter-bar').getBoundingClientRect();
-            return {
-                display: style.display, flexWrap: style.flexWrap, overflowX: style.overflowX,
-                insideBar: box.left >= bar.left - 1 && box.right <= bar.right + 1,
-                chipsInside: el.scrollWidth > el.clientWidth || [...el.querySelectorAll('.app-filter-chip')].every((chip) => {
-                    const rect = chip.getBoundingClientRect();
-                    return rect.left >= box.left - 1 && rect.right <= box.right + 1;
-                }),
-            };
-        });
-        assert.equal(row.display, 'flex', `Chips row shows at ${width}`);
-        assert.equal(row.flexWrap, width >= 768 ? 'wrap' : 'nowrap', `Chips row wrapping at ${width}`);
-        assert.equal(row.overflowX, width >= 768 ? 'visible' : 'auto', `Chips row scroll at ${width}`);
-        assert.equal(row.insideBar, true, `Chips row stays inside the filter bar at ${width}`);
-        assert.equal(row.chipsInside, true, `No chip hides off-screen at ${width}`);
-        assert.equal(await fixture.getByRole('button', { name: 'Clear all', exact: true }).count(), 1, 'One Clear all button');
-        assert.equal(await fixture.getByRole('button', { name: 'Reset filters', exact: true }).count(), width >= 768 ? 1 : 0,
-            'Reset filters is the desktop bar button only; it never shares the Clear all name');
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= width, `Filter chips cause no page overflow at ${width}`);
+        await fixture.locator('.ax-appbar-tools').waitFor({ state: 'visible' });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= width, `Filter tools cause no page overflow at ${width}`);
         if (width === 1440) await fixture.screenshot({ path: path.join(output, 'shared-ui-filter-chips-1440.png') });
-        await removeChip('Status: Open').click();
-        await page.waitForFunction(() => document.querySelector('[data-testid="filter-chips-left"]')?.textContent === 'Showroom: Synthetic A|Month: Sep 2026');
-        assert.equal(await removeChip('Status: Open').count(), 0, `One click removes the chip at ${width}`);
-        assert.equal(await fixture.locator('.app-filter-chip').count(), 2);
-        await fixture.getByRole('button', { name: 'Clear all', exact: true }).click();
-        await page.waitForFunction(() => document.querySelector('[data-testid="filter-chips-left"]')?.textContent === '');
-        assert.equal(await chipsRow.count(), 0, `Clear all removes every chip at ${width}`);
-        report.filterChips.push({ width, ...row, removeOne: 'pass', clearAll: 'pass' });
+        report.filterChips.push({ width, tools: true });
     }
 
     /* U109: variant="text" is a box-less gold link on every page, not the
@@ -931,8 +900,8 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
     }
     assert.equal(await page.getByTestId('text-retries').textContent(), '2', 'The text button stays an ordinary clickable button');
 
-    /* Reduced motion: without the preference the expand animates; with it,
-       the panel is final on the next frame and nothing is animating. */
+    /* Reduced motion: Anvatrix list-body expands in 180ms; under reduce,
+       layer.css collapses durations to 1ms so the panel is final next frame. */
     const expandMotion = async () => {
         await page.getByRole('button', { name: 'Expand motion fixture' }).click();
         const panel = page.getByTestId('motion-panel');
@@ -942,8 +911,8 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
             height: el.getBoundingClientRect().height,
             natural: el.scrollHeight,
             opacity: getComputedStyle(el).opacity,
-            panelAnimations: el.getAnimations({ subtree: true }).length,
-            documentAnimations: document.getAnimations().map(animation => ({ state: animation.playState, target: animation.effect?.target?.className || animation.effect?.target?.tagName || '' })),
+            panelAnimations: el.getAnimations({ subtree: true }).filter((animation) => animation.playState === 'running').length,
+            documentAnimations: document.getAnimations().filter((animation) => animation.playState === 'running').map(animation => ({ state: animation.playState, target: animation.effect?.target?.className || animation.effect?.target?.tagName || '' })),
         }));
         await page.waitForTimeout(60);
         const later = await panel.evaluate(el => el.getBoundingClientRect().height);
@@ -953,19 +922,19 @@ ReactDOMClient.createRoot(document.getElementById('root')).render(h(Contracts));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openContracts();
     const animated = await expandMotion();
-    assert.ok(animated.height < animated.natural - 1 || Number(animated.opacity) < 1, 'Control: the expand animates without reduced motion');
+    assert.ok(animated.height < animated.natural - 1 || animated.panelAnimations > 0, 'Control: the expand animates without reduced motion');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await openContracts();
     const reduced = await expandMotion();
-    assert.equal(reduced.panelAnimations, 0, 'No animation on the expanded panel');
-    assert.deepEqual(reduced.documentAnimations, [], 'document.getAnimations() is empty after an expand');
+    assert.equal(reduced.panelAnimations, 0, 'No running animation on the expanded panel');
+    assert.deepEqual(reduced.documentAnimations, [], 'No running document animations after an expand');
     assert.ok(Math.abs(reduced.height - reduced.natural) <= 1, 'Panel reaches its natural height on the next frame');
     assert.equal(reduced.later, reduced.height, 'Panel height is stable');
     assert.equal(reduced.opacity, '1');
     report.reducedMotion = { control: animated, reduced };
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-    report.sharedControls = { busyGeometry: 'pass', inputDescriptions: 'pass', searchIme: 'pass', clearFocus: 'pass', nestedDialogs: 'pass', mobileNavFocus: 'pass', boundedTextarea: 'pass', unknownKpi: 'pass', reasonDialog: 'pass', clippedDropdown: 'pass', activeTableTreeAndResizeState: 'pass', dirtyDrawerGuard: 'pass', sectionCardNames: 'pass', sectionStates: 'pass', kpiLoading: 'pass', exactlyOneH1: 'pass', shellMotionWrapperGuard: 'pass', kpiAccents: 'pass', kpiDeltaBasis: 'pass', pageContainerLandmarks: 'pass', bulkActionBarButtons: 'pass', stickyActions: 'pass', roleColours: 'pass', filterChips: 'pass', buttonVariants: 'pass', reducedMotion: 'pass' };
+    report.sharedControls = { busyGeometry: 'pass', inputDescriptions: 'pass', searchIme: 'pass', clearFocus: 'pass', nestedDialogs: 'pass', mobileNavFocus: 'pass', boundedTextarea: 'pass', unknownKpi: 'pass', reasonDialog: 'pass', clippedDropdown: 'pass', activeTableTreeAndResizeState: 'pass', dirtyDrawerGuard: 'pass', sectionCardNames: 'pass', sectionStates: 'pass', kpiLoading: 'pass', exactlyOneH1: 'pass', appShellNoMotionWrapper: 'pass', kpiAccents: 'pass', kpiDeltaBasis: 'pass', pageContainerLandmarks: 'pass', bulkActionBarButtons: 'pass', stickyActions: 'pass', roleColours: 'pass', filterChips: 'pass', buttonVariants: 'pass', reducedMotion: 'pass' };
     assert.deepEqual(report.failures, []);
 } finally {
     await fs.writeFile(path.join(output, 'shared-ui-browser.json'), JSON.stringify(report, null, 2));

@@ -32,10 +32,11 @@ const readRoster = (sql, params) => {
     return rows;
 };
 
-const fakeDatabase = (calls) => async (sql, params = []) => {
+const fakeDatabase = (calls, { sellsColumn = false } = {}) => async (sql, params = []) => {
     calls.push({ sql, params });
     const text = String(sql).trim();
     if (/^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i.test(text)) return { rows: [] };
+    if (/information_schema\.columns/i.test(text)) return { rows: sellsColumn ? [{ '?column?': 1 }] : [] };
     if (/FROM core\.v_active_branches/i.test(text)) return { rows: readRoster(text, params) };
     if (/FROM core\.branches WHERE id = \$1 AND UPPER\(code\) = UPPER\(\$2\)/i.test(text)) {
         return { rows: ROSTER.filter((row) => row.id === Number(params[0]) && row.code === String(params[1]).toUpperCase()).map(({ id }) => ({ id })) };
@@ -55,11 +56,11 @@ const fakeDatabase = (calls) => async (sql, params = []) => {
     throw new Error(`Unexpected SQL reached the roster fixture: ${text.slice(0, 80)}`);
 };
 
-const withFakeDatabase = async (work) => {
+const withFakeDatabase = async (work, options) => {
     const calls = [];
     const originalQuery = pool.query;
     const originalConnect = pool.connect;
-    const query = fakeDatabase(calls);
+    const query = fakeDatabase(calls, options);
     pool.query = query;
     pool.connect = async () => ({ query, release: () => {} });
     try { await work(calls); } finally {
@@ -83,6 +84,8 @@ test('branch lookup reads the canonical roster and filters is_active = TRUE in e
         assert.equal(reads.length, 4);
         for (const { sql } of reads) {
             assert.match(sql, /FROM core\.v_active_branches\s+WHERE is_active = TRUE\b/);
+            assert.match(sql, /active_since::text/);
+            assert.doesNotMatch(sql, /sells/);
             assert.doesNotMatch(sql, /WHERE TRUE\b/);
             assert.doesNotMatch(sql, /FROM (core\.)?branches\b/);
             assert.match(sql, /ORDER BY name ASC/);
@@ -92,6 +95,15 @@ test('branch lookup reads the canonical roster and filters is_active = TRUE in e
         assert.match(reads[3].sql, /AND 1=0/);
         assert.deepEqual(reads[3].params, []);
     });
+});
+
+test('the showroom lookup names a warehouse once sells exists', async () => {
+    await withFakeDatabase(async (calls) => {
+        await listAllBranches();
+        const [rosterRead] = rosterCalls(calls);
+        assert.match(rosterRead.sql, /active_since::text/);
+        assert.match(rosterRead.sql, /SELECT br\.sells FROM core\.branches br/);
+    }, { sellsColumn: true });
 });
 
 test('new staff cannot be assigned to an inactive showroom by id or code', async () => {

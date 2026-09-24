@@ -21,7 +21,7 @@ const ADMIN_ROLES = new Set(['super_admin', 'admin']);
    the non-login hr.staff roster and became real login accounts with a
    manager's rights. Their incentive still pays under staff_class
    'floor_manager' — see computeStaffPayout's roster query. */
-const EMP_ROLES   = new Set(['branch_manager', 'manager', 'floor_manager', 'user', 'inventory']);
+const EMP_ROLES   = new Set(['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory']);
 const ROLE_DISPLAY = {
     super_admin:    'Super Admin',
     admin:          'Admin',
@@ -30,6 +30,7 @@ const ROLE_DISPLAY = {
     floor_manager:  'Floor Manager',
     inventory:      'Inventory',
     user:           'User',
+    greeter:        'Greeter',
 };
 
 const validRole = (r) => ADMIN_ROLES.has(r) || EMP_ROLES.has(r);
@@ -63,14 +64,14 @@ const validRole = (r) => ADMIN_ROLES.has(r) || EMP_ROLES.has(r);
 
    Role strings are NEVER renamed — they feed staff incentive payout maths. */
 export const ACCOUNT_ROLES = Object.freeze([
-    'super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'inventory', 'vendor',
+    'super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor',
 ]);
 export const ACCOUNT_CREATE_LADDER = Object.freeze({
-    super_admin:    Object.freeze(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'inventory', 'vendor']),
-    admin:          Object.freeze(['branch_manager', 'manager', 'floor_manager', 'user', 'inventory', 'vendor']),
-    branch_manager: Object.freeze(['manager', 'floor_manager', 'user']),
-    manager:        Object.freeze(['floor_manager', 'user']),
-    floor_manager:  Object.freeze(['user']),
+    super_admin:    Object.freeze(['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor']),
+    admin:          Object.freeze(['branch_manager', 'manager', 'floor_manager', 'user', 'greeter', 'inventory', 'vendor']),
+    branch_manager: Object.freeze(['manager', 'floor_manager', 'user', 'greeter']),
+    manager:        Object.freeze(['floor_manager', 'user', 'greeter']),
+    floor_manager:  Object.freeze(['user', 'greeter']),
 });
 /* The showroom rungs this decision added. DERIVED from the ladder, so the two
    can never drift apart. 'user', 'inventory' and 'vendor' create nobody. */
@@ -93,7 +94,7 @@ export const SHOWROOM_ACCOUNT_CREATOR_ROLES = Object.freeze(new Set(
    DERIVED from the ladder, never hand-written, so it cannot drift from the
    three lists that already exist: the rungs that may create, plus everything
    those rungs may create. Today that is exactly branch_manager, manager,
-   floor_manager and user; if the owner ever moves a rung, this moves with it. */
+   floor_manager, user and greeter; if the owner ever moves a rung, this moves with it. */
 export const SHOWROOM_ACCOUNT_ROLES = Object.freeze(new Set([
     ...SHOWROOM_ACCOUNT_CREATOR_ROLES,
     ...[...SHOWROOM_ACCOUNT_CREATOR_ROLES].flatMap((role) => ACCOUNT_CREATE_LADDER[role]),
@@ -125,6 +126,24 @@ const validateNewAssignments = async (branchIds, currentIds = [], client = pool)
     const active = new Set(rows.map((row) => Number(row.id)));
     if (added.some((id) => !active.has(id))) {
         throw Object.assign(new Error('Choose new showroom assignments from the active roster.'), { status: 422 });
+    }
+};
+
+/* A greeter's one branch is the floor they open. A warehouse, or a showroom
+   that has not started trading, leaves that screen with no showroom. */
+const assertGreeterShowroom = async (branchIds, client = pool) => {
+    if (branchIds.length !== 1) return;
+    const { rows } = await client.query(
+        `SELECT id
+           FROM core.v_active_branches
+          WHERE id = $1
+            AND is_active = TRUE
+            AND sells = TRUE
+            AND active_since IS NOT NULL
+            AND active_since <= (NOW() AT TIME ZONE 'Asia/Kolkata')::date`,
+        [branchIds[0]]);
+    if (!rows.length) {
+        throw Object.assign(new Error('A greeter belongs to one showroom that is open for customers.'), { status: 422 });
     }
 };
 
@@ -321,6 +340,7 @@ const validateUserInput = (data, { isUpdate = false } = {}) => {
         if (!data.emp_code || !String(data.emp_code).trim()) errors.push('Employee Code is required for this role.');
         const bs = normaliseBranchIds(data);
         if (!bs.length) errors.push('At least one branch is required for this role.');
+        if (data.role === 'greeter' && bs.length !== 1) errors.push('A greeter belongs to one showroom.');
     }
     return errors;
 };
@@ -355,6 +375,7 @@ export const createUser = async (data, actor, audit = {}) => {
         throw Object.assign(new Error('This Employee Code already belongs to a Staff record. Remove it from Staff first.'), { status: 409 });
 
     if (EMP_ROLES.has(data.role)) await validateNewAssignments(normaliseBranchIds(data));
+    if (data.role === 'greeter') await assertGreeterShowroom(normaliseBranchIds(data));
 
     const hash = await bcrypt.hash(data.password, 12);
 
@@ -457,6 +478,7 @@ export const updateUser = async (accountType, id, data, actor, audit = {}, { ass
         const currentIds = before.branch_ids?.length ? before.branch_ids
             : before.branch_id ? [before.branch_id] : [];
         await validateNewAssignments(branchIds, currentIds, client);
+        if (data.role === 'greeter') await assertGreeterShowroom(branchIds, client);
         const primary   = branchIds[0] || null;
         const { rows } = await client.query(
             `UPDATE employees SET
@@ -477,6 +499,7 @@ export const updateUser = async (accountType, id, data, actor, audit = {}, { ass
              data.is_active, passwordHash, employeeId],
         );
         if (!rows.length) return null;
+        await rememberFloorPointer(client, employeeId, rows[0].full_name, rows[0].emp_code);
         await writeEntityChangeTx(client, { entityType: 'employee', entityId: employeeId,
             action: changeAction(before, rows[0]), actor, before, after: rows[0],
             passwordChanged: Boolean(passwordHash), reason: audit.reason, sourceRef: audit.sourceRef });
@@ -851,4 +874,25 @@ export const accountActivity = async ({ status = 'logged_in', from, to, q = '', 
 /* normaliseBranchIds is exported so org.controller's branch-subset check reads
    a creation's requested showrooms through the SAME parser the write uses —
    legacy `branch_id` and `branch_ids` alike (owner decision, sixteenth batch). */
+/* The floor pointer stores the name from the last walking. A rename while
+   that person is still an active RSO at the showroom keeps the stored name
+   current, so a later departure does not jump the wheel back to the old
+   spelling. A showroom they have already left keeps the name it had. Skipped
+   when the floor tables are not there yet, so an account edit still saves. */
+export const rememberFloorPointer = async (client, employeeId, name, empCode) => {
+    const found = await client.query(`SELECT to_regclass('crm.floor_rotation') AS rel`);
+    if (!found.rows[0]?.rel) return;
+    await client.query(
+        `UPDATE crm.floor_rotation AS r
+            SET last_full_name = $2, last_emp_code = $3, updated_at = NOW()
+           FROM hr.employees AS e
+          WHERE r.last_employee_id = $1
+            AND e.id = r.last_employee_id
+            AND e.is_active = TRUE
+            AND e.role = 'user'
+            AND r.branch_id = ANY(e.branch_ids)
+            AND (r.last_full_name IS DISTINCT FROM $2 OR r.last_emp_code IS DISTINCT FROM $3)`,
+        [employeeId, name, empCode]);
+};
+
 export { ROLE_DISPLAY, ADMIN_ROLES, EMP_ROLES, normaliseBranchIds };

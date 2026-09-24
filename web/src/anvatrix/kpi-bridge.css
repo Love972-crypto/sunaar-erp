@@ -1,0 +1,157 @@
+/* --- bridged from components/shared/kpi.css --- */
+/* One quiet metric surface.
+   Pearl & Platinum (14-Sep-2026): accents are semantic. neutral is the
+   default platinum ink chip for totals, counts and averages; success,
+   warning, danger and info are state colours for KPIs that ARE a state.
+   KpiCard resolves the legacy accent names to these classes (violet/indigo
+   → neutral, emerald/teal → success, blue/cyan → info, amber → warning,
+   rose → danger). The legacy class names stay listed beside their semantic
+   class so any raw markup still using them renders identically. */
+.kpi {
+    --kpi-accent: var(--ink-muted);
+    --kpi-tint: var(--surface-sunken);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: calc(var(--space-24) + var(--space-4));
+    padding: var(--card-pad-sm);
+    border-radius: var(--r-card);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+    isolation: isolate;
+}
+.kpi__bar { display: none; }
+.kpi__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+/* The optional right-hand state slot KpiCard renders (`status`): it always sits
+   at the end of the head row and never widens the card. Generic since
+   DESIGN-R2-G1-FU8; dashboard.css only adds what the .dbx cards need on top. */
+.kpi__status {
+    display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline-start: auto;
+}
+.kpi__label {
+    font-family: var(--font-sans); font-size: var(--fs-caption); font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-label); text-transform: uppercase; color: var(--ink-muted);
+    min-width: 0; overflow-wrap: anywhere;
+}
+.kpi__icon {
+    display: grid; place-items: center; width: var(--space-8); height: var(--space-8); flex: 0 0 auto;
+    border-radius: var(--radius-md); color: var(--kpi-accent); background: var(--kpi-tint);
+}
+.kpi__icon svg { width: var(--space-4); height: var(--space-4); }
+.kpi__value {
+    font-family: var(--font-sans); font-size: var(--fs-kpi); font-weight: var(--font-weight-heading);
+    line-height: var(--line-height-tight); letter-spacing: var(--ls-normal); color: var(--ink);
+    font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+/* A headline that is NOT a figure but the reason there is none ("No data",
+   "No observed sales", "Not available"): quiet muted body text, never the
+   35px bold figure style (KpiCard `missing`, design canvas .na,
+   D-Main-Dashboard-mobile-39-9). The selector is deliberately (0,3,0) so it
+   outranks the value modifiers below whatever their order: `.kpi--compact
+   .kpi__value` sets its own font-size and `.kpi--value-danger/-muted` their own
+   colour, and a card can carry a modifier AND a missing headline (Customer 360
+   passes kpi--compact ten times). */
+.kpi .kpi__value.kpi__value--missing {
+    font-size: var(--fs-md);
+    font-weight: var(--font-weight-body);
+    color: var(--ink-muted);
+    /* A reason is words, so it wraps between words. Only a figure keeps
+       `anywhere` above, which no long grouped number may overflow. Without
+       this, "Unavailable" broke mid-word in a 360px KPI (CLEANUP-R2-G3-FU3). */
+    overflow-wrap: break-word;
+}
+.kpi__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-top: auto; }
+.kpi__sub { font-size: var(--fs-caption); line-height: var(--line-height-body); color: var(--ink-muted); overflow-wrap: anywhere; }
+/* DESIGN-R4-G3-FU1 (OQ-18): a sub that states scope, an as-of time or a source
+   is provenance, so it wears the same ice tone SectionCard's sub does. An
+   ordering or a rule stays muted. */
+.kpi__sub--provenance { color: var(--brand-ink); }
+.kpi-delta {
+    display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-md); font-size: var(--fs-caption); font-weight: var(--font-weight-label);
+    font-variant-numeric: tabular-nums; white-space: normal; max-width: 100%; min-width: 0; overflow-wrap: anywhere;
+}
+.kpi-delta[title] { cursor: help; }
+.kpi-delta__arrow { font-size: var(--fs-2xs); line-height: var(--line-height-ui); }
+.kpi-delta--up { color: var(--success); background: var(--success-soft); }
+.kpi-delta--down { color: var(--danger); background: var(--danger-soft); }
+.kpi-delta--flat { color: var(--ink-muted); background: var(--surface-sunken); }
+.kpi--neutral, .kpi--violet, .kpi--indigo { --kpi-accent: var(--ink-muted); --kpi-tint: var(--surface-sunken); }
+.kpi--success, .kpi--emerald, .kpi--teal { --kpi-accent: var(--success); --kpi-tint: var(--success-soft); }
+.kpi--info, .kpi--blue, .kpi--cyan { --kpi-accent: var(--brand-ink); --kpi-tint: var(--brand-soft); }
+.kpi--warning, .kpi--amber { --kpi-accent: var(--warning); --kpi-tint: var(--warning-soft); }
+.kpi--danger, .kpi--rose { --kpi-accent: var(--danger); --kpi-tint: var(--danger-soft); }
+/* Value modifiers, passed through KpiCard's className
+   (D-Customer-360-profile-web-4): compact keeps dates and full rupee amounts
+   on one line in a four-up strip; value-danger marks a figure that is itself
+   a problem (overdue work); value-muted marks a value that is not a figure
+   ("Unavailable"). */
+.kpi--compact .kpi__value { font-size: var(--fs-2xl); }
+.kpi--value-danger .kpi__value { color: var(--danger); }
+.kpi--value-muted .kpi__value { color: var(--ink-muted); }
+.kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-kpi-min)), 1fr)); gap: var(--grid-gap); }
+/* KpiCard loading: the label and icon stay; the value and sub-line are
+   placeholders sized in em of their own type scale, so a loading card keeps
+   the height of a loaded one and the strip never jumps when data arrives. */
+.kpi.is-loading { pointer-events: none; }
+.kpi__sk {
+    display: block; max-width: 100%;
+    border-radius: var(--radius-md); background: var(--surface-sunken);
+    animation: kpi-sk var(--duration-slow) var(--ease-standard) infinite alternate;
+}
+.kpi__sk--label { width: 45%; height: 1em; font-size: var(--fs-caption); }
+.kpi__sk--value { width: 60%; height: calc(1em * var(--line-height-tight)); }
+.kpi__sk--sub { width: 40%; height: 1.25em; font-size: var(--fs-caption); }
+@keyframes kpi-sk { to { background: var(--surface-hover); } }
+@media (max-width: 767px) { .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); } }
+@media (max-width: 359px) { .kpi-strip { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .kpi__sk { animation: none; } }
+
+/* SelectableKpi (U112): a KpiCard that is also a control — a filter tile, a
+   tab or a drill link. The KpiCard inside stays the master card; the wrapper
+   only adds interactivity. Selection is subtle: a stronger border plus a
+   gold inset bar. Promoted from the vendor pages' .vnx-kpibtn. */
+.kpi-select {
+    display: block;
+    width: 100%;
+    min-width: var(--space-0);
+    padding: var(--space-0);
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    border-radius: var(--r-card);
+    font-family: var(--font-sans);
+}
+.kpi-select .kpi { height: 100%; }
+.kpi-select:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--brand);
+    outline-offset: calc(var(--app-border-width) * 3);
+}
+/* D-tokens-7: a selected tile is the canvas selection — an ice fill with an ink
+   bar, never gold. This was scoped to .vnx in vendors-pages.css while kpi.css
+   still painted the gold bar; the shared recipe now carries it, so that
+   override is gone (D-tokens-18 leaves no --color-accent here). */
+.kpi-select.is-on .kpi {
+    background: var(--surface-selected);
+    border-color: var(--border-strong);
+    box-shadow:
+        inset calc(var(--app-border-width) * 3) 0 0 var(--ink),
+        var(--shadow-card);
+}
+.kpi-select:disabled,
+.kpi-select.is-disabled { cursor: not-allowed; }
+.kpi-select:disabled .kpi,
+.kpi-select.is-disabled .kpi {
+    background: var(--surface-hover);
+    box-shadow: none;
+}

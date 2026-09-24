@@ -1,0 +1,25 @@
+/* Advance Orders list — command page already has gap in layer.css when
+   classed .aox-command-page; list/ageing wrappers used marginTop crutches
+   and nested title / muted / Banner / list miss that gap. */
+.aox-command-page > #aox-results,
+.aox-command-page > #aox-ageing {
+    margin-top: 0;
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Vendor portal Advance Orders — bare Surface; Tools / tabs flush on
+   the queue panel, and title / muted / Banner / list flush inside it. */
+.vendor-advance-orders {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+#vendor-advance-panel {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}

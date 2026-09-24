@@ -1,4 +1,4 @@
-import { stockReport, stockContext, stockReadDb as db, stockTradingSql } from './stockReadContext.service.js';
+﻿import { stockReport, stockContext, stockReadDb as db, stockTradingSql } from './stockReadContext.service.js';
 import { stockNumericSql, stockSumSql } from './stockReporting.rules.js';
 
 const MAIN = new Set(['gold-plain', 'diamond-jewellery', 'pjws', 'others']);
@@ -92,10 +92,16 @@ export const readCategoryNormGrid = stockReport(async ({ main_category: main, no
     if (has('inventory.stock_norm_slabs', ['id', 'product_id', 'avg_weight'])
         && has(normTable, ['slab_id', 'branch_id', 'norm_pcs', ...(type === 'mfg_type' ? ['mfg_type_id'] : [])])) {
         const parentIds = allProducts.filter(product => product.norm_type === 'product' && product.is_active === true && product.parent_product_id == null).map(product => product.id);
+        /* Product AUTO NORM = Σ(norm_pcs × avg_weight) over complete pairs only.
+           Mirrors categoryProductAutoNorm / product-editor NORM WEIGHT: skip a
+           slab that lacks pcs or usable avg; do not wipe siblings. Null only
+           when zero complete pairs exist (SUM FILTER yields NULL). No invented
+           grams. MFG keeps the stricter every-slab rule below. */
         const query = type === 'product'
-            ? `SELECT s.product_id AS product_id,b.branch_id, CASE WHEN COUNT(v.norm_pcs)<>COUNT(*) OR COUNT(s.avg_weight)<>COUNT(*)
-                OR BOOL_OR(v.norm_pcs<0 OR s.avg_weight<0 OR s.avg_weight::text IN ('NaN','Infinity','-Infinity'))
-                THEN NULL ELSE SUM(v.norm_pcs::numeric*s.avg_weight)::text END AS auto_norm
+            ? `SELECT s.product_id AS product_id,b.branch_id,
+                SUM(v.norm_pcs::numeric*s.avg_weight) FILTER (WHERE v.norm_pcs IS NOT NULL AND s.avg_weight IS NOT NULL
+                    AND v.norm_pcs>=0 AND s.avg_weight>=0
+                    AND s.avg_weight::text NOT IN ('NaN','Infinity','-Infinity'))::text AS auto_norm
                 FROM inventory.stock_norm_slabs s CROSS JOIN UNNEST($2::integer[]) b(branch_id)
                 LEFT JOIN inventory.stock_norm_values v ON v.slab_id=s.id AND v.branch_id=b.branch_id
                 WHERE s.product_id=ANY($1::integer[]) GROUP BY s.product_id,b.branch_id`

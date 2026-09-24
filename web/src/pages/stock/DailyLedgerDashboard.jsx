@@ -2,68 +2,25 @@
    Daily Stock Movement Ledger — Dashboard
    Route: /stock/daily-ledger (super_admin)
 
-   IA (owner mandate): decision numbers first (Opening / In / Out /
-   Unexplained / Closing KpiCards), then the day's movement detail (one
-   compact table — the ledger equation made visible), then per-showroom
-   expandable rows with the category breakdown + TOTAL footer, then the
-   anomalies card.
-
-   States (W5-08): the shared api client (401 → sign-in), a KPI- and
-   table-shaped skeleton on first load, one inline error with Retry (no
-   toast), "Ledger computed … IST" freshness, and a stale note when a
-   background refresh fails. Missing figures render "No data" / "—",
-   never 0. Arrivals split into verified inward and unverified arrivals
-   when receipt verification is available (RCPT-24); styles live only in
-   styles/daily-ledger.css.
-
-   Roster coverage (W5-08 / U096): the response compares the date's build
-   with the active roster. A roster showroom open on the date but missing
-   from the build gets a "Built for X of Y showrooms · missing: CODES"
-   notice above the totals, a "No data for this date" row in Showroom
-   Movement (never zeros) and a "no data" entry in the Showroom dropdown,
-   which is built from branch_options. A showroom that opens later is not
-   expected, so it never raises the notice.
+   Anvatrix Surface: FieldGrid filters, Stat totals, RecordList movement
+   and showroom rows (warehouses tagged), Pager at 50. Missing figures
+   render as words, never 0. Same /stock/daily-ledger API and export.
    ─────────────────────────────────────────────────────────────────────── */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { motion } from 'framer-motion';
 
 import { api } from '../../api/client.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
-import {
-    IconBox,
-    IconClock,
-    IconDownload,
-    IconInfo,
-    IconLayers,
-    IconRefresh,
-    IconReports,
-    IconTrendUp,
-    IconTruck,
-} from '../../components/ui/Icons.jsx';
-import {
-    AppButton,
-    AppDataTable,
-    AppDatePicker,
-    AppDropdown,
-    AppFilterBar,
-    AppPagination,
-    AppSearchBar,
-    EntityEmptyState,
-    KpiCard,
-    MobileDataCard,
-    PageContainer,
-    SectionCard as Section,
-} from '../../components/shared/index.js';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
-import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { Surface, PageHeader, Tools } from '../../anvatrix/Chrome.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Banner, EmptyState, Pager, RecordList, SkeletonRows, Stat } from '../../anvatrix/Data.jsx';
+import { MISSING, formatDate } from '../../anvatrix/format.js';
 import { fullN, prettyDate } from '../../utils/numberFormat.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
-import { CAT_META, CAT_ORDER, LedgerBranchRow, ReconPill, STAGGER_ITEM_VARIANTS } from './ledger/LedgerBranchRow.jsx';
+import { CAT_META, CAT_ORDER } from './ledger/ledgerCats.js';
 import { LedgerAnomaliesCard } from './ledger/LedgerAnomaliesCard.jsx';
-import '../../styles/stock-pages.css';
-import '../../styles/daily-ledger.css';
 
 /* ─── Local helpers ───────────────────────────────────────────────────── */
 
@@ -87,12 +44,28 @@ const todayIST_YMD = () => istYmd(0);
 
 /* A figure is known only when the ledger reported a finite number. */
 const known = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
-const NOT_REPORTED = 'Not reported by the ledger for this date';
 const LOAD_FALLBACK = 'Could not load the daily ledger.';
 
 const fmtN  = (v) => fullN(v, 0);
 const fmtWt = (v) => fullN(v, 3);
 const sumKnown = (...values) => (values.every(known) ? values.reduce((sum, v) => sum + Number(v), 0) : null);
+
+/** Status words beside RecordList meta — token color only for danger/success/warning/info. */
+const statusMeta = (label, tone) => {
+    if (!label) return null;
+    const color = tone === 'danger' ? 'var(--danger)'
+        : tone === 'success' ? 'var(--success)'
+            : tone === 'warning' ? 'var(--warning)'
+                : tone === 'info' ? 'var(--info)'
+                    : undefined;
+    return <span className="ax-list-meta" style={color ? { color } : undefined}>{label}</span>;
+};
+const withStatus = (base, status) => (
+    <>
+        {base}
+        {status ? <>{base ? ' · ' : ''}{status}</> : null}
+    </>
+);
 
 const IST_PARTS = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
@@ -128,24 +101,6 @@ const MAIN_CATEGORY_OPTIONS = [
     ...CAT_ORDER.map((slug) => ({ value: slug, label: CAT_META[slug].label })),
 ];
 
-const KPI_DEFS = [
-    { key: 'open',  label: 'Opening Pcs',     icon: <IconBox size={16} />,     accent: 'neutral' },
-    { key: 'in',    label: 'Inflows',         icon: <IconTrendUp size={16} />, accent: 'neutral' },
-    { key: 'out',   label: 'Outflows',        icon: <IconTruck size={16} />,   accent: 'neutral' },
-    { key: 'unk',   label: 'Unexplained Out', icon: <IconLayers size={16} />,  accent: 'danger' },
-    { key: 'close', label: 'Closing Pcs',     icon: <IconReports size={16} />, accent: 'neutral' },
-];
-
-const FLOW_SKELETON_ROWS = 7;
-const BRANCH_SKELETON_ROWS = 5;
-
-/* "—" with a screen-reader explanation for a figure the ledger did not report. */
-const Unreported = () => (
-    <span className="ledger-unreported" title={NOT_REPORTED}>
-        —<span className="sr-only"> not reported</span>
-    </span>
-);
-
 /* ─── Roster coverage (W5-08 / U096) ──────────────────────────────────── */
 const NO_DATA = 'No data for this date';
 const NO_DATA_REASON = 'The ledger build has no rows for this showroom';
@@ -168,6 +123,7 @@ const branchOptionOf = (b) => {
     return {
         value: String(b._branch_id),
         closed,
+        no_data: b.no_data === true,
         label: closed ? `${base} · ${CLOSED_SHOWROOM_LABEL}` : (b.no_data ? `${base} · no data` : base),
     };
 };
@@ -178,33 +134,6 @@ const coverageNotice = (coverage) => {
     if (!coverage || coverage.complete !== false) return null;
     const codes = (coverage.missingShowrooms || []).map((m) => m.code || `Showroom ${m.id}`).join(', ');
     return `Built for ${fullN(coverage.coveredShowrooms, 0)} of ${fullN(coverage.eligibleShowrooms, 0)} showrooms · missing: ${codes}`;
-};
-
-/* A roster showroom open on the date that the build missed: no figures at
-   all, never zeros, and nothing to expand. The visible line is only the key
-   phrase, so it fits a 360px phone uncut; the reason stays in the tooltip
-   and is read out to screen readers (the coverage notice above also names
-   the missing showrooms). */
-const NoDataBranchRow = ({ row }) => {
-    const code = String(row?.branch_code || '').trim() || '—';
-    const name = String(row?.branch_name || code);
-    return (
-        <motion.article className="ledger-row" variants={STAGGER_ITEM_VARIANTS} role="listitem" data-no-data="true">
-            <div className="ledger-row__head ledger-row__head--total">
-                <span className="ledger-row__code">{code}</span>
-                <span className="ledger-row__main">
-                    <strong title={name}>{name}</strong>
-                    <span title={NO_DATA_REASON} data-no-data-line>
-                        {NO_DATA}<span className="sr-only"> · {NO_DATA_REASON.toLowerCase()}</span>
-                    </span>
-                </span>
-                <span className="ledger-row__recon">
-                    <span className="ledger-recon-pill is-unknown" title={NO_DATA}>NO DATA</span>
-                </span>
-                <span className="ledger-row__chev" aria-hidden />
-            </div>
-        </motion.article>
-    );
 };
 
 /* ─── Verified inward drill (RCPT-24) ─────────────────────────────────── */
@@ -237,81 +166,63 @@ const VerifiedInwardDrill = ({ date, branchFilter, mainCatFilter }) => {
     const rows = unavailable ? [] : (drillQ.data?.rows || []);
     const pageCount = Math.max(1, Math.ceil(rows.length / PAGINATION_PAGE_SIZE));
     const shownRows = rows.slice((page - 1) * PAGINATION_PAGE_SIZE, page * PAGINATION_PAGE_SIZE);
+    const items = shownRows.map((row) => ({
+        id: `${row._tag_id}-${row.to_branch_id}-${row.main_category}`,
+        title: String(row._tag_id || MISSING.noData),
+        meta: row.to_branch_code
+            ? `${row.to_branch_code} · ${row.to_branch_name || ''}`.trim()
+            : MISSING.noData,
+        figure: known(row.net_weight) ? `${fmtWt(row.net_weight)} g` : MISSING.noData,
+        facts: [
+            { k: 'Category', v: CAT_META[row.main_category]?.label || row.main_category || MISSING.noData },
+            { k: 'Receipt', v: row.receipt_reference || MISSING.noData },
+            { k: 'Proof snapshot', v: row.proof_snapshot_date ? prettyDate(row.proof_snapshot_date) : MISSING.noData },
+        ],
+    }));
 
-    const columns = [
-        { key: 'tag', header: 'Tag', render: (row) => <span className="ledger-drill__tag">{row._tag_id}</span> },
-        {
-            key: 'showroom',
-            header: 'Showroom',
-            render: (row) => (row.to_branch_code ? `${row.to_branch_code} · ${row.to_branch_name || ''}`.trim() : '—'),
-        },
-        { key: 'category', header: 'Category', render: (row) => CAT_META[row.main_category]?.label || row.main_category || '—' },
-        { key: 'receipt', header: 'Receipt', render: (row) => row.receipt_reference || '—' },
-        {
-            key: 'proof',
-            header: 'Proof snapshot',
-            render: (row) => (row.proof_snapshot_date ? prettyDate(row.proof_snapshot_date) : '—'),
-        },
-        {
-            key: 'weight',
-            header: 'Net wt',
-            align: 'right',
-            render: (row) => (known(row.net_weight) ? `${fmtWt(row.net_weight)} g` : <Unreported />),
-        },
-    ];
-
+    if (unavailable) {
+        return (
+            <Banner
+                tone="warning"
+                title="Receipt verification unavailable"
+                body="Verified inward tags cannot be listed for this ledger."
+            />
+        );
+    }
+    if (drillQ.error) {
+        return (
+            <Banner
+                tone="danger"
+                title="Could not load receipt tags"
+                body={String(drillQ.error.message || drillQ.error)}
+                action={<Button label="Retry" variant="ghost" onClick={() => drillQ.refetch()} />}
+            />
+        );
+    }
+    if (drillQ.loading && !drillQ.data) {
+        return <SkeletonRows count={3} />;
+    }
     return (
-        <div className="ledger-drill__panel" id="ledger-verified-drill" role="region" aria-label="Verified inward receipt tags">
-            {unavailable ? (
-                <p className="ledger-drill__caption" role="status">
-                    Receipt verification is unavailable, so verified inward tags cannot be listed.
-                </p>
-            ) : (
-                <>
-                    <AppDataTable
-                        caption="Verified inward receipt tags"
-                        columns={columns}
-                        rows={shownRows}
-                        getRowId={(row) => `${row._tag_id}-${row.to_branch_id}-${row.main_category}`}
-                        mobileCard={(row) => (
-                            <MobileDataCard
-                                title={row._tag_id}
-                                fields={columns.slice(1).map((column) => ({ label: column.header, value: column.render(row) }))}
-                            />
-                        )}
-                        density="compact"
-                        minRows={3}
-                        loading={drillQ.loading}
-                        refreshing={Boolean(drillQ.data && drillQ.isFetching)}
-                        error={drillQ.error}
-                        onRetry={() => drillQ.refetch()}
-                        emptyTitle="No verified inward tags"
-                        emptyMessage="No arrival in this scope has a reflected receipt reconciliation."
-                        pagination={rows.length > 0 ? {
-                            page,
-                            pageCount,
-                            totalRecords: rows.length,
-                            onChange: setPage,
-                            ariaLabel: 'Verified inward tag pagination',
-                        } : undefined}
-                    />
-                    {rows.length >= DRILL_LIMIT && (
-                        <p className="ledger-drill__caption">Showing the first {fullN(DRILL_LIMIT)} tags.</p>
-                    )}
-                </>
-            )}
+        <div className="ax-section" id="ledger-verified-drill" role="region" aria-label="Verified inward receipt tags">
+            <RecordList items={items} empty="No arrival in this scope has a reflected receipt reconciliation." />
+            {rows.length > 0 ? (
+                <Pager
+                    page={page}
+                    pages={pageCount}
+                    records={rows.length}
+                    recordLabel="Tags"
+                    onGo={setPage}
+                />
+            ) : null}
+            {rows.length >= DRILL_LIMIT ? (
+                <p className="ax-muted" style={{ marginTop: 'var(--space-2)' }}>Showing the first {fullN(DRILL_LIMIT)} tags.</p>
+            ) : null}
         </div>
     );
 };
 
 /* ─── Page ────────────────────────────────────────────────────────────── */
 export const DailyLedgerDashboard = () => {
-    usePageHeaderSet({
-        label: 'Stock',
-        title: 'Daily Stock Ledger',
-        tag: 'Per-branch × per-category open / inward / sale / return / transfer / close reconciliation.',
-    });
-
     /* Date persists in URL so deep links + back-button work. */
     const [searchParams, setSearchParams] = useSearchParams();
     const [date, setDate] = useState(searchParams.get('date') || yesterdayIST_YMD());
@@ -323,13 +234,6 @@ export const DailyLedgerDashboard = () => {
     const [drillOpen, setDrillOpen] = useState(false);
     const [knownBranches, setKnownBranches] = useState([]);
 
-    /* Per-branch expansion state — Map-style object keyed by branch id. */
-    const [openBranches, setOpenBranches] = useState({});
-    const toggleBranch = useCallback(
-        (key) => setOpenBranches((prev) => ({ ...prev, [key]: !prev[key] })),
-        [],
-    );
-
     /* Sync date back to URL (no history spam). */
     useEffect(() => {
         const sp = new URLSearchParams(searchParams);
@@ -339,10 +243,6 @@ export const DailyLedgerDashboard = () => {
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [date]);
-
-    /* Reset per-branch expansion whenever the date changes — different
-       day's row list means old keys are no longer meaningful. */
-    useEffect(() => { setOpenBranches({}); }, [date]);
 
     useEffect(() => {
         const timer = setTimeout(() => {
@@ -532,28 +432,25 @@ export const DailyLedgerDashboard = () => {
     /* Notice above the totals when the build missed expected showrooms. */
     const coverageText = coverageNotice(data?.coverage);
 
-    const activeFilters = [
-        selectedCategoryLabel && {
-            key: 'category',
-            label: `Category: ${selectedCategoryLabel}`,
-            onRemove: () => setMainCatFilter('all'),
-        },
-        selectedBranchLabel && {
-            key: 'branch',
-            label: `Showroom: ${selectedBranchLabel}`,
-            onRemove: () => setBranchFilter('all'),
-        },
-    ].filter(Boolean);
     const resetFilters = () => {
         setMainCatFilter('all');
         setBranchFilter('all');
     };
 
-    /* ─── The ledger equation, derived once for KPIs + movement table ─ */
+    const partText = (v) => (known(v) ? fmtN(v) : MISSING.noData);
+    const weightText = (v) => (known(v) ? `${fmtWt(v)} g` : 'weight not reported');
+
+    useEffect(() => {
+        if (busy || !data) return;
+        const pageCount = Number(data.total) > 0 ? Math.max(1, Number(data.pages) || 1) : 1;
+        const validPage = Math.min(Math.max(1, branchPage), pageCount);
+        if (validPage !== branchPage) setBranchPage(validPage);
+    }, [branchPage, busy, data]);
+
+    const isEmpty = !!data && known(data.branch_total) && Number(data.branch_total) === 0;
+
     const totals = data?.totals || null;
     const verificationAvailable = data?.receipt_verification?.available === true;
-    /* Any cell with more verified receipts than arrivals. A grand total can
-       hide a negative cell behind positive ones, so read the anomaly count. */
     const conflictCount = data?.anomalies?.arrival_verification_conflicts;
     const hasConflicts = known(conflictCount) && Number(conflictCount) > 0;
     const flows = useMemo(() => {
@@ -600,421 +497,208 @@ export const DailyLedgerDashboard = () => {
         };
     }, [totals, verificationAvailable, hasConflicts]);
 
-    const maxFlow = Math.max(1, ...flows.rows.filter((f) => known(f.pcs)).map((f) => Math.abs(f.pcs)));
-    const kpiValue = (v, prefix = '') => (known(v) ? `${prefix}${fmtN(v)}` : null);
-    const kpiTitle = (v) => (known(v) ? undefined : NOT_REPORTED);
-    const partText = (v) => (known(v) ? fmtN(v) : '—');
-    const weightText = (v) => (known(v) ? `${fmtWt(v)} g` : 'weight not reported');
+    const figureOrMissing = (v, fmt = fmtN) => (known(v) ? fmt(v) : undefined);
+    const missingFig = (v) => (known(v) ? undefined : MISSING.noData);
+    const MAIN_CATEGORY_SELECT = MAIN_CATEGORY_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
+    const branchSelect = branchOptions.map((o) => ({ value: o.value, label: o.label, meta: o.no_data ? 'No data' : (o.closed ? 'Closed' : undefined) }));
 
-    useEffect(() => {
-        if (busy || !data) return;
-        const pageCount = Number(data.total) > 0 ? Math.max(1, Number(data.pages) || 1) : 1;
-        const validPage = Math.min(Math.max(1, branchPage), pageCount);
-        if (validPage !== branchPage) setBranchPage(validPage);
-    }, [branchPage, busy, data]);
+    const flowItems = flows.rows.map((f) => ({
+        id: f.key,
+        title: f.label,
+        meta: withStatus(
+            f.hint || (f.dir === 'in' ? 'Inflow' : 'Outflow'),
+            f.conflict ? statusMeta('Verification mismatch', 'warning') : (f.risk ? statusMeta('Review', 'danger') : null),
+        ),
+        figure: known(f.pcs) ? `${f.dir === 'out' || f.pcs < 0 ? '−' : '+'}${fmtN(Math.abs(f.pcs))}` : MISSING.noData,
+        facts: [
+            { k: 'Pieces', v: known(f.pcs) ? fmtN(f.pcs) : MISSING.noData },
+            { k: 'Weight', v: known(f.wt) ? `${fmtWt(Math.abs(f.wt))} g` : MISSING.noData },
+        ],
+    }));
 
-    const isEmpty = !!data && known(data.branch_total) && Number(data.branch_total) === 0;
-
-    const kpiCards = firstLoad
-        ? KPI_DEFS.map((k) => <KpiCard key={k.key} loading accent={k.accent} icon={k.icon} label={k.label} />)
-        : [
-            <KpiCard
-                key="open" accent="neutral" icon={<IconBox size={16} />} label="Opening Pcs"
-                value={kpiValue(flows.open)} title={kpiTitle(flows.open)}
-                sub={`${weightText(totals?.open_net_weight)} at day start`}
-            />,
-            <KpiCard
-                key="in" accent="neutral" icon={<IconTrendUp size={16} />} label="Inflows"
-                value={kpiValue(flows.inSum, '+')} title={kpiTitle(flows.inSum)}
-                sub={verificationAvailable
-                    ? `verified ${partText(totals?.verified_inward_pcs)} · unverified ${partText(totals?.unverified_arrival_pcs)} · ret ${partText(totals?.customer_return_pcs)} · tin ${partText(totals?.transfer_in_pcs)}`
-                    : `arr ${partText(totals?.new_arrival_pcs)} · ret ${partText(totals?.customer_return_pcs)} · tin ${partText(totals?.transfer_in_pcs)}`}
-            />,
-            <KpiCard
-                key="out" accent="neutral" icon={<IconTruck size={16} />} label="Outflows"
-                value={kpiValue(flows.outSum, '−')} title={kpiTitle(flows.outSum)}
-                sub={`sale ${partText(totals?.sale_pcs)} · tout ${partText(totals?.transfer_out_pcs)} · unexp ${partText(totals?.unknown_out_pcs)}`}
-            />,
-            <KpiCard
-                key="unk" accent="danger" icon={<IconLayers size={16} />} label="Unexplained Out"
-                value={kpiValue(totals?.unknown_out_pcs)} title={kpiTitle(totals?.unknown_out_pcs)}
-                sub={`${weightText(totals?.unknown_out_weight)} · adjustment candidates`}
-            />,
-            <KpiCard
-                key="close" accent="neutral" icon={<IconReports size={16} />} label="Closing Pcs"
-                value={kpiValue(flows.close)} title={kpiTitle(flows.close)}
-                sub={`${weightText(totals?.close_net_weight)} at day end`}
-            />,
-        ];
-
-    const flowSkeleton = (
-        <div className="sov-table stx-t--flows ledger-flows" aria-hidden>
-            <div className="sov-tr sov-tr--head">
-                <span />
-                <span>Flow</span>
-                <span className="hide-sm" />
-                <span className="num">Pieces</span>
-                <span className="num">Weight</span>
-            </div>
-            {Array.from({ length: FLOW_SKELETON_ROWS }, (_, index) => (
-                <div key={index} className="sov-tr ledger-flow is-skeleton">
-                    <span><span className="ledger-flow__dot" /></span>
-                    <span><span className="ledger-sk" /></span>
-                    <span className="hide-sm"><span className="ledger-sk ledger-sk--short" /></span>
-                    <span><span className="ledger-sk" /></span>
-                    <span><span className="ledger-sk" /></span>
-                </div>
-            ))}
-            <div className="ledger-drill"><span className="ledger-sk ledger-sk--short" /></div>
-        </div>
-    );
-
-    const branchSkeleton = (
-        <div className="ledger-rows" aria-hidden>
-            {Array.from({ length: BRANCH_SKELETON_ROWS }, (_, index) => (
-                <div key={index} className="ledger-row is-skeleton">
-                    <div className="ledger-row__head ledger-row__head--total">
-                        <span className="ledger-row__code"><span className="ledger-sk" /></span>
-                        <span className="ledger-row__main">
-                            <span className="ledger-sk" />
-                            <span className="ledger-sk ledger-sk--short" />
-                        </span>
-                        <span className="ledger-row__recon"><span className="ledger-sk" /></span>
-                        <span className="ledger-row__chev" />
-                    </div>
-                </div>
-            ))}
-        </div>
-    );
+    const branchItems = (data?.branches || []).map((branch) => {
+        const warehouse = branch.sells === false;
+        if (branch.no_data) {
+            return {
+                id: String(branch._branch_id),
+                title: branch.branch_name || branch.branch_code || `Showroom ${branch._branch_id}`,
+                meta: withStatus(
+                    branch.branch_code || '',
+                    warehouse ? statusMeta('Warehouse', 'neutral') : statusMeta('No data', 'warning'),
+                ),
+                figure: MISSING.noData,
+                facts: [{ k: 'Coverage', v: 'No data for this date' }, { k: 'Type', v: warehouse ? 'Warehouse' : 'Selling showroom' }],
+            };
+        }
+        const cats = (branch.categories || []).filter((c) => visibleCategories.includes(c.main_category));
+        const reconTone = branch.recon_status === 'FAIL' ? 'danger' : branch.recon_status === 'OK' ? 'success' : 'warning';
+        return {
+            id: String(branch._branch_id),
+            title: branch.branch_name || branch.branch_code || `Showroom ${branch._branch_id}`,
+            meta: withStatus(
+                branch.branch_code || '',
+                warehouse
+                    ? statusMeta('Warehouse', 'neutral')
+                    : (branch.recon_status ? statusMeta(String(branch.recon_status), reconTone) : 'NO STATUS'),
+            ),
+            figure: known(branch.close_pcs) ? fmtN(branch.close_pcs) : MISSING.noData,
+            facts: [
+                { k: 'Type', v: warehouse ? 'Warehouse' : 'Selling showroom' },
+                { k: 'Open', v: known(branch.open_pcs) ? fmtN(branch.open_pcs) : MISSING.noData },
+                { k: 'Close', v: known(branch.close_pcs) ? fmtN(branch.close_pcs) : MISSING.noData },
+                { k: 'Close weight', v: known(branch.close_net_weight) ? `${fmtWt(branch.close_net_weight)} g` : MISSING.noData },
+                ...cats.map((c) => {
+                    const meta = CAT_META[c.main_category] || { label: c.main_category, weightLabel: 'g' };
+                    const wt = meta.weightKey === 'carat' ? c.close_carat : c.close_net_weight;
+                    return {
+                        k: meta.label,
+                        v: `open ${known(c.open_pcs) ? fmtN(c.open_pcs) : MISSING.noData} → close ${known(c.close_pcs) ? fmtN(c.close_pcs) : MISSING.noData}${known(wt) ? ` · ${fmtWt(wt)} ${meta.weightLabel}` : ''}`,
+                    };
+                }),
+            ],
+        };
+    });
 
     return (
-        <PageContainer as="div" className="page stx daily-ledger-page">
+        <Surface className="daily-ledger-page">
+            <PageHeader
+                title="Daily stock ledger"
+                subtitle={`Open / inward / sale / return / transfer / close · ${formatDate(date)}`}
+                primary={<Button label={exportBusy ? 'Exporting…' : 'Export XLSX'} variant="secondary" disabled={!data || exportBusy} onClick={handleExport} />}
+                secondary={<Button label={busy && !firstLoad ? 'Refreshing…' : 'Refresh'} variant="ghost" disabled={busy} onClick={load} />}
+            />
 
-            {/* ── Filters — date · category · showroom; drawer on phones ── */}
-            <AppFilterBar
-                className="ledger-toolbar"
-                mobileTitle="Ledger filters"
-                activeFilters={activeFilters}
-                activeCount={activeFilters.length}
-                onReset={resetFilters}
-                actions={(
-                    <>
-                        {computedAt && (
-                            <span className="ledger-toolbar__freshness" title="When the ledger build computed this date">
-                                <IconClock size={12} aria-hidden />
-                                Ledger computed {computedAt}
-                            </span>
-                        )}
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            className="ledger-toolbar__icon"
-                            icon={<IconRefresh size={15} />}
-                            onClick={load}
-                            loading={busy && !firstLoad}
-                            disabled={busy}
-                            aria-label="Refresh ledger"
-                            title="Refresh ledger"
-                        />
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            icon={<IconDownload size={15} />}
-                            onClick={handleExport}
-                            loading={exportBusy}
-                            disabled={!data || exportBusy}
-                            title="Exports the selected date, showroom and category"
-                        >
-                            Export XLSX
-                        </AppButton>
-                    </>
-                )}
-            >
-                <AppDatePicker
-                    label="Ledger date"
-                    value={date}
-                    max={yesterdayIST_YMD()}
-                    onChange={(value) => value && setDate(value)}
-                />
-                <AppDropdown
-                    label="Category"
-                    value={mainCatFilter}
-                    onChange={(value) => setMainCatFilter(value || 'all')}
-                    options={MAIN_CATEGORY_OPTIONS}
-                    searchable={false}
-                    allowClear={false}
-                />
-                <AppDropdown
-                    label="Showroom"
-                    value={branchFilter}
-                    onChange={(value) => setBranchFilter(value ? String(value) : 'all')}
-                    options={branchOptions}
-                    allowClear={false}
-                    searchPlaceholder="Search showroom…"
-                />
-            </AppFilterBar>
+            <Tools
+                ariaLabel="Ledger filters"
+                search={branchSearch}
+                searchLabel="Search showroom"
+                searchPlaceholder="Code or name"
+                onSearch={setBranchSearch}
+                filters={[
+                    {
+                        type: 'date',
+                        key: 'date',
+                        label: 'Ledger date',
+                        value: date,
+                        onChange: (value) => { if (value) setDate(value); },
+                    },
+                    {
+                        type: 'select',
+                        key: 'category',
+                        label: 'Category',
+                        value: mainCatFilter,
+                        options: MAIN_CATEGORY_SELECT,
+                        onChange: (value) => setMainCatFilter(value || 'all'),
+                    },
+                    {
+                        type: 'select',
+                        key: 'showroom',
+                        label: 'Showroom',
+                        value: String(branchFilter),
+                        options: branchSelect,
+                        onChange: (value) => setBranchFilter(value ? String(value) : 'all'),
+                    },
+                ]}
+                actions={<Button label="Reset filters" variant="ghost" onClick={resetFilters} />}
+            />
+            {computedAt ? <p className="ax-muted">Ledger computed {computedAt}</p> : null}
+            {pending ? <p className="ax-muted" role="status">Updating the ledger to {selectedScope || 'all showrooms and categories'}.</p> : null}
 
-            <span className="sr-only" role="status" aria-live="polite">
-                {pending ? `Updating the ledger to ${selectedScope || 'all showrooms and categories'}.` : ''}
-            </span>
-
-            {staleError && data && (
-                <div className="sov-card__stale ledger-stale" role="status">
-                    <span>
-                        {computedAt
-                            ? `Refresh failed · showing data computed at ${computedAt}`
-                            : 'Refresh failed · showing the last loaded ledger'}
-                    </span>
-                    <AppButton variant="ghost" size="sm" icon={<IconRefresh size={13} />} onClick={load} loading={busy}>
-                        Retry
-                    </AppButton>
-                </div>
-            )}
+            {staleError && data ? (
+                <Banner tone="warning" title="Refresh failed" body={computedAt ? `Showing data computed at ${computedAt}` : 'Showing the last loaded ledger'} action={<Button label="Retry" variant="ghost" onClick={load} />} />
+            ) : null}
 
             {loadError ? (
-                <div className="sov-card__state sov-card__state--error ledger-load-error" role="alert">
-                    <span className="sov-card__state-icon" aria-hidden><IconInfo size={16} /></span>
-                    <div className="sov-card__state-copy">
-                        <strong>Could not load the daily ledger</strong>
-                        <span>{loadError}</span>
-                    </div>
-                    <AppButton variant="secondary" size="sm" icon={<IconRefresh size={13} />} onClick={load} loading={busy}>
-                        Retry
-                    </AppButton>
-                </div>
+                <Banner tone="danger" title="Could not load the daily ledger" body={loadError} action={<Button label="Retry" variant="ghost" onClick={load} />} />
             ) : pipelineMissing ? (
                 missingShowroom ? (
-                    <EntityEmptyState
-                        title={NO_DATA}
-                        hint={`The ledger for ${prettyDate(date)} was built without ${missingShowroomLabel}, so it has no figures for this date. Choose another showroom or date.`}
-                        action={(
-                            <AppButton variant="secondary" size="sm" onClick={resetFilters}>
-                                Reset filters
-                            </AppButton>
-                        )}
-                    />
+                    <EmptyState title={NO_DATA} body={`The ledger for ${prettyDate(date)} was built without ${missingShowroomLabel}, so it has no figures for this date.`} action={<Button label="Reset filters" variant="ghost" onClick={resetFilters} />} />
                 ) : filteredMissing ? (
-                    <EntityEmptyState
-                        title="No ledger rows for this filter"
-                        hint={`No ledger rows for ${missingScope || 'this filter'} on ${prettyDate(date)}. ${missingBuilt === true
-                            ? 'The ledger for this date is built, so choose another showroom or category.'
-                            : 'The ledger for this date may also not be built yet.'}`}
-                        action={(
-                            <AppButton variant="secondary" size="sm" onClick={resetFilters}>
-                                Reset filters
-                            </AppButton>
-                        )}
-                    />
+                    <EmptyState title="No ledger rows for this filter" body={`No ledger rows for ${missingScope || 'this filter'} on ${prettyDate(date)}.`} action={<Button label="Reset filters" variant="ghost" onClick={resetFilters} />} />
                 ) : (
-                    <EntityEmptyState
-                        title="No ledger for this date"
-                        hint={`The ledger for ${prettyDate(date)} appears after the 00:35 IST build. Choose an earlier date.`}
-                    />
+                    <EmptyState title="No ledger for this date" body={`The ledger for ${prettyDate(date)} appears after the 00:35 IST build. Choose an earlier date.`} />
                 )
             ) : isEmpty ? (
-                <EntityEmptyState
-                    title="No branch data for this date"
-                    hint="Try another snapshot date — ledger is only available for dates with both opening and closing snapshots."
-                />
+                <EmptyState title="No branch data for this date" body="Try another snapshot date — ledger is only available for dates with both opening and closing snapshots." />
             ) : (
-            <>
-            {/* ── Roster coverage — the build missed expected showrooms ── */}
-            {coverageText && (
-                <div className="stx-alert is-warn ledger-coverage" role="status" data-coverage-notice="true">
-                    {coverageText}
-                </div>
-            )}
+                <>
+                    {coverageText ? <Banner tone="warning" title="Roster coverage" body={coverageText} /> : null}
 
-            {/* ── KPI row — the ledger equation's decision numbers ── */}
-            <div className={`kpi-strip ledger-kpis${pending ? ' is-updating' : ''}`} aria-busy={pending || undefined}>
-                {kpiCards}
-            </div>
-
-            {/* ── Day movement — the equation made visible ── */}
-            <Section
-                id="stx-flows"
-                title="Day Movement"
-                loading={firstLoad}
-                skeleton={flowSkeleton}
-                sub={!data
-                    ? `Loading ${prettyDate(date)}`
-                    : pending
-                        ? `Updating to ${selectedScope || 'all showrooms and categories'}…`
-                        : `open ${partText(flows.open)} + in ${partText(flows.inSum)} − out ${partText(flows.outSum)} → close ${partText(flows.close)}`}
-                right={totals ? <ReconPill status={totals.recon_status} /> : null}
-            >
-                <div
-                    className={`sov-table stx-t--flows ledger-flows${pending ? ' is-updating' : ''}`}
-                    role="table"
-                    aria-label="Day movement"
-                    aria-busy={pending || undefined}
-                >
-                    <div className="sov-tr sov-tr--head" role="row">
-                        <span role="columnheader" aria-label="Direction" />
-                        <span role="columnheader">Flow</span>
-                        <span role="columnheader" className="hide-sm" aria-label="Share of movement" />
-                        <span role="columnheader" className="num">Pieces</span>
-                        <span role="columnheader" className="num">Weight</span>
-                    </div>
-                    {flows.rows.map((f) => {
-                        const tone = f.risk || f.conflict ? 'risk' : f.dir;
-                        const negative = known(f.pcs) && f.pcs < 0;
-                        const sign = f.dir === 'out' || negative ? '−' : '+';
-                        return (
-                            <div key={f.key} className={`sov-tr ledger-flow ledger-flow--${tone}`} role="row" data-flow={f.key}>
-                                <span role="cell">
-                                    <span className="ledger-flow__dot" aria-hidden />
-                                </span>
-                                <span className="sov-entity ledger-flow__label" role="cell">
-                                    <span className="sov-entity__name" title={f.hint}>{f.label}</span>
-                                    {f.conflict && <span className="ledger-flow__flag">Verification mismatch</span>}
-                                </span>
-                                <span className="hide-sm" role="cell">
-                                    <span className="sov-sharebar ledger-flow__bar" aria-hidden>
-                                        <span
-                                            className="sov-sharebar__fill ledger-flow__fill"
-                                            style={{ width: `${known(f.pcs) ? (Math.abs(f.pcs) / maxFlow) * 100 : 0}%` }}
-                                        />
-                                    </span>
-                                </span>
-                                <span
-                                    className={`num strong ledger-flow__value${known(f.pcs) && f.pcs === 0 ? ' is-zero' : ''}`}
-                                    role="cell"
-                                >
-                                    {known(f.pcs) ? `${f.pcs === 0 ? '' : sign}${fmtN(Math.abs(f.pcs))}` : <Unreported />}
-                                </span>
-                                <span className="num" role="cell">
-                                    {known(f.wt) ? `${fmtWt(Math.abs(f.wt))} g` : <Unreported />}
-                                </span>
-                            </div>
-                        );
-                    })}
-                </div>
-                <div className="ledger-drill">
-                    <span className="ledger-drill__caption">
-                        {verificationAvailable
-                            ? 'Verified inward counts arrivals whose tag has a reflected receipt reconciliation.'
-                            : 'Receipt verification is unavailable for this ledger, so arrivals are not split.'}
-                    </span>
-                    {verificationAvailable && (
-                        <AppButton
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setDrillOpen((open) => !open)}
-                            aria-expanded={drillOpen}
-                            aria-controls="ledger-verified-drill"
-                        >
-                            {drillOpen ? 'Hide receipt tags' : 'View receipt tags'}
-                        </AppButton>
-                    )}
-                </div>
-                {verificationAvailable && drillOpen && (
-                    <VerifiedInwardDrill
-                        date={shownDate}
-                        branchFilter={shownBranchId || 'all'}
-                        mainCatFilter={shownCategory || 'all'}
-                    />
-                )}
-            </Section>
-
-            {/* ── Per-showroom movement rows ── */}
-            <Section
-                id="stx-ledger-branches"
-                title="Showroom Movement"
-                loading={firstLoad}
-                skeleton={branchSkeleton}
-                sub={data
-                    ? `${known(data.branch_total) ? fmtN(data.branch_total) : '—'} showrooms${data.coverage?.missingShowrooms?.length
-                        ? ` · ${fmtN(data.coverage.missingShowrooms.length)} with no data`
-                        : ''} · open → close per category`
-                    : 'Showrooms · open → close per category'}
-                right={
-                    <div className="stx-tools">
-                        <AppSearchBar value={branchSearch} onChange={setBranchSearch} placeholder="Search showroom…" ariaLabel="Search showroom" />
-                    </div>
-                }
-                footer={(
-                    <AppPagination
-                        page={branchPage}
-                        pageCount={Number(data?.total) > 0 ? Number(data?.pages) || 1 : 0}
-                        totalRecords={Number(data?.total) || 0}
-                        onChange={setBranchPage}
-                        loading={busy}
-                        ariaControls="stx-ledger-branch-list"
-                        ariaLabel="Daily ledger showroom pagination"
-                    />
-                )}
-            >
-                <motion.div
-                    id="stx-ledger-branch-list"
-                    role="list"
-                    initial="hidden"
-                    animate="show"
-                    variants={{ show: { transition: { staggerChildren: 0.04 } } }}
-                    className={`ledger-rows ${busy ? 'is-busy' : ''}`}
-                    aria-busy={busy || undefined}
-                >
-                    {(data?.branches || []).map((branch) => {
-                        const branchKey = String(branch._branch_id);
-                        if (branch.no_data) return <NoDataBranchRow key={branchKey} row={branch} />;
-                        return (
-                            <LedgerBranchRow
-                                key={branchKey}
-                                row={branch}
-                                isOpen={!!openBranches[branchKey]}
-                                onToggle={() => toggleBranch(branchKey)}
-                                categories={visibleCategories}
-                                verificationAvailable={verificationAvailable}
-                            />
-                        );
-                    })}
-                    {Number(data?.total) === 0 && (
-                        <div className="sov-empty ledger-rows__empty" role="status">
-                            No showrooms match “{data?.__params?.q || shownQuery || branchSearch.trim()}”.
+                    {firstLoad ? <SkeletonRows count={4} /> : (
+                        <div className="ax-field-grid">
+                            <Stat label="Opening pcs" value={figureOrMissing(flows.open)} missing={missingFig(flows.open)} caption={`${known(totals?.open_net_weight) ? `${fmtWt(totals.open_net_weight)} g` : 'weight not reported'} at day start`} />
+                            <Stat label="Inflows" value={figureOrMissing(flows.inSum, (v) => `+${fmtN(v)}`)} missing={missingFig(flows.inSum)} caption={verificationAvailable ? `verified ${partText(totals?.verified_inward_pcs)} · unverified ${partText(totals?.unverified_arrival_pcs)}` : `arrivals · returns · transfers in`} />
+                            <Stat label="Outflows" value={figureOrMissing(flows.outSum, (v) => `−${fmtN(v)}`)} missing={missingFig(flows.outSum)} caption={`sales ${partText(totals?.sale_pcs)} · transfers out ${partText(totals?.transfer_out_pcs)} · unexplained ${partText(totals?.unknown_out_pcs)}`} />
+                            <Stat label="Closing pcs" value={figureOrMissing(flows.close)} missing={missingFig(flows.close)} caption={`${known(totals?.close_net_weight) ? `${fmtWt(totals.close_net_weight)} g` : 'weight not reported'} · recon ${totals?.recon_status || 'NO STATUS'}`} />
                         </div>
                     )}
-                    {/* TOTAL footer — scoped by the date, showroom and category filters. */}
-                    {totals && Number(data?.branch_total ?? 0) > 0 && (
-                        <article className="ledger-row is-total" role="listitem">
-                            <div className="ledger-row__head ledger-row__head--total">
-                                <span className="ledger-row__code">TOTAL</span>
-                                <span className="ledger-row__main">
-                                    <strong className="ledger-total__label">{totalLabel}</strong>
-                                    <span>
-                                        Open {partText(totals.open_pcs)} → Close {partText(totals.close_pcs)} pcs
-                                        {' · '}
-                                        {weightText(totals.close_net_weight)}
-                                        {shownQuery ? ' · search narrows the list, not this total' : ''}
-                                    </span>
-                                </span>
-                                <span className="ledger-row__recon"><ReconPill status={totals.recon_status} /></span>
-                                <span className="ledger-row__chev" aria-hidden />
-                            </div>
-                        </article>
-                    )}
-                </motion.div>
-            </Section>
 
-            {/* ── Anomalies card (E4) ── */}
-            {data ? (
-                <LedgerAnomaliesCard
-                    anomalies={data.anomalies}
-                    ledgerDate={shownDate}
-                    busy={pending}
-                    className={pending ? 'is-updating' : ''}
-                />
-            ) : (
-                <div className="ledger-anomalies-card is-skeleton" aria-hidden>
-                    <div className="ledger-anomalies-card__head">
-                        <span className="ledger-anomalies-card__icon" />
-                        <span className="ledger-sk" />
-                    </div>
-                </div>
+                    <section className="ax-section" id="stx-flows">
+                        <h2 className="ax-section-title">Day movement</h2>
+                        <p className="ax-section-sub">
+                            {!data ? `Loading ${prettyDate(date)}` : pending
+                                ? `Updating to ${selectedScope || 'all showrooms and categories'}…`
+                                : `open ${partText(flows.open)} + in ${partText(flows.inSum)} − out ${partText(flows.outSum)} → close ${partText(flows.close)}`}
+                        </p>
+                        {firstLoad ? <SkeletonRows count={5} /> : <RecordList items={flowItems} empty="No movement rows" />}
+                        <p className="ax-muted">
+                            {verificationAvailable
+                                ? 'Verified inward counts arrivals whose tag has a reflected receipt reconciliation.'
+                                : 'Receipt verification is unavailable for this ledger, so arrivals are not split.'}
+                        </p>
+                        {verificationAvailable ? (
+                            <div className="ax-inline-actions">
+                                <Button label={drillOpen ? 'Hide receipt tags' : 'View receipt tags'} variant="ghost" onClick={() => setDrillOpen((open) => !open)} />
+                            </div>
+                        ) : null}
+                        {verificationAvailable && drillOpen ? (
+                            <VerifiedInwardDrill date={shownDate} branchFilter={shownBranchId || 'all'} mainCatFilter={shownCategory || 'all'} />
+                        ) : null}
+                    </section>
+
+                    <section className="ax-section" id="stx-ledger-branches">
+                        <h2 className="ax-section-title">Showroom movement</h2>
+                        <p className="ax-section-sub">
+                            {data
+                                ? [
+                                    `${known(data.branch_total) ? fmtN(data.branch_total) : MISSING.noData} showrooms`,
+                                    data.coverage?.missingShowrooms?.length
+                                        ? `${fmtN(data.coverage.missingShowrooms.length)} with no data`
+                                        : null,
+                                    'warehouses tagged',
+                                ].filter(Boolean).join(' · ')
+                                : 'Showrooms · open → close per category'}
+                        </p>
+                        {firstLoad ? <SkeletonRows count={6} /> : (
+                            <>
+                                <RecordList items={branchItems} empty={`No showrooms match “${data?.__params?.q || shownQuery || branchSearch.trim()}”.`} />
+                                {totals && Number(data?.branch_total ?? 0) > 0 ? (
+                                    <p className="ax-muted">
+                                        TOTAL · {totalLabel}: open {partText(totals.open_pcs)} → close {partText(totals.close_pcs)} pcs · {weightText(totals.close_net_weight)} · recon {totals.recon_status || 'NO STATUS'}
+                                        {shownQuery ? ' · search narrows the list, not this total' : ''}
+                                    </p>
+                                ) : null}
+                                <Pager
+                                    page={branchPage}
+                                    pages={Number(data?.total) > 0 ? Number(data?.pages) || 1 : 0}
+                                    records={Number(data?.total) || 0}
+                                    recordLabel="Showrooms"
+                                    onGo={setBranchPage}
+                                />
+                            </>
+                        )}
+                    </section>
+
+                    {data ? (
+                        <LedgerAnomaliesCard anomalies={data.anomalies} ledgerDate={shownDate} busy={pending} className={pending ? 'is-updating' : ''} />
+                    ) : (
+                        <SkeletonRows count={2} />
+                    )}
+                </>
             )}
-            </>
-            )}
-        </PageContainer>
+        </Surface>
     );
+
 };
 
 export default DailyLedgerDashboard;

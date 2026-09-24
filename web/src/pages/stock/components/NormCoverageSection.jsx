@@ -1,24 +1,18 @@
+/* Norm coverage — Anvatrix Tools / Stat / RecordList / Pager. Same APIs. */
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 
-import { IconCheckCircle, IconClock, IconDownload, IconLock, IconTrendUp } from '../../../components/ui/Icons.jsx';
-import {
-    AppButton, AppDataTable, AppDropdown, AppFilterBar, KpiCard, ResponsiveGrid, SectionCard,
-} from '../../../components/shared/index.js';
+import { Button } from '../../../anvatrix/Button.jsx';
+import { Tools } from '../../../anvatrix/Chrome.jsx';
+import { Banner, Pager, RecordList, SkeletonRows, Stat } from '../../../anvatrix/Data.jsx';
+import { MISSING } from '../../../anvatrix/format.js';
 import { useApiQuery } from '../../../hooks/useApiQuery.js';
 import { stockApi } from '../../../api/stock.js';
 import { orgApi } from '../../../api/org.js';
 import { getApiErrorMessage } from '../../../utils/errorText.js';
 
-/* ─── Ordering position: Norm Coverage (W5-04) ───────────────────────────
-   Moved out of StockNorms.jsx (design D-Norm-coverage-to-order-t-1) so the
-   coverage screen has its own route, /stock/norm-coverage/:main. Roles match
-   the order drawer and the server's norm coverage guard; export rights equal
-   view rights (owner decision OQ-17). */
 export const NORM_COVERAGE_ROLES = new Set(['super_admin', 'admin', 'inventory', 'manager', 'branch_manager', 'floor_manager']);
 
-/* The coverage categories, in menu order. Antique and PJWS are one category
-   (owner definition), so Antique has no entry of its own. */
 export const NORM_COVERAGE_CATEGORIES = Object.freeze({
     'gold-plain': { label: 'Gold plain', unit: 'g' },
     'diamond-jewellery': { label: 'Diamond', unit: 'ct' },
@@ -72,8 +66,6 @@ const STOCK_STATE_TEXT = {
     date_invalid: 'The stock snapshot is outside this showroom’s trading period.',
     source_conflict: 'Another reviewed scope claims the same stock source.',
 };
-/* Short visible reason beside "Unknown", so touch and keyboard users see why
-   without the tooltip. Wording matches BLOCK_REASON and the grid cells. */
 const STOCK_STATE_SHORT = {
     not_reviewed: 'stock scope not reviewed',
     review_required: 'stock scope needs review',
@@ -84,7 +76,6 @@ const STOCK_STATE_SHORT = {
     source_conflict: 'stock source conflict',
 };
 const stockUnknownReason = (row) => STOCK_STATE_SHORT[row.stock_state] || 'stock not verified';
-/* The first missing input names why over norm cannot be measured. */
 const overNormUnknownReason = (row) => {
     if (row.norm_pcs == null) return 'norm not set';
     if (row.stock_pcs == null) return stockUnknownReason(row);
@@ -99,16 +90,15 @@ export const coverageSlabText = (slab, unit) => (slab.upper_inclusive
     : `${threeDp(slab.min)} to under ${threeDp(slab.max)} ${unit}`);
 export const coverageStatus = (row) => {
     if (row.data_health === 'ready') {
-        if (row.over_norm_pcs > 0) return { tone: 'is-warn', text: `Over norm by ${fmtN(row.over_norm_pcs)}` };
-        if (row.orderable_allowance_pcs === 0) return { tone: 'is-warn', text: 'Allowance used' };
-        if (row.matching_vendor_items === 0) return { tone: 'is-bad', text: 'No vendor items' };
-        return { tone: 'is-good', text: 'Can order' };
+        if (row.over_norm_pcs > 0) return { tone: 'warning', text: `Over norm by ${fmtN(row.over_norm_pcs)}` };
+        if (row.orderable_allowance_pcs === 0) return { tone: 'warning', text: 'Allowance used' };
+        if (row.matching_vendor_items === 0) return { tone: 'danger', text: 'No vendor items' };
+        return { tone: 'success', text: 'Can order' };
     }
-    if (row.blocking_code === 'NORM_MISSING') return { tone: 'is-bad', text: 'No norm configured' };
-    if (row.blocking_code === 'NORM_ZERO') return { tone: 'is-empty', text: 'Norm set to zero' };
-    return { tone: 'is-bad', text: `Blocked · ${blockReason(row.blocking_code)}` };
+    if (row.blocking_code === 'NORM_MISSING') return { tone: 'danger', text: 'No norm configured' };
+    if (row.blocking_code === 'NORM_ZERO') return { tone: 'neutral', text: 'Norm set to zero' };
+    return { tone: 'danger', text: `Blocked · ${blockReason(row.blocking_code)}` };
 };
-/* A piece total is known only when no filtered row was unknown. */
 export const knownTotal = (entry, rows) => {
     if (!entry) return null;
     if (rows > 0 && entry.unknown_rows === rows) return null;
@@ -125,10 +115,6 @@ export const downloadBlob = (blob, filename) => {
     URL.revokeObjectURL(href);
 };
 
-/* OQ-08: interim completeness is labelled as such and never reported as
-   verified. A report is interim when the server says so, either as the
-   STOCK_SOURCE_INTERIM warning or on a row. The showroom codes come from the
-   warning's branch ids (falling back to the interim rows' own codes). */
 export const coverageInterim = (report) => {
     if (!report) return { interim: false, codes: [], message: '' };
     const warning = (report.coverage_warnings || []).find((entry) => entry.code === 'STOCK_SOURCE_INTERIM');
@@ -140,18 +126,6 @@ export const coverageInterim = (report) => {
     return { interim: true, codes, message: warning?.message || '' };
 };
 
-/* OB-06 (owner batch 10, 20-Sep): the note under the chips says which window
-   the figures and the stock time cover - the APPLIED FILTER WINDOW, the one
-   the user selected - and nothing else.
-
-   It is built from report.filters, the selection the SERVER answered, never
-   from the dropdowns. That is what keeps it honest while a filter changes: the
-   report in hand still belongs to the previous window, so the note keeps naming
-   that window and says the new selection is still loading, instead of
-   relabelling old figures with a selection they were never measured for.
-   The report stays in hand across a filter change only because the query below
-   passes placeholderData; without it there is no previous report to speak for
-   and coverageWindowStale could never be true. */
 const SHOW_WINDOW_WORD = Object.freeze({
     ready: 'data ready', blocked: 'blocked', stale: 'stock expired', unreviewed: 'scope not reviewed',
     norm_missing: 'no norm configured', norm_zero: 'norm set to zero',
@@ -169,17 +143,8 @@ export const coverageWindowText = (report) => {
     const show = filters.over_norm_only ? 'over norm' : (SHOW_WINDOW_WORD[filters.data_health] || 'all slabs');
     return `${showrooms} · ${product} · ${show}`;
 };
-/* React Query placeholderData for the coverage read: keep the report the
-   figures on screen came from while a new selection loads, so the note can
-   still speak for it — but only within ONE main category, because
-   report.filters does not echo the category and another category's figures
-   must never sit under this one. `previousQuery.queryKey[4]` is the filter
-   object of the key below; if that key shape ever moves, this returns
-   undefined and the card falls back to the plain loading state. */
 export const keepReportWithinCategory = (main) => (previous, previousQuery) => (
     previousQuery?.queryKey?.[4]?.main === main ? previous : undefined);
-/* True while the controls have moved on from the window this report answers, so
-   the note can say the figures are still the previous selection's. */
 export const coverageWindowStale = (report, selection) => {
     const filters = report?.filters;
     if (!filters || !selection) return false;
@@ -194,10 +159,6 @@ export const coverageWindowStale = (report, selection) => {
     return !(sameBranch && sameProduct && sameShow);
 };
 
-/* The scoped showroom's label before the report (and its branch list) exists,
-   so the Showroom filter never falls back to "Select..." while loading or
-   after a failed load. The session's own branch fields win; the
-   /org/branches/lookup roster (scoped by the server) fills in the code. */
 const scopedShowroomLabel = (user, lookup, id) => {
     const branch = (Array.isArray(lookup) ? lookup : []).find((entry) => String(entry.id) === String(id));
     const code = branch?.code || (String(user?.branch_id) === String(id) ? user?.branch_code : null);
@@ -206,11 +167,9 @@ const scopedShowroomLabel = (user, lookup, id) => {
     return code || name || 'Your showroom';
 };
 
-/* Norm Coverage: every showroom × active product slab of this category with
-   norm, verified stock, incoming, orderable allowance and status (physical
-   gap, over norm and vendor items stay in the mobile cards and the Excel
-   export). Loads independently of the norm grid. `categoryFilter` is an
-   optional control placed first in the filter bar (the page's Category). */
+const unknownText = (reason) => `Unknown — ${reason}`;
+const pcsOrUnknown = (value, reason) => (value == null ? unknownText(reason) : fmtN(value));
+
 export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter = null }) => {
     const scopedIds = useMemo(() => [...new Set([
         ...(Array.isArray(user?.branch_ids) ? user.branch_ids : []),
@@ -231,18 +190,6 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
         dataHealth: show === ALL || show === 'over' ? undefined : show,
         overNormOnly: show === 'over',
     };
-    /* The server's text (or a plain sentence) replaces axios's "Request
-       failed with status code 500", as NormOrderDrawer does.
-
-       OB-06: placeholderData keeps the report the figures on screen came from
-       while a new showroom / product / status / page loads, so the note below
-       can still name THAT window and say the new selection is loading —
-       without it the query key changes, data is undefined and the note goes
-       silent at exactly the moment it is needed. It is kept only within one
-       main category (keepReportWithinCategory). This is the repo's pattern, as
-       in CrmNonConversion / ReceptionVisits. A failed load still clears it:
-       React Query only substitutes a placeholder while the query is pending,
-       so an error never leaves stale figures on screen. */
     const query = useApiQuery(['stock', 'norm-coverage', user?.id, user?.role, { main, branchId, productId, show, page }],
         () => stockApi.normCoverage({ ...filters, page }).catch((error) => {
             throw new Error(getApiErrorMessage(error, 'Norm coverage could not be loaded. Try again.'));
@@ -253,31 +200,23 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
     const totals = report?.totals;
     const rowCount = totals?.rows ?? 0;
 
-    /* Only a single-showroom viewer needs the roster before the report; it is
-       the viewer's own scoped list, shared with other lookups of the session. */
     const needsScopedLabel = singleShowroom !== ALL && !report;
     const scopedLookup = useApiQuery(['org', 'branches', 'lookup', 'norm-coverage', user?.id, user?.role],
         () => orgApi.branchesLookup(), { enabled: needsScopedLabel, retry: false, staleTime: 5 * 60 * 1000 });
 
     const branchOptions = useMemo(() => {
-        const reported = (report?.branches || []).map((branch) => ({ value: String(branch.id), label: `${branch.code} · ${branch.name}`, hint: branch.trading ? 'Showroom' : 'Not trading yet' }));
+        const reported = (report?.branches || []).map((branch) => ({ value: String(branch.id), label: `${branch.code} · ${branch.name}`, meta: branch.trading ? undefined : 'Not trading yet' }));
         const seeded = !report && singleShowroom !== ALL
-            ? [{ value: singleShowroom, label: scopedShowroomLabel(user, scopedLookup.data, singleShowroom), hint: 'Your showroom' }]
+            ? [{ value: singleShowroom, label: scopedShowroomLabel(user, scopedLookup.data, singleShowroom), meta: 'Your showroom' }]
             : [];
-        return [{ value: ALL, label: 'All showrooms', hint: 'Every showroom you can see' }, ...(report ? reported : seeded)];
+        return [{ value: ALL, label: 'All showrooms' }, ...(report ? reported : seeded)];
     }, [report, singleShowroom, user, scopedLookup.data]);
     const productOptions = useMemo(() => [
         { value: ALL, label: 'All products' },
         ...(report?.products || []).map((product) => ({ value: String(product.id), label: product.name })),
     ], [report?.products]);
-    const optionLabel = (options, value) => options.find((option) => option.value === value)?.label || value;
     const choose = (setter) => (value) => { setter(value ? String(value) : ALL); setPage(1); };
     const resetFilters = () => { setBranchId(singleShowroom); setProductId(ALL); setShow(ALL); setPage(1); };
-    const activeFilters = [
-        branchId !== ALL && branchId !== singleShowroom ? { key: 'branch', label: `Showroom: ${optionLabel(branchOptions, branchId)}`, onRemove: () => choose(setBranchId)(ALL) } : null,
-        productId !== ALL ? { key: 'product', label: `Product: ${optionLabel(productOptions, productId)}`, onRemove: () => choose(setProductId)(ALL) } : null,
-        show !== ALL ? { key: 'show', label: `Show: ${optionLabel(COVERAGE_SHOW_OPTIONS, show)}`, onRemove: () => choose(setShow)(ALL) } : null,
-    ].filter(Boolean);
 
     const exportCoverage = async () => {
         setExporting(true);
@@ -290,78 +229,6 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
         } finally { setExporting(false); }
     };
 
-    /* An unknown value names its reason in visible text, as the grid cells do;
-       the tooltip keeps the full sentence. Muted, so it never reads as a figure. */
-    const unknown = (reason, title) => <span className="norm-coverage__unknown" title={title}>Unknown — {reason}</span>;
-    const stockCell = (row) => (row.stock_pcs == null
-        ? unknown(stockUnknownReason(row), STOCK_STATE_TEXT[row.stock_state] || 'Stock is not verified.')
-        : fmtN(row.stock_pcs));
-    const gapCell = (row) => (row.physical_gap_pcs == null
-        ? unknown(row.norm_pcs == null ? 'norm not set' : stockUnknownReason(row), 'Needs a norm and verified stock.')
-        : <span title="Norm − verified stock. Not an orderable quantity.">{fmtN(row.physical_gap_pcs)}</span>);
-    const overCell = (row) => (row.over_norm_pcs == null
-        ? unknown(overNormUnknownReason(row), 'Needs a norm, verified stock and complete incoming pieces.')
-        : <span title="Verified stock + incoming − norm, never below zero.">{fmtN(row.over_norm_pcs)}</span>);
-    const incomingCell = (row) => {
-        if (row.active_commitment_pcs == null) return unknown('stock scope not reviewed', 'No reviewed stock scope, so incoming pieces are not known.');
-        if (row.commitments_complete === false) return unknown('orders unreconciled', `${fmtN(row.active_commitment_pcs)} pcs recorded, but unreconciled orders make incoming incomplete.`);
-        return (
-            <span title={row.completed_unverified_pcs > 0
-                ? `${fmtN(row.completed_unverified_pcs)} pcs are on completed orders not yet verified into stock. They still count as incoming.`
-                : 'Remaining pieces on open orders for this slab.'}>
-                {fmtN(row.active_commitment_pcs)}
-                {row.completed_unverified_pcs > 0 ? ` (${fmtN(row.completed_unverified_pcs)} unverified)` : ''}
-            </span>
-        );
-    };
-    const allowanceCell = (row) => {
-        if (row.orderable_allowance_pcs != null) {
-            return <strong title="Norm − verified stock − incoming, never below zero. Checked again when the order is sent.">{fmtN(row.orderable_allowance_pcs)}</strong>;
-        }
-        if (row.blocking_code === 'NORM_ZERO') return <span title={row.blocking_message || 'Norm is configured as zero.'}>0</span>;
-        return unknown(blockReason(row.blocking_code), row.blocking_message || 'Ordering is blocked.');
-    };
-    const normCell = (row) => (row.norm_pcs == null
-        ? <span className="norm-coverage__unknown" title="No norm is configured for this showroom slab.">Not set</span>
-        : fmtN(row.norm_pcs));
-    const statusChip = (row) => {
-        const status = coverageStatus(row);
-        return <span className={`stx-risk ${status.tone}`} title={row.blocking_message || status.text}>{status.text}</span>;
-    };
-    /* Six columns as on the approved canvas: over norm and "no vendor items"
-       already show in the status chip; physical gap, over norm and vendor
-       items stay in the mobile cards and the Excel export. */
-    const columns = [
-        { key: 'product', header: `Product · ${unit === 'ct' ? 'carat' : 'net'} slab`, render: (row) => (
-            <div title={`${row.product_name} · ${coverageSlabText(row.slab, unit)}`}>
-                <strong>{row.product_name}</strong>
-                <span className="norm-coverage__slab">{coverageSlabText(row.slab, unit)}</span>
-            </div>
-        ) },
-        /* Classed, so the shared one-line ellipsis rule for bare cell spans
-           does not apply: a long showroom name wraps instead of widening the table. */
-        ...(branchId === ALL ? [{ key: 'showroom', header: 'Showroom', render: (row) => <span className="norm-coverage__showroom" title={row.branch_name}>{row.branch_code} · {row.branch_name}</span> }] : []),
-        { key: 'norm', header: 'Norm', align: 'right', render: normCell },
-        { key: 'stock', header: 'Stock', align: 'right', render: stockCell },
-        { key: 'incoming', header: 'Incoming', align: 'right', render: incomingCell },
-        { key: 'allowance', header: 'Orderable', align: 'right', render: allowanceCell },
-        { key: 'status', header: 'Status', render: statusChip },
-    ];
-    const orderRow = (row) => (
-        <AppButton variant="text" size="sm"
-            aria-label={`Order from norm: ${row.product_name} ${coverageSlabText(row.slab, unit)} for ${row.branch_code}`}
-            onClick={() => onOrder({
-                slab: { id: row.slab_id, min_weight: row.slab.min, max_weight: row.slab.max },
-                branch: { id: row.branch_id, code: row.branch_code },
-                productName: row.product_name,
-                /* The drawer subtitle must name the category and the net-weight
-                   basis (owner decision), so the category travels with the row. */
-                categoryLabel: meta.label,
-                unit,
-            })}>
-            {row.data_health === 'ready' && row.orderable_allowance_pcs > 0 ? 'Order' : 'Details'}
-        </AppButton>
-    );
     const blockedSub = totals
         ? Object.entries(totals.by_health).filter(([health, count]) => health !== 'ready' && count > 0)
             .map(([health, count]) => `${fmtN(count)} ${HEALTH_WORD[health]}`).join(' · ') || 'Nothing blocked'
@@ -370,133 +237,173 @@ export const NormCoverageSection = ({ main, meta, user, onOrder, categoryFilter 
     const warnings = report?.coverage_warnings || [];
     const noSlabs = warnings.some((warning) => warning.code === 'NO_ACTIVE_SLABS');
     const interim = coverageInterim(report);
-    /* Every warning except the interim one stays a banner; the interim state
-       is the compact chip beside the provenance label. */
     const bannerWarnings = warnings.filter((warning) => warning.code !== 'STOCK_SOURCE_INTERIM');
     const stockTime = report?.stock_as_of ? COVERAGE_TIME.format(new Date(report.stock_as_of)) : null;
     const checkedTime = report?.generated_at ? COVERAGE_TIME.format(new Date(report.generated_at)) : null;
     const interimCodes = interim.codes.length ? interim.codes.join(', ') : 'this showroom';
-    /* OB-06: the window these figures and this stock time belong to. */
     const windowText = coverageWindowText(report);
     const windowStale = coverageWindowStale(report, { branchId, productId, show });
 
-    return (
-        <SectionCard id="norm-coverage" title="Norm Coverage"
-            sub={`${meta.label} · ${unit === 'ct' ? 'carat' : 'net weight'} slabs · pieces`}>
-            <AppFilterBar
-                actions={(
-                    <AppButton variant="secondary" size="sm" icon={<IconDownload size={14} />} loading={exporting}
-                        disabled={!report || !report.total} onClick={exportCoverage}>
-                        Export
-                    </AppButton>
-                )}
-                activeFilters={activeFilters}
-                onApply={() => setPage(1)}
-                onReset={resetFilters}
-                mobileTitle="Norm coverage filters"
-            >
-                {categoryFilter}
-                <AppDropdown label="Showroom" value={branchId} options={branchOptions} onChange={choose(setBranchId)} allowClear={false} />
-                <AppDropdown label="Product" value={productId} options={productOptions} onChange={choose(setProductId)} allowClear={false} />
-                <AppDropdown label="Show" value={show} options={COVERAGE_SHOW_OPTIONS} onChange={choose(setShow)} allowClear={false} searchable={false} />
-            </AppFilterBar>
+    const listItems = (report?.rows || []).map((row) => {
+        const status = coverageStatus(row);
+        const statusStyle = status.tone === 'danger' || status.tone === 'success'
+            || status.tone === 'warning' || status.tone === 'info'
+            ? { color: `var(--${status.tone})` }
+            : undefined;
+        const canOrder = row.data_health === 'ready' && row.orderable_allowance_pcs > 0;
+        return {
+            id: row._key,
+            title: row.product_name,
+            meta: (
+                <>
+                    {`${row.branch_code} · ${coverageSlabText(row.slab, unit)}`}
+                    {' · '}
+                    <span style={statusStyle}>{status.text}</span>
+                </>
+            ),
+            figure: row.orderable_allowance_pcs != null
+                ? `${fmtN(row.orderable_allowance_pcs)} orderable`
+                : (row.blocking_code === 'NORM_ZERO' ? '0 orderable' : MISSING.noData),
+            facts: [
+                { k: 'Showroom', v: `${row.branch_code} · ${row.branch_name}` },
+                { k: 'Slab', v: coverageSlabText(row.slab, unit) },
+                { k: 'Norm', v: row.norm_pcs == null ? 'Not set' : fmtN(row.norm_pcs) },
+                { k: 'Stock', v: pcsOrUnknown(row.stock_pcs, stockUnknownReason(row)) },
+                { k: 'Incoming', v: row.active_commitment_pcs == null
+                    ? unknownText('stock scope not reviewed')
+                    : row.commitments_complete === false
+                        ? unknownText('orders unreconciled')
+                        : `${fmtN(row.active_commitment_pcs)}${row.completed_unverified_pcs > 0 ? ` (${fmtN(row.completed_unverified_pcs)} unverified)` : ''}` },
+                { k: 'Physical gap', v: pcsOrUnknown(row.physical_gap_pcs, row.norm_pcs == null ? 'norm not set' : stockUnknownReason(row)) },
+                { k: 'Over norm', v: pcsOrUnknown(row.over_norm_pcs, overNormUnknownReason(row)) },
+                { k: 'Vendor items', v: fmtN(row.matching_vendor_items) },
+                { k: 'Status', v: row.blocking_message || status.text },
+            ],
+            actions: (
+                <Button
+                    label={canOrder ? 'Order' : 'Details'}
+                    variant="ghost"
+                    onClick={() => onOrder({
+                        slab: { id: row.slab_id, min_weight: row.slab.min, max_weight: row.slab.max },
+                        branch: { id: row.branch_id, code: row.branch_code },
+                        productName: row.product_name,
+                        categoryLabel: meta.label,
+                        unit,
+                    })}
+                />
+            ),
+        };
+    });
 
-            <div className="norm-coverage__chips">
-                {stockTime && (
-                    <span className="norm-coverage__asof" role="note"
-                        title={checkedTime ? `checked ${checkedTime} IST` : undefined}>
-                        <IconClock size={12} aria-hidden />
-                        {interim.interim ? 'Stock fetched' : 'Verified stock'} {stockTime} IST
-                        {checkedTime && <span className="sr-only"> · checked {checkedTime} IST</span>}
-                    </span>
-                )}
-                {interim.interim && (
-                    <span className="norm-coverage__interim" role="note" title={interim.message || undefined}>
-                        Interim completeness · today&apos;s stock fetch for {interimCodes} received
-                        {interim.message && <span className="sr-only"> · {interim.message}</span>}
-                    </span>
-                )}
-                <p className="norm-coverage__note" role="note">
-                    {unit === 'ct' ? 'Carat' : 'Net weight'} slabs run from the lower weight up to, not including, the upper weight; the top slab includes its upper weight. Quantities are pieces.
-                    {/* OB-06: every figure and the stock time speak for this window only. */}
-                    {windowText && ` Every figure on this card, and the stock time, covers the filter applied: ${windowText}.`}
-                    {windowText && windowStale && ' Your new selection is still loading.'}
-                </p>
+    const completedValue = totals ? knownTotal(completed, rowCount) : null;
+
+    return (
+        <section className="ax-section" id="norm-coverage">
+            <div className="ax-pagehead">
+                <div>
+                    <h2 className="ax-section-title">Norm coverage</h2>
+                    <p className="ax-section-sub">{meta.label} · {unit === 'ct' ? 'carat' : 'net weight'} slabs · pieces</p>
+                </div>
+                <div className="ax-pagehead-actions">
+                    <Button
+                        label={exporting ? 'Exporting…' : 'Export'}
+                        variant="secondary"
+                        disabled={!report || !report.total || exporting}
+                        onClick={exportCoverage}
+                    />
+                </div>
             </div>
 
-            {(bannerWarnings.length > 0 || query.backgroundError) && (
-                <div className="stx-alerts">
-                    {bannerWarnings.map((warning) => (
-                        <p key={warning.code} className="stx-alert is-warn" role="status">{warning.message}</p>
-                    ))}
-                    {query.backgroundError && (
-                        <p className="stx-alert is-warn" role="status">The latest refresh failed. Showing the last loaded norm coverage.</p>
-                    )}
+            <Tools
+                ariaLabel="Norm coverage filters"
+                leading={categoryFilter}
+                filters={[
+                    {
+                        type: 'select',
+                        key: 'showroom',
+                        label: 'Showroom',
+                        value: branchId,
+                        options: branchOptions,
+                        onChange: choose(setBranchId),
+                    },
+                    {
+                        type: 'select',
+                        key: 'product',
+                        label: 'Product',
+                        value: productId,
+                        options: productOptions,
+                        onChange: choose(setProductId),
+                    },
+                    {
+                        type: 'select',
+                        key: 'show',
+                        label: 'Show',
+                        value: show,
+                        options: COVERAGE_SHOW_OPTIONS,
+                        onChange: choose(setShow),
+                    },
+                ]}
+                actions={<Button label="Reset filters" variant="ghost" onClick={resetFilters} />}
+            />
+
+            {stockTime ? (
+                <p className="ax-muted" role="note">
+                    {interim.interim ? 'Stock fetched' : 'Verified stock'} {stockTime} IST
+                    {checkedTime ? ` · checked ${checkedTime} IST` : ''}
+                </p>
+            ) : null}
+            {interim.interim ? (
+                <Banner tone="warning" title="Interim completeness" body={`Today's stock fetch for ${interimCodes} received.${interim.message ? ` ${interim.message}` : ''}`} />
+            ) : null}
+            <p className="ax-muted" role="note">
+                {unit === 'ct' ? 'Carat' : 'Net weight'} slabs run from the lower weight up to, not including, the upper weight; the top slab includes its upper weight. Quantities are pieces.
+                {windowText ? ` Every figure on this card, and the stock time, covers the filter applied: ${windowText}.` : ''}
+                {windowText && windowStale ? ' Your new selection is still loading.' : ''}
+            </p>
+
+            {bannerWarnings.map((warning) => (
+                <Banner key={warning.code} tone="warning" title="Coverage notice" body={warning.message} />
+            ))}
+            {query.backgroundError ? (
+                <Banner tone="warning" title="Refresh failed" body="Showing the last loaded norm coverage." />
+            ) : null}
+
+            {query.loading && !report ? <SkeletonRows count={4} /> : (
+                <div className="ax-field-grid">
+                    <Stat label="Slabs open for ordering" value={totals ? fmtN(totals.open_for_ordering) : undefined} missing={totals ? undefined : MISSING.noData} caption="Orderable above zero, all data known" />
+                    <Stat label="Over norm" value={totals ? fmtN(totals.over_norm_rows) : undefined} missing={totals ? undefined : MISSING.noData} caption="Stock + incoming exceeds norm" />
+                    <Stat label="Blocked" value={totals ? fmtN(totals.blocked_rows) : undefined} missing={totals ? undefined : MISSING.noData} caption={blockedSub || 'Nothing blocked'} />
+                    <Stat
+                        label="Completed, not yet verified"
+                        value={completedValue || undefined}
+                        missing={totals && !completedValue ? MISSING.noData : (totals ? undefined : MISSING.noData)}
+                        caption={completed?.unknown_rows ? `Still counted as incoming · ${fmtN(completed.unknown_rows)} slab${completed.unknown_rows === 1 ? '' : 's'} unknown` : 'Still counted as incoming'}
+                    />
                 </div>
             )}
 
-            {/* D-Norm-coverage-to-order-t-10: KpiCard shows an accent only on its
-                icon chip, so a card with an accent and no icon reads neutral and
-                Blocked does not stand out. Each accented card passes an icon;
-                the numbers are never recoloured by page CSS. The icon set has no
-                warning triangle, so Over norm uses the trend arrow. */}
-            <ResponsiveGrid mobile={2} tablet={4} desktop={4}>
-                <KpiCard label="Slabs open for ordering" loading={query.loading} accent="success" icon={<IconCheckCircle size={16} />}
-                    value={totals ? fmtN(totals.open_for_ordering) : null} sub="Orderable above zero, all data known" />
-                <KpiCard label="Over norm" loading={query.loading} accent="warning" icon={<IconTrendUp size={16} />}
-                    value={totals ? fmtN(totals.over_norm_rows) : null} sub="Stock + incoming exceeds norm" />
-                <KpiCard label="Blocked" loading={query.loading} accent="danger" icon={<IconLock size={16} />}
-                    value={totals ? fmtN(totals.blocked_rows) : null} sub={blockedSub} title={blockedSub} />
-                <KpiCard label="Completed, not yet verified" loading={query.loading}
-                    value={totals ? knownTotal(completed, rowCount) : null}
-                    sub={completed?.unknown_rows ? `Still counted as incoming · ${fmtN(completed.unknown_rows)} slab${completed.unknown_rows === 1 ? '' : 's'} unknown` : 'Still counted as incoming'} />
-            </ResponsiveGrid>
+            {query.error ? (
+                <Banner tone="danger" title="Could not load norm coverage" body={String(query.error.message || query.error)} action={<Button label="Retry" variant="ghost" onClick={() => query.refetch()} />} />
+            ) : query.loading && !report ? null : (
+                <>
+                    <RecordList
+                        items={listItems}
+                        empty={noSlabs ? 'No active product slabs' : 'No slabs match these filters'}
+                    />
+                    <Pager
+                        page={report?.page ?? page}
+                        pages={report?.pages ?? 0}
+                        records={report?.total ?? 0}
+                        recordLabel="Slabs"
+                        onGo={setPage}
+                    />
+                </>
+            )}
 
-            <AppDataTable
-                className="norm-coverage__table"
-                caption={`${meta.label} norm coverage`}
-                columns={columns}
-                rows={report?.rows || []}
-                getRowId={(row) => row._key}
-                loading={query.loading}
-                refreshing={query.isFetching && !query.loading}
-                error={query.error}
-                onRetry={query.refetch}
-                emptyTitle={noSlabs ? 'No active product slabs' : 'No slabs match these filters'}
-                emptyMessage={noSlabs ? `Add weight slabs to an active ${meta.label} product to see its coverage.` : 'Choose another showroom, product or status.'}
-                actions={orderRow}
-                stickyActions
-                minRows={5}
-                /* No pager until the report exists: a count that is not known
-                   yet is never shown as "Records: 0". */
-                pagination={report ? {
-                    page: report.page ?? page,
-                    pageCount: report.pages ?? 0,
-                    totalRecords: report.total ?? 0,
-                    onChange: setPage,
-                    loading: query.loading || query.isFetching,
-                    ariaLabel: 'Norm coverage pagination',
-                } : undefined}
-                mobileCard={(row) => ({
-                    title: row.product_name,
-                    meta: `${row.branch_code} · ${coverageSlabText(row.slab, unit)}`,
-                    fields: [
-                        { key: 'norm', label: 'Norm', value: normCell(row) },
-                        { key: 'stock', label: 'Stock', value: stockCell(row) },
-                        { key: 'incoming', label: 'Incoming', value: incomingCell(row) },
-                        { key: 'gap', label: 'Physical gap', value: gapCell(row) },
-                        { key: 'allowance', label: 'Orderable', value: allowanceCell(row) },
-                        { key: 'over', label: 'Over norm', value: overCell(row) },
-                        { key: 'vendors', label: 'Vendor items', value: fmtN(row.matching_vendor_items) },
-                        { key: 'status', label: 'Status', value: statusChip(row) },
-                    ],
-                })}
-            />
-
-            <p className="norm-coverage__note norm-coverage__foot" role="note">
+            <p className="ax-muted" role="note">
                 Physical gap = norm − stock. Orderable = norm − stock − incoming, never below zero. An unknown value blocks ordering and is never read as zero.
             </p>
-        </SectionCard>
+        </section>
     );
 };
 

@@ -1,7 +1,7 @@
+import { Button } from '../../anvatrix/Button.jsx';
 import { useId, useState } from 'react';
 import { IconChevD, IconChevR, IconInfo, IconRefresh } from '../ui/Icons.jsx';
-import { AppButton } from './AppButton.jsx';
-import './section-card.css';
+
 
 /* SectionCard — THE collapsible section wrapper for every report page.
  * One component everywhere ⇒ headers, padding and rhythm are identical
@@ -62,157 +62,157 @@ import './section-card.css';
  */
 const isTextTitle = (title) => typeof title === 'string' || typeof title === 'number';
 const hasNode = (node) => node !== undefined && node !== null && node !== false && node !== '';
-const textOr = (value, fallback) => (typeof value === 'string' && value.trim() ? value : fallback);
+const textOr = (value, fallback) => typeof value === 'string' && value.trim() ? value : fallback;
 const istTime = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kolkata' });
 const formatIstTime = (at) => {
-    if (at === undefined || at === null || at === '') return '';
-    const date = at instanceof Date ? at : new Date(at);
-    return Number.isFinite(date.getTime()) ? `${istTime.format(date)} IST` : '';
+  if (at === undefined || at === null || at === '') return '';
+  const date = at instanceof Date ? at : new Date(at);
+  return Number.isFinite(date.getTime()) ? `${istTime.format(date)} IST` : '';
 };
 const clampRows = (rows) => Math.min(20, Math.max(1, Math.trunc(Number(rows)) || 3));
 /* The sub tones the card knows. Anything else keeps the muted default. */
 const SUB_TONES = Object.freeze(['provenance']);
-const subClass = (tone) => (SUB_TONES.includes(tone) ? `sov-card__sub sov-card__sub--${tone}` : 'sov-card__sub');
+const subClass = (tone) => SUB_TONES.includes(tone) ? `sov-card__sub sov-card__sub--${tone}` : 'sov-card__sub';
 const headingTag = (level) => {
-    const value = Math.trunc(Number(level));
-    return value >= 1 && value <= 6 ? `h${value}` : 'h2';
+  const value = Math.trunc(Number(level));
+  return value >= 1 && value <= 6 ? `h${value}` : 'h2';
 };
 export const SectionCard = ({
-    id,
-    title,
-    sub,
-    subTone,
-    right,
-    footer,
-    defaultOpen = true,
-    open: controlledOpen,
-    onOpenChange,
-    toggleRef,
-    ariaLabel,
-    headingLevel = 2,
-    loading = false,
-    skeleton,
-    skeletonRows = 3,
-    error,
-    errorTitle = 'Could not load this section',
-    errorMessage,
-    onRetry,
-    retryLabel = 'Try again',
-    retrying = false,
-    empty = false,
-    emptyTitle = 'Nothing to show',
-    emptyMessage,
-    emptyAction,
-    backgroundError,
-    backgroundErrorMessage,
-    updatedAt,
-    children,
+  id,
+  title,
+  sub,
+  subTone,
+  right,
+  footer,
+  defaultOpen = true,
+  open: controlledOpen,
+  onOpenChange,
+  toggleRef,
+  ariaLabel,
+  headingLevel = 2,
+  loading = false,
+  skeleton,
+  skeletonRows = 3,
+  error,
+  errorTitle = 'Could not load this section',
+  errorMessage,
+  onRetry,
+  retryLabel = 'Try again',
+  retrying = false,
+  empty = false,
+  emptyTitle = 'Nothing to show',
+  emptyMessage,
+  emptyAction,
+  backgroundError,
+  backgroundErrorMessage,
+  updatedAt,
+  children
 }) => {
-    const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
-    const controlled = controlledOpen !== undefined;
-    const open = controlled ? Boolean(controlledOpen) : uncontrolledOpen;
-    const toggle = () => {
-        if (controlled) onOpenChange?.(!open);
-        else setUncontrolledOpen((current) => !current);
-    };
-    const baseId = useId();
-    const titleId = `${baseId}-section-title`;
-    const subId = `${baseId}-section-sub`;
-    const Heading = headingTag(headingLevel);
-    const label = ariaLabel ?? (isTextTitle(title) ? String(title) : undefined);
-    const hasTitle = hasNode(title);
-    const failed = Boolean(error);
-    const showSkeleton = !failed && Boolean(loading);
-    const showEmpty = !failed && !showSkeleton && Boolean(empty);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen);
+  const controlled = controlledOpen !== undefined;
+  const open = controlled ? Boolean(controlledOpen) : uncontrolledOpen;
+  const toggle = () => {
+    if (controlled) onOpenChange?.(!open);else
+    setUncontrolledOpen((current) => !current);
+  };
+  const baseId = useId();
+  const titleId = `${baseId}-section-title`;
+  const subId = `${baseId}-section-sub`;
+  const Heading = headingTag(headingLevel);
+  const label = ariaLabel ?? (isTextTitle(title) ? String(title) : undefined);
+  const hasTitle = hasNode(title);
+  const failed = Boolean(error);
+  const showSkeleton = !failed && Boolean(loading);
+  const showEmpty = !failed && !showSkeleton && Boolean(empty);
 
-    const retryButton = (variant) => (onRetry ? (
-        <AppButton
-            variant={variant}
-            size="sm"
-            className="sov-card__retry"
-            icon={<IconRefresh size={13} />}
-            loading={Boolean(retrying)}
-            onClick={() => onRetry()}
-        >
-            {retryLabel}
-        </AppButton>
-    ) : null);
+  const retryButton = (variant) => onRetry ? <Button label={
 
-    let body;
-    if (failed) {
-        body = (
-            <div className="sov-card__state sov-card__state--error" role="alert">
+
+
+
+
+
+
+
+  retryLabel} variant={variant} size="sm" className="sov-card__retry" loading={Boolean(retrying)} onClick={() => onRetry()} icon={<IconRefresh size={13} />} /> :
+
+  null;
+
+  let body;
+  if (failed) {
+    body =
+    <div className="sov-card__state sov-card__state--error" role="alert">
                 <span className="sov-card__state-icon" aria-hidden><IconInfo size={16} /></span>
                 <div className="sov-card__state-copy">
                     <strong>{errorTitle}</strong>
                     <span>{textOr(errorMessage, textOr(error, 'Try again. If this keeps happening, contact support.'))}</span>
                 </div>
                 {retryButton('secondary')}
-            </div>
-        );
-    } else if (showSkeleton) {
-        body = (
-            <div className="sov-card__state sov-card__state--loading">
+            </div>;
+
+  } else if (showSkeleton) {
+    body =
+    <div className="sov-card__state sov-card__state--loading">
                 <span className="sr-only">Loading</span>
-                {hasNode(skeleton)
-                    ? <div className="sov-card__skeleton" aria-hidden>{skeleton}</div>
-                    : Array.from({ length: clampRows(skeletonRows) }, (_, index) => (
-                        <span className="sov-card__sk-line" key={index} aria-hidden />
-                    ))}
-            </div>
-        );
-    } else if (showEmpty) {
-        body = (
-            <div className="sov-card__state sov-card__state--empty" role="status">
+                {hasNode(skeleton) ?
+      <div className="sov-card__skeleton" aria-hidden>{skeleton}</div> :
+      Array.from({ length: clampRows(skeletonRows) }, (_, index) =>
+      <span className="sov-card__sk-line" key={index} aria-hidden />
+      )}
+            </div>;
+
+  } else if (showEmpty) {
+    body =
+    <div className="sov-card__state sov-card__state--empty" role="status">
                 <div className="sov-card__state-copy">
                     <strong>{emptyTitle}</strong>
                     {hasNode(emptyMessage) && <span>{emptyMessage}</span>}
                 </div>
                 {emptyAction}
-            </div>
-        );
-    } else {
-        const shownAt = formatIstTime(updatedAt);
-        body = (
-            <>
-                {backgroundError && (
-                    <div className="sov-card__stale" role="status">
-                        <span>{textOr(backgroundErrorMessage, shownAt
-                            ? `Refresh failed · showing data from ${shownAt}`
-                            : 'Refresh failed · showing the last loaded data')}</span>
+            </div>;
+
+  } else {
+    const shownAt = formatIstTime(updatedAt);
+    body =
+    <>
+                {backgroundError &&
+      <div className="sov-card__stale" role="status">
+                        <span>{textOr(backgroundErrorMessage, shownAt ?
+          `Refresh failed · showing data from ${shownAt}` :
+          'Refresh failed · showing the last loaded data')}</span>
                         {retryButton('ghost')}
                     </div>
-                )}
+      }
                 {children}
-            </>
-        );
-    }
+            </>;
 
-    return (
-        <section
-            className={[
-                'sov-card',
-                open ? '' : 'is-closed',
-                footer ? 'has-footer' : '',
-                showSkeleton ? 'is-loading' : '',
-                failed ? 'has-error' : '',
-            ].filter(Boolean).join(' ')}
-            aria-label={label}
-            aria-labelledby={label === undefined && hasTitle ? titleId : undefined}
-            aria-busy={showSkeleton || undefined}
-        >
+  }
+
+  return (
+    <section
+      className={[
+      'sov-card',
+      open ? '' : 'is-closed',
+      footer ? 'has-footer' : '',
+      showSkeleton ? 'is-loading' : '',
+      failed ? 'has-error' : ''].
+      filter(Boolean).join(' ')}
+      aria-label={label}
+      aria-labelledby={label === undefined && hasTitle ? titleId : undefined}
+      aria-busy={showSkeleton || undefined}>
+      
             <header className="sov-card__head">
                 <Heading className="sov-card__heading">
                     <button
-                        ref={toggleRef}
-                        type="button"
-                        className="sov-card__toggle"
-                        onClick={toggle}
-                        aria-expanded={open}
-                        aria-controls={id}
-                        aria-labelledby={hasTitle ? titleId : undefined}
-                        aria-describedby={sub ? subId : undefined}
-                    >
+            ref={toggleRef}
+            type="button"
+            className="sov-card__toggle"
+            onClick={toggle}
+            aria-expanded={open}
+            aria-controls={id}
+            aria-labelledby={hasTitle ? titleId : undefined}
+            aria-describedby={sub ? subId : undefined}>
+            
                         <span className="sov-card__chev">{open ? <IconChevD size={14} /> : <IconChevR size={14} />}</span>
                         <span className="sov-card__title" id={titleId}>{title}</span>
                         {sub && <span className={subClass(subTone)} id={subId}>{sub}</span>}
@@ -220,14 +220,14 @@ export const SectionCard = ({
                 </Heading>
                 {right && <div className="sov-card__right">{right}</div>}
             </header>
-            {open && (
-                <>
+            {open &&
+      <>
                     <div className="sov-card__body" id={id}>{body}</div>
                     {footer && <div className="sov-card__footer">{footer}</div>}
                 </>
-            )}
-        </section>
-    );
+      }
+        </section>);
+
 };
 
 export default SectionCard;

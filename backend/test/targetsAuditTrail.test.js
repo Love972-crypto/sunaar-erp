@@ -1,4 +1,4 @@
-/* W9-01 — change history for targets, incentive, scoring, Kitty cut-offs and
+﻿/* W9-01 â€” change history for targets, incentive, scoring, Kitty cut-offs and
  * customer corrections (findings SEC-08, SEC-09; owner decision OQ-04).
  *
  * Every save of a month's showroom/RSO targets, RSO/staff incentive config,
@@ -69,9 +69,9 @@ const quietly = async (work) => {
     try { return await work(); } finally { Object.assign(console, { error, warn }); }
 };
 
-/* ═══════════════════════════════════════════════════════════════════════
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    Actual PostgreSQL
-   ═══════════════════════════════════════════════════════════════════════ */
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 const FIXTURE_SQL = `
 CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA audit;
@@ -79,7 +79,7 @@ CREATE TABLE core.branches (
     id SERIAL PRIMARY KEY, code VARCHAR(20) UNIQUE NOT NULL, name VARCHAR(120) NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
 -- production shape: no WHERE, is_active exposed
-CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b;
+CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
 CREATE TABLE hr.employees (
     id SERIAL PRIMARY KEY, emp_code VARCHAR(40) UNIQUE NOT NULL, full_name VARCHAR(120) NOT NULL,
     role VARCHAR(20) NOT NULL, branch_id INTEGER NOT NULL REFERENCES core.branches(id),
@@ -315,9 +315,9 @@ pgTest('ROSTER (PG): an RSO\'s review showroom options follow their own reviews 
     assert.deepEqual(await codes({ role: 'manager', branch_ids: [7, 8] }), ['TST']);
 });
 
-/* ═══════════════════════════════════════════════════════════════════════
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    Stubbed database
-   ═══════════════════════════════════════════════════════════════════════ */
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 /** Replace the application pool with a scripted fake; every statement is
  *  recorded with where it ran ('pool' or 'client'). */
@@ -440,7 +440,7 @@ test('ACCEPTANCE: saveIncentive writes one audit event whose before_state equals
         assert.deepEqual([event.entity_type, event.entity_id, event.action, event.actor_type, event.actor_id, event.actor_role, event.reason, event.source_ref],
             ['incentive_config', 42, 'update', 'admin', 1, 'super_admin', 'Kitty floor raised', 'PUT /api/targets/incentive']);
 
-        // Order inside ONE client transaction: lock → locked reads → delete → audit → commit.
+        // Order inside ONE client transaction: lock â†’ locked reads â†’ delete â†’ audit â†’ commit.
         const tx = db.calls.filter((c) => c.via === 'client');
         const at = (pattern) => sqlIndex(tx, pattern);
         assert.equal(tx[0].sql, 'BEGIN');
@@ -716,7 +716,7 @@ test('a Kitty cut-off save records the month\'s cut-offs before (locked) and aft
     } finally { db.restore(); }
 });
 
-/* ── customer date corrections (SEC-09) ────────────────────────────── */
+/* â”€â”€ customer date corrections (SEC-09) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /** A one-customer database: the correction reads and writes corrected_birthday. */
 const customerDb = () => {
@@ -791,7 +791,7 @@ test('a correction runs in one transaction, scoped to the caller, and a request 
     } finally { db.restore(); }
 });
 
-/* ── Google review RSO mapping (SEC-09) ─────────────────────────────── */
+/* â”€â”€ Google review RSO mapping (SEC-09) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const reviewDb = (review) => stubDb((sql, params) => {
     if (/FROM google_reviews\.reviews WHERE id = \$1 FOR UPDATE/.test(sql)) return { rows: [{ ...review }] };
@@ -858,7 +858,7 @@ test('an over-long or non-text reason is refused before any database call', asyn
     assert.equal(calls, 0);
 });
 
-/* ── ROSTER SQL contracts touched here (W2-10, W5-07) ───────────────── */
+/* â”€â”€ ROSTER SQL contracts touched here (W2-10, W5-07) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('ROSTER: the review showroom filter reads core.v_active_branches with is_active = TRUE, scoped for non-admins', async () => {
     const db = stubDb((sql) => (/core\.v_active_branches/.test(sql) ? { rows: [{ branch_id: 7, showroom_code: 'TST', showroom_name: 'Synthetic showroom' }] } : undefined));

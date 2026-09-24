@@ -1,4 +1,4 @@
-/* W7-04 / SEC-19: every server XLSX export opens with a 'Report info' sheet.
+﻿/* W7-04 / SEC-19: every server XLSX export opens with a 'Report info' sheet.
  *
  * Pure tests for utils/exportMeta.js, then an XLSX readback of each writer
  * this package owns: the showroom-range and Vendor Turn workbooks, the
@@ -52,7 +52,7 @@ after(async () => {
 const GENERATED_AT = new Date('2026-09-14T06:30:15.000Z');   // 14-Sep-2026 12:00:15 IST
 const IST_STAMP = /^\d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2} IST$/;
 
-/* ─── helpers ──────────────────────────────────────────────────────────── */
+/* â”€â”€â”€ helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /** Read a workbook buffer and return its Report info as a Map, after the
  *  checks every export shares: first sheet, header, text-only cells, IST. */
@@ -121,7 +121,7 @@ const responseHarness = () => {
     return { res, state };
 };
 
-/* ─── utils/exportMeta.js ──────────────────────────────────────────────── */
+/* â”€â”€â”€ utils/exportMeta.js â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('appendReportInfoSheet writes a first, text-only Report info sheet whatever the call order', () => {
     const workbook = XLSX.utils.book_new();
@@ -217,7 +217,7 @@ test('exportNumericId writes a surrogate id as a number and falls back to text (
     assert.deepEqual([...ids].sort((a, b) => a - b), [1, 2, 10]);
 });
 
-/* ─── Sales: showroom-range workbook ───────────────────────────────────── */
+/* â”€â”€â”€ Sales: showroom-range workbook â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('showroom workbook: Report info first, one metadata sheet, applied showroom filter and IST time', async () => {
     const roster = [{ id: 12, code: '0012', name: 'Zero Twelve', active_since: '2020-01-01' }];
@@ -244,7 +244,7 @@ test('showroom workbook: Report info first, one metadata sheet, applied showroom
     }));
     const { book, info } = readInfo(file.buffer);
     assert.deepEqual(book.SheetNames, [REPORT_INFO_SHEET, 'Headline', 'Overall', 'By Category', 'Summary']);
-    assert.equal(info.get('Report'), 'Sales Overview — Showroom Performance');
+    assert.equal(info.get('Report'), 'Sales Overview â€” Showroom Performance');
     assert.equal(info.get('Generated (IST)'), '14-Sep-2026 12:00:15 IST');
     assert.equal(info.get('Generated (ISO 8601)'), '2026-09-14T12:00:15+05:30');
     assert.equal(info.get('Access scope'), 'All authorized showrooms');
@@ -266,7 +266,7 @@ test('showroom workbook: Report info first, one metadata sheet, applied showroom
     assert.match(summary.get('Target columns'), /^Not included/);
 });
 
-/* ─── Sales: Vendor Turn workbook ──────────────────────────────────────── */
+/* â”€â”€â”€ Sales: Vendor Turn workbook â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const vendorTurnRow = {
     vendor: '0012 GOLD', received: 60, sold_lifetime: 40, sold_window: 5, in_stock: 20, value_lifetime: 1000,
@@ -299,7 +299,7 @@ test('Vendor Turn workbook: Report info first with filters, scope, stock and sal
     }));
     const { book, info } = readInfo(file.buffer);
     assert.deepEqual(book.SheetNames, [REPORT_INFO_SHEET, 'Overall', 'Diamond Jewellery', 'Gold Plain', 'PJWS', 'Others']);
-    assert.equal(info.get('Report'), 'Vendor Turn — Sell-through and Rotation');
+    assert.equal(info.get('Report'), 'Vendor Turn â€” Sell-through and Rotation');
     assert.equal(info.get('Generated (IST)'), '14-Sep-2026 12:00:15 IST');
     assert.equal(info.get('Access scope'), 'Assigned showrooms');
     assert.equal(info.get('Stock snapshot date'), '2026-09-13');
@@ -336,7 +336,7 @@ test('Vendor Turn workbook still ships when freshness cannot be read, and says s
     }
 });
 
-/* ─── Advance orders ───────────────────────────────────────────────────── */
+/* â”€â”€â”€ Advance orders â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const advanceRow = (overrides = {}) => ({
     branch_code: '0012', fy_year: 2026, order_no: '0012', order_date: '2026-09-02', delivery_date: null,
@@ -408,7 +408,7 @@ test('advance-orders export with no rows reports no sync time instead of inventi
     assert.equal(info.get('Orders exported'), '0');
 });
 
-/* ─── Vendor fulfilment register (vendor portal) ───────────────────────── */
+/* â”€â”€â”€ Vendor fulfilment register (vendor portal) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('vendor fulfilment export: vendor-safe Report info first with the status and showroom filter', async () => {
     const handler = (sql) => {
@@ -438,7 +438,7 @@ test('vendor fulfilment export: vendor-safe Report info first with the status an
     assert.equal(cellOf(book.Sheets['Advance Orders'], 'Branch Code').v, '0012');
 });
 
-/* ─── Vendor list ──────────────────────────────────────────────────────── */
+/* â”€â”€â”€ Vendor list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('vendor list export: Report info first; Vendor ID is a number cell (U139), Mobile is text', async () => {
     const vendor = { id: 12, vendor_name: 'Zero Twelve Jewels', contact_person: 'Contact', email: 'vendor@example.test',
@@ -471,7 +471,7 @@ test('vendor list export: Report info first; Vendor ID is a number cell (U139), 
     assert.equal(cellOf(sheet, 'Mobile').v, '0012345678', 'a phone keeps its leading zeros');
 });
 
-/* ─── Training report ──────────────────────────────────────────────────── */
+/* â”€â”€â”€ Training report â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('training report: Report info first with the session-snapshot showroom filter; Summary keeps the figures', () => {
     const branches = [{ id: 2, code: '0012', name: 'Andheri' }];
@@ -496,7 +496,7 @@ test('training report: Report info first with the session-snapshot showroom filt
     assert.equal(info.get('Generated (IST)'), '14-Sep-2026 12:00:15 IST');
     assert.equal(info.get('Access scope'), 'All staff training sessions (Super Admin and Admin only)');
     assert.equal(info.get('Date basis'), 'Session start time in IST, 2026-07-01 to 2026-07-20 inclusive.');
-    assert.equal(info.get('Filter: Showroom (session snapshot)'), '0012 — Andheri (ID 2)');
+    assert.equal(info.get('Filter: Showroom (session snapshot)'), '0012 â€” Andheri (ID 2)');
     assert.equal(info.get('Filter: Resource'), 'Demo (ID 5)');
     assert.equal(info.get('Filter: Resource type'), 'video');
     assert.equal(info.get('Filter: Role'), 'user');
@@ -533,7 +533,7 @@ test('training branch-name read is a schema-qualified, commented HISTORICAL look
     assert.doesNotMatch(source, /\bFROM\s+branches\b/, 'no unqualified branches read');
 });
 
-/* ─── Daily ledger ─────────────────────────────────────────────────────── */
+/* â”€â”€â”€ Daily ledger â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 /* The live roster the export's coverage lines are measured against (U096:
    rosterFor reads core.v_active_branches WHERE is_active = TRUE; the stub
@@ -598,7 +598,7 @@ test('ledger export: Report info first with date, showroom and category filters 
     assert.equal(info.get('Access scope'), 'All showrooms (Super Admin only)');
     assert.equal(info.get('Ledger computed at'), '14-Sep-2026 00:35:00 IST');
     assert.equal(info.get('Filter: Date'), '2026-09-13');
-    assert.equal(info.get('Filter: Showroom'), '0012 — Zero Twelve (ID 12)');
+    assert.equal(info.get('Filter: Showroom'), '0012 â€” Zero Twelve (ID 12)');
     assert.equal(info.get('Filter: Main category'), 'Antique / PJWS');
     assert.match(info.get('Receipt verification'), /^Unavailable: .*blank, not zero/);
     assert.match(info.get('Coverage'), /^1 showrooms have ledger rows for 2026-09-13/);
@@ -651,12 +651,12 @@ test('ledger export coverage names the active roster: an open showroom without r
         '0012 and N18 are open on 13-Sep; LATE opens later and is not expected');
     assert.doesNotMatch(info.get('Coverage'), /selected showroom/);
     assert.equal(info.get('Missing showrooms'),
-        'N18 — Showroom N18: no ledger rows for 2026-09-13. They are not in any sheet; their figures are unknown, not zero.');
+        'N18 â€” Showroom N18: no ledger rows for 2026-09-13. They are not in any sheet; their figures are unknown, not zero.');
     assert.doesNotMatch(info.get('Missing showrooms'), /LATE|0012/);
     assert.equal(info.get('Ledger rows'), '2');
 });
 
-/* ─── Real PostgreSQL: the as-of SQL on a disposable database ──────────── */
+/* â”€â”€â”€ Real PostgreSQL: the as-of SQL on a disposable database â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('real PostgreSQL: Vendor Turn as-of reads only active showrooms in scope; advance-order as-of is the latest exported sync', {
     skip: disposable.skip,
@@ -668,7 +668,7 @@ test('real PostgreSQL: Vendor Turn as-of reads only active showrooms in scope; a
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT NOT NULL,
                 is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
             -- Production shape: the view exposes is_active and does NOT filter on it.
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b;
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
             CREATE TABLE sales.branch_day_sync(sale_date DATE NOT NULL, branch_code TEXT NOT NULL,
                 last_sync_at TIMESTAMPTZ NOT NULL, PRIMARY KEY (sale_date, branch_code));
             CREATE TABLE sales.transactions(vendorname TEXT, qty INTEGER, sale_date DATE, finalsalepricewithtax NUMERIC,

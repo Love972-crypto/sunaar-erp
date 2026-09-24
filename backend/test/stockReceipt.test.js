@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pool} from '../src/config/db.js';
@@ -118,7 +118,7 @@ const fixture=(options={})=>{
         if(sql.includes('AS seen_before_order'))return rs((options.arrivals||[]).filter(row=>params[0].includes(row.tag)));
         // U200 (a): each transferred tag's first appearance anywhere, and whether it was seen before the order was sent.
         if(sql.includes('AS seen_before_sent'))return rs((options.firstSeen||[]).filter(row=>params[0].includes(row.tag)).map(row=>({...row,seen_before_sent:row.first_seen<params[1]})));
-        // transferredTags: a tag (moved KHO 7 → showroom 4) or {tag,hops:[{from,to}]}; one row per hop, as the SELECT DISTINCT returns them.
+        // transferredTags: a tag (moved KHO 7 â†’ showroom 4) or {tag,hops:[{from,to}]}; one row per hop, as the SELECT DISTINCT returns them.
         if(sql.includes('analytics.tag_movement_events'))return rs((options.transferredTags||[]).map(entry=>typeof entry==='string'?{tag:entry,hops:[{from:7,to:4}]}:entry)
             .filter(entry=>params[0].includes(entry.tag)).flatMap(entry=>entry.hops.map(hop=>({tag:entry.tag,proof_date:params[1][params[0].indexOf(entry.tag)],from_branch_id:hop.from,to_branch_id:hop.to}))));
         if(sql.includes('FROM inventory.stock_snapshots ss'))return rs(stock.filter(row=>params[1].includes(row._tag_id)&&(!sql.includes('_branch_id=$3')||Number(row._branch_id)===Number(params[2]))));
@@ -397,7 +397,7 @@ test('OA-U200 (a): a piece first seen at KHO after the order was sent, then move
     assert.equal(unsent.links.length,1,'only TAG-B reflects; TAG-A stays pre-existing');
     assert.match(RECEIPT_REASON_LABELS.RECEIPT_TAG_PREEXISTING,/another showroom.*before the order was sent/);
 });
-test("OA-U200 (a): only a transfer straight from KHO to the ordering showroom counts; KHO → another showroom → here is that showroom's piece",async()=>{
+test("OA-U200 (a): only a transfer straight from KHO to the ordering showroom counts; KHO â†’ another showroom â†’ here is that showroom's piece",async()=>{
     const sent={sent_at:'2026-09-10T05:00:00Z'};   // 10-Sep IST; the stock proof is 13-Sep
     const firstSeen=[{tag:'TAG-A',first_seen:'2026-09-11',first_arrival:'2026-09-11',first_arrival_branch_id:7}];   // arrived at KHO (7) after the send
     const run=async hops=>{
@@ -405,14 +405,14 @@ test("OA-U200 (a): only a transfer straight from KHO to the ordering showroom co
             stock:[{_tag_id:'TAG-A',_branch_id:4,product:'Ring',category:'gold-plain',measurement:'5'}],line:{quantity:1,stock_tag_ids:['TAG-A']}});
         return {db,result:await withDb(db,()=>reconcileReceipt(99,31,actor))};
     };
-    // KHO (7) → the ordering showroom (4), and nothing else: that showroom's delivery.
+    // KHO (7) â†’ the ordering showroom (4), and nothing else: that showroom's delivery.
     const direct=await run([{from:7,to:4}]);
     assert.equal(direct.result.newly_reflected_pcs,1);
     assert.equal(direct.db.links[0].evidence.delivery_route.first_arrival_branch_code,'KHO');
     const ledger=direct.db.calls.find(call=>call.sql.includes("e.event_type='transfer_in'"));
     assert.match(ledger.sql,/e\.from_branch_id,e\.to_branch_id/,'each hop is read with its source and destination');
     for(const hops of [
-        [{from:7,to:9},{from:9,to:4}],   // KHO → showroom 9 → here: showroom 9's delivery moved in
+        [{from:7,to:9},{from:9,to:4}],   // KHO â†’ showroom 9 â†’ here: showroom 9's delivery moved in
         [{from:9,to:4}],                 // from another showroom only
         [{from:null,to:4}],              // a transfer with no recorded source fails closed
         [{from:7,to:4},{from:4,to:7}],   // sent back to KHO by the proof date: fails closed
@@ -510,7 +510,7 @@ test('receipt migration scopes tag uniqueness to reflected reconciliations only'
     }
 });
 
-/* ─── W10-01: receipt dispositions, returns without replacement, excess, write-off ─── */
+/* â”€â”€â”€ W10-01: receipt dispositions, returns without replacement, excess, write-off â”€â”€â”€ */
 
 const exceptionReceipt=(code,extra={})=>({state:'exception',receipt:{exception_code:code,exception_details:{message:'Needs review'}},...extra});
 const resolveBody=(lines,extra={})=>({reason:'Physical disposition agreed with the vendor',lines,...extra});
@@ -577,7 +577,7 @@ test('W10-01: two damaged pieces returned with replacement leave the commitment 
     const noReplacement=await withDb(closed,()=>resolveReceipt(99,31,resolveBody([{line_id:41,disposition:'returned_to_vendor',reference:'RTN-CHALLAN-8',replacement_expected:false}]),actor));
     assert.equal(noReplacement.state,'resolved');
     assert.equal(noReplacement.obligation_cancelled_pcs,2);
-    assert.deepEqual([closed.cancelled,closed.reflected,closed.remaining],[2,0,18],'cancelled +2, remaining −2');
+    assert.deepEqual([closed.cancelled,closed.reflected,closed.remaining],[2,0,18],'cancelled +2, remaining âˆ’2');
     // The sizing read leaves this receipt out and runs first; the core's own read counts every open receipt after the writes.
     const sizing=closed.calls.findIndex(call=>call.sql.includes('SUM(GREATEST(')&&call.sql.includes('r.id<>$3'));
     const core=closed.calls.findIndex(call=>call.sql.includes('SUM(GREATEST(')&&!call.sql.includes('r.id<>'));
@@ -721,7 +721,7 @@ test('W10-01: only admin writes off; resolutions are approver-only, cover every 
     assert.deepEqual(reused.events.map(event=>event.event),['receipt_reversed_tags_reuse_approved','receipt_resolved']);
 });
 
-test('W10-01: reverse with obligation cancel leaves reflected −N and cancelled +N, so remaining is unchanged; restore keeps the old behaviour',async()=>{
+test('W10-01: reverse with obligation cancel leaves reflected âˆ’N and cancelled +N, so remaining is unchanged; restore keeps the old behaviour',async()=>{
     const db=fixture({orderStatus:'confirmed_by_vendor'});
     await withDb(db,async()=>{
         await reconcileReceipt(99,31,actor);
@@ -731,7 +731,7 @@ test('W10-01: reverse with obligation cancel leaves reflected −N and cancelled
         assert.equal((await reverseReceipt(99,31,{reason:'Retry of the same reversal',obligation:'cancel',reference:'VENDOR-CN-9'},actor)).state,'reversed','a replay returns the reversal');
         await assert.rejects(reverseReceipt(99,31,{reason:'Different choice',obligation:'restore'},actor),e=>e.code==='RECEIPT_ALREADY_REVERSED');
     });
-    assert.deepEqual([db.reflected,db.cancelled,db.remaining],[0,2,18],'reflected −2, cancelled +2, remaining unchanged');
+    assert.deepEqual([db.reflected,db.cancelled,db.remaining],[0,2,18],'reflected âˆ’2, cancelled +2, remaining unchanged');
     assert.deepEqual(db.orderItems,[{line:21,pcs:2,reason:'Pieces went back; the vendor will not re-supply',reference:'VENDOR-CN-9'}]);
     const event=db.events.find(entry=>entry.event==='receipt_reversed_obligation_cancelled');
     assert.deepEqual([event.after.restored_to,event.after.obligation,event.after.vendor_reference],['cancelled','cancel','VENDOR-CN-9']);
@@ -754,7 +754,7 @@ test('W10-01: reverse with obligation cancel on a verified receipt never reconci
     const db=fixture({orderStatus:'confirmed_by_vendor'});
     const reversed=await withDb(db,()=>reverseReceipt(99,31,{reason:'Vendor took the pieces back before stock proof',obligation:'cancel',reference:'VENDOR-CN-11'},actor));
     assert.deepEqual([reversed.state,reversed.reversal_obligation,reversed.reversal_cancelled_pcs,reversed.replayed],['reversed','cancel',2,false]);
-    assert.deepEqual([db.reflected,db.cancelled,db.remaining],[0,2,18],'cancelled +2, remaining −2: the order no longer owes these pieces');
+    assert.deepEqual([db.reflected,db.cancelled,db.remaining],[0,2,18],'cancelled +2, remaining âˆ’2: the order no longer owes these pieces');
     assert.deepEqual(db.orderItems,[{line:21,pcs:2,reason:'Vendor took the pieces back before stock proof',reference:'VENDOR-CN-11'}]);
     assert.match(db.history[0].remarks,/^Receipt reversed; the vendor will not re-supply: cancelled 2 pcs on 1 line\(s\)\. Vendor reference VENDOR-CN-11\./);
     assert.deepEqual(db.events.map(event=>event.event),['order_line_commitment_cancelled','receipt_reversed_obligation_cancelled']);
@@ -841,7 +841,7 @@ test('W10-01/U195: resolve and reverse broadcast the finalised line-cancellation
 /* U195: a receipt that cancels pieces settles the order header exactly as a
    line cancellation does (owner decision OQ-10). */
 const statusMoves=db=>db.history.filter(row=>row.from!==row.to).map(row=>[row.from,row.to]);
-test('U195: a no-replacement resolve that leaves nothing owed closes the order; nothing received → cancelled_by_manager, received → completed',async()=>{
+test('U195: a no-replacement resolve that leaves nothing owed closes the order; nothing received â†’ cancelled_by_manager, received â†’ completed',async()=>{
     // 2 ordered, both returned damaged without replacement, nothing received: cancelled_by_manager.
     const none=fixture(exceptionReceipt('RECEIPT_CONDITION_EXCEPTION',{orderStatus:'confirmed_by_vendor',line:{condition:'damaged',committed_pcs:2}}));
     const result=await withDb(none,()=>resolveReceipt(99,31,resolveBody([{line_id:41,disposition:'returned_to_vendor',reference:'RTN-U195',replacement_expected:false}]),actor));
@@ -891,7 +891,7 @@ test('U195: a reversal that cancels the obligation settles the header; a closed 
     const event=some.events.find(entry=>entry.event==='receipt_reversed_obligation_cancelled');
     assert.deepEqual(event.after.order_status,{from:'confirmed_by_vendor',to:'completed'});
 
-    // 2 ordered, the only 2 pieces reversed and cancelled: nothing received, nothing owed → cancelled_by_manager.
+    // 2 ordered, the only 2 pieces reversed and cancelled: nothing received, nothing owed â†’ cancelled_by_manager.
     const none=fixture({orderStatus:'completed',line:{committed_pcs:2}});
     const cancelled=await withDb(none,async()=>{await reconcileReceipt(99,31,actor);return reverseReceipt(99,31,{reason:'Every piece went back',obligation:'cancel',reference:'VENDOR-CN-U195-2'},actor);});
     assert.deepEqual([cancelled.order_settlement.final_status,cancelled.order_settlement.order_cancelled],['cancelled_by_manager',true]);
@@ -1098,7 +1098,7 @@ test('W10-01: receipt migration adds dispositions and reversal choices additivel
         'the guard is read before the DROP, not after it');
 });
 
-/* ─── Disposable PostgreSQL: the whole W10-01 flow on the real schema ─── */
+/* â”€â”€â”€ Disposable PostgreSQL: the whole W10-01 flow on the real schema â”€â”€â”€ */
 // Loopback only, sunaar_receipt_test_* only, and still empty when the suite starts.
 const disposable=await requireDisposableUrl('STOCK_RECEIPT_TEST_URL',/^sunaar_receipt_test_[a-z0-9_]+$/);
 test('disposable PostgreSQL: dispositions, returns with and without replacement, excess, write-off, reversal obligations and lost-baseline evidence (W10-01)',{
@@ -1124,7 +1124,7 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         owned=true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics; CREATE SCHEMA orders;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));
@@ -1239,7 +1239,7 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         assert.equal((await resolveReceipt(1,quarantined.id,writeOff,{...actor,role:'admin'})).state,'resolved');
         assert.deepEqual(await commitment(11),{committed_pcs:5,cancelled_pcs:3,reflected_pcs:0,remaining:2});
 
-        // 4. Excess: 3 received against 2 remaining → 2 accepted with explicit tags, 1 retained unassigned, never negative.
+        // 4. Excess: 3 received against 2 remaining â†’ 2 accepted with explicit tags, 1 retained unassigned, never negative.
         const excess=await record(2,'W1001-EXCESS',[{order_line_id:21,actual_scope_id:8,quantity:3,condition:'accepted',stock_tag_ids:['E-1','E-2','E-3']}]);
         const refused=await verifyReceipt(2,excess.id,{reason:'Pieces inspected'},actor);
         assert.equal(refused.exception_code,'RECEIPT_EXCESS');
@@ -1262,7 +1262,7 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         const claimed=await verifyReceipt(1,again.id,{reason:'Pieces inspected'},actor);
         assert.deepEqual([claimed.exception_code,claimed.exception_details.tags],['RECEIPT_TAG_ALREADY_CLAIMED',['E-2']]);
 
-        // 5. Reverse with obligation 'cancel': reflected −2, cancelled +2, remaining unchanged; the scope is republished from today's certified snapshot.
+        // 5. Reverse with obligation 'cancel': reflected âˆ’2, cancelled +2, remaining unchanged; the scope is republished from today's certified snapshot.
         const reversedExcess=await reverseReceipt(2,excess.id,{reason:'Pieces went back; vendor will not re-supply',obligation:'cancel',reference:'VENDOR-CN-9'},actor);
         assert.deepEqual(await commitment(21),{committed_pcs:2,cancelled_pcs:2,reflected_pcs:0,remaining:0});
         // U195: nothing is owed and nothing stays received, so the order closes as a line cancellation would (OQ-10).
@@ -1349,7 +1349,7 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         assert.deepEqual(representedPanel.commitments.map(row=>[row.order_line_id,row.represented_in_stock,row.legacy_baseline]),[[11,true,false]]);
 
         // 10. OA-U200 (a) on the real ledger: K-1 reached KHO after the send and came straight to showroom 4, so it is order 5's delivery;
-        //     K-2 went KHO → showroom 9 → showroom 4, so it is showroom 9's piece moved in (RECEIPT_TAG_PREEXISTING).
+        //     K-2 went KHO â†’ showroom 9 â†’ showroom 4, so it is showroom 9's piece moved in (RECEIPT_TAG_PREEXISTING).
         await db.query(`INSERT INTO core.branches VALUES(70,'KHO','Fixture Warehouse',TRUE,'2020-01-01'),(9,'N9','Fixture Other Showroom',TRUE,'2020-01-01')`);
         await db.query(`INSERT INTO vendors.orders(id,order_no,vendor_id,branch_id,order_type,status,submitted_at,sent_at) VALUES(5,'VO-U200-5',2,4,'catalog','confirmed_by_vendor',NOW()-INTERVAL '3 days',NOW()-INTERVAL '2 days');
             INSERT INTO vendors.order_items(id,order_id,product_id,quantity,snapshot_net_weight,snapshot_master_category,snapshot_vendor_tag_id) VALUES(51,5,3,2,5,'gold-plain','A');
@@ -1392,7 +1392,7 @@ test('disposable PostgreSQL: dispositions, returns with and without replacement,
         assert.deepEqual(figures('W1001-QUARANTINE'),[0,0,0,1,0]);
         // Excess (step 4): 2 of 3 accepted, so the third piece is kept unassigned.
         assert.deepEqual(figures('W1001-EXCESS'),[2,0,0,0,1]);
-        // A receipt nobody resolved line by line reads NULL, never 0 — the
+        // A receipt nobody resolved line by line reads NULL, never 0 â€” the
         // CASE WHEN resolved_lines > 0 guard, proved against real rows.
         const unresolved=byReference.get('U200-KHO-ROUTE');
         assert.ok(unresolved,'the routed receipt is in the register');

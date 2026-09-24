@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { enforceOrderCapacityTx,lockCapacityTx,publishCapacitySnapshotTx,beginOrderRequestTx,finishOrderRequestTx,finishOrderBatchRequestTx,getNormVendorOptionsTx,cancelOrderCommitmentsTx,getNormVendorOptions,getOrderCapacity,reviewCapacityScope } from '../src/services/orderCapacity.service.js';
@@ -57,7 +57,7 @@ test('disposable PostgreSQL: a disposed NULL-branch completed order stops blocki
         owned=true;
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics; CREATE SCHEMA orders;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));
@@ -287,7 +287,7 @@ test('disposable PostgreSQL migration re-run, real concurrent cap, writer coordi
             CREATE TABLE identity.admins(id INTEGER PRIMARY KEY,full_name TEXT,role TEXT);
             CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,role TEXT);
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,name TEXT,is_active BOOLEAN,active_since DATE,opened_on DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id INTEGER PRIMARY KEY,name TEXT,main_category TEXT,norm_type TEXT,is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs(id INTEGER PRIMARY KEY,product_id INTEGER,min_weight NUMERIC(12,3),max_weight NUMERIC(12,3));
             CREATE TABLE inventory.stock_norm_values(id SERIAL PRIMARY KEY,slab_id INTEGER,branch_id INTEGER,norm_pcs INTEGER,UNIQUE(slab_id,branch_id));
@@ -667,7 +667,7 @@ test('disposable PostgreSQL migration re-run, real concurrent cap, writer coordi
         assert.equal(chain.state,'ready');
         assert.equal(chain.pagination.total,0);
 
-        /* ─── W5-02: exception queue, receipt state, ageing, exports, dispatch and receipt measurements ───
+        /* â”€â”€â”€ W5-02: exception queue, receipt state, ageing, exports, dispatch and receipt measurements â”€â”€â”€
            RCPT-25 QA 10 (complete without receipt), 11 (reconcile moves commitment into stock), 14-pre
            (partial receipt then remainder) on real PostgreSQL. QA 13, 15 and 16 are covered above. */
         const withApp=async(work)=>{const connect=applicationPool.connect,query=applicationPool.query;
@@ -841,7 +841,7 @@ test('disposable PostgreSQL migration re-run, real concurrent cap, writer coordi
         assert.equal((await queue({type:'completed_unreceived'})).rows.some(row=>row.order?.id===70),false,'QA 10: once reflected in stock the order leaves the queue');
         const reconciledOrder=await withApp(()=>getOrder(70,{actor}));
         assert.deepEqual([reconciledOrder.outstanding_pcs,reconciledOrder.receipt_state],[0,'reconciled']);
-        assert.ok((await withApp(()=>getOrderTimeline(70,{actor}))).some(row=>row.event_type==='receipt_stock_reflected'&&row.remarks==='2 pcs · stock record w5-02-source-1'));
+        assert.ok((await withApp(()=>getOrderTimeline(70,{actor}))).some(row=>row.event_type==='receipt_stock_reflected'&&row.remarks==='2 pcs Â· stock record w5-02-source-1'));
 
         // RCPT-23: the receipt register lists every receipt in the state with its stock proof.
         const registerSheet=sheetOf(await withApp(()=>exportReceiptRegisterXlsx({state:'reconciled'},inventoryActor)),'Receipts');

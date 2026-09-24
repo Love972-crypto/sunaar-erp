@@ -1,4 +1,4 @@
-/* GAP-01: delivered pieces must stop being counted twice on their own.
+﻿/* GAP-01: delivered pieces must stop being counted twice on their own.
  *
  * allowance = norm - stock - commitments. The moment a stock fetch shows a
  * delivered tag the piece is counted in `stock`; while its receipt is still
@@ -52,7 +52,7 @@ test('the stock import reflects verified receipts itself, keeps every proof guar
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA analytics;
             CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, is_active BOOLEAN NOT NULL, active_since DATE, opened_on DATE);
             -- Production shape (db/migrations/2026_08_19_branch_roster.sql): no WHERE clause, is_active exposed.
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b;
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
             CREATE TABLE core.categories (category_name TEXT NOT NULL, main_category TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT TRUE);
             CREATE TABLE inventory.stock_norm_products (id INTEGER PRIMARY KEY, name TEXT, main_category TEXT, norm_type TEXT, is_active BOOLEAN);
             CREATE TABLE inventory.stock_norm_slabs (id INTEGER PRIMARY KEY, product_id INTEGER, min_weight NUMERIC(12,3), max_weight NUMERIC(12,3));

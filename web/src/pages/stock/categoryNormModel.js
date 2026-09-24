@@ -9,7 +9,7 @@ export const normValueTitle = (value, unit = '') => normDecimal(value) === null 
     : `${Number.isFinite(Number(value)) ? stockMoneyTitle(normDecimal(value)).replace(/^₹/, '') : normDecimal(value)}${unit ? ` ${unit}` : ''}`;
 export const normValueLabel = (value, digits = 3) => {
     const decimal = normDecimal(value);
-    if (decimal === null) return '—';
+    if (decimal === null) return 'Not available';
     if (!Number.isFinite(Number(decimal))) return 'Large value';
     return new Intl.NumberFormat('en-IN', { notation: Math.abs(Number(decimal)) >= 100000 ? 'compact' : 'standard',
         minimumFractionDigits: Math.abs(Number(decimal)) >= 100000 ? 0 : digits, maximumFractionDigits: digits }).format(Number(decimal));
@@ -26,20 +26,42 @@ export const normTurnValue = (value, divisor, pieces = false) => {
 };
 const stateAt = (grid, product, branch) => grid.actualStates?.[product]?.[branch];
 const branchEligible = (grid, branch) => !['not_trading', 'not_open'].includes(grid.coverage?.branches?.find(row => String(row.branchId) === String(branch.id))?.state);
+/** Sum only known figures. Missing members are skipped — never treated as 0 and
+ * never null the whole total. Unavailable only when none of the members exist. */
+const sumKnown = values => {
+    const known = values.filter(value => normDecimal(value) !== null);
+    return known.length === 0 ? null : stockDecimalSum(known);
+};
 const sumMetric = (grid, cells) => Object.fromEntries(['qty', 'netWeight', 'carat'].map(field => [field,
-    stockDecimalSum(cells.map(([p, b]) => grid.sales?.[p.id]?.[b.id]?.[field] ?? null))]));
+    sumKnown(cells.map(([p, b]) => grid.sales?.[p.id]?.[b.id]?.[field] ?? null))]));
+const blankSales = () => ({ qty: null, netWeight: null, carat: null });
 
-/** Visible configured/discovered rows retain identity. Totals use trading branches
- * only and stay unavailable when any included member is unknown. Observed stock
- * remains visible; differences require every included stock source to be complete. */
+/** Visible configured/discovered rows retain identity. Column / row / grand totals
+ * sum known product figures only; one missing auto-norm or sale does not wipe the
+ * total. Not-yet-trading showrooms keep actual and sales unavailable, but auto-norm
+ * still sums when any product has a slab value. Difference is left to the caller
+ * via normDifference(actualTotal, autoNormTotal) when both sides exist. */
 export function categoryNormTotals(grid, products) {
     const eligible = (grid?.branches || []).filter(branch => branchEligible(grid, branch));
-    const aggregate = cells => ({ norm: stockDecimalSum(cells.map(([p, b]) => grid.autoNorms?.[p.id]?.[b.id] ?? null)),
-        actual: stockDecimalSum(cells.map(([p, b]) => grid.actuals?.[p.id]?.[b.id] ?? null)),
+    const aggregate = cells => ({
+        norm: sumKnown(cells.map(([p, b]) => grid.autoNorms?.[p.id]?.[b.id] ?? null)),
+        actual: sumKnown(cells.map(([p, b]) => grid.actuals?.[p.id]?.[b.id] ?? null)),
         complete: cells.length > 0 && cells.every(([p, b]) => stateAt(grid, p.id, b.id)?.complete === true),
-        sales: sumMetric(grid, cells) });
+        sales: sumMetric(grid, cells),
+    });
     const byProduct = Object.fromEntries(products.map(p => [p.id, aggregate(eligible.map(b => [p, b]))]));
-    const byBranch = Object.fromEntries((grid?.branches || []).map(b => [b.id, aggregate(branchEligible(grid, b) ? products.map(p => [p, b]) : [])]));
+    const byBranch = Object.fromEntries((grid?.branches || []).map(b => {
+        const cells = products.map(p => [p, b]);
+        if (branchEligible(grid, b)) return [b.id, aggregate(cells)];
+        /* Not yet trading / not open: no actual or sales total. Auto norm may still
+           show when any product has a configured slab sum. */
+        return [b.id, {
+            norm: sumKnown(cells.map(([p, br]) => grid.autoNorms?.[p.id]?.[br.id] ?? null)),
+            actual: null,
+            complete: false,
+            sales: blankSales(),
+        }];
+    }));
     return { byProduct, byBranch, grand: aggregate(products.flatMap(p => eligible.map(b => [p, b]))), eligibleBranches: eligible.length };
 }
 

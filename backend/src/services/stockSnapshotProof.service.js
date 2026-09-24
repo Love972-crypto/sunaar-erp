@@ -122,6 +122,7 @@ export const readStockSnapshotProofTx = async (client,{date,roster,now=new Date(
             :matched?(stale?'stale':certification==='interim'?'interim':pieces===0?'confirmed_zero':'complete')
             :fact?'unverified':'missing';
         return {branchId:branch.id,code:branch.code,name:branch.name,activeSince,
+            sells:branch.sells !== false,
             coverage:trading && Boolean(fact || (matched && !stale)),state,complete:Boolean(matched && !stale),
             certification:matched?certification:null,pieces,
             asOf:matched?proof.as_of:null,validUntil:matched?proof.valid_until:null};

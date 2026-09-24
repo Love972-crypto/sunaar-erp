@@ -1,5 +1,5 @@
-/* GAP-13 — the purchase-inactivity call queue (owner decision 20-Sep-2026,
- * batch 14: "YES — raise a call task automatically at 3, 6 and 12 months of
+﻿/* GAP-13 â€” the purchase-inactivity call queue (owner decision 20-Sep-2026,
+ * batch 14: "YES â€” raise a call task automatically at 3, 6 and 12 months of
  * no purchase, as the brief asks").
  *
  * What this proves against a real PostgreSQL planner, with real worked
@@ -8,16 +8,16 @@
  *      flag is set. A go-live in the future writes nothing either, so
  *      switching it on cannot dump thousands of historic tasks.
  *   2. The customers it calls are exactly the shared 3/6/12-month buckets the
- *      Customer Directory and the Customer MIS show — one task each for
+ *      Customer Directory and the Customer MIS show â€” one task each for
  *      months_3_6, months_6_12 and months_12_plus, and none for a customer who
  *      bought this quarter or whose history is unknown.
  *   3. A do-not-contact customer is SKIPPED and counted, never called.
  *   4. A customer of a showroom that is no longer active gets no new work.
  *   5. Each task is assigned to the customer's own RSO when exactly one active
  *      employee of that showroom carries that emp number, and stays open for
- *      the showroom when two do — never a guessed person.
+ *      the showroom when two do â€” never a guessed person.
  *   6. It is IDEMPOTENT: re-running it the same day, and again later in the
- *      same month, adds nothing — INCLUDING for a customer whose last purchase
+ *      same month, adds nothing â€” INCLUDING for a customer whose last purchase
  *      is exactly six calendar months before a mid-month run, who therefore
  *      changes bucket within the month. A new month raises the month's cohort
  *      again, which is the fixed monthly calling work the owner accepted.
@@ -63,7 +63,7 @@ const FIXTURE = `
     CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE SCHEMA sales; CREATE SCHEMA payments;
     CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT, name TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE);
     -- Production shape: no WHERE, is_active exposed (2026_08_19_branch_roster.sql).
-    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since FROM core.branches b;
+    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, full_name TEXT, emp_code TEXT, is_active BOOLEAN,
         role TEXT, branch_id INTEGER, branch_ids INTEGER[]);
     CREATE TABLE crm.customers (id BIGINT PRIMARY KEY, branch_id INTEGER NOT NULL, cust_id TEXT NOT NULL,
@@ -162,7 +162,7 @@ test('GAP-13: the purchase-inactivity queue raises one call task per inactive cu
                 const run = await generateInactivityTasks({}, { now: at(SEPTEMBER) });
                 assert.equal(run.status, 'generated');
                 assert.equal(run.month, '2026-09');
-                assert.equal(run.candidates, 3, 'C1, C2 and C3 — not the recent buyer, not the unknown history, not the closed showroom');
+                assert.equal(run.candidates, 3, 'C1, C2 and C3 â€” not the recent buyer, not the unknown history, not the closed showroom');
                 assert.equal(run.inserted, 3);
                 assert.deepEqual(run.by_bucket, { months_3_6: 1, months_6_12: 1, months_12_plus: 1 });
                 assert.equal(run.restricted, 1, 'the opted-out customer is skipped and counted, never called');
@@ -227,7 +227,7 @@ test('GAP-13: the purchase-inactivity queue raises one call task per inactive cu
                 assert.equal((await taskRows(db)).length, 3);
             });
 
-            await t.test('a new month raises the month\'s cohort again — the fixed monthly work the owner accepted', async () => {
+            await t.test('a new month raises the month\'s cohort again â€” the fixed monthly work the owner accepted', async () => {
                 const next = await generateInactivityTasks({}, { now: at(OCTOBER) });
                 assert.equal(next.month, '2026-10');
                 assert.equal(next.inserted, 3);
@@ -255,10 +255,10 @@ test('GAP-13: the purchase-inactivity queue raises one call task per inactive cu
                     (error) => error.status === 400 && /YYYY-MM-DD/.test(error.message));
             });
 
-            /* ── The bucket boundary moves WITHIN a month ──────────────────
+            /* â”€â”€ The bucket boundary moves WITHIN a month â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                C7's last qualifying purchase is 15 May 2026. On 5 November it
-               is inside the 3-6 month window; on 15 November — exactly six
-               calendar months later — it is inside 6-12. The key must not
+               is inside the 3-6 month window; on 15 November â€” exactly six
+               calendar months later â€” it is inside 6-12. The key must not
                carry the bucket, or that one customer is called twice in the
                same November. */
             await t.test('a customer who crosses a bucket boundary mid-month is still called once that month', async () => {
@@ -292,7 +292,7 @@ test('GAP-13: the purchase-inactivity queue raises one call task per inactive cu
                 assert.equal(november[0].reason, 'Purchase inactivity call: no purchase since 15 May 2026 (3 to 6 months).');
 
                 /* December raises the month's cohort again, and the bucket has
-                   genuinely moved — which is what makes the November run above
+                   genuinely moved â€” which is what makes the November run above
                    a real crossing rather than a no-op. */
                 const december = await generateInactivityTasks({ asOf: '2026-12-05', branchIds: [8] }, { now: at('2026-12-05') });
                 assert.equal(december.inserted, 1);
@@ -303,7 +303,7 @@ test('GAP-13: the purchase-inactivity queue raises one call task per inactive cu
                 assert.equal((await taskRows(db)).length, before + 2);
             });
 
-            /* ── The manual bill links (U202/U205) ─────────────────────────
+            /* â”€â”€ The manual bill links (U202/U205) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                C8's recent counter bill names nobody in the payment document
                and was linked to them by hand. The Customer Directory and the
                Customer MIS both read that link, so this queue must read it
@@ -337,7 +337,7 @@ test('GAP-13: the purchase-inactivity queue raises one call task per inactive cu
                     [day, [10], ...[3, 6, 12].map((months) => calendarMonthsBefore(day, months)), INACTIVITY_BUCKETS],
                 )).rows.map((row) => [row.cust_id, row.inactivity_bucket]);
 
-                /* Source links only — what this generator shipped with: C8's
+                /* Source links only â€” what this generator shipped with: C8's
                    last observed purchase is the January bill. */
                 assert.deepEqual(await buckets(false), [['C8', 'months_6_12'], ['C9', 'months_6_12']]);
                 /* With the manual link the directory and the MIS apply, C8's

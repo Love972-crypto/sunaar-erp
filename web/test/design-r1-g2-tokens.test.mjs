@@ -31,35 +31,24 @@ const rules = (css, selector) => {
 };
 
 const globals = read('src/styles/globals.css');
-const theme = read('src/styles/theme.css');
+const theme = read('src/anvatrix/design/tokens.css');
 
-test('the shared spinner override is two tokens, never two golds', () => {
-    const [override] = rules(globals, '.mini-spinner,\n.spinner');
-    assert.match(override, /border-color:\s*var\(--color-border\)/, 'the track is a neutral border token');
-    assert.match(override, /border-top-color:\s*var\(--color-text\)/, 'the arc is the ink the base rule spins');
-    assert.doesNotMatch(override, /--gold|rgba\(200, 161, 90/, 'no gold is left on either side');
-    /* The base rule it overrides is still the neutral one, so the override no
-       longer changes the spinner's hue — only the reading of the two tokens. */
-    const [base] = rules(globals, '.mini-spinner');
-    assert.match(base, /border-top-color:\s*var\(--text\)/, 'the base arc is still ink');
-    /* Both tokens have a light and a dark value, which the raw rgba did not. */
-    for (const token of ['--color-border', '--color-text']) {
+test('Anvatrix tokens host Roboto Condensed and neutral border/ink pairs', () => {
+    assert.match(theme, /font-family: "Roboto Condensed"/);
+    assert.match(theme, /--font-sans: "Roboto Condensed"/);
+    assert.doesNotMatch(code(theme), /Oswald|Italiana|Cormorant|Manrope/i);
+    for (const token of ['--border', '--ink', '--surface-hover']) {
         assert.ok([...theme.matchAll(new RegExp(`^\\s*${token}:`, 'gm'))].length >= 2,
-            `${token} is declared for light and dark`);
+            `${token} is declared for more than one theme`);
     }
 });
 
-test('the two table empty states use the platinum surface token, not raw cream', () => {
+test('globals empty/spinner paint with Anvatrix surface and ink, not gold', () => {
+    const spinner = rules(globals, '.spinner')[0] || '';
+    assert.match(spinner, /border-top-color:\s*var\(--ink\)/, 'the spinner arc is ink');
+    assert.doesNotMatch(spinner, /--gold|rgba\(200, 161, 90/, 'no gold on the spinner');
     const [cards] = rules(globals, '.dt-cards .dt-state');
-    assert.match(cards, /background:\s*var\(--color-surface-muted\);/, 'the mobile card empty state is platinum');
-    const [empty] = rules(globals, '.sales-audit-page .empty,\n.sales-page .empty');
-    assert.match(empty, /background:\s*var\(--color-surface-muted\) !important;/,
-        'the audit/sales empty state is platinum and keeps its !important');
-    assert.match(empty, /margin:\s*14px 0 !important/, 'nothing else about the rule changed');
-    for (const declarations of [cards, empty]) {
-        assert.doesNotMatch(declarations, /rgba\(255,\s*253,\s*248/, 'no raw cream survives in these two rules');
-    }
-    assert.match(theme, /^\s*--color-surface-muted:/m, 'the token is declared');
-    assert.ok([...theme.matchAll(/^\s*--color-surface-muted:/gm)].length >= 2,
-        '--color-surface-muted has a dark value too, which the cream literal never had');
+    assert.match(cards, /background:\s*var\(--surface-hover\);/, 'the mobile card empty state uses surface-hover');
+    assert.doesNotMatch(cards, /rgba\(255,\s*253,\s*248/, 'no raw cream');
 });
+

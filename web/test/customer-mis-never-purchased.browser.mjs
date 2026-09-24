@@ -5,7 +5,7 @@
  * Proves, on the real page:
  *   1. While the sales history start is not configured, "Never purchased" is
  *      listed but disabled with a short explanation, and "No purchase seen ·
- *      history unknown" applies as a real server-side filter with fixed-15
+ *      history unknown" applies as a real server-side filter with fixed-50
  *      pages; the CSV export writes exactly that view.
  *   2. Once the service reports the start configured, "Never purchased" is
  *      enabled, and it stays enabled while the next report loads (it does not
@@ -36,12 +36,12 @@ clearStaleFailure(evidenceDir, 'customer-mis-never-purchased-failure.png');   //
 const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], unexpectedWrites: [], misRequests: [], routeErrors: [] };
 
 const user = { id: 999996, role: 'super_admin', account_type: 'admin', full_name: 'MIS History QA Fixture', role_display: 'Super Admin' };
-const emptyEnvelope = { rows: [], total: 0, pages: 0, page: 1, perPage: 15 };
+const emptyEnvelope = { rows: [], total: 0, pages: 0, page: 1, perPage: 50 };
 const BLOCKED = 'Never purchased needs the sales history start date, which is not set yet. Choose another history age.';
 const HINT = 'Available once the sales history start date is set';
 const NEVER_LABEL = 'Never purchased · complete history';
 const UNKNOWN_LABEL = 'No purchase seen · history unknown';
-const TOTAL = 20;
+const TOTAL = 55;
 
 /* Fixture state the steps change: the configured start (null = not set, so
    the service refuses "Never purchased"), synthetic 503s, and a held reply. */
@@ -73,11 +73,11 @@ const customer = (n, recency) => {
 };
 const misResponse = (params) => {
     const recency = params.get('recency') || 'all';
-    const page = Math.min(Number(params.get('page')) || 1, Math.ceil(TOTAL / 15));
-    const first = (page - 1) * 15 + 1;
-    const rows = Array.from({ length: Math.max(0, Math.min(15, TOTAL - first + 1)) }, (_, index) => customer(first + index, recency));
+    const page = Math.min(Number(params.get('page')) || 1, Math.ceil(TOTAL / 50));
+    const first = (page - 1) * 50 + 1;
+    const rows = Array.from({ length: Math.max(0, Math.min(50, TOTAL - first + 1)) }, (_, index) => customer(first + index, recency));
     return {
-        rows, total: TOTAL, page, perPage: 15, pages: Math.ceil(TOTAL / 15),
+        rows, total: TOTAL, page, perPage: 50, pages: Math.ceil(TOTAL / 50),
         summary: {
             eligible_bills: 0, purchasing_customers: 0, unlinked_bills: 0, ambiguous_bills: 0,
             never_purchased_customers: recency === 'never_purchased' ? TOTAL : 0,
@@ -198,14 +198,14 @@ try {
     await applied;
     await customerTable.getByText(UNKNOWN_LABEL, { exact: true }).first().waitFor();
     await records(TOTAL, 'the history-unknown view lists every matching customer');
-    assert.equal(await customerLinks(), 15, 'fixed 15 rows per page');
+    assert.equal(await customerLinks(), 50, 'fixed 50 rows per page');
     applied = misRequest((params) => params.get('recency') === 'history_unknown' && params.get('page') === '2');
     await page.getByRole('button', { name: 'Next page', exact: true }).first().click();
     await applied;
-    await customerTable.getByText('MIS History Customer 16', { exact: true }).waitFor();
-    assert.equal(await customerLinks(), TOTAL - 15, 'page 2 holds the remaining rows, filtered by the server');
+    await customerTable.getByText('MIS History Customer 51', { exact: true }).waitFor();
+    assert.equal(await customerLinks(), TOTAL - 50, 'page 2 holds the remaining rows, filtered by the server');
     assert.equal(state.refused, 0, 'the page never asked for Never purchased while the start was not set');
-    report.checks.push({ step: 'start not set: Never purchased disabled with a hint; History unknown filters server-side in pages of 15', status: 'pass' });
+    report.checks.push({ step: 'start not set: Never purchased disabled with a hint; History unknown filters server-side in pages of 50', status: 'pass' });
 
     /* Export = view: every page of the same filter, each row labelled. */
     const before = report.misRequests.length;

@@ -1,0 +1,371 @@
+/* --- bridged from pages/stock/norms-editor.css --- */
+/* Norm matrix editor paint — Anvatrix chrome uses FieldGrid; cells keep ng-* markup.
+   Scoped to .stock-norms-page / .stock-category-norms / .stock-matrix-page.
+
+   Norm-weight confidence is NOT painted here: `.ng-norm-weight.is-high`
+   and `.is-fallback` live in globals.css and components/shared/shared.css.
+   OWNER_DECISIONS batch 10 (20-Sep-2026, DESIGN-R2-G2-FU1) approved the
+   deviation from the design canvas recorded there — is-high stays ink,
+   only is-fallback carries the warning tone.
+*/
+/* ============================================================
+   NORMS pages reskin (.stock-norms-page on .stock-norms-page roots) —
+   paint + field rhythm only; grid geometry & handlers untouched
+   ============================================================ */
+
+.stock-norms-page .norms-sidebar,
+.stock-norms-page .norms-main {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: var(--elevation-1);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+.stock-norms-page .norms-sidebar > header h3 {
+    font-size: var(--fs-2xs);
+    letter-spacing: 0.14em;
+    color: var(--ink-muted);
+}
+
+.stock-norms-page .norms-main-head {
+    background: var(--surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-bottom: 1px solid var(--border);
+    border-radius: 16px 16px 0 0;
+}
+
+.stock-norms-page .norms-main-head h3 {
+    font-size: var(--fs-md);
+    letter-spacing: 0.04em;
+    text-transform: none;
+    color: var(--ink);
+}
+
+.stock-norms-page .norms-main-head p { color: var(--ink-muted); font-weight: 400; }
+
+/* product list cards */
+.stock-norms-page .np-item {
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+}
+
+.stock-norms-page .np-item:hover {
+    background: var(--surface-hover);
+    border-color: var(--border);
+    transform: none;
+}
+
+/* Selected product — SUBTLE selection (ice row selection + platinum
+   border + a 3px ink bar drawn by the inset shadow); text and stat chips
+   stay fully readable. Gold is reserved for actions (D-tokens-1), so the
+   old gold ::before bar is retired. */
+.stock-norms-page .np-item.is-active {
+    position: relative;
+    background: var(--surface-selected);
+    border-color: var(--border-strong);
+    box-shadow: inset calc(var(--app-border-width) * 3) 0 0 var(--ink);
+}
+
+.stock-norms-page .np-item.is-active::before {
+    content: none;
+}
+
+.stock-norms-page .np-item:focus-visible,
+.stock-norms-page .np-item.is-active:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+}
+
+.stock-norms-page .np-stat {
+    font-family: var(--font-sans);
+    font-size: var(--fs-table-cell-compact);
+}
+.stock-norms-page .np-stat em {
+    font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header);
+}
+.stock-norms-page .np-stat-act { background: var(--surface-hover); }
+
+/* search field (44px control rhythm, D-tokens-2) */
+.stock-norms-page .norms-search input {
+    min-height: var(--control-height-md);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-hover);
+    font-family: var(--font-sans);
+}
+
+.stock-norms-page .norms-search input:focus {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+/* Product / MFG tabs → segmented tabs (canvas .seg-tabs, D-tokens-1):
+   inset platinum track, the selected segment is a white raised chip. */
+.stock-norms-page .norm-type-tabs {
+    background: var(--surface-sunken);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--space-1);
+    margin-bottom: 0;
+}
+
+.stock-norms-page .norm-type-tab {
+    min-height: var(--control-height-md);
+    border: var(--app-border-width) solid transparent;
+    border-radius: calc(var(--radius-md) - var(--space-1));
+    letter-spacing: 0.05em;
+    font-size: var(--fs-xs);
+}
+
+.stock-norms-page .norm-type-tab.is-active {
+    background: var(--surface);
+    color: var(--ink);
+    border: var(--app-border-width) solid var(--border);
+    box-shadow: var(--elevation-1);
+}
+
+/* grid head + sticky columns → surface / ink */
+/* Grid type scale (D-tokens-2): header and label text on the compact
+   table-header size, values on the compact table-cell size. */
+.stock-norms-page .norms-grid thead th {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header);
+    color: var(--ink-muted);
+}
+
+.stock-norms-page .norms-grid thead .ng-group { background: var(--surface-sunken); color: var(--ink); }
+.stock-norms-page .norms-grid .ng-branch { background: var(--surface); }
+
+.stock-norms-page .ng-branch-code {
+    display: inline-block;
+    padding: 2px var(--space-2);
+    border-radius: 7px;
+    background: var(--surface-sunken);
+    color: var(--ink-muted);
+    font-size: var(--fs-table-header-compact);
+    font-weight: 600;
+    letter-spacing: var(--ls-table-header);
+}
+
+.stock-norms-page .ng-branch-name {
+    color: var(--ink-muted);
+    font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header);
+}
+
+.stock-norms-page .norms-grid thead th.ng-slab-col,
+.stock-norms-page .ng-slab,
+.stock-norms-page .mfg-sum-row td.ng-slab {
+    background: var(--surface-hover) !important;
+    background-color: var(--surface-hover) !important;
+    box-shadow: 2px 0 0 var(--border);
+}
+
+.stock-norms-page .norms-grid tbody tr:hover td { background: var(--surface-hover); }
+.stock-norms-page .norms-grid tbody tr:hover .ng-slab { background-color: var(--surface-hover) !important; }
+
+.stock-norms-page .ng-slab-range { font-family: var(--font-sans); color: var(--ink); font-size: var(--fs-table-cell-compact); }
+.stock-norms-page .ng-slab-avg {
+    font-family: var(--font-sans);
+    font-style: normal;
+    color: var(--ink-muted);
+    font-size: var(--fs-table-header-compact);
+    letter-spacing: var(--ls-table-header);
+}
+/* A slab with no average weight yet — the missing value is a state. */
+.stock-norms-page .ng-slab-avg.is-missing { color: var(--danger); }
+
+/* Slab warnings sit in one full-width note cell under the product's rows. */
+.stock-norms-page .ng-slab-warning-row td { padding: var(--space-2) var(--space-3); }
+
+/* inputs — 36px rhythm + gold focus / dirty states */
+.stock-norms-page .ng-cell input,
+.stock-norms-page .ng-cell .ng-stack-norm {
+    min-height: 36px;
+    font-family: var(--font-sans);
+    border-radius: var(--radius-md);
+}
+
+.stock-norms-page .ng-cell input:focus,
+.stock-norms-page .ng-cell .ng-stack-norm:focus {
+    background: var(--surface);
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.stock-norms-page .ng-cell.is-dirty input,
+.stock-norms-page .ng-cell.is-dirty .ng-stack-norm {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+}
+
+.stock-norms-page .ng-cell.is-dirty input:focus,
+.stock-norms-page .ng-cell.is-dirty .ng-stack-norm:focus {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.stock-norms-page .ng-stack .ng-stack-norm-ro,
+.stock-norms-page .ng-stack .ng-stack-act,
+.stock-norms-page .ng-stack .ng-stack-diff { font-family: var(--font-sans); }
+
+/* Actual values are ink on the muted surface (D-tokens-1), the same chip
+   as the product card's Actual stat; state lives on the difference. */
+.stock-norms-page .ng-stack .ng-stack-act {
+    color: var(--ink);
+    background: var(--surface-hover);
+    border: var(--app-border-width) solid var(--border);
+    box-shadow: none;
+}
+
+.stock-norms-page .ng-stack .ng-stack-diff.is-pos  { color: var(--success); background: var(--success-soft); }
+.stock-norms-page .ng-stack .ng-stack-diff.is-neg  { color: var(--danger); background: var(--danger-soft); }
+.stock-norms-page .ng-stack .ng-stack-diff.is-zero { color: var(--ink-muted); background: var(--surface-sunken); }
+.stock-norms-page .ng-stack .ng-stack-diff.is-warn { color: var(--warning); background: var(--warning-soft); }
+
+/* totals row — keep the established neutral surface (shared.css owns the
+   background via its !important neutralisation layer); strong top border. */
+.stock-norms-page .ng-totals-row td {
+    border-top: 1px solid var(--border-strong);
+}
+
+/* MFG group / compare rows — neutral inset surfaces. Group totals +
+   sum cells keep the shared.css neutral white surface (don't fight it). */
+.stock-norms-page .mfg-group-row td { background: var(--surface-sunken) !important; }
+.stock-norms-page .mfg-group-row td.mfg-group-label { background: var(--surface-sunken) !important; background-color: var(--surface-sunken) !important; }
+.stock-norms-page .mfg-group-label { background: var(--surface-sunken); color: var(--ink); }
+.stock-norms-page .mfg-group-row td strong { color: var(--ink) !important; }
+
+.stock-norms-page .mfg-compare-head td {
+    background: var(--surface-sunken) !important;
+    border-top: 2px solid var(--border-strong);
+    border-bottom: 1px solid var(--border);
+}
+
+.stock-norms-page .mfg-compare-head .ng-slab strong { color: var(--ink); }
+.stock-norms-page .mfg-compare-title strong { color: var(--ink); }
+.stock-norms-page .mfg-sum-cell { font-family: var(--font-sans); }
+
+.stock-norms-page .mfg-parent-pill {
+    color: var(--brand-ink);
+    background: var(--brand-soft);
+    border: 1px solid var(--border);
+    font-family: var(--font-sans);
+}
+
+/* legend strip */
+.stock-norms-page .ng-legend {
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.stock-norms-page .ng-legend-warn {
+    background: var(--warning-soft);
+    border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+    color: var(--warning);
+}
+
+/* stock-turn divisor field + hidden-products panel */
+.stock-norms-page .norms-divisor-field input {
+    border-radius: 9px;
+    background: var(--surface-hover);
+}
+
+.stock-norms-page .cn-hidden-panel {
+    background: var(--surface-hover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+}
+
+/* mobile branch cards inherit the white-card language */
+.stock-norms-page .mobile-branch-group,
+.stock-norms-page .mobile-norm-card,
+.stock-norms-page .mobile-mfg-type,
+.stock-norms-page .mobile-mfg-checks-card {
+    background: var(--surface);
+    border-color: var(--border);
+}
+
+.stock-norms-page .mobile-branch-group-head strong { color: var(--ink); }
+
+/* ---------- Responsive collapse (1100 / 760) ----------------------- */
+
+
+/* Product / category norms editor chrome — Tools and muted note sit on
+   bare Surface above `.stock-norms-page`, so they miss any nested gap. */
+.stock-norms-editor {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Category norms nest the matrix in `.cn-matrix-region` between
+   `.norms-main` (max-height + overflow:hidden flex column) and
+   `.norms-grid-wrap` (overflow:auto). Without joining that flex chain,
+   the wrap grows past the card and product rows are clipped with no
+   vertical scroll. Keep horizontal showroom scroll on the wrap. */
+.stock-category-norms .cn-source-notice {
+    flex: 0 0 auto;
+}
+
+.stock-category-norms .cn-matrix-region {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Norm Coverage — Tools / notes flush on Stat / list inside #norm-coverage. */
+.norm-coverage-page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.norm-coverage-page > .ax-section {
+    margin-top: 0;
+}
+
+#norm-coverage.ax-section {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+    margin-top: 0;
+}
+
+#norm-coverage > .ax-pagehead {
+    margin-bottom: 0;
+}
+
+/* Alerts on the norms editors (class names kept for existing JSX). */
+.stock-norms-page .stx-alerts { display: flex; flex-direction: column; gap: var(--space-2); }
+.stock-norms-page .stx-alert {
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--surface-hover);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    font-size: var(--fs-sm);
+}
+.stock-norms-page .stx-alert.is-warn,
+.stock-norms-page .stx-alert.is-warning {
+    background: var(--warning-soft);
+    color: var(--warning);
+}
+.stock-norms-page .stx-alert.is-bad,
+.stock-norms-page .stx-alert.is-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+}

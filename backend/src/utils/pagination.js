@@ -1,5 +1,5 @@
 /** Normalize pagination query params → { limit, offset, page, perPage } */
-export const PAGINATION_PAGE_SIZE = 15;
+export const PAGINATION_PAGE_SIZE = 50;
 
 /* Flexible/non-operational callers keep their own legacy default and cap.
  * The user-visible operational contract is enforced separately below. */
@@ -28,7 +28,7 @@ export const pagination = (
 };
 
 /**
- * Fixed-15 pagination for user-visible operational lists.
+ * Fixed 50-row pagination for user-visible operational lists.
  *
  * Lookup/dropdown results, exports, and intentionally bounded analytics must
  * keep using `pagination` (or their purpose-built limits) so this list
@@ -41,7 +41,7 @@ export const operationalPagination = (query = {}) => pagination(query, {
 /**
  * Bounded pagination for a file a page builds in the browser (GAP-07).
  *
- * An export must never loop the operational fixed-15 page. A report whose page
+ * An export must never loop the operational fixed-50 page. A report whose page
  * read rebuilds an all-history aggregate (the Customer MIS) would then repeat
  * that aggregate once per fifteen customers: thousands of sequential requests
  * on a real customer base, so the file can never actually be produced. An

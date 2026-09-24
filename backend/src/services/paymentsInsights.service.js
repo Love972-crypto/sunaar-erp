@@ -32,7 +32,10 @@
 import { pool } from '../config/db.js';
 import { ensureSchema as ensurePaymentsSchema } from './paymentsStorage.service.js';
 import { PAGINATION_PAGE_SIZE } from '../utils/pagination.js';
-import { reportingSelection, normalizeReportingBranches } from './reportingScope.service.js';
+import { reportingSelection as reportingSelectionAll, normalizeReportingBranches } from './reportingScope.service.js';
+
+const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
+    reportingSelectionAll(user, branchCode, branchCodes, { ...opts, sellingOnly: true });
 export { normalizeReportingBranches };
 import { paymentBillCtes } from './paymentBillContract.js';
 import { dateOnly } from '../utils/dateOnly.js';

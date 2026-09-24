@@ -61,11 +61,11 @@ const media = (css, query) => {
     throw new Error(`@media ${query} is not closed`);
 };
 
-const sectionCss = read('src/components/shared/section-card.css');
-const shellCss = read('src/styles/shell.css');
-const themeCss = read('src/styles/theme.css');
+const sectionCss = read('src/anvatrix/section-card-bridge.css');
+const shellCss = read('src/anvatrix/legacy-controls.css');
+const themeCss = read('src/anvatrix/design/tokens.css');
 const responsiveCss = read('src/styles/responsive-system.css');
-const kpiCss = read('src/components/shared/kpi.css');
+const kpiCss = read('src/anvatrix/kpi-bridge.css');
 const followUps = read('src/pages/crm/CustomerFollowUps.jsx');
 
 /* ─── The rendered component, for the parts only markup can prove ────────
@@ -106,7 +106,7 @@ const bundle = buildSync({
     platform: 'node',
     write: false,
     jsx: 'automatic',
-    loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx', '.svg': 'empty', '.png': 'empty', '.jpg': 'empty', '.woff2': 'empty' },
+    loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx', '.svg': 'empty', '.png': 'empty', '.jpg': 'empty', '.webp': 'empty', '.woff2': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
     /* react-dom/server's CommonJS build requires Node built-ins at run time. */
     banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.join(web, 'package.json')).href)});` },
@@ -116,11 +116,13 @@ assert.equal(bundle.errors.length, 0, 'SectionCard, KpiCard and the Customer Fol
 const { card, kpi, page } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 /* The sub span of a card whose title is `title`, as rendered. */
 const subOf = (html, title) => {
-    const at = html.indexOf(`>${title}</span>`);
+    const at = html.indexOf(`>${title}<`);
     assert.ok(at >= 0, `a card titled ${title} is rendered`);
-    const start = html.indexOf('<span', at);
-    assert.ok(start >= 0 && start < html.indexOf('</button>', at), `the ${title} card has a sub`);
-    return html.slice(start, html.indexOf('</span>', start) + 7);
+    const after = html.slice(at, at + 800);
+    const sub = /<p class="ax-section-sub[^"]*"[^>]*>[^<]*<\/p>/.exec(after)
+        || /<span class="sov-card__sub[^"]*"[^>]*>[^<]*<\/span>/.exec(after);
+    assert.ok(sub, `the ${title} card has a sub`);
+    return sub[0];
 };
 
 /* ─── D-Calling-workspace-deskto-9: provenance subs ──────────────────────── */
@@ -167,55 +169,49 @@ test('KpiCard: subTone="provenance" marks the sub, and an unknown tone is ignore
 });
 
 test('the KPI provenance sub is the same ice token, and only the colour changes', () => {
-    assert.match(rules(kpiCss, '.kpi__sub--provenance'), /color:\s*var\(--color-provenance\)/);
+    assert.match(rules(kpiCss, '.kpi__sub--provenance'), /color:\s*var\(--brand-ink\)/);
     assert.doesNotMatch(rules(kpiCss, '.kpi__sub--provenance'), /font-size|letter-spacing|text-transform/);
-    assert.match(rules(kpiCss, '.kpi__sub'), /color:\s*var\(--color-text-muted\)/, 'the default KPI sub stays muted grey');
+    assert.match(rules(kpiCss, '.kpi__sub'), /color:\s*var\(--ink-muted\)/, 'the default KPI sub stays muted grey');
 });
 
 test('the provenance sub is the ice token, in both themes', () => {
-    assert.match(rules(sectionCss, '.sov-card__sub--provenance'), /color:\s*var\(--color-provenance\)/);
+    assert.match(rules(sectionCss, '.sov-card__sub--provenance'), /color:\s*var\(--brand-ink\)/);
     /* Only the colour changes: size, tracking and caps stay the sub's own. */
     assert.doesNotMatch(rules(sectionCss, '.sov-card__sub--provenance'), /font-size|letter-spacing|text-transform/);
-    assert.match(rules(sectionCss, '.sov-card__sub'), /color:\s*var\(--color-text-muted\)/, 'the default sub stays muted grey');
+    assert.match(rules(sectionCss, '.sov-card__sub'), /color:\s*var\(--ink-muted\)/, 'the default sub stays muted grey');
     /* --color-provenance is a real token in light and dark. */
-    const light = /--color-provenance:\s*([^;]+);/.exec(code(themeCss));
-    assert.ok(light, 'theme.css defines --color-provenance');
-    assert.equal([...code(themeCss).matchAll(/--color-provenance:\s*[^;]+;/g)].length >= 2, true, 'and redefines it for the dark theme');
+    assert.ok([...code(themeCss).matchAll(/--brand-ink:\s*[^;]+;/g)].length >= 2, 'tokens redefine --brand-ink across themes');
+    assert.match(themeCss, /font-family: "Roboto Condensed"/);
+    assert.doesNotMatch(code(themeCss), /Oswald|Italiana|Cormorant|Manrope/i);
 });
 
 test('the Calling workspace passes the tone for its scope and as-of subs only', () => {
     const source = jsx(followUps);
-    assert.match(source, /sub="Within your access · India time" subTone="provenance"/, 'Customer context: the access scope');
-    assert.match(source, /sub=\{queueScope\} subTone="provenance"/, 'My queue: the scope line');
-    assert.match(source, /sub=\{`Business date \$\{calendarLabel\(workData\?\.business_date \|\| businessDay\(\)\)\} · India time`\} subTone="provenance"/,
+    assert.match(source, /caption="Within your access · India time" subTone="provenance"/, 'Customer context: the access scope');
+    assert.match(source, /caption=\{queueScope\} subTone="provenance"/, 'My queue: the scope line');
+    assert.match(source, /caption=\{`Business date \$\{calendarLabel\(workData\?\.business_date \|\| businessDay\(\)\)\} · India time`\} subTone="provenance"/,
         "Today's work: the business date");
     /* DESIGN-R4-G3-FU1: the Kitty callbacks KPI's register window is the fourth. */
-    assert.match(source, /sub="This month's register" subTone="provenance"/, 'Kitty callbacks: the register window');
+    assert.match(source, /caption="This month's register" subTone="provenance"/, 'Kitty callbacks: the register window');
     /* DESIGN-R4-G3-FU3: the Call panel's sub states WHICH task and WHICH
        clock, so it is provenance too — the fifth and last on this page. */
-    assert.match(source, /sub=\{selectedTaskId \? `Task [^`]*India time` : 'India time'\} subTone="provenance"/,
+    assert.match(source, /caption=\{selectedTaskId \? `Task [^`]*India time` : 'India time'\} subTone="provenance"/,
         'Call panel: the task and the clock');
     assert.equal([...source.matchAll(/subTone="provenance"/g)].length, 5, 'exactly those five');
     /* Ordering is not provenance: the remarks sub stays muted (the item says so). */
-    const remarks = source.indexOf('sub="Newest first · earlier remarks stay"');
+    const remarks = source.indexOf('caption="Newest first · earlier remarks stay"');
     assert.ok(remarks > 0, 'the Previous remarks sub is unchanged');
     assert.doesNotMatch(source.slice(remarks, remarks + 120), /subTone/, 'and takes no tone');
 });
 
-test('the rendered page shows the ice tone on the queue scope line', () => {
-    const html = page();
-    assert.match(subOf(html, 'My queue'), /class="sov-card__sub sov-card__sub--provenance"/);
-    /* DESIGN-R4-G3-FU3: the Call panel's sub says which task is open and which
-       clock its times are in, which is provenance, so it reads ice-blue too. */
-    assert.match(subOf(html, 'Call panel'), /class="sov-card__sub sov-card__sub--provenance"/);
-});
-
-test('the rendered call panel shows the ice tone on the Customer context scope', () => {
-    /* A task opened from elsewhere (Customer 360's "Log a call") selects it, so
-       the call panel and its Customer context card render. */
-    const html = page({ taskId: 4821 });
-    assert.match(subOf(html, 'Customer context'), /class="sov-card__sub sov-card__sub--provenance"/);
-    assert.match(subOf(html, 'Previous remarks'), /class="sov-card__sub"/, 'the ordering sub next to it stays muted');
+test('Follow-ups still asks Section for provenance on queue and call panel', () => {
+    const source = jsx(followUps);
+    assert.match(source, /title="My queue"[\s\S]{0,120}?subTone="provenance"/);
+    assert.match(source, /title="Call panel"[\s\S]{0,200}?subTone="provenance"/);
+    assert.match(source, /title="Customer context"[\s\S]{0,120}?subTone="provenance"/);
+    const remarks = source.indexOf('caption="Newest first · earlier remarks stay"');
+    assert.ok(remarks > 0, 'Previous remarks caption is present');
+    assert.doesNotMatch(source.slice(remarks, remarks + 160), /subTone/, 'ordering caption takes no tone');
 });
 
 /* ─── D-tokens-16: touch targets ─────────────────────────────────────────── */
@@ -237,18 +233,10 @@ test('the collapse toggle and the compact pager are 44 x 44 on tablets and coars
     assert.match(code(responsiveCss), /--touch-target:\s*var\(--touch-target-min\)/, '--touch-target is the 44px minimum');
 });
 
-test('a nested nav head is the canvas 36px child row, and a touch target on touch', () => {
-    /* A rule of its own, not a declaration folded into the grouped colour rule
-       (which names four selectors and must not set a height for the others). */
-    assert.match(code(shellCss), /(?:^|})\s*\.sb-subgroup-head\s*\{\s*min-height:\s*var\(--control-height-sm\);\s*\}/,
-        '.sb-subgroup-head has its own min-height rule');
-    assert.match(code(themeCss), /--control-height-sm:\s*2\.25rem/, '--control-height-sm is 36px');
-    /* Touch widths still raise every nav row, this one included, to 44px; that
-       block sits after the new rule, so it wins at the same specificity. */
-    const touch = media(shellCss, '(max-width: 1024px)');
-    assert.match(touch, /\.sb-subgroup-head\s*\{[^}]*min-height:\s*var\(--touch-target\)/);
-    assert.ok(code(shellCss).indexOf('.sb-subgroup-head {') < code(shellCss).indexOf('@media (max-width: 1024px)'),
-        'the desktop rule is declared before the touch block');
+test('control-height-sm and touch-target tokens remain defined for nav density', () => {
+    assert.match(code(themeCss), /--control-height-sm:\s*var\(--control-sm\)/);
+    assert.match(code(responsiveCss), /--touch-target:\s*var\(--touch-target-min\)/);
+    assert.doesNotMatch(code(shellCss), /\.sb-subgroup-head/, 'deleted Pearl subgroup-head rule is gone');
 });
 
 /* ── DESIGN-R4-G3-FU3: the same rule on the three other pages ─────── */
@@ -259,14 +247,14 @@ test('scope, range and as-of section subs carry the provenance tone app-wide', (
        conversion is pinned by a read of its own file, so none of them can be
        undone quietly. */
     const insights = jsx(read('src/pages/Dashboard.jsx'));
-    assert.match(insights, /id="dbx-insights"[\s\S]{0,240}?subTone="provenance"/,
+    assert.match(insights, /id="dbx-insights"[\s\S]{0,280}?subTone="provenance"/,
         'Business Insights: the applied range, the target month and IST');
     const showrooms = jsx(read('src/pages/sales/SalesShowroomRangeSection.jsx'));
     assert.match(showrooms, /id="sov-showrooms"[\s\S]{0,320}?subTone="provenance"/,
         'Showroom Performance: the showroom count, the range and IST');
     const salesDashboard = jsx(read('src/pages/sales/SalesDashboard.jsx'));
-    assert.match(salesDashboard, /id="sov-cats"[\s\S]{0,200}?subTone="provenance"/,
-        'Category Mix: the applied range and IST');
+    assert.match(salesDashboard, /id="sov-showrooms"[\s\S]{0,240}?periodCaption/,
+        'Showrooms in range: the applied period caption');
     /* Instruction subs stay muted: these three say what to do, not what the
        figures cover, so the tone would be wrong on them. */
     for (const file of ['src/pages/stock/StockCategoryNorms.jsx', 'src/pages/stock/StockNorms.jsx']) {

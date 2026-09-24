@@ -1,0 +1,339 @@
+/* SearchableSelect + shared shell/skeleton tokens (ex legacy drawer chrome). */
+
+/* One platinum shimmer for every skeleton shape, header cells included
+   (AppDataTable's loading header and the route fallback table). */
+.sk-cell,
+.table-skeleton .sk-th,
+.content-skeleton-block {
+    background: linear-gradient(
+        90deg,
+        var(--surface-sunken) 0%,
+        var(--border) 50%,
+        var(--surface-sunken) 100%
+    ) !important;
+    background-size: var(--container-form) 100% !important;
+    border-radius: var(--radius-md);
+}
+
+/* The route fallback (AppShell RouteContentSkeleton) wears the Pearl table
+   skin via TableSkeleton's app-data-table__table class, but has no scroll
+   wrapper, so it fits the page instead of the wide-table minimum. */
+.page > .table-skeleton.app-data-table__table {
+    min-width: 0;
+}
+
+.sk-card,
+.sales-daily-card.sk-card {
+    background: var(--surface) !important;
+    border: var(--app-border-width) solid var(--border) !important;
+    box-shadow: var(--shadow-sm) !important;
+}
+
+.ss-trigger {
+    background: var(--surface-hover);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    font-family: var(--font-sans);
+    color: var(--ink);
+    box-shadow: none;
+    transition: border-color var(--app-motion-fast) var(--ease-ios), box-shadow var(--app-motion-fast) var(--ease-ios), background var(--app-motion-fast) var(--ease-ios);
+}
+
+.ss-trigger:hover { border-color: var(--border-strong); }
+
+.ss.is-open .ss-trigger,
+.ss-trigger:focus-visible {
+    background: var(--surface);
+    border-color: var(--brand) !important;
+    box-shadow: 0 0 0 var(--space-1) var(--brand-soft) !important;
+    outline: none;
+}
+
+.ss-placeholder { color: var(--ink-muted); font-weight: var(--font-weight-body); }
+
+.ss-panel {
+    left: var(--ss-popup-left, 0px) !important;
+    right: auto !important;
+    width: var(--ss-popup-width, 100%) !important;
+    max-width: 100vw !important;
+    min-width: min(var(--cols-card-min), 100vw) !important;
+    background: var(--surface) !important;
+    border: var(--app-border-width) solid var(--border) !important;
+    border-radius: var(--radius-md);
+    box-shadow: var(--elevation-dropdown) !important;
+    overflow: hidden;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+.ss-panel[popover] {
+    margin: 0;
+    padding: 0;
+}
+
+/* Authored listbox behavior; the native top layer only owns clipping escape. */
+.ss .ss-panel[data-ss-floating] {
+    position: fixed !important;
+    top: var(--ss-popup-top) !important;
+    bottom: auto !important;
+    left: var(--ss-popup-left) !important;
+    right: auto !important;
+    width: var(--ss-popup-width) !important;
+    min-width: min(var(--cols-card-min), var(--ss-popup-width)) !important;
+    max-height: min(calc(var(--control-height-lg) * 8), var(--ss-popup-available)) !important;
+    transform: none !important;
+    animation: none;
+    overflow: auto;
+}
+
+.ss-panel[data-ss-floating] .ss-list {
+    max-height: none;
+}
+
+.ss-search {
+    background: var(--surface-hover);
+    border-bottom: var(--app-border-width) solid var(--border);
+}
+
+.ss-search input {
+    font-family: var(--font-sans) !important;
+    font-size: var(--fs-sm);
+    color: var(--ink);
+    background: transparent;
+}
+
+.ss-search input::placeholder { color: var(--ink-muted); font-weight: var(--font-weight-body); }
+
+.ss-search svg { color: var(--ink-muted); }
+
+.ss-opt {
+    border-radius: var(--radius-md);
+    font-family: var(--font-sans);
+    color: var(--ink);
+    transition: background var(--app-motion-fast) var(--ease-ios);
+}
+
+.ss-opt-label { color: inherit; }
+.ss-opt-hint  { color: var(--ink-muted); font-weight: var(--font-weight-body); }
+
+.ss-opt.is-hl,
+.ss-opt:hover {
+    background: var(--accent-soft) !important;
+    color: var(--ink);
+}
+
+.ss-opt.is-sel {
+    color: var(--accent) !important;
+    font-weight: var(--font-weight-heading);
+}
+
+.ss-opt.is-sel.is-hl { background: var(--accent-soft) !important; }
+
+.ss-opt.is-sel .ss-opt-hint { color: var(--ink-muted); }
+
+.ss-tick, .ss-opt svg { color: var(--accent) !important; }
+
+.ss-empty { color: var(--ink-muted); font-family: var(--font-sans); }
+
+.ss-clear,
+.ss-search-clear {
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-md);
+    color: var(--ink-muted);
+}
+
+.ss-clear:hover,
+.ss-search-clear:hover { background: var(--surface-sunken); color: var(--ink-muted); }
+
+.ss-multi-foot {
+    background: var(--surface-hover);
+    border-top: var(--app-border-width) solid var(--border);
+}
+
+.ss-multi-count { color: var(--ink-muted); font-size: var(--fs-2xs); letter-spacing: var(--ls-normal); text-transform: uppercase; }
+
+.ss-clear-all {
+    background: transparent;
+    border: 0;
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: var(--font-weight-label);
+    letter-spacing: var(--ls-normal);
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    cursor: pointer;
+}
+
+.ss-clear-all:hover { color: var(--danger); }
+
+@media (min-width: 1025px) {
+    .shell.sb-shown .topbar-menu { display: none; }
+}
+
+@media (min-width: 1025px) {
+    .shell.sb-hidden .sb-head {
+        justify-content: center !important;
+        padding: 0 var(--space-2) !important;
+    }
+
+    .shell.sb-hidden .sb-brand { display: none !important; }
+
+    .shell.sb-hidden .sb-nav {
+        display: flex !important;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-1-5);
+        padding: var(--space-3) var(--space-2) !important;
+        overflow-y: auto;
+        overflow-x: hidden;
+        scrollbar-width: thin;
+    }
+
+
+    /* Rail rules reach only the rail's own icons (direct children of
+       .sb-nav). The flyout renders nested groups, chevrons, children and
+       badges inside the same .sb-nav; they keep their full-width layout so
+       a category subgroup such as Gold Plain can open there. */
+    .shell.sb-hidden .sb-nav > .sb-group {
+        width: var(--control-height-lg);
+        margin: 0 !important;
+    }
+
+    .shell.sb-hidden .sb-nav > .sb-link,
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-group-head {
+        width: var(--control-height-lg) !important;
+        min-width: var(--control-height-lg);
+        height: var(--touch-target);
+        min-height: var(--touch-target) !important;
+        justify-content: center !important;
+        align-items: center !important;
+        padding: 0 !important;
+        gap: 0 !important;
+    }
+
+    .shell.sb-hidden .sb-nav > .sb-link > span:not(.sb-chev),
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-group-head > span,
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-children,
+    .shell.sb-hidden .sb-foot {
+        display: none !important;
+    }
+
+    .shell.sb-hidden .sb-nav > .sb-link svg,
+    .shell.sb-hidden .sb-nav > .sb-group > .sb-group-head svg {
+        flex: 0 0 auto;
+        width: var(--space-4);
+        height: var(--space-4);
+    }
+
+    /* The rail scrolls (.sb-nav overflow), so a flyout anchored to its own
+       group was clipped out of sight. Anchor it to the rail instead (.sb is
+       sticky, so it is the containing block and does not clip) and let
+       Sidebar.jsx set --sb-flyout-top beside the icon that opened it. */
+    .shell.sb-hidden .sb-group {
+        position: static;
+    }
+
+    .shell.sb-hidden .sb-flyout {
+        top: var(--sb-flyout-top, 0px);
+        left: calc(100% + var(--space-2));
+        max-height: calc(100% - var(--space-4));
+        overflow-y: auto;
+    }
+}
+
+@media (max-width: 1024px) {
+    .shell.sb-hidden .topbar-menu {
+        display: inline-flex !important;
+    }
+}
+
+@media (max-width: 720px) {
+    /* Icon-only Sign out (label hidden): at least 44 × 44 in the thumb zone. */
+    .topbar-signout {
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+        justify-content: center;
+    }
+
+    .mobile-picker-head span {
+        color: var(--ink-muted);
+        font-weight: var(--font-weight-heading);
+        letter-spacing: var(--ls-normal);
+    }
+
+    .mobile-picker-head button {
+        border: var(--app-border-width) solid var(--border) !important;
+        background: var(--surface) !important;
+        color: var(--ink-muted) !important;
+        box-shadow: var(--shadow-sm) !important;
+    }
+
+    .mobile-product-picker .ss-trigger,
+    .mobile-branch-switch .ss-trigger {
+        border: var(--app-border-width) solid var(--border) !important;
+        border-radius: var(--radius-md) !important;
+        background: var(--surface-hover) !important;
+        color: var(--ink) !important;
+        font-size: var(--fs-md) !important;
+        font-weight: var(--font-weight-label) !important;
+        box-shadow: none !important;
+    }
+
+    .mobile-product-picker .ss.is-open .ss-trigger,
+    .mobile-branch-switch .ss.is-open .ss-trigger {
+        background: var(--surface) !important;
+        border-color: var(--brand) !important;
+        box-shadow: 0 0 0 var(--space-1) var(--brand-soft) !important;
+    }
+
+    .mobile-product-picker .ss-panel,
+    .mobile-branch-switch .ss-panel {
+        border: var(--app-border-width) solid var(--border) !important;
+        border-radius: var(--radius-md) !important;
+        background: var(--surface) !important;
+        box-shadow: var(--elevation-dropdown) !important;
+    }
+
+    .mobile-product-picker .ss-search,
+    .mobile-branch-switch .ss-search {
+        background: var(--surface-hover) !important;
+        border-bottom: var(--app-border-width) solid var(--border) !important;
+    }
+
+    .mobile-product-picker .ss-search input,
+    .mobile-branch-switch .ss-search input {
+        border: var(--app-border-width) solid var(--border) !important;
+        border-radius: var(--radius-md) !important;
+        background: var(--surface) !important;
+        color: var(--ink) !important;
+        font-size: var(--fs-sm) !important;
+        font-weight: var(--font-weight-body) !important;
+    }
+
+    .mobile-product-picker .ss-opt,
+    .mobile-branch-switch .ss-opt {
+        color: var(--ink) !important;
+        font-size: var(--fs-sm) !important;
+        font-weight: var(--font-weight-label) !important;
+    }
+
+    .mobile-product-picker .ss-opt.is-hl,
+    .mobile-branch-switch .ss-opt.is-hl {
+        background: var(--accent-soft) !important;
+        color: var(--ink) !important;
+    }
+
+    .mobile-product-picker .ss-opt.is-sel,
+    .mobile-branch-switch .ss-opt.is-sel {
+        background: var(--accent-soft) !important;
+        color: var(--accent) !important;
+        font-weight: var(--font-weight-heading) !important;
+    }
+
+    .mobile-product-picker .ss-opt-hint,
+    .mobile-branch-switch .ss-opt-hint {
+        color: var(--ink-muted) !important;
+        font-weight: var(--font-weight-body) !important;
+    }
+}

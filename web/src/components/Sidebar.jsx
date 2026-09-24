@@ -1,12 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useMemo } from 'react';
 
 /* Category icons are neutral line shapes (owner, OQ-18, 14-Sep-2026): no gem,
    sparkle or ring. Gold Plain = circle, Diamond = layers, PJWS = tag,
    Others = archive — see CATEGORY_NAV_ICONS below. */
 import {
     IconGrid, IconBox, IconCircle, IconLayers, IconRotate,
-    IconChevR, IconChevD, IconReports, IconShield,
+    IconReports, IconShield,
     IconBuilding, IconGauge, IconStore, IconUsers, IconTags,
     IconChartBars, IconBookOpen, IconScale, IconHash,
     IconArchive, IconTrendUp, IconTarget, IconCoins, IconAward,
@@ -15,10 +14,6 @@ import {
     IconDots, IconTruck, IconList, IconImage, IconCheckCircle, IconCart,
     IconSend, IconStar, IconCake, IconPlay, IconPhone, IconMessage,
 } from './ui/Icons.jsx';
-import { BrandMark } from './Brand.jsx';
-import { SidebarNavBadge } from './shared/SidebarNavBadge.jsx';
-import AppButton from './shared/AppButton.jsx';
-import { useDialogFocus } from '../hooks/useDialogFocus.js';
 import {
     usePendingApprovalCount,
     useMyProductCounts,
@@ -26,6 +21,7 @@ import {
     useStaffPendingOrdersCount,
 } from '../context/PendingApprovalProvider.jsx';
 import { canApproveVendorOrders } from '../utils/permissions.js';
+import { useFloorNotice } from '../pages/floor/FloorNotice.jsx';
 import { useVendorAdvanceCount } from '../hooks/useVendorAdvanceCount.js';
 import { useStaffAdvanceOrderActionCount } from '../hooks/useStaffAdvanceOrderActionCount.js';
 
@@ -59,12 +55,36 @@ const NAV = [
         to: '/dashboard',
         label: 'Dashboard',
         icon: IconGrid,
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'],
+    },
+    {
+        type: 'item',
+        to: '/floor',
+        label: 'Floor',
+        icon: IconUserCheck,
+        end: true,
+        rolesOnly: ['greeter', 'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin'],
+    },
+    {
+        type: 'item',
+        to: '/floor/report',
+        label: 'Floor report',
+        icon: IconUserCheck,
+        rolesOnly: ['greeter', 'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin'],
+    },
+    {
+        type: 'item',
+        to: '/floor/mine',
+        label: 'My customer',
+        icon: IconUserCheck,
+        rolesOnly: ['user'],
     },
     {
         type: 'item',
         to: '/training',
         label: 'Training & Resources',
         icon: IconPlay,
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'],
     },
     {
         type: 'group',
@@ -151,6 +171,7 @@ const NAV = [
         label: 'Sales',
         icon: IconTrendUp,
         match: ['/sales', '/advance-orders'],
+        rolesOnly: ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'],
         children: [
             { type: 'item', to: '/sales/dashboard',   label: 'Sales Dashboard',  icon: IconChartBars },
             { type: 'item', to: '/advance-orders',    label: 'Advance Orders',   icon: IconBag },
@@ -404,32 +425,6 @@ const INVENTORY_NAV = [
     },
 ];
 
-// Does the current path match a group's `match` (string OR array of strings)?
-const matchesGroup = (pathname, match) => {
-    if (!match) return false;
-    const arr = Array.isArray(match) ? match : [match];
-    return arr.some((m) => pathname === m || pathname.startsWith(m + '/'));
-};
-
-// Walk the NAV tree, returning a flat map of { label: true } for groups
-// that should be auto-expanded because the current route lives inside them.
-const computeRouteOpen = (nav, pathname, parentPath = []) => {
-    const out = {};
-    for (const n of nav) {
-        if (n.type !== 'group') continue;
-        if (matchesGroup(pathname, n.match)) {
-            for (const lbl of parentPath) out[lbl] = true;
-            out[n.label] = true;
-        }
-        if (n.children?.length) {
-            Object.assign(out, computeRouteOpen(n.children, pathname, [...parentPath, n.label]));
-        }
-    }
-    return out;
-};
-
-const FLYOUT_GRACE_MS = 180;
-
 /* Nav items may declare a badge as either a bare number (`badge: 47`)
  * or a full descriptor (`badge: { count, tone, srLabel }`). Normalise
  * to an object so the renderer is uniform. Returns null when nothing
@@ -464,57 +459,93 @@ const withBadges = (nav, badgeMap) => {
     });
 };
 
-export const Sidebar = ({ open, onClose, onToggle, user, mobile = false, fallbackFocusRef }) => {
-    const loc = useLocation();
-    const sidebarRef = useRef(null);
-    useEffect(() => {
-        if (sidebarRef.current) sidebarRef.current.inert = mobile && !open;
-    }, [mobile, open]);
-    useDialogFocus({ open: mobile && open, containerRef: sidebarRef, onClose, fallbackFocusRef });
-    const baseNav = user?.role === 'vendor'
-        ? VENDOR_NAV
-        : user?.role === 'inventory' ? INVENTORY_NAV : NAV;
+/* Desktop chrome uses Anvatrix Shell + useShellNav(); the legacy .sb*
+   drawer/rail markup was removed with shell-bridge.css. */
 
-    /* Live counts. All hooks return safe defaults (0 / empty) for roles
-     * that don't apply, so we don't need a role-guard here. */
-    const { count: pendingApproval }     = usePendingApprovalCount();
-    const { counts: myCounts }           = useMyProductCounts();
+const toShellItem = (n) => ({
+    id: n.to,
+    to: n.to,
+    label: n.label,
+    icon: n.icon,
+    match: n.match,
+    end: n.end,
+    badge: normalizeBadge(n.badge) || undefined,
+});
+
+const collectLeaves = (nodes, isAllowed) => {
+    const out = [];
+    for (const n of nodes) {
+        if (!isAllowed(n)) continue;
+        if (n.type === 'group' && n.children?.length) {
+            out.push(...collectLeaves(n.children, isAllowed));
+        } else if (n.to) {
+            out.push(toShellItem(n));
+        }
+    }
+    return out;
+};
+
+export const buildShellNavGroups = (tree, role, badgeMap) => {
+    const isAllowed = (n) => !n.rolesOnly || n.rolesOnly.includes(role);
+    const badged = withBadges(tree, badgeMap);
+    const groups = [];
+    const top = [];
+    for (const n of badged) {
+        if (!isAllowed(n)) continue;
+        if (n.type === 'group' && n.children?.length) {
+            const items = collectLeaves(n.children, isAllowed);
+            if (items.length) groups.push({ label: n.label, items });
+        } else if (n.to) {
+            top.push(toShellItem(n));
+        }
+    }
+    if (top.length) groups.unshift({ label: 'Workspace', items: top });
+    return groups;
+};
+
+/** Flatten role-filtered NAV trees into Anvatrix Shell `nav` groups. */
+export function useShellNav(user) {
+    const { count: pendingApproval } = usePendingApprovalCount();
+    const { counts: myCounts } = useMyProductCounts();
     const { count: vendorOrdersPending } = usePendingVendorOrdersCount();
     const { count: staffOrdersPending, pendingApproval: orderApprovals } = useStaffPendingOrdersCount();
     const { total: vendorAdvancePending } = useVendorAdvanceCount();
     const { count: staffAdvanceActions } = useStaffAdvanceOrderActionCount();
+    const { badge: floorBadge } = useFloorNotice();
 
-    /* Build the route → badge overlay map. Vendor sidebar gets a
-     * "needs your attention" count on My Products (drafts + rejections)
-     * AND on Orders Received (new orders awaiting confirm/reject).
-     * Staff sidebars get the live approval queue badge + a count of
-     * orders currently sitting with vendors. */
     const badgeMap = useMemo(() => {
         const m = {};
         if (user?.role === 'vendor') {
             const need = Number(myCounts?.draft || 0) + Number(myCounts?.rejected || 0);
             if (need > 0) {
                 m['/vendor/products'] = {
-                    count:   need,
-                    tone:    'info',
+                    count: need,
+                    tone: 'info',
                     srLabel: `${need} product${need === 1 ? '' : 's'} need your attention`,
                 };
             }
             if (vendorOrdersPending > 0) {
                 m['/vendor/orders'] = {
-                    count:   vendorOrdersPending,
-                    tone:    'warn',
+                    count: vendorOrdersPending,
+                    tone: 'warn',
                     srLabel: `${vendorOrdersPending} order${vendorOrdersPending === 1 ? '' : 's'} awaiting your action`,
                 };
             }
             if (vendorAdvancePending > 0) {
                 m['/vendor/advance-orders'] = {
-                    count:   vendorAdvancePending,
-                    tone:    'warn',
+                    count: vendorAdvancePending,
+                    tone: 'warn',
                     srLabel: `${vendorAdvancePending} advance order${vendorAdvancePending === 1 ? '' : 's'} need action`,
                 };
             }
         } else {
+            if (floorBadge > 0 && user?.role === 'user') {
+                m['/floor/mine'] = {
+                    count: floorBadge,
+                    tone: 'warn',
+                    srLabel: `${floorBadge} floor ${floorBadge === 1 ? 'notice' : 'notices'}`,
+                };
+            }
             if (staffAdvanceActions > 0) {
                 m['/advance-orders'] = {
                     count: staffAdvanceActions,
@@ -524,370 +555,40 @@ export const Sidebar = ({ open, onClose, onToggle, user, mobile = false, fallbac
             }
             if (pendingApproval > 0) {
                 m['/vendors/approval-queue'] = {
-                    count:   pendingApproval,
-                    tone:    'warn',
+                    count: pendingApproval,
+                    tone: 'warn',
                     srLabel: `${pendingApproval} pending approval${pendingApproval === 1 ? '' : 's'}`,
                 };
             }
-            /* Orders needing approval outrank "awaiting vendor response" on the
-               same nav item: one is somebody's action, the other is just news.
-               A showroom user sees the same number as information, not as a
-               task — it is head office that has to act on it. */
             if (orderApprovals > 0) {
                 const approver = canApproveVendorOrders(user);
                 m['/vendors/orders'] = {
-                    count:   orderApprovals,
-                    tone:    approver ? 'warn' : 'info',
+                    count: orderApprovals,
+                    tone: approver ? 'warn' : 'info',
                     srLabel: approver
                         ? `${orderApprovals} showroom order${orderApprovals === 1 ? '' : 's'} awaiting your approval`
                         : `${orderApprovals} of your order${orderApprovals === 1 ? '' : 's'} awaiting head-office approval`,
                 };
             } else if (staffOrdersPending > 0) {
                 m['/vendors/orders'] = {
-                    count:   staffOrdersPending,
-                    tone:    'info',
+                    count: staffOrdersPending,
+                    tone: 'info',
                     srLabel: `${staffOrdersPending} order${staffOrdersPending === 1 ? '' : 's'} awaiting vendor response`,
                 };
             }
         }
         return m;
     }, [
-        user?.role,
+        user,
         myCounts?.draft, myCounts?.rejected,
         pendingApproval, vendorOrdersPending, staffOrdersPending, orderApprovals,
-        vendorAdvancePending, staffAdvanceActions,
+        vendorAdvancePending, staffAdvanceActions, floorBadge,
     ]);
 
-    const activeNav = useMemo(
-        () => withBadges(baseNav, badgeMap),
-        [baseNav, badgeMap],
-    );
-
-    const routeGroups = useMemo(
-        () => computeRouteOpen(activeNav, loc.pathname),
-        [activeNav, loc.pathname],
-    );
-
-    const [openGroups, setOpenGroups] = useState(routeGroups);
-
-    /* Which top-level group is showing its flyout (collapsed rail only), one
-     * at a time: { label, pinned }. Hovering a rail icon shows an unpinned
-     * preview that closes when the pointer leaves. Click, Enter or Space pins
-     * it: focus moves to its first link, and it stays open until focus leaves
-     * the group, Escape (focus returns to the rail icon), the icon is
-     * activated again, or the route changes. */
-    const [flyout, setFlyout] = useState(null);
-    const flyoutFor = flyout?.label ?? null;
-    const flyoutTimerRef = useRef(null);
-    const flyoutRef = useRef(null);
-    const headRefs = useRef(new Map());
-    /* Where keyboard focus belongs after a sidebar link navigates. */
-    const refocusRef = useRef(null);
-
-    useEffect(() => {
-        setOpenGroups((s) => ({ ...s, ...routeGroups }));
-    }, [routeGroups]);
-
-    /* When the sidebar expands, or the window narrows to the drawer layout,
-     * hide any open flyout: only the collapsed desktop rail has one. */
-    useEffect(() => {
-        if (open || mobile) setFlyout(null);
-    }, [open, mobile]);
-
-    /* Hide the flyout whenever the route changes (the user navigated).
-     * The first visit to a lazy page suspends App's top-level <Suspense>,
-     * which hides the whole shell while the chunk loads, and the browser
-     * drops focus to <body>. Once the new route is committed, put focus back
-     * where the user left it: the rail icon for a flyout link, or the link
-     * itself in the expanded sidebar. A page that focused something of its
-     * own keeps that focus. */
-    useEffect(() => {
-        setFlyout(null);
-        const target = refocusRef.current;
-        refocusRef.current = null;
-        if (!target || (document.activeElement && document.activeElement !== document.body)) return;
-        const node = target.head
-            ? headRefs.current.get(target.head)
-            : sidebarRef.current?.querySelector(`.sb-nav a[href="${target.to}"]`);
-        node?.focus();
-    }, [loc.pathname]);
-
-    useEffect(() => () => {
-        if (flyoutTimerRef.current) clearTimeout(flyoutTimerRef.current);
-    }, []);
-
-    /* The flyout hangs off the rail (see shell.css), so place it beside the
-     * icon that opened it, kept inside the rail's height. Re-placed when the
-     * rail scrolls, the window resizes or a nested group inside it opens. */
-    useLayoutEffect(() => {
-        if (!flyoutFor) return undefined;
-        const nav = sidebarRef.current?.querySelector('.sb-nav');
-        const place = () => {
-            const head = headRefs.current.get(flyoutFor);
-            const panel = flyoutRef.current;
-            const railNode = sidebarRef.current;
-            if (!head || !panel || !railNode) return;
-            const railBox = railNode.getBoundingClientRect();
-            const headTop = head.getBoundingClientRect().top - railBox.top;
-            const top = Math.max(0, Math.min(headTop, railBox.height - panel.offsetHeight));
-            panel.style.setProperty('--sb-flyout-top', `${Math.round(top)}px`);
-        };
-        place();
-        nav?.addEventListener('scroll', place, { passive: true });
-        window.addEventListener('resize', place);
-        return () => {
-            nav?.removeEventListener('scroll', place);
-            window.removeEventListener('resize', place);
-        };
-    }, [flyoutFor, openGroups]);
-
-    /* A pinned flyout takes focus: its first link, as a disclosure would. */
-    useEffect(() => {
-        if (!flyout?.pinned) return;
-        flyoutRef.current?.querySelector('a[href], button:not([disabled])')?.focus();
-    }, [flyout]);
-
-    /* Escape hides the flyout. When focus was inside the group (the rail icon
-     * or the flyout), it goes back to the rail icon instead of to <body>. */
-    useEffect(() => {
-        if (!flyoutFor) return undefined;
-        const onKey = (event) => {
-            if (event.key !== 'Escape') return;
-            const head = headRefs.current.get(flyoutFor);
-            const focusInside = !!head?.parentElement?.contains(document.activeElement);
-            setFlyout(null);
-            if (focusInside) head.focus();
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-    }, [flyoutFor]);
-
-    const toggle = (label) => setOpenGroups((s) => ({ ...s, [label]: !s[label] }));
-    const closeOnMobile = () => {
-        if (typeof window !== 'undefined' && window.innerWidth <= 1024) onClose?.();
-    };
-
-    const isAllowed = (n) => !n.rolesOnly || n.rolesOnly.includes(user?.role);
-
-    /* Hover preview with a small grace period so the cursor can travel from
-     * the rail icon to the flyout panel without it snapping shut. A pinned
-     * flyout (focus inside it) is never replaced or closed by the pointer. */
-    const cancelCloseFlyout = () => {
-        if (flyoutTimerRef.current) {
-            clearTimeout(flyoutTimerRef.current);
-            flyoutTimerRef.current = null;
-        }
-    };
-    const previewFlyout = (label) => {
-        cancelCloseFlyout();
-        if (!open) setFlyout((cur) => (cur?.pinned ? cur : { label, pinned: false }));
-    };
-    const scheduleClosePreview = () => {
-        cancelCloseFlyout();
-        flyoutTimerRef.current = setTimeout(
-            () => setFlyout((cur) => (cur?.pinned ? cur : null)),
-            FLYOUT_GRACE_MS,
-        );
-    };
-    const toggleFlyout = (label) => {
-        cancelCloseFlyout();
-        setFlyout((cur) => (cur?.label === label && cur.pinned ? null : { label, pinned: true }));
-    };
-    /* Focus left the group (rail icon + flyout) entirely: close its flyout.
-     * relatedTarget is null when focus goes nowhere, e.g. a click on page
-     * background, which also closes it. */
-    const closeFlyoutOnFocusOut = (label) => (event) => {
-        if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget)) return;
-        setFlyout((cur) => (cur?.label === label ? null : cur));
-    };
-    /* Choosing a link in the flyout closes it; focus returns to the rail icon
-     * rather than being dropped on <body> when the flyout unmounts. */
-    const leaveFlyout = () => {
-        const head = flyoutFor ? headRefs.current.get(flyoutFor) : null;
-        setFlyout(null);
-        head?.focus();
-    };
-    const followLink = (to, inFlyout) => {
-        /* The mobile drawer closes on navigation and hands focus back to the
-           menu button itself (useDialogFocus); nothing to restore there. */
-        if (!mobile && to !== loc.pathname) refocusRef.current = inFlyout ? { head: flyoutFor } : { to };
-        closeOnMobile();
-        if (inFlyout) leaveFlyout();
-        else setFlyout(null);
-    };
-
-    /** Render any nav node — item OR group — possibly nested. */
-    const renderNode = (n, depth = 0, inFlyout = false) => {
-        if (!isAllowed(n)) return null;
-
-        if (n.type === 'item' || (!n.type && n.to)) {
-            const Icon = n.icon;
-            const badge = normalizeBadge(n.badge);
-            /* An item with `match` stays current on every path under it (Norm
-               Coverage for each category). NavLink only marks its own `to`
-               current, so such an item renders a Link with aria-current. */
-            const ItemLink = n.match ? Link : NavLink;
-            const matched = n.match ? matchesGroup(loc.pathname, n.match) : false;
-            const matchProps = n.match ? {
-                'aria-current': matched ? 'page' : undefined,
-                className: `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${matched ? 'is-active' : ''}`,
-            } : {
-                end: true,
-                className: ({ isActive }) => `${depth > 0 ? 'sb-sublink' : 'sb-link'} ${isActive ? 'is-active' : ''}`,
-            };
-            return (
-                <ItemLink
-                    key={n.to}
-                    to={n.to}
-                    {...matchProps}
-                    onClick={() => followLink(n.to, inFlyout)}
-                    title={n.label}
-                >
-                    {Icon && <Icon size={depth > 0 ? 14 : 16} />}
-                    <span>{n.label}</span>
-                    {badge && (
-                        <SidebarNavBadge
-                            count={badge.count}
-                            tone={badge.tone}
-                            srLabel={badge.srLabel || `${badge.count} for ${n.label}`}
-                        />
-                    )}
-                </ItemLink>
-            );
-        }
-
-        // group
-        const Icon = n.icon;
-        const expanded = !!openGroups[n.label];
-        const groupActive = matchesGroup(loc.pathname, n.match);
-        const isTopLevel = depth === 0 && !inFlyout;
-        /* Collapsed desktop rail: the head opens a flyout instead of the
-           inline children, which the rail hides. */
-        const rail = isTopLevel && !open;
-        const hasFlyout = rail && flyoutFor === n.label;
-        const flyoutId = `sb-flyout-${n.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-
-        return (
-            <div key={n.label}
-                 className={`sb-group ${expanded ? 'is-open' : ''} ${groupActive ? 'is-route-active' : ''} ${depth > 0 ? 'sb-group-nested' : ''} ${hasFlyout ? 'has-flyout' : ''}`}
-                 onMouseEnter={isTopLevel ? () => previewFlyout(n.label) : undefined}
-                 onMouseLeave={isTopLevel ? scheduleClosePreview : undefined}
-                 onBlur={isTopLevel ? closeFlyoutOnFocusOut(n.label) : undefined}>
-                <button type="button"
-                        ref={isTopLevel ? (node) => {
-                            if (node) headRefs.current.set(n.label, node);
-                            else headRefs.current.delete(n.label);
-                        } : undefined}
-                        className={depth > 0 ? 'sb-subgroup-head' : 'sb-group-head'}
-                        onClick={() => {
-                            if (rail) {
-                                toggleFlyout(n.label);
-                                return;
-                            }
-                            toggle(n.label);
-                        }}
-                        title={n.label}
-                        aria-expanded={rail ? hasFlyout : expanded}
-                        aria-controls={hasFlyout ? flyoutId : undefined}>
-                    {Icon && <Icon size={depth > 0 ? 14 : 16} />}
-                    <span>{n.label}</span>
-                    {(() => {
-                        const groupBadge = normalizeBadge(n.badge);
-                        return groupBadge ? (
-                            <SidebarNavBadge
-                                count={groupBadge.count}
-                                tone={groupBadge.tone}
-                                srLabel={groupBadge.srLabel || `${groupBadge.count} for ${n.label}`}
-                            />
-                        ) : null;
-                    })()}
-                    <span className="sb-chev">
-                        {expanded ? <IconChevD size={depth > 0 ? 12 : 14}/> : <IconChevR size={depth > 0 ? 12 : 14}/>}
-                    </span>
-                </button>
-
-                {expanded && (
-                    <div className="sb-children">
-                        {n.children.map((c) => renderNode(c, depth + 1, inFlyout))}
-                    </div>
-                )}
-
-                {/* Collapsed-rail flyout — appears next to the rail icon; a
-                 *  transparent bridge (.sb-flyout::before) keeps pointer travel
-                 *  inside the group. A named group of ordinary links reached
-                 *  with Tab — not role="menu", whose arrow-key contract these
-                 *  links do not implement. It sits inside .sb-nav, so it is not
-                 *  another <nav> landmark. */}
-                {hasFlyout && (
-                    <div
-                        ref={flyoutRef}
-                        id={flyoutId}
-                        className="sb-flyout"
-                        role="group"
-                        aria-label={n.label}
-                    >
-                        <div className="sb-flyout-head" aria-hidden="true">
-                            {Icon && <Icon size={14} />}
-                            <span>{n.label}</span>
-                        </div>
-                        <div className="sb-flyout-body">
-                            {n.children.map((c) => renderNode(c, depth + 1, true))}
-                        </div>
-                    </div>
-                )}
-            </div>
-        );
-    };
-
-    return (
-        <>
-            {/* Mobile scrim */}
-            <div className={`sb-scrim ${open ? 'is-open' : ''}`} onClick={onClose} aria-hidden />
-
-            <aside ref={sidebarRef} id="primary-navigation" tabIndex={-1}
-                className={`sb ${open ? 'is-open' : ''}`} aria-label="Primary navigation"
-                role={mobile && open ? 'dialog' : undefined}
-                aria-modal={mobile && open ? true : undefined}
-                aria-hidden={mobile && !open ? true : undefined}>
-                <div className="sb-head">
-                    <BrandMark className="sb-brand" />
-                    <AppButton
-                        variant="secondary"
-                        type="button"
-                        className={`sb-toggle ${open ? 'is-collapse' : 'is-expand'}`}
-                        onClick={onToggle || onClose}
-                        aria-label={open ? 'Collapse sidebar' : 'Expand sidebar'}
-                        title={open ? 'Collapse sidebar' : 'Expand sidebar'}
-                    >
-                        <IconChevR size={14} />
-                    </AppButton>
-                </div>
-
-                <nav className="sb-nav">
-                    {activeNav.map((n) => renderNode(n, 0))}
-                </nav>
-
-                <div className="sb-foot">
-                    <div className="sb-user">
-                        <div className="sb-user-avatar" aria-hidden>
-                            {(user?.full_name || '?')
-                                .split(/\s+/)
-                                .filter(Boolean)
-                                .slice(0, 2)
-                                .map((w) => w[0].toUpperCase())
-                                .join('') || '?'}
-                        </div>
-                        <div className="sb-user-info">
-                            <div className="sb-user-name">{user?.full_name}</div>
-                            {/* No role to show means no line: an empty div still
-                               claimed its own row under the name. */}
-                            {user?.role_display ? (
-                                <div className="sb-user-role">{user.role_display}</div>
-                            ) : null}
-                        </div>
-                    </div>
-                </div>
-            </aside>
-        </>
-    );
-};
+    return useMemo(() => {
+        const tree = user?.role === 'vendor'
+            ? VENDOR_NAV
+            : user?.role === 'inventory' ? INVENTORY_NAV : NAV;
+        return buildShellNavGroups(tree, user?.role, badgeMap);
+    }, [user?.role, badgeMap]);
+}

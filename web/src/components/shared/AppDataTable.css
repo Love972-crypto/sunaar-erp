@@ -1,0 +1,307 @@
+/* AppDataTable skin — loaded with AppDataTable / AsyncTableRegion / TableSkeleton. */
+.app-table-state {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--app-space-4);
+    min-height: 18rem;
+    padding: var(--app-space-6);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+}
+.app-table-state h3,
+.app-table-state p {
+    margin: 0;
+}
+.app-table-state p {
+    margin-top: var(--app-space-1);
+    color: var(--ink-muted);
+}
+.app-data-table {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    min-height: calc(var(--control-h) * 7);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+    background: var(--surface);
+    overflow: hidden;
+}
+.app-data-table.is-refreshing {
+    opacity: 0.82;
+}
+.app-data-table > .app-pagination {
+    margin-top: auto;
+}
+.app-data-table.has-state > .app-data-table__content {
+    height: calc(var(--control-h) * 7);
+    min-height: calc(var(--control-h) * 7);
+    overflow: auto;
+}
+.app-data-table.is-loading > .app-data-table__content {
+    overflow: hidden;
+}
+.app-data-table--compact {
+    min-height: calc(var(--control-h) * 3);
+}
+.app-data-table--compact.has-state > .app-data-table__content {
+    height: calc(var(--control-h) * 3);
+    min-height: calc(var(--control-h) * 3);
+}
+.app-data-table__compact-empty > .app-data-table__empty {
+    min-height: 100%;
+    padding: var(--app-space-2) var(--app-space-3);
+    gap: var(--app-space-1);
+}
+.app-data-table > .app-table-state {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.app-data-table__desktop {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+.app-data-table__table {
+    width: 100%;
+    min-width: var(--table-min-wide);
+    border-collapse: collapse;
+    font-size: var(--fs-table-cell-compact);
+    font-weight: var(--fw-regular);
+    line-height: var(--lh-ui);
+}
+.app-data-table__table th,
+.app-data-table__table td {
+    padding: var(--app-space-2) var(--app-space-3);
+    border-bottom: var(--app-border-width) solid var(--border);
+    color: var(--ink);
+    text-align: left;
+    vertical-align: middle;
+}
+.app-data-table__table th {
+    position: sticky;
+    top: var(--space-0);
+    z-index: var(--layer-base);
+    background: var(--surface-hover);
+    color: var(--ink-muted);
+    font-size: var(--fs-table-header-compact);
+    font-weight: var(--fw-label);
+    letter-spacing: var(--ls-table-header);
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.app-data-table__table td {
+    max-width: var(--container-readable);
+    font-weight: var(--fw-regular);
+}
+.app-data-table__table td > span:not([class]),
+.app-data-table__table td > strong {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.app-data-table__table td strong,
+.app-data-table__table td b {
+    font-weight: var(--fw-label);
+}
+.app-data-table__table td a:not(.app-button) {
+    color: var(--brand-ink);
+}
+.app-data-table__table td a:not(.app-button):hover {
+    color: var(--brand-ink);
+    text-decoration: underline;
+}
+.app-data-table__table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.app-data-table__table tbody tr:hover {
+    background: var(--surface-hover);
+}
+.app-data-table__table tbody tr.is-selected {
+    background: var(--surface-selected);
+}
+.app-data-table__table .is-number {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.app-data-table__table .app-data-table__summary-row > th,
+.app-data-table__table .app-data-table__summary-row > td {
+    position: static;
+    border-top: var(--app-border-width) solid var(--border-strong);
+    border-bottom: 0;
+    background: var(--surface-sunken);
+    color: var(--ink);
+    font-size: inherit;   /* the table's own cell size, not the header size */
+    font-weight: var(--font-weight-heading);
+    letter-spacing: var(--letter-spacing-normal);
+    text-transform: none;
+}
+.app-data-table__table .app-data-table__summary-row > th {
+    white-space: normal;
+}
+.app-data-table--sticky-actions .app-data-table__summary-row > .app-data-table__actions {
+    background: var(--surface-sunken);
+}
+.app-data-table__mobile-summary {
+    display: grid;
+    min-width: 0;
+}
+.app-data-table__mobile-summary > .mobile-data-card {
+    border-color: var(--border-strong);
+    background: var(--surface-sunken);
+}
+.app-data-table__selection {
+    width: var(--touch-target);
+    text-align: center !important;
+}
+.app-data-table__actions-head {
+    text-align: right !important;
+}
+.app-data-table__actions {
+    text-align: right !important;
+}
+.app-data-table__action-group {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--app-space-1);
+    white-space: nowrap;
+}
+.app-data-table--sticky-actions .app-data-table__actions,
+.app-data-table--sticky-actions .app-data-table__actions-head {
+    position: sticky;
+    inset-inline-end: var(--space-0);
+    box-shadow: inset var(--app-border-width) 0 0 var(--border);
+}
+.app-data-table--sticky-actions .app-data-table__actions {
+    z-index: var(--layer-base);
+    background: var(--surface);
+}
+.app-data-table--sticky-actions .app-data-table__actions-head {
+    z-index: calc(var(--layer-base) + 1);
+    background: var(--surface-hover);
+}
+.app-data-table--sticky-actions tbody tr:hover > .app-data-table__actions {
+    background: linear-gradient(var(--surface-hover), var(--surface-hover)), var(--surface);
+}
+.app-data-table--sticky-actions tbody tr.is-selected > .app-data-table__actions,
+.app-data-table--sticky-actions tbody tr.is-expanded > .app-data-table__actions {
+    background: linear-gradient(var(--surface-selected), var(--surface-selected)), var(--surface);
+}
+.app-data-table__expand-head,
+.app-data-table__expand-cell {
+    width: var(--touch-target);
+    text-align: right !important;
+    white-space: nowrap;
+}
+.app-data-table__expand-button.app-button {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+}
+.app-data-table__table tbody tr.is-expanded > td {
+    border-bottom-color: transparent;
+    background: var(--surface-selected);
+}
+.app-data-table__expanded-row > td {
+    padding: var(--space-0) !important;
+    border-bottom: var(--app-border-width) solid var(--border) !important;
+    background: var(--surface-hover);
+}
+.app-data-table__expanded-content {
+    min-width: 0;
+    padding: var(--card-pad-sm);
+    color: var(--ink);
+    animation: app-data-table-expand var(--duration-slow) var(--ease-decelerate) both;
+}
+.app-data-table__mobile-record {
+    display: grid;
+    min-width: 0;
+}
+.app-data-table__mobile-record.has-head-expand .mobile-data-card__identity { flex: 1 1 auto; }
+.app-data-table__mobile-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.app-data-table__mobile-head-title { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.app-data-table__expand-button--icon.app-button {
+    flex: 0 0 auto;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+    padding: 0;
+}
+.app-data-table__mobile-record.is-expanded > .mobile-data-card {
+    border-color: var(--border);
+    border-bottom-right-radius: var(--radius-xs);
+    border-bottom-left-radius: var(--radius-xs);
+    background: var(--surface-selected);
+}
+.app-data-table__expanded-content--mobile {
+    margin-top: calc(var(--app-border-width) * -1);
+    border: var(--app-border-width) solid var(--border);
+    border-top: 0;
+    border-radius: 0 0 var(--r-card) var(--r-card);
+    background: var(--surface-hover);
+}
+@media (prefers-reduced-motion: reduce) {
+.app-data-table__expanded-content {
+        animation: none;
+    }
+}
+.app-data-table__empty-cell {
+    height: auto;
+}
+.app-data-table__empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--app-space-2);
+    min-height: calc(var(--control-h) * 6);
+    padding: var(--app-space-6);
+    color: var(--ink-muted);
+    text-align: center;
+}
+.app-data-table__empty strong {
+    color: var(--ink);
+    font-size: var(--fs-card-title);
+}
+.app-data-table__mobile {
+    display: none;
+}
+.app-data-table__mobile-skeleton {
+    min-height: calc(var(--control-h) * 4);
+}
+.app-data-table__mobile-skeleton > span {
+    display: block;
+    width: 100%;
+    height: var(--app-space-4);
+    border-radius: var(--r-sm);
+    background: var(--surface-sunken);
+}
+@media (max-width: 47.9375rem) {
+.app-data-table__desktop {
+        display: none;
+    }
+.app-data-table__mobile {
+        display: grid;
+        gap: var(--grid-gap);
+        padding: var(--card-pad-sm);
+    }
+.app-data-table__mobile .app-data-table__expand-button {
+        min-height: var(--touch-target);
+    }
+.app-table-state {
+        flex-direction: column;
+        align-items: stretch;
+    }
+}

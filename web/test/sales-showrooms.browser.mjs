@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -22,9 +22,9 @@ const row = (id, state = 'data_present') => ({ _branch_id: id, branch_code: `QA$
     ratio_pct: state === 'data_present' ? (id === 11 ? 0 : 7.1) : null,
     by_category: slugs.map((slug, i) => ({ slug, value: state === 'data_present' ? (i ? 0 : id === 11 ? 0 : 340) : null,
         pieces: state === 'data_present' ? (i ? 0 : 4) : null, pct: state === 'data_present' && id !== 11 ? (i ? 0 : 100) : null })) });
-const sourceRows = Array.from({ length: 16 }, (_, i) => row(i + 7,
+const sourceRows = Array.from({ length: 55 }, (_, i) => row(i + 7,
     i === 1 ? 'missing' : i === 2 ? 'registered' : i === 3 ? 'not_open' : 'data_present'));
-const empty = { rows: [], data: [], resources: [], total: 0, pages: 0, page: 1, perPage: 15, count: 0 };
+const empty = { rows: [], data: [], resources: [], total: 0, pages: 0, page: 1, perPage: 50, count: 0 };
 let mode = 'success', releaseSlow;
 let slowPromise;
 try {
@@ -87,14 +87,14 @@ try {
             if (mode === 'empty') rows = [];
             if (mode === 'partial') rows = rows.map(r => r._branch_id === 7 ? { ...r,
                 by_category: r.by_category.map((category, index) => index === 3 ? { ...category, value: null, pct: null } : category) } : r);
-            data = { range: { from: '2025-03-01', to: '2026-09-13' }, rows: rows.slice((page - 1) * 15, page * 15),
-                page, total: rows.length, pages: Math.ceil(rows.length / 15), perPage: 15,
-                rangeTotal: { value: 4080, bills: 26, pieces: 52 },
+            data = { range: { from: '2025-03-01', to: '2026-09-13' }, rows: rows.slice((page - 1) * 50, page * 50),
+                page, total: rows.length, pages: Math.ceil(rows.length / 50), perPage: 50,
+                rangeTotal: { value: 17340, bills: 104, pieces: 208 },
                 filteredTotal: { value: rows.some(r => r.coverage) ? rows.reduce((sum, r) => sum + (r.value ?? 0), 0) : null,
                     bills: rows.some(r => r.coverage) ? rows.reduce((sum, r) => sum + (r.bills ?? 0), 0) : null,
                     pieces: rows.some(r => r.coverage) ? rows.reduce((sum, r) => sum + (r.pieces ?? 0), 0) : null },
-                coverage: { basis: 'observed_records', completeness: 'unverified', showrooms: 16,
-                    eligibleShowrooms: 14, observedShowrooms: 13, missingShowrooms: 1, registeredShowrooms: 1, notOpenShowrooms: 1 } };
+                coverage: { basis: 'observed_records', completeness: 'unverified', showrooms: 55,
+                    eligibleShowrooms: 53, observedShowrooms: 52, missingShowrooms: 1, registeredShowrooms: 1, notOpenShowrooms: 1 } };
         }
         return route.fulfill({ status: 200, json: data });
     });
@@ -140,7 +140,7 @@ try {
             page.getByRole('option', { name: 'Lowest value', exact: true }).click(),
         ]);
         await section.getByRole('button', { name: 'Next page', exact: true }).click();
-        await section.getByText('QA22 · Synthetic showroom 22', { exact: true }).filter({ visible: true }).waitFor();
+        await section.getByText('QA57 · Synthetic showroom 57', { exact: true }).filter({ visible: true }).waitFor();
         await section.getByRole('button', { name: 'First page', exact: true }).click();
         await section.getByText('Registered · not yet trading', { exact: true }).filter({ visible: true }).waitFor();
         if (width < 768) {

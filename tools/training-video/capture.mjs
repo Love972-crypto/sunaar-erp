@@ -93,7 +93,7 @@ try {
     await page.getByRole('button', { name: /add reference/i }).first().click({ timeout: 8000 });
     await page.waitForTimeout(2000); // let formOptions load + auto-select showroom/RSO
     const drawerText = await page.evaluate(() => {
-        const d = document.querySelector('.drawer-form') || document.body;
+        const d = document.querySelector('.ax-focus-form, .drawer-form') || document.body;
         return (d.closest('[class*="drawer"]') || d).innerText.replace(/\s+/g, ' ').slice(0, 400);
     });
     log('DRAWER', drawerText);

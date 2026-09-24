@@ -1,4 +1,5 @@
 import { TableSkeleton } from './TableSkeleton.jsx';
+import '../shared/AppDataTable.css';
 
 /**
  * Stable-height wrapper for paginated tables.

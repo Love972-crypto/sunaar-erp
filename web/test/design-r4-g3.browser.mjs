@@ -38,7 +38,7 @@ clearStaleFailure(output, 'design-r4-g3-failure.png');
    so it is injected first by hand. */
 const SHEETS = [
     'styles/theme.css', 'styles/globals.css', 'styles/responsive-system.css', 'components/shared/shared.css',
-    'styles/shell.css', 'components/shared/section-card.css',
+    'anvatrix/legacy-controls.css', 'components/shared/section-card.css',
 ];
 
 /* SectionCard's own header markup (the heading reset comes from

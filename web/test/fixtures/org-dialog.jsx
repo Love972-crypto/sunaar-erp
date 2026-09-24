@@ -7,7 +7,7 @@ import { BulkUploadDialog } from '../../src/components/ui/BulkUploadDialog.jsx';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/shell.css';
+import '../../src/anvatrix/legacy-controls.css';
 import '../../src/styles/org-pages.css';
 function Fixture() {
  const [drawer, setDrawer] = useState(false); const [confirm, setConfirm] = useState(false); const [upload, setUpload] = useState(false);

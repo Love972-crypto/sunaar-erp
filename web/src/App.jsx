@@ -1,13 +1,15 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useCallback, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 /* Login stays static — the entry point must render instantly.
-   Every other page is lazy (code-splitting, faster boot). The fullscreen
-   BrandLoader below covers app boot and the shell-less pages (forgot
-   password, unauthorized). In-shell route switches never reach it: AppShell
-   wraps its <Outlet /> in its own Suspense, so the sidebar and topbar stay
-   while a content skeleton shows in <main> until the page chunk loads. */
+   Every other page is lazy (code-splitting, faster boot). Cold boot uses
+   Splash once (wordmark in/out); later lazy chunks use a null Suspense
+   fallback so the splash never returns. In-shell route switches never
+   reach App Suspense: AppShell wraps its <Outlet /> in its own Suspense,
+   so the sidebar and topbar stay while a content skeleton shows in
+   <main> until the page chunk loads. */
 import Login from './pages/Login.jsx';
+import DesignSpecimen from './pages/design/Specimen.jsx';
 
 const ForgotPassword  = lazy(() => import('./pages/ForgotPassword.jsx'));
 const Dashboard       = lazy(() => import('./pages/Dashboard.jsx'));
@@ -66,6 +68,9 @@ const CustomerReferences = lazy(() => import('./pages/crm/CustomerReferences.jsx
 const ReceptionVisits    = lazy(() => import('./pages/crm/ReceptionVisits.jsx'));
 const GoogleReviews      = lazy(() => import('./pages/crm/GoogleReviews.jsx'));
 const Celebrations       = lazy(() => import('./pages/crm/Celebrations.jsx'));
+const FloorBoard         = lazy(() => import('./pages/floor/FloorBoard.jsx'));
+const FloorReport        = lazy(() => import('./pages/floor/FloorReport.jsx'));
+const MyCustomer         = lazy(() => import('./pages/floor/MyCustomer.jsx'));
 const SchemeCalling      = lazy(() => import('./pages/crm/SchemeCalling.jsx'));
 
 const VendorsList            = lazy(() => import('./pages/vendors/VendorsList.jsx'));
@@ -83,11 +88,24 @@ const CapacityReview         = lazy(() => import('./pages/vendors/CapacityReview
 import { useAuth }        from './context/AuthContext.jsx';
 import { AppShell }       from './components/AppShell.jsx';
 import { ProtectedRoute } from './components/ProtectedRoute.jsx';
-import { BrandLoader }    from './components/shared/BrandLoader.jsx';
+import { Splash }         from './anvatrix/Chrome.jsx';
+
+/** One cold-open Splash, then the app. Waits for auth `loading` to clear. */
+function ColdBoot({ children }) {
+    const { loading } = useAuth();
+    const [booting, setBooting] = useState(true);
+    const finish = useCallback(() => setBooting(false), []);
+    if (booting) {
+        return <Splash play ready={!loading} onDone={finish} />;
+    }
+    return children;
+}
 
 const CORE_STAFF_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', 'user'];
 const INVENTORY_ROLE = 'inventory';
+const FLOOR_GATE_ROLES = ['greeter', 'floor_manager', 'manager', 'branch_manager', 'admin', 'super_admin'];
 const STAFF_ROLES  = [...CORE_STAFF_ROLES, INVENTORY_ROLE]; // vendors are explicitly OUT
+const SHELL_ROLES = [...STAFF_ROLES, 'greeter'];
 const STOCK_VIEW_ROLES = ['super_admin', 'admin', 'branch_manager', 'manager', 'floor_manager', INVENTORY_ROLE]; // not 'user'
 /* Norm coverage (design D-Norm-coverage-to-order-t-1). Must equal
    NORM_COVERAGE_ROLES in web/src/pages/stock/components/NormCoverageSection.jsx
@@ -145,11 +163,13 @@ const RedirectKeepingSearch = ({ to }) => {
 
 export default function App() {
     return (
-        <Suspense fallback={<BrandLoader fullscreen label="Loading…" />}>
+        <ColdBoot>
+        <Suspense fallback={null}>
         <Routes>
             {/* Public — auth pages stand on their own (no shell) */}
             <Route path="/"                element={<Navigate to="/login" replace />} />
             <Route path="/login"           element={<Login />} />
+            <Route path="/design"          element={<DesignSpecimen />} />
             <Route path="/forgot-password" element={<ForgotPassword />} />
             <Route path="/unauthorized"    element={<Unauthorized />} />
 
@@ -157,12 +177,21 @@ export default function App() {
                Vendors are explicitly excluded from STAFF_ROLES; their own
                shell lives under /vendor/* below. */}
             <Route element={
-                <ProtectedRoute roles={STAFF_ROLES}>
+                <ProtectedRoute roles={SHELL_ROLES}>
                     <AppShell />
                 </ProtectedRoute>
             }>
                 <Route path="/dashboard"        element={
                     <ProtectedRoute roles={CORE_STAFF_ROLES}><Dashboard /></ProtectedRoute>
+                } />
+                <Route path="/floor" element={
+                    <ProtectedRoute roles={FLOOR_GATE_ROLES}><FloorBoard /></ProtectedRoute>
+                } />
+                <Route path="/floor/report" element={
+                    <ProtectedRoute roles={FLOOR_GATE_ROLES}><FloorReport /></ProtectedRoute>
+                } />
+                <Route path="/floor/mine" element={
+                    <ProtectedRoute roles={['user']}><MyCustomer /></ProtectedRoute>
                 } />
 
                 {/* Training & Resources — all internal staff can learn; admins manage/report. */}
@@ -456,5 +485,6 @@ export default function App() {
             <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
         </Suspense>
+        </ColdBoot>
     );
 }

@@ -79,7 +79,16 @@ test('the three Daily Stock Ledger files are registered, after schema.sql and be
     assert.ok(ledger < at('migrations/2026_09_23_ledger_sync_log_partial.sql'),
         "the ledger tables must exist before the file that widens ledger_sync_log's status CHECK");
     // The roster view reads every other schema, so it stays last.
+    // sells is a column on that view. The column is added first; the roster
+    // file is the only CREATE OR REPLACE, so a later deploy does not drop it.
+    assert.ok(files.includes('migrations/2026_09_28_branch_sells.sql'), 'sells must be registered');
+    assert.ok(files.indexOf('migrations/2026_09_28_branch_sells.sql') < files.indexOf('migrations/2026_08_19_branch_roster.sql'),
+        'sells is added before the roster view selects it');
     assert.equal(files.at(-1), 'migrations/2026_08_19_branch_roster.sql');
+    const rosterSql = fs.readFileSync(path.join(DB_DIR, 'migrations/2026_08_19_branch_roster.sql'), 'utf8');
+    const sellsSql = fs.readFileSync(path.join(DB_DIR, 'migrations/2026_09_28_branch_sells.sql'), 'utf8');
+    assert.match(rosterSql, /b\.state,\s*--[\s\S]*b\.sells/);
+    assert.doesNotMatch(sellsSql, /CREATE\s+(OR\s+REPLACE\s+)?VIEW/i, 'the sells file must not replace the roster view');
 });
 
 test('the newly registered files are idempotent, schema-qualified and transactional', () => {

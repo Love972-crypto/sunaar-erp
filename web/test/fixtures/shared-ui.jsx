@@ -17,7 +17,7 @@ import { PhotoLightbox } from '../../src/components/ui/PhotoLightbox.jsx';
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/shell.css';
+import '../../src/anvatrix/legacy-controls.css';
 
 function Fixture() {
     const [busy, setBusy] = useState(false);

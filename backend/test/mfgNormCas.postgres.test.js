@@ -1,4 +1,4 @@
-import test, { after } from 'node:test';
+﻿import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import { pool } from '../src/config/db.js';
@@ -38,7 +38,7 @@ test('owned localhost PostgreSQL MFG revisions and atomic concurrency', { skip: 
     try {
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA audit;
             CREATE TABLE core.branches(id integer PRIMARY KEY,is_active boolean NOT NULL);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.is_active FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.is_active, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             CREATE TABLE inventory.stock_norm_products(id integer PRIMARY KEY,main_category text,norm_type text,parent_product_id integer,is_active boolean NOT NULL);
             CREATE TABLE inventory.stock_norm_slabs(id integer PRIMARY KEY,product_id integer REFERENCES inventory.stock_norm_products(id));
             CREATE TABLE inventory.stock_norm_mfg_values(id serial PRIMARY KEY,slab_id integer REFERENCES inventory.stock_norm_slabs(id),branch_id integer REFERENCES core.branches(id),mfg_type_id integer REFERENCES inventory.stock_norm_products(id),norm_pcs integer NOT NULL,updated_at timestamptz NOT NULL DEFAULT NOW(),UNIQUE(slab_id,branch_id,mfg_type_id));

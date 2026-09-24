@@ -4,7 +4,7 @@ import { pool } from '../src/config/db.js';
 import { overviewBranches,overviewVendors } from '../src/controllers/stock.controller.js';
 
 for (const [name,handler] of [['branches',overviewBranches],['vendors',overviewVendors]]) {
-    test(`stock overview ${name} fixes all requested sizes at 15 inside the read snapshot`,async()=>{
+    test(`stock overview ${name} fixes all requested sizes at 50 inside the read snapshot`,async()=>{
         const originalConnect=pool.connect;
         const calls=[];
         pool.connect=async()=>({release(){},async query(sql,params=[]){
@@ -25,12 +25,12 @@ for (const [name,handler] of [['branches',overviewBranches],['vendors',overviewV
                 calls.length=0;
                 const result={status:200};const response={status(code){result.status=code;return response;},json(body){result.body=body;}};
                 await handler({user:{role:'admin'},query:{date:'2026-07-22',page:'2',perPage:size==null?undefined:String(size),q:'',sortBy:'age'}},response);
-                assert.equal(result.status,200);assert.equal(result.body.page,2);assert.equal(result.body.perPage,15);
-                assert.equal(result.body.total,123);assert.equal(result.body.pages,9);assert.ok(result.body.sourceVersion);
+                assert.equal(result.status,200);assert.equal(result.body.page,2);assert.equal(result.body.perPage,50);
+                assert.equal(result.body.total,123);assert.equal(result.body.pages,3);assert.ok(result.body.sourceVersion);
                 assert.equal(calls[0].sql,'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
                 assert.equal(calls.at(-1).sql,'COMMIT');
-                if(name==='vendors') assert.deepEqual(calls.find(call=>/LIMIT \$\d+ OFFSET \$\d+/.test(call.sql)).params.slice(-2),[15,15]);
-                else {assert.equal(result.body.rows.length,15);assert.equal(result.body.rows[0].code,'B016');assert.equal(result.body.rows[0].coverage,false);}
+                if(name==='vendors') assert.deepEqual(calls.find(call=>/LIMIT \$\d+ OFFSET \$\d+/.test(call.sql)).params.slice(-2),[50,50]);
+                else {assert.equal(result.body.rows.length,50);assert.equal(result.body.rows[0].code,'B051');assert.equal(result.body.rows[0].coverage,false);}
             }
         }finally{pool.connect=originalConnect;}
     });

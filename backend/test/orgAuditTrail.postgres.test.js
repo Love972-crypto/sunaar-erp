@@ -1,4 +1,4 @@
-/* W8-05 — org master data audit trail and safe deletes (SEC-07, SEC-M2).
+﻿/* W8-05 â€” org master data audit trail and safe deletes (SEC-07, SEC-M2).
  *
  * Owner decision OQ-04 (OWNER_DECISIONS_2026-09-14.md, third batch) approved
  * audit.entity_change_events and turned hard deletes of employees, branches
@@ -8,7 +8,7 @@
  * change. Password hashes never enter a state; a set password is recorded as
  * password_changed:true. A delete that would drop history answers 409
  * ORG_DEACTIVATE_INSTEAD. GET /api/org/history (U166) reads one record's
- * trail back, newest first, 15 per page, for super_admin and admin only. The
+ * trail back, newest first, 50 per page, for super_admin and admin only. The
  * action list carries the target commands lock, unlock, copy and finalize
  * (U167), and an older action CHECK fails closed with 409.
  *
@@ -86,7 +86,7 @@ const response = () => {
 
 const auditInserts = (calls) => calls.filter(({ sql }) => /INSERT INTO audit\.entity_change_events/.test(sql));
 
-/* ─── The writer ────────────────────────────────────────────────────────── */
+/* â”€â”€â”€ The writer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('the writer drops secrets at any depth, records password_changed and skips an unchanged save', async () => {
     const calls = [];
@@ -162,7 +162,7 @@ test('the writer refuses unknown entities, actions and actors before writing, an
     await assert.rejects(writeEntityChangeTx(secret, base), (error) => error.code === '23514' && error.status === undefined);
 });
 
-/* ─── Change history read (U166) ────────────────────────────────────────── */
+/* â”€â”€â”€ Change history read (U166) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('the history read refuses an unknown type, a bad id or an unreadable page with 400 before any database call', async () => {
     const stub = stubPool();
@@ -179,17 +179,17 @@ test('the history read refuses an unknown type, a bad id or an unreadable page w
     } finally { stub.restore(); }
 });
 
-test('the history read asks for one record, newest first, 15 per page; a client perPage is ignored; no audit table is 409', async () => {
+test('the history read asks for one record, newest first, 50 per page; a client perPage is ignored; no audit table is 409', async () => {
     const stub = stubPool(() => ({ rows: [
         { total: 17, id: '17', entity_type: 'branch', entity_id: '7', action: 'update', created_at: new Date(0) },
         { total: 17, id: '16', entity_type: 'branch', entity_id: '7', action: 'create', created_at: new Date(0) },
     ] }));
     try {
         const result = await listEntityChanges({ entityType: 'branch', entityId: '7', page: '2', perPage: '100' });
-        assert.deepEqual(result.pagination, { page: 2, perPage: 15, total: 17, pages: 2 });
+        assert.deepEqual(result.pagination, { page: 2, perPage: 50, total: 17, pages: 1 });
         assert.deepEqual(result.data.map((row) => [row.id, row.entity_id, 'total' in row]), [[17, 7, false], [16, 7, false]]);
         const [{ sql, params }] = stub.calls;
-        assert.deepEqual(params, ['branch', 7, 15, 15]);
+        assert.deepEqual(params, ['branch', 7, 50, 50]);
         assert.match(sql, /FROM audit\.entity_change_events\s+WHERE entity_type = \$1 AND entity_id = \$2\s+ORDER BY id DESC\s+LIMIT \$3 OFFSET \$4/);
         assert.match(sql, /SELECT id, entity_type, entity_id, action, actor_type, actor_id, actor_name, actor_role,\s+reason, source_ref, before_state, after_state, created_at/);
     } finally { stub.restore(); }
@@ -197,7 +197,7 @@ test('the history read asks for one record, newest first, 15 per page; a client 
     const empty = stubPool(() => ({ rows: [{ total: 0, id: null }] }));
     try {
         assert.deepEqual(await listEntityChanges({ entityType: 'staff', entityId: 4 }),
-            { data: [], pagination: { page: 1, perPage: 15, total: 0, pages: 1 } });
+            { data: [], pagination: { page: 1, perPage: 50, total: 0, pages: 1 } });
     } finally { empty.restore(); }
 
     const missing = stubPool(() => { throw Object.assign(new Error('relation "audit.entity_change_events" does not exist'), { code: '42P01' }); });
@@ -207,7 +207,7 @@ test('the history read asks for one record, newest first, 15 per page; a client 
     } finally { missing.restore(); }
 });
 
-/* ─── Migration contract ────────────────────────────────────────────────── */
+/* â”€â”€â”€ Migration contract â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const checkList = (sql, name) => {
     const match = sql.match(new RegExp(`ADD CONSTRAINT ${name}\\s+CHECK \\(\\w+ IN \\(([^)]*)\\)\\)`));
@@ -248,7 +248,7 @@ test('the migration is idempotent, schema-qualified, registered in migrate.js an
     assert.equal(migrate.split("'migrations/2026_09_20_entity_change_events.sql'").length, 2, 'registered once');
 });
 
-/* ─── Actor requirement ─────────────────────────────────────────────────── */
+/* â”€â”€â”€ Actor requirement â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('every master data mutation refuses a missing or role-only actor before any database call', async () => {
     const stub = stubPool();
@@ -277,7 +277,7 @@ test('every master data mutation refuses a missing or role-only actor before any
     } finally { stub.restore(); }
 });
 
-/* ─── Roster SQL contracts (wave-0 repair, W1-05, W2-10) ────────────────── */
+/* â”€â”€â”€ Roster SQL contracts (wave-0 repair, W1-05, W2-10) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const ROSTER_ASSIGNMENT_SQL = /FROM core\.v_active_branches WHERE id = ANY\(\$1::int\[\]\) AND is_active = TRUE/;
 const ROSTER_ALL_SQL = /SELECT id, code FROM core\.v_active_branches WHERE is_active = TRUE/;
@@ -349,10 +349,10 @@ test('record lists label assignments from core.branches without a roster filter 
         return undefined;
     });
     try {
-        await userSvc.listUsers({ limit: 15, offset: 0 });
-        await staffSvc.listStaff({ limit: 15, offset: 0 });
-        await userSvc.accountActivity({ from: '2026-09-01', to: '2026-09-18', limit: 15, offset: 0 });
-        await branchSvc.listBranches({ limit: 15, offset: 0 });
+        await userSvc.listUsers({ limit: 50, offset: 0 });
+        await staffSvc.listStaff({ limit: 50, offset: 0 });
+        await userSvc.accountActivity({ from: '2026-09-01', to: '2026-09-18', limit: 50, offset: 0 });
+        await branchSvc.listBranches({ limit: 50, offset: 0 });
         await branchSvc.getBranchById(7);
         const text = stub.calls.map(({ sql }) => sql).join('\n');
         assert.match(text, /LEFT JOIN core\.branches b ON b\.id = e\.branch_id/);
@@ -366,7 +366,7 @@ test('record lists label assignments from core.branches without a roster filter 
     } finally { stub.restore(); }
 });
 
-/* ─── Controller ────────────────────────────────────────────────────────── */
+/* â”€â”€â”€ Controller â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('admin update and delete through the controller write an admin event and drop the analytics caches (W6-09)', async () => quietly(async () => {
     const admins = new Map([
@@ -425,9 +425,9 @@ test('delete refusals are 409s with a code, a request reason must be text, and r
     } finally { stub.restore(); }
 }));
 
-/* ═══════════════════════════════════════════════════════════════════════
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    Actual PostgreSQL
-   ═══════════════════════════════════════════════════════════════════════ */
+   â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 const FIXTURE_SQL = `
 CREATE SCHEMA identity; CREATE SCHEMA hr; CREATE SCHEMA core; CREATE SCHEMA audit; CREATE SCHEMA crm;
@@ -437,7 +437,7 @@ CREATE TABLE core.branches (
     address TEXT, state TEXT, gmap_link TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, active_since DATE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
 -- production shape: no WHERE, is_active exposed
-CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since FROM core.branches b;
+CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since, TRUE AS sells FROM core.branches b;
 CREATE TABLE core.categories (
     id SERIAL PRIMARY KEY, main_category VARCHAR(40) NOT NULL, category_name VARCHAR(120) NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -530,7 +530,7 @@ test('GET /history is admin-only: every other role is refused by the route guard
         for (const user of [DESK, OWNER]) {
             const allowed = await invoke('get', '/history', { user, query });
             assert.equal(allowed.status, 200, user.role);
-            assert.deepEqual(allowed.body.pagination, { page: 1, perPage: 15, total: 0, pages: 1 });
+            assert.deepEqual(allowed.body.pagination, { page: 1, perPage: 50, total: 0, pages: 1 });
         }
         stub.calls.length = 0;
         const adminHistory = await invoke('get', '/history', { user: DESK, query: { entity_type: 'admin', entity_id: '1' } });
@@ -567,7 +567,7 @@ if (disposable.enabled) {
     });
 }
 
-pgTest('ACCEPTANCE: a role change user → manager writes one event with before.role and never a password hash', async () => {
+pgTest('ACCEPTANCE: a role change user â†’ manager writes one event with before.role and never a password hash', async () => {
     const id = await seedEmployee({ empCode: 'E101', email: 'e101@example.invalid' });
     const stored = (await pool.query('SELECT password_hash FROM hr.employees WHERE id = $1', [id])).rows[0].password_hash;
     const result = await invoke('put', '/users/:accountType/:id', { user: DESK, params: { accountType: 'employee', id: String(id) },
@@ -855,7 +855,7 @@ pgTest('concurrent role changes serialize on the row lock: the second event star
     assert.equal((await pool.query('SELECT role FROM hr.employees WHERE id = $1', [id])).rows[0].role, second.after_state.role);
 });
 
-pgTest('ACCEPTANCE (U166): GET /history returns one record\'s events newest first, 15 per page, with states and actor', async () => {
+pgTest('ACCEPTANCE (U166): GET /history returns one record\'s events newest first, 50 per page, with states and actor', async () => {
     const branch = await branchSvc.createBranch({ code: 'HIST1', location: 'Sector 11', city: 'City 0', address: 'Fixture road 11',
         state: 'Fixture state', gmap_link: 'https://maps.example/11' }, DESK, { sourceRef: 'POST /api/org/branches' });
     const edit = { code: 'HIST1', location: 'Sector 11', address: 'Fixture road 11', state: 'Fixture state', gmap_link: 'https://maps.example/11' };
@@ -870,8 +870,8 @@ pgTest('ACCEPTANCE (U166): GET /history returns one record\'s events newest firs
 
     const first = await invoke('get', '/history', { user: DESK, query: { entity_type: 'branch', entity_id: String(branch.id), perPage: '100' } });
     assert.equal(first.status, 200);
-    assert.deepEqual(first.body.pagination, { page: 1, perPage: 15, total: 17, pages: 2 });
-    assert.deepEqual(first.body.data.map((row) => row.id), [...stored].reverse().slice(0, 15), 'newest first; perPage from the client is ignored');
+    assert.deepEqual(first.body.pagination, { page: 1, perPage: 50, total: 17, pages: 1 });
+    assert.deepEqual(first.body.data.map((row) => row.id), [...stored].reverse().slice(0, 50), 'newest first; perPage from the client is ignored');
     const [latest] = first.body.data;
     assert.deepEqual([latest.entity_type, latest.entity_id, latest.action, latest.actor_type, latest.actor_id, latest.actor_name, latest.actor_role],
         ['branch', branch.id, 'update', 'admin', 1, 'Synthetic owner', 'super_admin']);
@@ -881,15 +881,16 @@ pgTest('ACCEPTANCE (U166): GET /history returns one record\'s events newest firs
     assert.equal('total' in latest, false);
 
     const second = await invoke('get', '/history', { user: OWNER, query: { entity_type: 'branch', entity_id: String(branch.id), page: '2' } });
-    assert.deepEqual(second.body.pagination, { page: 2, perPage: 15, total: 17, pages: 2 });
-    assert.deepEqual(second.body.data.map((row) => [row.id, row.action]), [[stored[1], 'update'], [stored[0], 'create']]);
-    assert.equal(second.body.data[1].before_state, null);
-    assert.equal(second.body.data[1].after_state.city, 'City 0');
+    assert.deepEqual(second.body.pagination, { page: 2, perPage: 50, total: 17, pages: 1 });
+    assert.deepEqual(second.body.data, [], 'page 2 is empty when 17 events fit on one page of 50');
+    assert.equal(first.body.data.at(-1).action, 'create');
+    assert.equal(first.body.data.at(-1).before_state, null);
+    assert.equal(first.body.data.at(-1).after_state.city, 'City 0');
 
     const past = await invoke('get', '/history', { user: DESK, query: { entity_type: 'branch', entity_id: String(branch.id), page: '3' } });
-    assert.deepEqual(past.body, { data: [], pagination: { page: 3, perPage: 15, total: 17, pages: 2 } }, 'past the end: empty page, real total');
+    assert.deepEqual(past.body, { data: [], pagination: { page: 3, perPage: 50, total: 17, pages: 1 } }, 'past the end: empty page, real total');
     const none = await invoke('get', '/history', { user: DESK, query: { entity_type: 'category', entity_id: '424242' } });
-    assert.deepEqual(none.body, { data: [], pagination: { page: 1, perPage: 15, total: 0, pages: 1 } });
+    assert.deepEqual(none.body, { data: [], pagination: { page: 1, perPage: 50, total: 0, pages: 1 } });
 
     const unknown = await invoke('get', '/history', { user: DESK, query: { entity_type: 'invoice', entity_id: String(branch.id) } });
     assert.deepEqual([unknown.status, unknown.body.code], [400, 'ENTITY_HISTORY_INVALID']);

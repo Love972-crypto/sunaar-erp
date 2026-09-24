@@ -3,11 +3,11 @@
  * (CSS as empty, React bundled in). Nothing is written to disk.
  *
  *   D-Calling-workspace-deskto-7 / D-Calling-workspace-mobile-8
- *     AppPagination `unknown` prints "—" for pages, records and the page, and
- *     disables every page button. AppDataTable passes it while the first load
- *     runs and whenever the load failed, so a missing count never reads 0;
- *     the retry button stays the only working control. Loaded-and-empty keeps
- *     the real 0.
+ *     AppPagination `unknown` prints "Not available" for pages, records and
+ *     the page, and disables every page button. AppDataTable passes it while
+ *     the first load runs and whenever the load failed, so a missing count
+ *     never reads 0; the retry button stays the only working control.
+ *     Loaded-and-empty keeps the real 0.
  *   D-Main-Dashboard-desktop-1-17 / D-Main-Dashboard-mobile-39-23
  *     SectionCard's toggle sits inside an <h2 class="sov-card__heading">
  *     (headingLevel changes it), is named by the title alone and described by
@@ -53,7 +53,7 @@ const bundle = buildSync({
     platform: 'node',
     write: false,
     jsx: 'automatic',
-    loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty' },
+    loader: { '.css': 'empty', '.jsx': 'jsx', '.svg': 'empty', '.png': 'empty', '.webp': 'empty' },
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
     /* react-dom/server's CommonJS build requires Node built-ins at run time. */
     banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(pathToFileURL(path.resolve(here, '..', 'package.json')).href)});` },
@@ -67,12 +67,13 @@ const buttons = (html) => [...html.matchAll(/<button\b[^>]*>/g)].map((match) => 
 const enabled = (tags) => tags.filter((tag) => !/\sdisabled=""/.test(tag));
 const pagination = { page: 1, pageCount: 0, totalRecords: 0, onChange: () => {} };
 
-test('AppPagination unknown: dashes for every count, no page number, every button disabled', () => {
+test('AppPagination unknown: Not available for every count, no page number, every button disabled', () => {
     const html = pager({ unknown: true, page: 1, pageCount: 0, totalRecords: 0, onChange: () => {} });
     const words = text(html);
-    assert.match(words, /Total pages: — \| Records: —/);
-    assert.match(words, /Page —/);
+    assert.match(words, /Total pages: Not available \| Records: Not available/);
+    assert.match(words, /Page Not available/);
     assert.doesNotMatch(words, /\b0\b/, 'no zero anywhere in an unknown pager');
+    assert.doesNotMatch(words, /—/, 'missing counts never use an em dash');
     assert.match(html, /Page not known yet/, 'screen readers hear that the page is not known');
     assert.match(html, /data-count-unknown="true"/);
     const tags = buttons(html);
@@ -82,7 +83,7 @@ test('AppPagination unknown: dashes for every count, no page number, every butto
 
 test('AppPagination unknown hides even supplied counts; known counts render as before', () => {
     const hidden = text(pager({ unknown: true, page: 2, pageCount: 3, totalRecords: 40, onChange: () => {} }));
-    assert.match(hidden, /Total pages: — \| Records: —/);
+    assert.match(hidden, /Total pages: Not available \| Records: Not available/);
     assert.doesNotMatch(hidden, /40|Page 2/);
     const known = text(pager({ page: 2, pageCount: 3, totalRecords: 40, onChange: () => {} }));
     assert.match(known, /Total pages: 3 \| Records: 40/);
@@ -94,7 +95,7 @@ test('AppPagination unknown hides even supplied counts; known counts render as b
 test('AppDataTable loading with no rows: the pager count is unknown, never 0', () => {
     const html = table({ loading: true, rows: [], pagination });
     const footer = text(footerOf(html));
-    assert.match(footer, /Total pages: — \| Records: —/);
+    assert.match(footer, /Total pages: Not available \| Records: Not available/);
     assert.doesNotMatch(footer, /Records: 0|Total pages: 0|Page 0/);
 });
 
@@ -103,7 +104,7 @@ test('AppDataTable error: unknown pager, retry is the only working control', () 
     assert.match(html, /Could not load records/);
     assert.match(html, /Synthetic outage\./);
     const footer = text(footerOf(html));
-    assert.match(footer, /Total pages: — \| Records: —/, 'a failed load never shows a count');
+    assert.match(footer, /Total pages: Not available \| Records: Not available/, 'a failed load never shows a count');
     assert.doesNotMatch(footer, /\b(0|2|20)\b/);
     const live = enabled(buttons(html));
     assert.equal(live.length, 1, 'only the retry button is enabled');
@@ -136,7 +137,7 @@ test('SectionCard: the toggle sits inside an h2 heading, named by the title alon
        inline style into section-card.css, so the markup carries no style
        attribute and the reset is asserted against the stylesheet instead. */
     assert.doesNotMatch(heading[0], /style=/, 'the heading carries no inline style any more');
-    const sectionCardCss = fs.readFileSync(new URL('../src/components/shared/section-card.css', import.meta.url), 'utf8');
+    const sectionCardCss = fs.readFileSync(new URL('../src/anvatrix/section-card-bridge.css', import.meta.url), 'utf8');
     const headingRule = sectionCardCss.match(/\.sov-card__head\s*>\s*\.sov-card__heading\s*\{([^}]*)\}/);
     assert.ok(headingRule, 'section-card.css resets the heading');
     for (const declaration of ['display: grid', 'min-width: 0', 'margin: 0', 'padding: 0', 'font: inherit',

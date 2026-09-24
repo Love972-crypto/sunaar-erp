@@ -1,20 +1,20 @@
 /* GAP-15 server side: the Customer Directory download reads BOUNDED export
- * pages, not the screen's fixed 15.
+ * pages, not the screen's fixed 50.
  *
  * The owner asked (batch 14) for a Download button so a filtered segment can
  * leave the screen as a file, and the gap hunt's instruction was explicit:
- * it must not ship looping the 15-row route. One directory page costs a list
+ * it must not ship looping the 50-row route. One directory page costs a list
  * statement, a display statement, a purchase-summary statement and a
- * freshness read, so a 50,000-customer segment at fifteen rows a page is
- * 3,334 sequential rounds of that — the unbounded spinner GAP-07 was raised
+ * freshness read, so a 50,000-customer segment at fifty rows a page is
+ * 1,000 sequential rounds of that — the unbounded spinner GAP-07 was raised
  * to remove.
  *
  * What is proved here, with a stub standing in for PostgreSQL so the numbers
  * are exact:
- *   1. The SCREEN path is untouched: fixed 15, bound as the page statement's
- *      own LIMIT/OFFSET, and perPage 15 in the envelope.
+ *   1. The SCREEN path is untouched: fixed 50, bound as the page statement's
+ *      own LIMIT/OFFSET, and perPage 50 in the envelope.
  *   2. ?export=1 reads one bounded export page: LIMIT 1000 OFFSET 0, all 31
- *      customers in ONE list read (where fifteen-row pages would need three),
+ *      customers in ONE list read (where fifty-row pages would need one),
  *      and the envelope says perPage 1000 / pages 1.
  *   3. A silly perPage is clamped to EXPORT_PAGE_SIZE, never honoured.
  *   4. A later export page offsets by the export size (page 3 of 2,500 is
@@ -103,14 +103,14 @@ const responder = ({ calls, total }) => {
 
 const pageWindows = (calls) => calls.filter(({ sql }) => isPageStatement(sql)).map(({ params }) => params.slice(-2).map(Number));
 
-test('GAP-15: the screen keeps the fixed 15, and an export reads ONE bounded page instead of looping it', async () => {
+test('GAP-15: the screen keeps the fixed 50, and an export reads ONE bounded page instead of looping it', async () => {
     const screenCalls = [];
     const screen = await withQueries(responder({ calls: screenCalls, total: 31 }), () => directory({ user: owner }));
     assert.deepEqual(pageWindows(screenCalls), [[PAGINATION_PAGE_SIZE, 0]], 'the screen contract is unchanged');
-    assert.equal(screen.perPage, 15);
-    assert.equal(screen.pages, 3);
+    assert.equal(screen.perPage, 50);
+    assert.equal(screen.pages, 1);
     assert.equal(screen.total, 31);
-    assert.equal(screen.rows.length, 15);
+    assert.equal(screen.rows.length, 31);
     assert.equal(screen.export, false);
 
     const exportCalls = [];
@@ -118,7 +118,7 @@ test('GAP-15: the screen keeps the fixed 15, and an export reads ONE bounded pag
         () => directory({ user: owner, export: true, perPage: EXPORT_PAGE_SIZE }));
     assert.deepEqual(pageWindows(exportCalls), [[EXPORT_PAGE_SIZE, 0]], 'ONE read, bounded at the export page size');
     assert.equal(file.perPage, EXPORT_PAGE_SIZE);
-    assert.equal(file.pages, 1, 'a 31-customer segment is one export page, not three screen pages');
+    assert.equal(file.pages, 1, 'a 31-customer segment is one export page, not one screen page of 50');
     assert.equal(file.rows.length, 31, 'every customer of the segment came back in that one read');
     assert.equal(file.export, true);
     assert.equal(exportCalls.filter(({ sql }) => isDisplayStatement(sql)).length, 1,
@@ -152,8 +152,8 @@ test('GAP-15: an out-of-range export page clamps against the export pages, so th
     const result = await withQueries(responder({ calls, total: 31 }),
         () => directory({ user: owner, export: true, perPage: EXPORT_PAGE_SIZE, page: 9 }));
     /* Page 9 is past the end, so the server probes page 1 and lands there.
-       Clamped against the screen's 15 it would have landed on page 3 —
-       OFFSET 2000 of a 31-customer segment — and returned nothing. */
+       Clamped against the screen's 50 it would have landed on page 1 —
+       still a full segment — not OFFSET 8000 of a 31-customer segment. */
     assert.deepEqual(pageWindows(calls), [[EXPORT_PAGE_SIZE, 8000], [EXPORT_PAGE_SIZE, 0]]);
     assert.equal(result.page, 1);
     assert.equal(result.pages, 1);

@@ -118,7 +118,7 @@ test('U214: never purchased and history unknown filter one classification on cus
     });
 });
 
-test('MIS page, totals and whole-roster coverage come from ONE data statement in a read-only snapshot with fixed 15 paging', async () => {
+test('MIS page, totals and whole-roster coverage come from ONE data statement in a read-only snapshot with fixed 50 paging', async () => {
     const original = pool.connect;
     const queries = [];
     let released = false;
@@ -126,7 +126,7 @@ test('MIS page, totals and whole-roster coverage come from ONE data statement in
         queries.push({ sql, params });
         if (firstWord(sql) === 'WITH') {
             return { rows: [{
-                total: 31, page: 3,
+                total: 31, page: 1,
                 page_rows: [{ unique_customer_id: '7/0012', cohort: 'first_observed', branch_closed: false }],
                 summary: { eligible_bills: 4, net_amount: '500.00', existing_net: '300.00', unknown_linked_net: '100.00', unlinked_net: '100.00' },
                 showrooms: [{ branch_id: 9, closed: false, coverage: false, coverage_state: 'registered_not_trading', net_amount: null }],
@@ -136,10 +136,10 @@ test('MIS page, totals and whole-roster coverage come from ONE data statement in
     }, release: () => { released = true; } });
     try {
         const report = await customerMis({ ...filters, page: 999, perPage: 200 });
-        assert.equal(report.page, 3);
-        assert.equal(report.perPage, 15);
+        assert.equal(report.page, 1);
+        assert.equal(report.perPage, 50);
         assert.equal(report.total, 31);
-        assert.equal(report.pages, 3);
+        assert.equal(report.pages, 1);
         assert.equal(report.rows[0].unique_customer_id, '7/0012');
         assert.equal(report.summary.net_amount, '500.00');
         assert.equal(report.summary.verified_new_customers, null);
@@ -150,7 +150,7 @@ test('MIS page, totals and whole-roster coverage come from ONE data statement in
         assert.deepEqual(queries.map(({ sql }) => firstWord(sql)), ['BEGIN', 'WITH', 'COMMIT']);
         assert.match(queries[0].sql, /REPEATABLE READ READ ONLY/);
         const data = queries[1];
-        assert.deepEqual(data.params.slice(-2), [999, 15]);
+        assert.deepEqual(data.params.slice(-2), [999, 50]);
         assert.equal(data.params.length, 12);
         assert.match(data.sql, /LEAST\(\$11::int,GREATEST\(1,CEIL\(total::numeric\/\$12::int\)::int\)\) AS page/);
         assert.match(data.sql, /LIMIT \$12::int OFFSET \(\(SELECT page FROM page_window\)-1\)\*\$12::int/);
@@ -320,7 +320,7 @@ test('report errors release the read transaction; bill drilldown is one read-onl
         assert.match(calls[1].sql, /FROM scoped_period_bills WHERE unique_customer_id=\$11/);
         assert.match(calls[1].sql, /LIMIT \$13::int OFFSET/);
         assert.equal(calls[1].params[10], '7/0012');
-        assert.deepEqual(calls[1].params.slice(-2), [99, 15]);
+        assert.deepEqual(calls[1].params.slice(-2), [99, 50]);
         const before = calls.length;
         for (const customerId of ['', '0/12', '07/12', '../x']) {
             await assert.rejects(customerMisBills({ ...filters, customerId }), { status: 400 });

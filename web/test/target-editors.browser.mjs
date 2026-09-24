@@ -44,7 +44,7 @@ import { clearStaleFailure, evidenceDir } from './helpers/evidenceDir.mjs';
 import assert from 'node:assert/strict';
 import { answerLiveEvents } from './helpers/liveEvents.mjs';
 import { LEAVE_WHILE_SAVING, fieldId } from '../src/pages/targets/targetEditorModel.js';
-import { targetMonthFilter } from './helpers/targetMonthFilter.mjs';
+import { targetMonthFilter } from './helpers/targetMonthFilter.mjs';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -350,7 +350,7 @@ const handleRoute = async (route) => {
         case 'GET /targets/rso': {
             const q = (params.get('q') || '').toLowerCase();
             const current = Number(params.get('page') || 1);
-            const perPage = Number(params.get('perPage') || 15);
+            const perPage = Number(params.get('perPage') || 50);
             const all = db.rso.filter((row) => !q || `${row.emp_code} ${row.rso_name}`.toLowerCase().includes(q));
             return json({ scheme, total: all.length, page: current, perPage, pages: Math.max(1, Math.ceil(all.length / perPage)), rows: all.slice((current - 1) * perPage, current * perPage) });
         }
@@ -372,10 +372,10 @@ const handleRoute = async (route) => {
             }
             return json({ ok: true, saved: body.rows.length, skipped: [] });
         }
-        case 'GET /targets/rso-missing': return json({ rows: [], total: 0, page: 1, perPage: 15, pages: 1 });
+        case 'GET /targets/rso-missing': return json({ rows: [], total: 0, page: 1, perPage: 50, pages: 1 });
         case 'GET /targets/rso-untargeted': {
             const rows = params.get('status') === 'active' ? db.untargeted : [];
-            return json({ rows, total: rows.length, page: 1, perPage: 15, pages: 1 });
+            return json({ rows, total: rows.length, page: 1, perPage: 50, pages: 1 });
         }
         case 'POST /targets/rso-status': return json({ ok: true });
         case 'GET /targets/incentive': return json({ source: 'saved', scheme, settings: { kitty_periods_count: 2 }, slabs: {}, tagBonuses: [], gates: [], specialTags: [] });

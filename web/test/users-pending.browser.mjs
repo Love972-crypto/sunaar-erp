@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { evidenceDir } from './helpers/evidenceDir.mjs';
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { assertFixtureServer } from './helpers/qaGuard.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require(path.join(process.env.SUNAAR_QA_NODE_MODULES, 'playwright'));
@@ -41,7 +41,7 @@ try {
    const q = (args.q || '').toLowerCase(); const statuses = (args.is_active || '').split(',').filter(Boolean); const ids = (args.branch_id || '').split(',').filter(Boolean);
    const all = listMode === 'empty' ? [] : records.filter(row => (!q || [row.full_name, row.email, row.emp_code].join(' ').toLowerCase().includes(q)) && (statuses.length !== 1 || statuses.includes(String(row.is_active))) && (!ids.length || row.branch_ids.some(id => ids.includes(String(id)))));
    const current = Number(args.page) || 1;
-   return route.fulfill({ json: { data: all.slice((current-1)*15,current*15), pagination: { page: current, pages: Math.ceil(all.length/15), total: all.length, perPage: 15 } } });
+   return route.fulfill({ json: { data: all.slice((current-1)*50,current*50), pagination: { page: current, pages: Math.ceil(all.length/50), total: all.length, perPage: 50 } } });
   }
   if (endpoint === '/api/org/users/template') return route.fulfill({ contentType: 'text/csv', body: 'Employee Code,Branch Code,Name,Email,Password\nFIXTURE,NEW,Synthetic user,fixture@example.invalid,SyntheticPass123\n' });
   if (endpoint.startsWith('/api/org/users') && req.method() !== 'GET') {

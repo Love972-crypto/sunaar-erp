@@ -1,0 +1,117 @@
+/* Bulk upload — Anvatrix ax-modal chrome (no Pearl modal-card / modal-scrim). */
+
+.ax-bulk-upload {
+    width: min(100%, var(--container-readable));
+    max-width: var(--container-readable);
+    max-height: calc(100dvh - var(--space-8));
+    color: var(--ink);
+    font-family: var(--font-sans);
+    text-align: left;
+}
+
+.ax-bulk-upload .bulk-upload-head {
+    align-items: center;
+    border-bottom: var(--app-border-width) solid var(--border);
+}
+
+.ax-bulk-upload .bulk-upload-body {
+    display: grid;
+    gap: var(--section-gap);
+    overflow-y: auto;
+    min-height: 0;
+    color: var(--ink);
+}
+
+.ax-bulk-upload .bulk-upload-body p {
+    margin: 0;
+    font-size: var(--fs-body-sm);
+    line-height: var(--line-height-body);
+    overflow-wrap: anywhere;
+}
+
+.bulk-upload-step,
+.bulk-upload-result {
+    display: grid;
+    gap: var(--control-gap);
+    min-width: 0;
+}
+
+.bulk-upload-step h4,
+.bulk-upload-result h4 {
+    margin: 0;
+    font-size: var(--fs-base);
+    font-weight: var(--font-weight-label);
+    color: var(--ink);
+}
+
+.bulk-upload-step > .ax-btn {
+    justify-self: start;
+}
+
+.bulk-upload-drop {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-2);
+    padding: var(--card-pad);
+    border: var(--app-border-width) dashed var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-sunken);
+    text-align: center;
+    min-width: 0;
+}
+
+.bulk-upload-drop.is-over {
+    border-color: var(--accent);
+}
+
+.bulk-upload-filename {
+    max-width: 100%;
+    font-weight: var(--font-weight-label);
+}
+
+.ax-bulk-upload .bulk-upload-actions {
+    border-top: var(--app-border-width) solid var(--border);
+}
+
+.bulk-upload-failure {
+    padding: var(--space-3);
+    border: var(--app-border-width) solid var(--danger);
+    border-radius: var(--radius-md);
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+.bulk-upload-result .app-data-table__table {
+    min-width: 100%;
+}
+
+.bulk-upload-result .mobile-data-card__row dd {
+    overflow-wrap: anywhere;
+}
+
+.bulk-upload-result:focus-visible,
+.bulk-upload-failure:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--accent);
+    outline-offset: var(--space-1);
+}
+
+@media (max-width: 47.9375rem) {
+    .ax-bulk-upload.ax-modal-sheet {
+        max-height: calc(100dvh - var(--space-4));
+    }
+
+    .ax-bulk-upload.ax-modal-sheet .bulk-upload-body {
+        max-height: min(55dvh, 28rem);
+    }
+
+    .ax-bulk-upload.ax-modal-sheet .bulk-upload-actions {
+        flex-direction: column-reverse;
+        display: flex;
+        gap: var(--space-2);
+    }
+
+    .ax-bulk-upload.ax-modal-sheet .bulk-upload-actions .ax-btn {
+        width: 100%;
+        height: var(--control-lg);
+    }
+}

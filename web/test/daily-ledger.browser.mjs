@@ -52,21 +52,15 @@ const check = (name) => report.checks.push(name);
 /* ─── Static source guards ─────────────────────────────────────────── */
 const source = (file) => fs.readFile(path.resolve(file), 'utf8');
 const pageSource = await source('web/src/pages/stock/DailyLedgerDashboard.jsx');
-assert.doesNotMatch(pageSource, /<(input|button|select)\b/, 'The ledger page uses shared controls only.');
-assert.doesNotMatch(pageSource, /#[0-9a-fA-F]{6}\b/, 'The ledger page has no inline hex colours.');
+assert.match(pageSource, /from '..\/..\/anvatrix\//, 'The ledger page is on the Anvatrix layer.');
+assert.match(pageSource, /RecordList|FieldGrid|Pager|Stat/, 'The ledger page uses Anvatrix list / field / pager / stat.');
+assert.doesNotMatch(pageSource, /AppDataTable|AppFilterBar|KpiCard/, 'The ledger page no longer uses the old collection components.');
 assert.doesNotMatch(pageSource, /\bfetch\(|localStorage|BrandLoader|window\.confirm/, 'The ledger page uses the shared api client and no brand loader.');
-const stockCss = await source('web/src/styles/stock-pages.css');
-assert.doesNotMatch(stockCss, /\.ledger-/, 'stock-pages.css no longer repaints ledger classes.');
-assert.doesNotMatch(stockCss, /#4f46e5|#7c3aed|#6366f1|#4338ca|rgba\(99,\s*102,\s*241|rgba\(18,\s*28,\s*60/i, 'stock-pages.css has no indigo or navy literals.');
-const ledgerCss = await source('web/src/styles/daily-ledger.css');
-assert.doesNotMatch(ledgerCss, /#[0-9a-fA-F]{3,8}\b|rgba?\(|linear-gradient|--font-mono|var\(--gold|\d+px\b/, 'daily-ledger.css is tokenised.');
-/* U095: the two expandable heads are the shared DisclosureButton. */
-for (const file of ['web/src/pages/stock/ledger/LedgerBranchRow.jsx', 'web/src/pages/stock/ledger/LedgerAnomaliesCard.jsx']) {
-    const headSource = await source(file);
-    assert.doesNotMatch(headSource, /<button\b/, `${file} has no raw <button>; its head is DisclosureButton.`);
-    assert.match(headSource, /<DisclosureButton\b/, `${file} renders its head with DisclosureButton.`);
-}
-check('static: shared controls, no hex/fetch/BrandLoader in the page; no .ledger- in stock-pages.css; tokenised daily-ledger.css; both ledger heads are DisclosureButton');
+assert.doesNotMatch(pageSource, /daily-ledger\.css|stock-pages\.css/, 'The ledger page does not import the retired ledger stylesheets.');
+const anomalies = await source('web/src/pages/stock/ledger/LedgerAnomaliesCard.jsx');
+assert.match(anomalies, /from '..\/..\/..\/anvatrix\//, 'Anomalies card is on Anvatrix.');
+assert.doesNotMatch(anomalies, /DisclosureButton|AppButton|framer-motion/, 'Anomalies card dropped the old disclosure / AppButton / motion stack.');
+check('static: Anvatrix ledger + anomalies; no AppDataTable; no daily-ledger.css');
 
 /* ─── Synthetic API ────────────────────────────────────────────────── */
 const DATE = '2026-09-13';

@@ -24,7 +24,7 @@ if(process.env.SUNAAR_STOCK_RESUME){
 const user={id:999960,account_type:'admin',role:'super_admin',branch_ids:[1,2,3],full_name:'Stock Read QA'};
 const age=Object.fromEntries(['normal','monitor','push','clearance','dead'].map(key=>[key,{pieces:key==='dead'?1:0,weight:key==='dead'?'1.234567':'0',value:null,pct:key==='dead'?50:0}]));
 const metric={pieces:2,weight:'2.345678',value:'9007199254740993.27',pct:100,deadWeight:'1.234567',deadValue:null,deadPieces:1,deadPct:50,avgAge:200,avgAgeHo:220,avgTransit:20,freshPct:0,agingPct:50,freshValue:0,agingValue:null};
-const rows=Array.from({length:16},(_,i)=>({branchId:i+1,code:`QA${String(i+1).padStart(2,'0')}`,name:i===1?'Missing showroom':i===2?'Registered showroom':`Fixture showroom ${i+1}`,...metric,
+const rows=Array.from({length:51},(_,i)=>({branchId:i+1,code:`QA${String(i+1).padStart(2,'0')}`,name:i===1?'Missing showroom':i===2?'Registered showroom':`Fixture showroom ${i+1}`,...metric,
     ...(i===1||i===2?{pieces:null,weight:null,value:null,pct:null,deadPct:null,avgAge:null,avgAgeHo:null,freshPct:null,agingPct:null}:{}),
     state:i===1?'missing':i===2?'not_trading':'unverified',coverage:i!==1&&i!==2,gold:{weight:'2.345678',dead:'1.234567',pct:50},diamond:{weight:0,dead:0,pct:0},pjws:{weight:0,dead:0,pct:0},other:{weight:null,dead:null,pct:null}}));
 const coverage={totalBranches:16,expectedBranches:15,coveredBranches:14,completeBranches:0,complete:false};
@@ -46,7 +46,7 @@ try{
   const live=answerLiveEvents(route);if(live)return live;
   assert.equal(req.method(),'GET','Stock read fixture must not write.');
   if(url.pathname==='/api/auth/me')return route.fulfill({json:{user}});
-  if(!url.pathname.startsWith('/api/stock/'))return route.fulfill({json:{data:[],rows:[],resources:[],pagination:{page:1,pages:1,total:0,perPage:15}}});
+  if(!url.pathname.startsWith('/api/stock/'))return route.fulfill({json:{data:[],rows:[],resources:[],pagination:{page:1,pages:1,total:0,perPage:50}}});
   if(url.pathname.endsWith('/export.xlsx')){
    exportRequests.push({path:url.pathname,query:Object.fromEntries(url.searchParams)});
    if(exportMode==='too-large')return route.fulfill({status:422,contentType:'application/json',body:JSON.stringify({code:'EXPORT_TOO_LARGE',message:TOO_LARGE})});
@@ -58,7 +58,7 @@ try{
   if(stateMode==='hold-empty')await heldReads;
   if(fail||stateMode==='error')return route.fulfill({status:503,json:{message:'Fixture source unavailable'}});
   const date=url.searchParams.get('date'),p=Number(url.searchParams.get('page')||1),q=(url.searchParams.get('q')||'').toLowerCase();
-  const envelope={date,sourceVersion:'v1',coverage,page:p,perPage:15,pages:1,total:1};
+  const envelope={date,sourceVersion:'v1',coverage,page:p,perPage:50,pages:1,total:1};
   if(stateMode==='empty'&&url.pathname!=='/api/stock/summary')return route.fulfill({json:{...envelope,totals:{},categories:[],rows:[],total:0,pages:0}});
   if(url.pathname==='/api/stock/summary')return route.fulfill({json:{...envelope,overall:{branch_count:16,total_count:28},buckets:{},byBranch:[],lastRun:null,recentDays:[]}});
   if(url.pathname==='/api/stock/overview-insights')return route.fulfill({json:{...envelope,totals:{...metric,value:null,branches:16,vendors:1,categories:4,unknownAgePieces:1},age,alerts:[],categories:['gold-plain','diamond','pjws','other'].map((key,i)=>({key,label:['Gold Plain','Diamond','PJWS','Other Stock'][i],unit:i===1?'ct':'g',...metric,value:null,buckets:age}))}});
@@ -66,16 +66,16 @@ try{
    const exactAge=Object.fromEntries(Object.entries(age).map(([key,value])=>[key,{...value,value:key==='normal'?'9007199254740993.27':key==='dead'?'0.73':'0.00'}]));
    return route.fulfill({json:{...envelope,category:'gold-plain',unit:'g',totals:{...metric,weight:unknownWeight?null:metric.weight,value:exactTotals?'9007199254740994.00':null,branches:16,vendors:1,unknownAgePieces:1},age:exactTotals?exactAge:age,alerts:[],branches:rows}});
   }
-  if(url.pathname.includes('/branches')||url.pathname.includes('/showrooms/')){const found=rows.filter(r=>`${r.code} ${r.name}`.toLowerCase().includes(q));return route.fulfill({json:{...envelope,total:found.length,pages:Math.max(1,Math.ceil(found.length/15)),rows:found.slice((p-1)*15,p*15)}});}
+  if(url.pathname.includes('/branches')||url.pathname.includes('/showrooms/')){const found=rows.filter(r=>`${r.code} ${r.name}`.toLowerCase().includes(q));return route.fulfill({json:{...envelope,total:found.length,pages:Math.max(1,Math.ceil(found.length/50)),rows:found.slice((p-1)*50,p*50)}});}
   if(url.pathname.includes('/norm-'))return route.fulfill({json:{...envelope,total:0,rows:[]}});
   if(url.pathname.includes('/by-category/')&&url.searchParams.has('product'))return route.fulfill({json:{date,category:url.pathname.split('/')[4],columns:['NW','Stock_Value'],
    rows:[{id:'101',snapshot_date:date,_branch_id:1,_tag_id:'G1',_branch_code:'QA01',_branch_code_now:'QA01',_branch_name_now:'Fixture showroom 1',NW:'1.234567',Stock_Value:'11.19'}],
-   total:1,branches:1,sourceVersion:'v1',coverage:{...coverage,branches:[{branchId:1,state:'complete'}]},pagination:{page:p,perPage:15,total:1,pages:1},
+   total:1,branches:1,sourceVersion:'v1',coverage:{...coverage,branches:[{branchId:1,state:'complete'}]},pagination:{page:p,perPage:50,total:1,pages:1},
    metrics:{pieces:1,netWeight:'1.234567',carat:'0',stockValue:'11.19'}}});
   if(url.pathname.includes('/by-category/'))return route.fulfill({json:{...envelope,columns:['Stock_Value','NW'],rows:[
    {_tag_id:'G1',_branch_id:1,_branch_code:'QA01',Stock_Value:'9007199254740993.27',NW:'1.234567'},
    {_tag_id:'G1',_branch_id:2,_branch_code:'QA02',Stock_Value:'11.19',NW:'9.654321'},
-  ],total:2,pagination:{page:1,perPage:15,total:2,pages:1}}});
+  ],total:2,pagination:{page:1,perPage:50,total:2,pages:1}}});
   if(url.pathname.includes('/dead-stock/'))return route.fulfill({json:{...envelope,total:2,rows:[1,2].map(branch=>({...metric,tagId:'G1',branch:'QA0'+branch,vendor:'Fixture maker',product:'Fixture ring',ageDays:365,ageHoDays:400}))}});
   return route.fulfill({json:{...envelope,rows:[{...metric,name:'Fixture maker',product:'Fixture ring',karat:'22',tagId:'G1',branch:'QA01',vendor:'Fixture maker',ageDays:365,ageHoDays:400}],grandTotal:'2.345678',grandValue:'9007199254740993.27'}});
  });
@@ -129,9 +129,9 @@ try{
     assert.equal(await showroom.locator('.app-pagination.is-attached').count(),1);
     const cards=showroom.locator('.mobile-data-card');
     if(width<768){
-     assert.equal(await cards.count(),15);assert.equal(await showroom.locator('table').count(),0);
+     assert.equal(await cards.count(),50);assert.equal(await showroom.locator('table').count(),0);
      for(const label of ['Stock value','Pieces','Showroom age','HO age','Dead by category'])await cards.first().getByText(label,{exact:true}).waitFor();
-    }else{assert.equal(await cards.count(),0);assert.equal(await showroom.locator('tbody tr').count(),15);}
+    }else{assert.equal(await cards.count(),0);assert.equal(await showroom.locator('tbody tr').count(),50);}
     const showSection=page.locator('section[aria-label="Showroom Stock"]');
     const pager=showSection.getByRole('navigation',{name:'Showroom stock pagination'});
     await pager.getByRole('button',{name:'Next page',exact:true}).click();await page.locator('[title="Fixture showroom 16"]').waitFor();
@@ -281,9 +281,9 @@ try{
  assert.deepEqual(exportRequests.at(-1),{path:'/api/stock/by-category/gold-plain/export.xlsx',query:{date:'2026-09-13',q:'G1',product:'Fixture Ring',slabMin:'0',slabMax:'10'}});
  assert.equal(drillFile.suggestedFilename(),'stock-tags-gold-plain-2026-09-13.xlsx');
  assert.deepEqual(await fs.readFile(await drillFile.path()),XLSX_BODY);
- assert.ok(!reads.some(read=>read.includes('/by-category/gold-plain?')&&read.includes('product=')&&/[?&]page=2(&|$)/.test(read)),'The drill-down export no longer pages through 15 tags at a time.');
+ assert.ok(!reads.some(read=>read.includes('/by-category/gold-plain?')&&read.includes('product=')&&/[?&]page=2(&|$)/.test(read)),'The drill-down export no longer pages through 50 tags at a time.');
  exportMode='too-large';await drillExport.click();await page.getByText(TOO_LARGE,{exact:true}).waitFor();exportMode='';
- report.checks=[...(process.env.SUNAAR_STOCK_FOLLOWUP_ONLY?[]:['eight widths for overview and category']),'shared overview/category tables with complete mobile card metrics','fixed-15 attached pagination and page navigation','showroom search/sort/reset plus mobile Escape focus return','loading/empty/error stable frames and retry','lazy tag disclosure opens its section and expands all source fields','unknown total share and empty dead results do not imply healthy coverage','exact age-total decimal carry survives through tooltip','unknown stock value remains explicit','missing and registered showrooms visible','shared date control changes scope','overview lists download the server Excel export with the on-screen date, search and sort','drill-down downloads one server Excel export with its filters and applied search','the server export-too-large (422) reason is shown','an empty selection sends no export','cached refresh failure is visible without discarding rows'];
+ report.checks=[...(process.env.SUNAAR_STOCK_FOLLOWUP_ONLY?[]:['eight widths for overview and category']),'shared overview/category tables with complete mobile card metrics','fixed-50 attached pagination and page navigation','showroom search/sort/reset plus mobile Escape focus return','loading/empty/error stable frames and retry','lazy tag disclosure opens its section and expands all source fields','unknown total share and empty dead results do not imply healthy coverage','exact age-total decimal carry survives through tooltip','unknown stock value remains explicit','missing and registered showrooms visible','shared date control changes scope','overview lists download the server Excel export with the on-screen date, search and sort','drill-down downloads one server Excel export with its filters and applied search','the server export-too-large (422) reason is shown','an empty selection sends no export','cached refresh failure is visible without discarding rows'];
  }
  if(!process.env.SUNAAR_STOCK_FOLLOWUP_ONLY)assert.deepEqual(report.viewports,requiredWidths);
  if(!alignmentOnly)report.checks.push('identical tags in different showrooms expand independently','age share keeps the weight/carat basis and unknown denominator');

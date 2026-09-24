@@ -93,8 +93,8 @@ test('operationalPagination normalizes a fractional page before calculating its 
     });
 });
 
-test('canonical operational pagination uses 15 records per page', () => {
-    assert.equal(PAGINATION_PAGE_SIZE, 15);
+test('canonical operational pagination uses 50 records per page', () => {
+    assert.equal(PAGINATION_PAGE_SIZE, 50);
 });
 
 test('paged returns rows with complete pagination metadata', () => {

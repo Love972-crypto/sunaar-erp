@@ -1,0 +1,388 @@
+/**
+ * Bulk Capacity Review — one-shot, idempotent.
+ *
+ * Uses orderCapacity.service reviewVendorNormMapping / reviewCapacityScope /
+ * reviewLegacyOrderCommitments exactly as the Capacity Review tabs do.
+ *
+ * Usage (from backend/):
+ *   node scripts/bulk-capacity-review.mjs
+ */
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { pool } from '../src/config/db.js';
+import {
+  reviewVendorNormMapping,
+  reviewCapacityScope,
+  reviewLegacyOrderCommitments,
+  legacyLineDisposedSql,
+  attributionJoinSql,
+} from '../src/services/orderCapacity.service.js';
+import { CANONICAL_MEASUREMENT_COLUMNS, NON_COMMITTING_ORDER_STATUSES } from '../src/services/orderCapacity.rules.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CHECKPOINT = path.join(HERE, '_bulk-capacity-review-progress.json');
+const saveCheckpoint = (phase) => {
+  fs.writeFileSync(CHECKPOINT, JSON.stringify({ phase, at: new Date().toISOString(), summary }, null, 2));
+};
+
+const MAPPING_REASON = 'Bulk review: vendor product name matches the norm product.';
+const SCOPE_REASON = 'Bulk review: scope opened from existing positive norm slabs.';
+const LEGACY_REASON = 'Bulk review: commit unreconciled legacy lines as incoming.';
+
+const CAT = `(CASE REGEXP_REPLACE(LOWER(BTRIM(COALESCE(__EXPR__::text,''))),'[ _]+','-','g')
+  WHEN 'diamond' THEN 'diamond-jewellery' WHEN 'diamond-jewelry' THEN 'diamond-jewellery'
+  WHEN 'goldplain' THEN 'gold-plain' WHEN 'other' THEN 'others'
+  WHEN 'gold-plain' THEN 'gold-plain' WHEN 'diamond-jewellery' THEN 'diamond-jewellery'
+  WHEN 'pjws' THEN 'pjws' WHEN 'others' THEN 'others' ELSE NULL END)`;
+const catSql = (expr) => CAT.replaceAll('__EXPR__', expr);
+
+const categoryOf = (value) => {
+  const key = String(value || '').trim().toLowerCase().replace(/[ _]+/g, '-');
+  return ({ diamond: 'diamond-jewellery', 'diamond-jewelry': 'diamond-jewellery', goldplain: 'gold-plain', other: 'others' })[key]
+    || (['gold-plain', 'diamond-jewellery', 'pjws', 'others'].includes(key) ? key : null);
+};
+const measurementBasis = (mainCategory) => (categoryOf(mainCategory) === 'diamond-jewellery' ? 'diamond_carat' : 'net_weight_g');
+
+const errCode = (error) => error?.code || error?.details?.code || null;
+const errMsg = (error) => error?.message || String(error);
+
+const summary = {
+  mappings_created: 0,
+  mappings_already_active: 0,
+  mappings_skipped_no_name_match: 0,
+  mappings_skipped_other: {},
+  scopes_created: 0,
+  scopes_already_active: 0,
+  scopes_skipped_no_stock_name: 0,
+  scopes_skipped_no_positive_slabs_branches: [],
+  scopes_skipped_other: {},
+  scopes_republish_failed: 0,
+  scopes_republish_ok: 0,
+  legacy_lines_committed: 0,
+  legacy_orders_applied: 0,
+  legacy_skipped: {},
+  kho_sells_after: null,
+  selling_showroom_send: null,
+};
+
+const bump = (bag, key) => { bag[key] = (bag[key] || 0) + 1; };
+
+const resolveActor = async () => {
+  const { rows } = await pool.query(`
+    SELECT id, role FROM identity.admins
+    WHERE is_active=TRUE AND role IN ('super_admin','admin')
+    ORDER BY CASE role WHEN 'super_admin' THEN 0 ELSE 1 END, id
+    LIMIT 1`);
+  if (!rows.length) throw new Error('No active admin/super_admin found for capacity review actor.');
+  return { account_type: 'admin', sub: Number(rows[0].id), role: rows[0].role, branch_ids: [] };
+};
+
+const log = (...args) => console.log(new Date().toISOString(), ...args);
+
+/* ─── Mappings ─────────────────────────────────────────────────────────── */
+const applyMappings = async (actor) => {
+  log('Mappings: loading candidates…');
+  const { rows: approved } = await pool.query(`
+    SELECT COUNT(*)::int AS n FROM vendors.products vp
+    JOIN vendors.accounts a ON a.id=vp.vendor_id AND a.is_active=TRUE
+    WHERE vp.status='approved'`);
+  const { rows: candidates } = await pool.query(`
+    WITH norm AS (
+      SELECT id, name, main_category, UPPER(BTRIM(name)) AS k, ${catSql('main_category')} AS cat
+      FROM inventory.stock_norm_products
+      WHERE is_active=TRUE AND COALESCE(norm_type,'product')='product'
+    ), ranked AS (
+      SELECT vp.id AS vendor_product_id, vp.vendor_id, vp.name,
+        np.id AS norm_product_id, np.cat AS norm_cat, ${catSql('vp.master_category')} AS vendor_cat,
+        m.id AS mapping_id, m.is_active AS mapping_active, m.norm_product_id AS mapped_norm_id,
+        ROW_NUMBER() OVER (
+          PARTITION BY vp.id
+          ORDER BY CASE WHEN ${catSql('vp.master_category')}=np.cat THEN 0 ELSE 1 END, np.id
+        ) AS rn
+      FROM vendors.products vp
+      JOIN vendors.accounts a ON a.id=vp.vendor_id AND a.is_active=TRUE
+      JOIN norm np ON np.k=UPPER(BTRIM(vp.name))
+      LEFT JOIN inventory.vendor_product_norm_mappings m
+        ON m.vendor_id=vp.vendor_id AND m.vendor_product_id=vp.id
+      WHERE vp.status='approved'
+    )
+    SELECT vendor_product_id, vendor_id, name, norm_product_id, norm_cat, vendor_cat,
+      mapping_id, mapping_active, mapped_norm_id
+    FROM ranked WHERE rn=1
+    ORDER BY vendor_product_id`);
+
+  const matchedIds = new Set(candidates.map((row) => Number(row.vendor_product_id)));
+  summary.mappings_skipped_no_name_match = Number(approved[0].n) - matchedIds.size;
+
+  let i = 0;
+  for (const row of candidates) {
+    i += 1;
+    if (row.mapping_active === true && Number(row.mapped_norm_id) === Number(row.norm_product_id)) {
+      summary.mappings_already_active += 1;
+      continue;
+    }
+    if (row.vendor_cat == null || row.vendor_cat !== row.norm_cat) {
+      bump(summary.mappings_skipped_other, 'PRODUCT_CATEGORY_MISMATCH');
+      continue;
+    }
+    try {
+      await reviewVendorNormMapping({
+        vendor_id: Number(row.vendor_id),
+        vendor_product_id: Number(row.vendor_product_id),
+        norm_product_id: Number(row.norm_product_id),
+        reason: MAPPING_REASON,
+      }, actor);
+      summary.mappings_created += 1;
+    } catch (error) {
+      bump(summary.mappings_skipped_other, errCode(error) || 'UNKNOWN');
+      if (summary.mappings_skipped_other[errCode(error) || 'UNKNOWN'] <= 3) {
+        log('mapping skip', row.vendor_product_id, errCode(error), errMsg(error));
+      }
+    }
+    if (i % 500 === 0) {
+      log(`Mappings progress ${i}/${candidates.length} created=${summary.mappings_created}`);
+      saveCheckpoint('mappings');
+    }
+  }
+  saveCheckpoint('mappings_done');
+  log('Mappings done', {
+    created: summary.mappings_created,
+    already: summary.mappings_already_active,
+    no_name: summary.mappings_skipped_no_name_match,
+    other: summary.mappings_skipped_other,
+  });
+};
+
+/* Exact stock Product string for a norm product name (org-wide latest snapshot). */
+const stockNameCache = new Map();
+const exactStockProductValue = async (productName) => {
+  const key = String(productName || '').trim().toUpperCase();
+  if (!key) return null;
+  if (stockNameCache.has(key)) return stockNameCache.get(key);
+  const { rows } = await pool.query(`
+    SELECT BTRIM(ss."Product"::text) AS exact_product, COUNT(*)::int AS pcs
+    FROM inventory.stock_snapshots ss
+    WHERE UPPER(BTRIM(ss."Product"::text))=UPPER(BTRIM($1::text))
+      AND NULLIF(BTRIM(ss."Product"::text),'') IS NOT NULL
+      AND ss.snapshot_date=(SELECT MAX(snapshot_date) FROM inventory.stock_snapshots)
+    GROUP BY BTRIM(ss."Product"::text)
+    ORDER BY COUNT(*) DESC, BTRIM(ss."Product"::text)
+    LIMIT 1`, [productName]);
+  const value = rows[0]?.exact_product ?? null;
+  stockNameCache.set(key, value);
+  return value;
+};
+
+/* ─── Scopes ───────────────────────────────────────────────────────────── */
+const applyScopes = async (actor) => {
+  log('Scopes: loading positive-slab cells…');
+  const { rows: branches } = await pool.query(`
+    SELECT b.id, b.code, b.active_since::text AS active_since,
+      EXISTS (
+        SELECT 1 FROM inventory.stock_norm_values v
+        JOIN inventory.stock_norm_slabs n ON n.id=v.slab_id
+        JOIN inventory.stock_norm_products p ON p.id=n.product_id
+          AND p.is_active=TRUE AND COALESCE(p.norm_type,'product')='product'
+        WHERE v.branch_id=b.id AND v.norm_pcs>0
+      ) AS has_positive
+    FROM core.v_active_branches b
+    WHERE b.is_active=TRUE
+    ORDER BY b.code`);
+
+  for (const branch of branches) {
+    if (!branch.has_positive) summary.scopes_skipped_no_positive_slabs_branches.push(branch.code);
+  }
+
+  const { rows: cells } = await pool.query(`
+    SELECT b.id AS branch_id, b.code AS branch_code, b.active_since::text AS active_since,
+      n.id AS slab_id, n.min_weight, n.max_weight, p.id AS product_id, p.name AS product_name,
+      p.main_category, v.norm_pcs, s.id AS scope_id, s.state AS scope_state
+    FROM core.v_active_branches b
+    JOIN inventory.stock_norm_values v ON v.branch_id=b.id AND v.norm_pcs>0
+    JOIN inventory.stock_norm_slabs n ON n.id=v.slab_id
+    JOIN inventory.stock_norm_products p ON p.id=n.product_id
+      AND p.is_active=TRUE AND COALESCE(p.norm_type,'product')='product'
+      AND ${catSql('p.main_category')} IS NOT NULL
+    LEFT JOIN inventory.order_capacity_scopes s ON s.branch_id=b.id AND s.norm_slab_id=n.id
+    WHERE b.is_active=TRUE
+    ORDER BY b.code, p.name, n.min_weight, n.id`);
+
+  let i = 0;
+  for (const cell of cells) {
+    i += 1;
+    if (cell.scope_id != null && cell.scope_state === 'active') {
+      summary.scopes_already_active += 1;
+      continue;
+    }
+    const canonical = categoryOf(cell.main_category);
+    if (!canonical) {
+      bump(summary.scopes_skipped_other, 'CATEGORY_UNSUPPORTED');
+      continue;
+    }
+    const stockValue = await exactStockProductValue(cell.product_name);
+    if (!stockValue) {
+      summary.scopes_skipped_no_stock_name += 1;
+      continue;
+    }
+    const basis = measurementBasis(canonical);
+    try {
+      const result = await reviewCapacityScope({
+        branch_id: Number(cell.branch_id),
+        norm_slab_id: Number(cell.slab_id),
+        measurement_basis: basis,
+        stock_measurement_column: CANONICAL_MEASUREMENT_COLUMNS[basis],
+        stock_product_column: 'Product',
+        stock_product_value: stockValue,
+        stock_category_value: canonical,
+        reason: SCOPE_REASON,
+      }, actor);
+      summary.scopes_created += 1;
+      if (result?.republish?.republished) summary.scopes_republish_ok += 1;
+      else {
+        summary.scopes_republish_failed += 1;
+        const code = result?.republish?.code || 'STOCK_UNPUBLISHED';
+        bump(summary.scopes_skipped_other, `REPUBLISH_${code}`);
+      }
+    } catch (error) {
+      bump(summary.scopes_skipped_other, errCode(error) || 'UNKNOWN');
+      if ((summary.scopes_skipped_other[errCode(error) || 'UNKNOWN'] || 0) <= 5) {
+        log('scope skip', cell.branch_code, cell.product_name, cell.slab_id, errCode(error), errMsg(error));
+      }
+    }
+    if (i % 100 === 0) {
+      log(`Scopes progress ${i}/${cells.length} created=${summary.scopes_created}`);
+      saveCheckpoint('scopes');
+    }
+  }
+  saveCheckpoint('scopes_done');
+  log('Scopes done', {
+    created: summary.scopes_created,
+    already: summary.scopes_already_active,
+    no_stock_name: summary.scopes_skipped_no_stock_name,
+    no_positive_branches: summary.scopes_skipped_no_positive_slabs_branches,
+    republish_ok: summary.scopes_republish_ok,
+    republish_failed: summary.scopes_republish_failed,
+    other: summary.scopes_skipped_other,
+  });
+};
+
+/* ─── Legacy ───────────────────────────────────────────────────────────── */
+const applyLegacy = async (actor) => {
+  log('Legacy: loading unreconciled orders…');
+  const disposed = legacyLineDisposedSql('oi.order_id', 'oi.id');
+  const { rows: orders } = await pool.query(`
+    SELECT o.id AS order_id, o.branch_id, o.status, attr.branch_id AS attributed_branch_id,
+      COUNT(oi.id) FILTER (WHERE c.id IS NULL AND NOT ${disposed})::int AS unreconciled_lines
+    FROM vendors.orders o
+    JOIN vendors.order_items oi ON oi.order_id=o.id
+    LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id
+    ${attributionJoinSql('o')}
+    WHERE o.status <> ALL($1::text[])
+    GROUP BY o.id, attr.branch_id
+    HAVING COUNT(oi.id) FILTER (WHERE c.id IS NULL AND NOT ${disposed})>0
+       OR (o.status='completed' AND COUNT(oi.id) FILTER (
+            WHERE c.id IS NOT NULL AND c.baseline_stock_tag_ids IS NULL
+              AND c.committed_pcs>c.cancelled_pcs+c.reflected_pcs)>0)
+    ORDER BY o.id`, [NON_COMMITTING_ORDER_STATUSES]);
+
+  for (const order of orders) {
+    const showroomId = order.branch_id ?? order.attributed_branch_id;
+    if (showroomId == null) {
+      // Do not guess a showroom for unattributed orders.
+      bump(summary.legacy_skipped, 'NO_SHOWROOM');
+      continue;
+    }
+    try {
+      const preview = await reviewLegacyOrderCommitments(order.order_id, {
+        reason: LEGACY_REASON,
+        disposition: 'commit',
+        apply: false,
+      }, actor);
+      if (!preview.ready) {
+        const codes = [...new Set((preview.blocked || []).map((line) => line.code || line.resolution_code || 'BLOCKED'))];
+        for (const code of codes) bump(summary.legacy_skipped, code);
+        // Count blocked lines, not just codes once per order.
+        summary.legacy_skipped._blocked_lines = (summary.legacy_skipped._blocked_lines || 0) + (preview.blocked || []).length;
+        continue;
+      }
+      const applied = await reviewLegacyOrderCommitments(order.order_id, {
+        reason: LEGACY_REASON,
+        disposition: 'commit',
+        apply: true,
+        expected_fingerprint: preview.fingerprint,
+      }, actor);
+      const committed = Number(applied?.summary?.commit?.lines || 0);
+      summary.legacy_lines_committed += committed;
+      summary.legacy_orders_applied += 1;
+    } catch (error) {
+      bump(summary.legacy_skipped, errCode(error) || 'UNKNOWN');
+      if ((summary.legacy_skipped[errCode(error) || 'UNKNOWN'] || 0) <= 5) {
+        log('legacy skip', order.order_id, errCode(error), errMsg(error));
+      }
+    }
+  }
+  log('Legacy done', {
+    orders_applied: summary.legacy_orders_applied,
+    lines_committed: summary.legacy_lines_committed,
+    skipped: summary.legacy_skipped,
+  });
+};
+
+/* ─── Post checks ──────────────────────────────────────────────────────── */
+const postChecks = async () => {
+  const { rows: kho } = await pool.query(`SELECT code, sells FROM core.branches WHERE UPPER(code)='KHO'`);
+  summary.kho_sells_after = kho[0] ? { code: kho[0].code, sells: kho[0].sells } : null;
+
+  // Readiness-style check for a selling trading showroom that now has scopes (prefer N18).
+  const { rows: showrooms } = await pool.query(`
+    SELECT b.id, b.code,
+      (SELECT COUNT(*)::int FROM inventory.order_capacity_scopes s WHERE s.branch_id=b.id AND s.state='active') AS active_scopes,
+      (SELECT COUNT(*)::int FROM inventory.order_capacity_scopes s
+         WHERE s.branch_id=b.id AND s.state='active' AND s.stock_state='complete'
+           AND s.stock_valid_until IS NOT NULL AND s.stock_valid_until>NOW()) AS fresh_scopes,
+      (SELECT COUNT(*)::int FROM inventory.vendor_product_norm_mappings m WHERE m.is_active=TRUE) AS active_mappings
+    FROM core.v_active_branches b
+    WHERE b.is_active=TRUE AND b.sells=TRUE AND b.active_since IS NOT NULL AND UPPER(b.code)='N18'
+    LIMIT 1`);
+  if (showrooms[0]) {
+    const row = showrooms[0];
+    const blocks = [];
+    if (!row.active_scopes) blocks.push('CAPACITY_SCOPE_NOT_REVIEWED');
+    else if (!row.fresh_scopes) blocks.push('CAPACITY_SCOPE_STOCK_UNPUBLISHED');
+    if (!row.active_mappings) blocks.push('PRODUCT_MAPPING_MISSING');
+    summary.selling_showroom_send = {
+      branch: row.code,
+      active_scopes: row.active_scopes,
+      fresh_complete_scopes: row.fresh_scopes,
+      active_mappings: row.active_mappings,
+      blocking: blocks,
+      can_send_for_scope_and_mapping_gates: blocks.length === 0,
+      note: blocks.includes('CAPACITY_SCOPE_STOCK_UNPUBLISHED')
+        ? 'Scopes exist but certified stock republish did not mark them fresh; Send stays blocked until stock proof publishes.'
+        : (blocks.length ? `Still blocked: ${blocks.join(', ')}` : 'Scope + mapping readiness gates clear for this showroom. Legacy warnings do not disable Send.'),
+    };
+  }
+};
+
+const main = async () => {
+  const actor = await resolveActor();
+  log('Actor', { sub: actor.sub, role: actor.role });
+  await applyMappings(actor);
+  await applyScopes(actor);
+  await applyLegacy(actor);
+  await postChecks();
+  saveCheckpoint('done');
+  console.log('\n=== BULK CAPACITY REVIEW SUMMARY ===');
+  console.log(JSON.stringify(summary, null, 2));
+};
+
+main()
+  .catch((error) => {
+    console.error('FATAL', errCode(error), errMsg(error));
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    try { await pool.end(); } catch { /* ignore */ }
+  });

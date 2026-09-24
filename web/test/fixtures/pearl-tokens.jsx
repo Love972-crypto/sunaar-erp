@@ -14,7 +14,7 @@ import {
 import '../../src/styles/globals.css';
 import '../../src/styles/responsive-system.css';
 import '../../src/components/shared/shared.css';
-import '../../src/styles/shell.css';
+import '../../src/anvatrix/legacy-controls.css';
 
 /* Synthetic UI only: no API calls and no business records. Renders the real
  * shared components so computed styles prove the Pearl & Platinum tokens. */

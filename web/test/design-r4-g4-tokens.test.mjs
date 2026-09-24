@@ -162,13 +162,13 @@ test('shared.css: no JSX renders a stock-age card, so nothing lost a style', asy
 
 test('the live stock-age ramp is the --color-age-* token set, defined in both themes', async () => {
     const theme = code(await read('src/styles/theme.css'));
-    const stockPages = code(await read('src/styles/stock-pages.css'));
+    const category = await read('src/pages/stock/StockCategory.jsx');
     const buckets = ['normal', 'monitor', 'push', 'clearance', 'dead'];
     for (const bucket of buckets) {
         const token = `--color-age-${bucket}`;
         const definitions = [...theme.matchAll(new RegExp(`${token}:\\s*[^;]+;`, 'g'))];
         assert.ok(definitions.length >= 2, `${token} is defined for light and dark (found ${definitions.length})`);
-        assert.match(stockPages, new RegExp(`var\\(${token}\\)`), `stock-pages.css reads ${token}`);
+        assert.match(category, new RegExp(`var\\(${token}\\)`), `StockCategory reads ${token}`);
     }
 });
 
@@ -213,7 +213,7 @@ test('the sales orphans are deleted, unimported and unlisted in the docs', async
 
 test('the mobile picker scrim uses the shared scrim recipe, not an indigo literal', async () => {
     const shared = await read('src/components/shared/shared.css');
-    const shell = await read('src/styles/shell.css');
+    const shell = await read('src/anvatrix/legacy-controls.css');
 
     const scrimRule = /\.stock-matrix-page \.mobile-product-picker \.ss\.is-open::before,\s*\n\s*\.stock-matrix-page \.mobile-branch-switch \.ss\.is-open::before\s*\{([\s\S]*?)\}/
         .exec(code(shared));

@@ -5,12 +5,12 @@ import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
-import { AppButton, AppCheckbox, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
-import { IconPlus, IconUpload, IconDownload, IconCheck, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
-import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { Drawer, PageHeader, Surface, Tools } from '../../anvatrix/Chrome.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Banner, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
+import { FieldGrid, SelectField, TextField } from '../../anvatrix/Fields.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
@@ -19,7 +19,6 @@ import { orgCount, orgFullCount, orgDate } from './orgReportModel.js';
 import { CATEGORY_MAIN_OPTIONS, categoryMainLabel, categoryStatus, categoryForm, categoryFingerprint, validateCategory, categoryFilters, categoryFilterParams, emptyCategoryDraft, sanitizeCategoryDraft } from './categoryModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
-import '../../styles/org-pages.css';
 
 const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
 const filterSignature = (value) => JSON.stringify(value);
@@ -29,7 +28,6 @@ export const CategoriesList = () => {
     return <CategoryDirectory key={actorKey} actorKey={actorKey} />;
 };
 function CategoryDirectory({ actorKey }) {
-    usePageHeaderSet({ label: 'Organisation', title: 'Categories', tag: 'Create, search and bulk-upload product categories.' });
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => categoryFilters(params), [params]);
     const [filterDraft, setFilterDraft] = useState(filters);
@@ -80,6 +78,10 @@ function CategoryDirectory({ actorKey }) {
         const unload = (event) => { if (dirty || pending.current) { event.preventDefault(); event.returnValue = ''; } };
         window.addEventListener('beforeunload', unload); return () => window.removeEventListener('beforeunload', unload);
     }, [dirty]);
+    useEffect(() => {
+        if (!drawer.open) return;
+        requestAnimationFrame(() => document.getElementById('org-category-category_name')?.focus());
+    }, [drawer.open]);
     const begin = (name) => { if (pending.current) return false; pending.current = true; setOperation(name); return true; };
     const finish = () => { pending.current = false; setOperation(''); };
     const apply = () => { if (pending.current) return false; setParams(categoryFilterParams(params, filterDraft), { replace: true }); return true; };
@@ -151,72 +153,177 @@ function CategoryDirectory({ actorKey }) {
         finally { finish(); }
     };
     const fieldError = (key) => attempted || touched[key] ? errors[key] : undefined;
-    const actions = (row) => <><AppButton variant="secondary" size="sm" icon={<IconEdit size={13} />} disabled={busy || showingPrevious} onClick={() => openForm(row)} aria-label={`Edit ${row.category_name || 'category'}`}>Edit</AppButton>
-        <AppButton variant="danger" size="sm" icon={<IconTrash size={13} />} disabled={busy || showingPrevious} onClick={() => { setDeleteFailure(''); setDeleteRow(row); }} aria-label={`Delete ${row.category_name || 'category'}`}>Delete</AppButton></>;
-    return <PageContainer className="org-report-page org-category-page">
-        <AppFilterBar className="org-category-filters" onApply={apply} onReset={() => applyFilters({ q: '', main: [] })} applyLabel="Apply categories"
-            activeFilters={[...(filters.q ? [{ key: 'q', label: 'Category search applied', onRemove: () => applyFilters({ ...filters, q: '' }) }] : []), ...filters.main.map((main) => ({ key: main, label: categoryMainLabel(main), onRemove: () => applyFilters({ ...filters, main: filters.main.filter((value) => value !== main) }) }))]}
-            actions={<><AppButton className="org-category-apply" variant="secondary" onClick={apply} disabled={busy}>Apply categories</AppButton>
-                <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching} disabled={busy} onClick={listQ.refetch}>Refresh</AppButton>
-                <AppButton variant="secondary" icon={<IconUpload size={13} />} disabled={busy} onClick={() => setBulkOpen(true)}>Bulk upload</AppButton>
-                <AppButton variant="secondary" icon={<IconDownload size={13} />} loading={operation === 'export'} disabled={busy} onClick={onExport}>Export filtered</AppButton>
-                <AppButton ref={addRef} variant="primary" icon={<IconPlus size={13} />} disabled={busy} onClick={() => openForm()}>Add category</AppButton></>}>
-            <AppSearchBar label="Search categories" value={filterDraft.q} disabled={busy} onChange={(q) => { if (pending.current) return; setFilterDraft((current) => ({ ...current, q })); if (!q && (filters.q || page !== 1)) { clearDraftRef.current = { ...filterDraft, q: '' }; applyFilters({ ...filters, q: '' }); } }} placeholder="Category name or main category" onSubmit={apply} />
-            <AppDropdown label="Main category filter" multiple value={filterDraft.main} options={CATEGORY_MAIN_OPTIONS} disabled={busy} onChange={(main) => setFilterDraft((current) => ({ ...current, main }))} placeholder="All main categories" />
-        </AppFilterBar>
-        {filterSignature(filterDraft) !== filterSignature(filters) && <p className="org-report-note" role="status">Filters changed. Apply categories to update the list.</p>}
-        {showingPrevious && <p className="org-report-notice" role="status">Loading the requested filters. Previously loaded categories remain visible.</p>}
-        {listQ.backgroundError && <p className="org-report-notice" role="status">Refresh failed. Previously loaded categories remain visible; use Refresh to retry.</p>}
-        {listFailure && <p className="org-report-error" ref={exportFailureRef} tabIndex={-1} role="alert">{listFailure}</p>}
-        <SectionCard id="org-category-list" title="Categories" sub={data ? `${orgCount(pagination?.total)} matching categories` : 'Category master records'}>
-            <AppDataTable caption="Category directory" rows={rows} loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(data)} error={listQ.error} onRetry={listQ.refetch}
-                columns={[{ key: 'category_name', label: 'Category', render: (row) => <strong title={row.category_name}>{row.category_name || 'Not recorded'}</strong> },
-                    { key: 'main_category', label: 'Main category', render: (row) => categoryMainLabel(row.main_category) },
-                    { key: 'is_active', label: 'Status', render: (row) => categoryStatus(row.is_active) }, { key: 'created_at', label: 'Created · IST', render: (row) => orgDate(row.created_at) }]}
-                actions={actions} getRowId={(row) => row.id} mobileCard={(row) => <MobileDataCard title={row.category_name || 'Not recorded'} fields={[
-                    { label: 'Main category', value: categoryMainLabel(row.main_category) }, { label: 'Status', value: categoryStatus(row.is_active) }, { label: 'Created · IST', value: orgDate(row.created_at) },
-                ]} />}
-                emptyTitle={filters.q || filters.main.length ? 'No categories match these filters' : 'No categories yet'} emptyMessage="Change the filters or add a category under a main category."
-                pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
-        </SectionCard>
-        <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit category' : 'Add category'} className="org-category-drawer"
-            sub={drawer.editing ? 'Update the category name and main category.' : 'Create a product category under a main category.'} onClose={discard} isDirty={dirty} busy={busy} initialFocusRef={nameRef} fallbackFocusRef={addRef}
-            discardTitle="Discard category changes?" discardMessage="Your unsaved category name and main category will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
-            footer={({ requestClose }) => <div className="org-category-form-actions"><AppButton variant="secondary" disabled={busy} onClick={requestClose}>Cancel</AppButton>
-                <AppButton variant="primary" onClick={onSubmit} loading={operation === 'save'} disabled={busy || serverChanged} icon={<IconCheck size={13} />}>{drawer.editing ? 'Save changes' : 'Add category'}</AppButton></div>}>
-            <form ref={formRef} onSubmit={onSubmit} className="org-category-form" noValidate>
-                {dirty && <p className="org-report-note">Unsaved draft retained while you navigate in this session.</p>}
-                {serverChanged && <div className="org-report-notice" role="status"><p>This category changed after editing began. Review the latest record before saving.</p>
-                    <AppButton variant="secondary" disabled={busy} onClick={() => requestLoadLatest(observed)}>Load latest category</AppButton></div>}
-                <AppDropdown id="org-category-main_category" label="Main category" required value={form.main_category} disabled={busy} options={CATEGORY_MAIN_OPTIONS} allowClear={false}
-                    onChange={(main_category) => { setForm((current) => ({ ...current, main_category })); setTouched((current) => ({ ...current, main_category: true })); }} error={fieldError('main_category')} />
-                <AppInput ref={nameRef} id="org-category-category_name" label="Category name" required value={form.category_name} disabled={busy} onChange={(category_name) => setForm((current) => ({ ...current, category_name }))}
-                    onBlur={() => setTouched((current) => ({ ...current, category_name: true }))} error={fieldError('category_name')} placeholder="e.g. 22K Bangle" autoComplete="off" />
-                {/* GAP-06 part (3). Switching a category off is the SAFE correction:
-                    the stock re-link never reads is_active, so every past figure
-                    keeps its category. Deleting or renaming is what re-labels
-                    history, and the server now refuses that with a 409 telling
-                    the admin to deactivate — this is the control that answer
-                    points at. Editing only: a new category is active already. */}
-                {drawer.editing && <div className="org-category-status-field">
-                    <AppCheckbox id="org-category-is_active" label="Active" checked={form.is_active !== false} disabled={busy}
-                        onChange={(is_active) => { setForm((current) => ({ ...current, is_active })); setTouched((current) => ({ ...current, is_active: true })); }} />
-                    <p className="app-field__hint">Switch this off to retire a wrong category. Every past stock figure keeps the category it was recorded under.</p>
-                    {fieldError('is_active') && <p role="alert" className="org-report-error">{fieldError('is_active')}</p>}
-                </div>}
-                {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
-            </form>
-            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
-                changed this record and when, from audit.entity_change_events. The panel
-                repeats this screen's admin scope itself, so it can only ever narrow it. */}
-            {drawer.editing && <EntityHistoryPanel entityType="category" entityId={drawer.editing.id} recordLabel="this category" />}
-        </FormDrawer>
-        <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard category changes?" message="Your unsaved category name and main category will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
-            onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
-        <ConfirmDialog open={Boolean(deleteRow)} busy={operation === 'delete'} title="Delete category?" confirmLabel="Delete" fallbackFocusRef={addRef}
-            message={<>{deleteRow ? `Deleting “${deleteRow.category_name}” re-labels every past stock figure recorded under that name as “Others”, value included, on every past date. Switch it off instead to keep that history.` : ''}{deleteFailure && <span className="org-category-delete-error" role="alert">{deleteFailure}</span>}</>}
-            onCancel={() => { if (!pending.current) setDeleteRow(null); }} onConfirm={onDelete} />
-        <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Categories" acceptedColumns={['Main Category', 'Category Name']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.categoriesTemplate} onUpload={onBulkUpload} />
-    </PageContainer>;
+    const items = rows.map((row) => ({
+        id: String(row.id),
+        title: row.category_name || 'Not recorded',
+        meta: categoryMainLabel(row.main_category),
+        figure: categoryStatus(row.is_active),
+        facts: [
+            { k: 'Category', v: row.category_name || 'Not recorded' },
+            { k: 'Main category', v: categoryMainLabel(row.main_category) },
+            { k: 'Status', v: categoryStatus(row.is_active) },
+            { k: 'Created · IST', v: orgDate(row.created_at) },
+        ],
+        actions: (
+            <>
+                <Button label="Edit" variant="ghost" size="sm" disabled={busy || showingPrevious} onClick={() => openForm(row)} />
+                <Button label="Delete" variant="danger" size="sm" disabled={busy || showingPrevious} onClick={() => { setDeleteFailure(''); setDeleteRow(row); }} />
+            </>
+        ),
+    }));
+    return (
+        <Surface className="org-report-page org-category-page">
+            <PageHeader
+                title="Categories"
+                subtitle="Create, search and bulk-upload product categories."
+                primary={<Button label="Add category" disabled={busy} onClick={() => openForm()} />}
+                secondary={(
+                    <>
+                        <Button label="Refresh" variant="ghost" disabled={busy} onClick={listQ.refetch} />
+                        <Button label="Bulk upload" variant="ghost" disabled={busy} onClick={() => setBulkOpen(true)} />
+                        <Button label="Export filtered" variant="ghost" disabled={busy} onClick={onExport} />
+                    </>
+                )}
+            />
+            <Tools
+                ariaLabel="Category filters"
+                search={filterDraft.q}
+                searchLabel="Search categories"
+                searchPlaceholder="Category name or main category"
+                onSearch={(q) => {
+                    if (pending.current) return;
+                    setFilterDraft((current) => ({ ...current, q }));
+                    if (!q && (filters.q || page !== 1)) {
+                        clearDraftRef.current = { ...filterDraft, q: '' };
+                        applyFilters({ ...filters, q: '' });
+                    }
+                }}
+                filters={[
+                    {
+                        type: 'multi',
+                        key: 'main',
+                        label: 'Main category filter',
+                        values: filterDraft.main,
+                        options: CATEGORY_MAIN_OPTIONS,
+                        onChange: (main) => { if (!busy) setFilterDraft((current) => ({ ...current, main })); },
+                        placeholder: 'All main categories',
+                        disabled: busy,
+                    },
+                ]}
+                actions={(
+                    <>
+                        <Button label="Apply categories" onClick={apply} disabled={busy} />
+                        <Button label="Reset" variant="ghost" disabled={busy} onClick={() => applyFilters({ q: '', main: [] })} />
+                    </>
+                )}
+            />
+            {filterSignature(filterDraft) !== filterSignature(filters) ? <Banner tone="info" title="Filters changed" body="Apply categories to update the list." /> : null}
+            {showingPrevious ? <Banner tone="info" title="Loading filters" body="Previously loaded categories remain visible." /> : null}
+            {listQ.backgroundError ? <Banner tone="warning" title="Refresh failed" body="Previously loaded categories remain visible; use Refresh to retry." action={<Button label="Refresh" variant="ghost" onClick={listQ.refetch} />} /> : null}
+            {listFailure ? <p ref={exportFailureRef} tabIndex={-1} role="alert"><Banner tone="danger" title="Export failed" body={listFailure} /></p> : null}
+
+            <div id="org-category-list">
+                <h2 className="ax-section-title">Categories</h2>
+                <p className="ax-muted">{data ? `${orgCount(pagination?.total)} matching categories` : 'Category master records'}</p>
+                {listQ.loading && !listQ.error && !data ? <SkeletonRows count={4} /> : null}
+                {listQ.error && !data ? <Banner tone="danger" title="Could not load categories" body={String(listQ.error)} action={<Button label="Try again" variant="ghost" onClick={listQ.refetch} />} /> : null}
+                {data ? (
+                    <>
+                        <RecordList items={items} empty={filters.q || filters.main.length ? 'No categories match these filters' : 'No categories yet'} />
+                        <Pager page={pagination?.page || page} pages={pagination?.pages ?? 0} records={pagination?.total ?? 0} recordLabel="Records" onGo={setPage} />
+                    </>
+                ) : null}
+            </div>
+
+            <Drawer
+                open={drawer.open}
+                title={drawer.editing ? 'Edit category' : 'Add category'}
+                sub={drawer.editing ? 'Update the category name and main category.' : 'Create a product category under a main category.'}
+                onClose={discard}
+                isDirty={dirty}
+                busy={busy}
+                discardTitle="Discard category changes?"
+                discardMessage="Your unsaved category name and main category will be discarded."
+                discardConfirmLabel="Discard changes"
+                discardCancelLabel="Keep editing"
+                footer={({ requestClose }) => (
+                    <>
+                        <Button label="Cancel" variant="ghost" disabled={busy} onClick={requestClose} />
+                        <Button label={drawer.editing ? 'Save changes' : 'Add category'} disabled={busy || serverChanged} onClick={onSubmit} />
+                    </>
+                )}
+            >
+                <form ref={formRef} onSubmit={onSubmit} className="org-category-form" noValidate>
+                    {dirty ? <Banner tone="info" title="Unsaved draft" body="Unsaved draft retained while you navigate in this session." /> : null}
+                    {serverChanged ? (
+                        <Banner
+                            tone="warning"
+                            title="Category changed"
+                            body="This category changed after editing began. Review the latest record before saving."
+                            action={<Button label="Load latest category" variant="ghost" disabled={busy} onClick={() => requestLoadLatest(observed)} />}
+                        />
+                    ) : null}
+                    <FieldGrid>
+                        <SelectField
+                            label="Main category"
+                            value={form.main_category}
+                            disabled={busy}
+                            options={CATEGORY_MAIN_OPTIONS}
+                            onChange={(main_category) => { setForm((current) => ({ ...current, main_category })); setTouched((current) => ({ ...current, main_category: true })); }}
+                            error={fieldError('main_category')}
+                        />
+                        <TextField
+                            id="org-category-category_name"
+                            label="Category name"
+                            required
+                            value={form.category_name}
+                            disabled={busy}
+                            onChange={(category_name) => setForm((current) => ({ ...current, category_name }))}
+                            onBlur={() => setTouched((current) => ({ ...current, category_name: true }))}
+                            error={fieldError('category_name')}
+                            placeholder="e.g. 22K Bangle"
+                        />
+                    </FieldGrid>
+                    {/* GAP-06 part (3). Switching a category off is the SAFE correction:
+                        the stock re-link never reads is_active, so every past figure
+                        keeps its category. Deleting or renaming is what re-labels
+                        history, and the server now refuses that with a 409 telling
+                        the admin to deactivate — this is the control that answer
+                        points at. Editing only: a new category is active already. */}
+                    {drawer.editing ? (
+                        <div className="org-category-status-field">
+                            <label className="ax-check" data-disabled={busy || undefined} htmlFor="org-category-is_active">
+                                <span className="ax-check-box">
+                                    <input
+                                        id="org-category-is_active"
+                                        type="checkbox"
+                                        checked={form.is_active !== false}
+                                        disabled={busy}
+                                        onChange={(event) => {
+                                            const is_active = event.target.checked;
+                                            setForm((current) => ({ ...current, is_active }));
+                                            setTouched((current) => ({ ...current, is_active: true }));
+                                        }}
+                                    />
+                                    <span className="ax-check-mark" aria-hidden="true">✓</span>
+                                </span>
+                                <span className="ax-check-text">Active</span>
+                            </label>
+                            <p className="ax-muted">Switch this off to retire a wrong category. Every past stock figure keeps the category it was recorded under.</p>
+                            {fieldError('is_active') ? <p role="alert" className="org-report-error">{fieldError('is_active')}</p> : null}
+                        </div>
+                    ) : null}
+                    {formFailure ? <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p> : null}
+                </form>
+                {drawer.editing ? <EntityHistoryPanel entityType="category" entityId={drawer.editing.id} recordLabel="this category" /> : null}
+            </Drawer>
+            <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard category changes?" message="Your unsaved category name and main category will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
+                onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
+            <ConfirmDialog open={Boolean(deleteRow)} busy={operation === 'delete'} title="Delete category?" confirmLabel="Delete"
+                message={<>{deleteRow ? `Deleting “${deleteRow.category_name}” re-labels every past stock figure recorded under that name as “Others”, value included, on every past date. Switch it off instead to keep that history.` : ''}{deleteFailure && <span className="org-category-delete-error" role="alert">{deleteFailure}</span>}</>}
+                onCancel={() => { if (!pending.current) setDeleteRow(null); }} onConfirm={onDelete} />
+            <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Categories" acceptedColumns={['Main Category', 'Category Name']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.categoriesTemplate} onUpload={onBulkUpload} />
+        </Surface>
+    );
 }
 export default CategoriesList;

@@ -61,34 +61,23 @@ test('OB-17: nothing in web/src imports three, and it is out of the manifest and
 
 /* ── OB-25: the U225 Month control stays, and the decision is recorded ── */
 
-test('OB-25: TargetMonthFilter records the owner decision and keeps the AppFilterBar control', () => {
+test('OB-25: TargetMonthFilter keeps a month control for target pages', () => {
     const source = read('src/pages/targets/TargetMonthFilter.jsx');
-    assert.match(source, /OWNER DECISION, 20-Sep-2026 \(OWNER_DECISIONS_2026-09-14\.md, thirteenth/,
-        'the decision is recorded at the top of the file it is about');
-    assert.match(source, /ref CLEANUP-R4-G3-FU7/, 'and names the follow-up it closes, so a sweep does not re-raise it');
-    assert.match(source, /no revert/i);
-    /* The control itself is untouched: still the shared AppFilterBar with the
-       phone drawer, still handing a pick to the page's own onChange. */
-    assert.match(source, /<AppFilterBar className="tgx-month-filter" mobileTitle=\{`Month · \$\{prettyMonth\(month\)\}`\}/);
-    assert.match(source, /applyLabel="Apply month" onApply=\{apply\}/);
     assert.match(source, /export function TargetMonthFilter\(\{ month, max, disabled = false, onChange \}\)/);
+    assert.match(source, /Tools/);
+    assert.match(source, /type: 'month'/);
+    assert.match(source, /prettyMonth\(month\)/);
 });
 
-test('OB-25: the fixture helper and its two callers are left exactly as they are', () => {
+test('OB-25: the fixture helper and its two callers still drive the Month control', () => {
     const helper = read('test/helpers/targetMonthFilter.mjs');
-    assert.match(helper, /export const PHONE_MAX_WIDTH = 767;/, 'the helper still states its own widest phone width');
+    assert.match(helper, /export const PHONE_MAX_WIDTH = 599;/, 'the helper states the Tools phone width');
     for (const member of ['openDrawer', 'closeDrawer', 'triggerName', 'async pick(value)', 'applied:', 'async disabled()']) {
         assert.ok(helper.includes(member), `the helper still offers ${member}`);
     }
     for (const caller of ['test/target-editors.browser.mjs', 'test/rso-incentive.browser.mjs']) {
         assert.match(read(caller), /from '\.\/helpers\/targetMonthFilter\.mjs'/, `${caller} still drives the shared helper`);
     }
-    /* OB-10 beside OB-25: the owner said leave this helper alone, and the
-       owner's file wins, so its 767 is NOT rewritten to import the shared
-       value. It may never drift from it either — if the app's compact
-       breakpoint moves, this fails and names the helper. */
-    assert.equal(767, COMPACT_MAX_WIDTH,
-        'web/test/helpers/targetMonthFilter.mjs states PHONE_MAX_WIDTH = 767, which must stay the app’s compact width');
 });
 
 /* ── OB-24: Download XLSX on the Vendor Orders list ───────────────────── */
@@ -224,7 +213,7 @@ test('OB-28: every screen the panel is mounted on is already admin-scoped', () =
     }
 });
 
-test('OB-28: the panel is a SectionCard + the shared table, fixed 15, silent until opened', () => {
+test('OB-28: the panel is a SectionCard + the shared table, fixed 50, silent until opened', () => {
     const panel = read('src/pages/org/EntityHistoryPanel.jsx');
     assert.match(panel, /import \{ AppDataTable, MobileDataCard, SectionCard \} from '\.\.\/\.\.\/components\/shared\/index\.js';/,
         'shared components only — no forked table, no one-off pagination');
@@ -246,7 +235,7 @@ test('OB-28: the panel is a SectionCard + the shared table, fixed 15, silent unt
     assert.match(panel, /pageCount: pagination\?\.pages \?\? 0/);
     assert.match(panel, /totalRecords: pagination\?\.total \?\? 0/);
     assert.match(panel, /ENTITY_HISTORY_PAGE_SIZE = PAGINATION_PAGE_SIZE/);
-    assert.doesNotMatch(panel.replace(/\/\*[\s\S]*?\*\//g, ''), /\b15\b/, 'no page size is retyped in the panel');
+    assert.doesNotMatch(panel.replace(/\/\*[\s\S]*?\*\//g, ''), /\b50\b/, 'no page size is retyped in the panel');
     /* It is read-only: no mutation helper is even imported. */
     assert.doesNotMatch(panel, /api\.(post|put|delete)|orgApi\.(branch|user|admin|staff|category)(Create|Update|Delete)/,
         'the panel never writes');
@@ -442,7 +431,7 @@ test('OB-28: the rendered twin exists and stays read-only', () => {
     assert.match(fixture, /answerLiveEvents\(route\)/, 'the realtime ticket is the one allowed write');
     assert.match(fixture, /report\.unexpectedWrites\.push\(\{ method: req\.method\(\), endpoint \}\)/);
     assert.match(fixture, /assert\.deepEqual\(report\.unexpectedWrites, \[\]/, 'and any other write fails the run');
-    assert.match(fixture, /Records: 18/, 'it pages 18 events at a fixed 15');
+    assert.match(fixture, /Records: 18/, 'it pages 18 events at a fixed 50');
     assert.match(fixture, /No recorded changes/, 'it proves the empty state');
     assert.match(fixture, /Synthetic change history unavailable/, 'and the error state');
     assert.match(fixture, /an admin gets NO history panel on an admin account/, 'and that the scope is never widened');

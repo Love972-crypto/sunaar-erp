@@ -7,7 +7,7 @@
  * This fixture mounts the real screens against a mocked /api and proves:
  *   1. the panel is CLOSED on arrival and issues no /org/history request until
  *      an admin opens it — a drawer is opened to edit, not to read a trail;
- *   2. it pages at a fixed 15, asking the endpoint for the record it sits on;
+ *   2. it pages at a fixed 50, asking the endpoint for the record it sits on;
  *   3. it renders the loading, empty and error states, and recovers on retry;
  *   4. an actor the event did not record reads "Not available", never blank
  *      or zero, and a role string is printed EXACTLY as stored;
@@ -56,7 +56,7 @@ const BRANCHES = [
 /* 18 events over two pages: newest first, exactly as the service returns
    them. Row 2 (index 1) recorded NO actor and NO role — that is the row the
    panel has to read as "Not available". */
-const EVENT_TOTAL = 18;
+const EVENT_TOTAL = 51;
 const events = (entityType, entityId) => Array.from({ length: EVENT_TOTAL }, (_, index) => {
     const nameless = index === 1;
     const base_state = { code: 'QA1', location: 'Synthetic Street', is_active: true };
@@ -147,8 +147,8 @@ try {
             const current = Number(args.page) || 1;
             return route.fulfill({
                 json: {
-                    data: all.slice((current - 1) * 15, current * 15),
-                    pagination: { page: current, perPage: 15, total: all.length, pages: Math.ceil(all.length / 15) },
+                    data: all.slice((current - 1) * 50, current * 50),
+                    pagination: { page: current, perPage: 50, total: all.length, pages: Math.ceil(all.length / 50) },
                 },
             });
         }
@@ -156,7 +156,7 @@ try {
         if (endpoint === '/api/org/branches' || endpoint === '/api/org/branches/lookup') {
             const body = endpoint.endsWith('/lookup')
                 ? { branches: BRANCHES.map(({ id, code, name }) => ({ id, code, name })) }
-                : { data: BRANCHES, pagination: { page: 1, perPage: 15, total: BRANCHES.length, pages: 1 } };
+                : { data: BRANCHES, pagination: { page: 1, perPage: 50, total: BRANCHES.length, pages: 1 } };
             return route.fulfill({ json: body });
         }
         if (endpoint === '/api/org/branches/facets') {
@@ -169,7 +169,7 @@ try {
                         { id: 201, account_type: 'employee', full_name: 'Synthetic Employee', email: 'employee@example.invalid', emp_code: 'FX01', role: 'branch_manager', branch_id: 101, branch_ids: [101], branches: [{ id: 101, code: 'QA1', name: 'Synthetic One' }], branch_code: 'QA1', branch_name: 'Synthetic One', is_active: true, created_at: '2024-06-01T00:00:00Z', updated_at: '2024-06-01T00:00:00Z', last_login_at: null },
                         { id: 202, account_type: 'admin', full_name: 'Synthetic Peer Admin', email: 'peer@example.invalid', emp_code: null, role: 'admin', branch_id: null, branch_ids: [], branches: [], branch_code: null, branch_name: null, is_active: true, created_at: '2024-06-01T00:00:00Z', updated_at: '2024-06-01T00:00:00Z', last_login_at: null },
                     ],
-                    pagination: { page: 1, perPage: 15, total: 2, pages: 1 },
+                    pagination: { page: 1, perPage: 50, total: 2, pages: 1 },
                 },
             });
         }
@@ -210,13 +210,13 @@ try {
     assert.deepEqual(report.historyRequests, [], 'a closed panel asks the audit endpoint for nothing');
     assert.equal(await rows().count(), 0, 'and renders no table');
 
-    /* (2) Opening it loads the record it sits on, 15 rows of 18. */
+    /* (2) Opening it loads the record it sits on, 50 rows of 51. */
     await toggle().click();
     await panel().getByText('Records: 18', { exact: false }).waitFor();
     assert.equal(await toggle().getAttribute('aria-expanded'), 'true');
     assert.deepEqual(report.historyRequests, [{ entity_type: 'branch', entity_id: '101', page: '1' }],
         'it asks for THIS showroom, page 1');
-    assert.equal(await rows().count(), 15, 'fixed 15 rows a page');
+    assert.equal(await rows().count(), 50, 'fixed 50 rows a page');
     await panel().getByText('Total pages: 2', { exact: false }).waitFor();
     await noOverflow('branch drawer, history open, 1440');
     await screenshot('org-history-branch-1440.png');
@@ -265,14 +265,14 @@ try {
     assert.deepEqual(report.historyRequests.at(-1), { entity_type: 'branch', entity_id: '101', page: '1' });
     report.checks.push({ reopenRefetches: 'pass' });
 
-    /* (5) Fixed-15 paging asks the endpoint for page 2 and shows the rest. */
+    /* (5) Fixed-50 paging asks the endpoint for page 2 and shows the rest. */
     await panel().getByRole('button', { name: 'Next page', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('.sov-card tbody tr').length > 0);
     await page.waitForFunction(() => [...document.querySelectorAll('.sov-card')]
         .some((card) => card.textContent.includes('Page 2')));
     assert.deepEqual(report.historyRequests.at(-1), { entity_type: 'branch', entity_id: '101', page: '2' });
     assert.equal(await rows().count(), 3, 'the last page holds the remaining 3 of 18');
-    report.checks.push({ closedUntilAsked: 'pass', fixed15: 'pass', storedRoleVerbatim: 'pass', unknownActorNotAvailable: 'pass', beforeAfterDetail: 'pass' });
+    report.checks.push({ closedUntilAsked: 'pass', fixed50: 'pass', storedRoleVerbatim: 'pass', unknownActorNotAvailable: 'pass', beforeAfterDetail: 'pass' });
 
     /* (6) Empty state: a record nothing has changed yet. */
     historyMode = 'empty';
@@ -302,7 +302,7 @@ try {
     await openBranchDrawer('QA1');
     await toggle().click();
     await panel().locator('.app-data-table__mobile-record').first().waitFor();
-    assert.equal(await panel().locator('.app-data-table__mobile-record').count(), 15, 'fixed 15 on a phone too');
+    assert.equal(await panel().locator('.app-data-table__mobile-record').count(), 50, 'fixed 50 on a phone too');
     await noOverflow('branch drawer, history open, 390');
     await screenshot('org-history-branch-390.png');
     assert.ok(390 < COMPACT_BREAKPOINT, 'this width is the compact layout by the shared breakpoint');

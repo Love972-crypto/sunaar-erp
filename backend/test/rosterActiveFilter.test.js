@@ -1,4 +1,4 @@
-/* W2-10 — roster reads in the 24 audited services.
+﻿/* W2-10 â€” roster reads in the 24 audited services.
  *
  * Production core.v_active_branches exposes is_active but applies no WHERE
  * (db/migrations/2026_08_19_branch_roster.sql). A read that treats it as the
@@ -45,7 +45,7 @@ after(async () => {
     await disposable.close();
 });
 
-/* ─── Fixture roster ────────────────────────────────────────────────────── */
+/* â”€â”€â”€ Fixture roster â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const ROSTER = Object.freeze([
     { id: 1, code: 'CHK', name: 'Trading showroom', city: 'Fixture city', is_active: true, active_since: '2022-03-31' },
@@ -60,7 +60,7 @@ const ACTIVE_CODES = ['CHK', 'N18', 'NEW'];
 const admin = { role: 'admin', sub: 7, full_name: 'Fixture reviewer' };
 const codesOf = (rows) => rows.map((row) => row.code);
 
-/* ─── SQL clause helpers ────────────────────────────────────────────────── */
+/* â”€â”€â”€ SQL clause helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 // SQL keywords are upper case in these services; prose comments say "from".
 const ROSTER_READS = /\b(?:FROM|JOIN)\s+core\.(?:v_active_branches|branches)\b/g;
@@ -110,7 +110,7 @@ const withFakePool = async (answer, work) => {
     }
 };
 
-/* ─── 1. Source audit ───────────────────────────────────────────────────── */
+/* â”€â”€â”€ 1. Source audit â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const AUDITED = {
     'account.service.js': { roster: 0, historical: 1 },
@@ -149,7 +149,7 @@ test('every roster read in the 24 audited services is ROSTER (filtered) or HISTO
             const label = `${file}: ${clause.replace(/\s+/g, ' ').slice(0, 140)}`;
             if (ROSTER_PREDICATE.test(clause)) { found.roster += 1; continue; }
             const preceding = source.slice(0, match.index).split('\n').slice(-10).join('\n');
-            assert.match(preceding, /HISTORICAL/, `unclassified roster read — filter is_active or mark it HISTORICAL: ${label}`);
+            assert.match(preceding, /HISTORICAL/, `unclassified roster read â€” filter is_active or mark it HISTORICAL: ${label}`);
             assert.doesNotMatch(clause, /is_active/i, `a HISTORICAL join must not filter: ${label}`);
             found.historical += 1;
         }
@@ -159,7 +159,7 @@ test('every roster read in the 24 audited services is ROSTER (filtered) or HISTO
     }
 });
 
-/* ─── 2a. Healer families (offline) ─────────────────────────────────────── */
+/* â”€â”€â”€ 2a. Healer families (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const HEALERS = [
     { name: 'sales', service: salesHealing, queue: 'sales.branch_heal_queue' },
@@ -256,7 +256,7 @@ test('each healer family queues, works and counts only active, opened showrooms 
     }
 });
 
-/* ─── 2b. Completeness checks (offline) ─────────────────────────────────── */
+/* â”€â”€â”€ 2b. Completeness checks (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('ledger completeness never names, logs or queues a closed showroom as missing', async () => {
     await withFakePool((sql, params) => {
@@ -329,7 +329,7 @@ test('scheme-calling sync covers, flags and tasks only the active roster; a clos
     });
 });
 
-/* ─── 2c. Report and authorization scopes (offline) ─────────────────────── */
+/* â”€â”€â”€ 2c. Report and authorization scopes (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('roster helpers and report scopes never offer a closed showroom; historical relinking still resolves it', async () => {
     const answer = (sql, params) => {
@@ -464,7 +464,7 @@ test('stock insights label joins are HISTORICAL while the active roster decides 
     });
 });
 
-/* ─── 2d. Historical resolution (offline) ───────────────────────────────── */
+/* â”€â”€â”€ 2d. Historical resolution (offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 test('payments storage resolves a closed showroom\'s late rows to its own id (HISTORICAL cache)', async () => {
     const quiet = { log: console.log, warn: console.warn };
@@ -509,7 +509,7 @@ test('payments storage resolves a closed showroom\'s late rows to its own id (HI
     }
 });
 
-/* ─── 3. PostgreSQL proof (fresh loopback database only) ────────────────── */
+/* â”€â”€â”€ 3. PostgreSQL proof (fresh loopback database only) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
 const codeQueue = (table, dateColumn) => `CREATE TABLE ${table}(${dateColumn} date NOT NULL, branch_code text NOT NULL,
     first_detected_at timestamptz NOT NULL DEFAULT NOW(), last_attempt_at timestamptz, next_attempt_at timestamptz NOT NULL DEFAULT NOW(),
@@ -523,7 +523,7 @@ const PG_FIXTURE = `
     CREATE SCHEMA core; CREATE SCHEMA sales; CREATE SCHEMA payments; CREATE SCHEMA kitty;
     CREATE SCHEMA collections; CREATE SCHEMA analytics; CREATE SCHEMA inventory; CREATE SCHEMA crm;
     CREATE TABLE core.branches(id integer PRIMARY KEY, code text NOT NULL UNIQUE, name text, city text, is_active boolean NOT NULL, active_since date);
-    CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.city,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+    CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.city,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
     CREATE TABLE sales.transactions(sale_date date NOT NULL, _branch_id integer NOT NULL);
     CREATE TABLE sales.branch_day_sync(sale_date date NOT NULL, branch_code text NOT NULL, value_total numeric(18,2), PRIMARY KEY(sale_date, branch_code));
     ${codeQueue('sales.branch_heal_queue', 'sale_date')}

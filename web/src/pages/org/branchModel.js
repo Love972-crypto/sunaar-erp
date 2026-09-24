@@ -1,18 +1,22 @@
 const FIELDS = ['code', 'location', 'city', 'state', 'address', 'gmap_link'];
 export const BRANCH_STATUS_OPTIONS = [{ value: 'true', label: 'Active' }, { value: 'false', label: 'Inactive' }];
+export const BRANCH_SELLS_OPTIONS = [{ value: 'true', label: 'Sells (showroom)' }, { value: 'false', label: 'Does not sell (warehouse)' }];
 export const branchStatus = (value) => value === true ? 'Active' : value === false ? 'Inactive' : 'Not recorded';
+export const branchSellsLabel = (value) => value === true ? 'Sells' : value === false ? 'Warehouse' : 'Not recorded';
 export const branchTitle = (row) => row?.name || row?.location || row?.code || 'Unnamed showroom';
 export const branchForm = (row) => ({
     ...Object.fromEntries(FIELDS.map((key) => [key, row?.[key] || ''])),
     is_active: row ? (row.is_active === true ? 'true' : row.is_active === false ? 'false' : '') : 'true',
+    sells: row ? (row.sells === true ? 'true' : row.sells === false ? 'false' : '') : 'true',
 });
-export const branchFingerprint = (form) => JSON.stringify([...FIELDS.map((key) => form[key] || ''), form.is_active]);
+export const branchFingerprint = (form) => JSON.stringify([...FIELDS.map((key) => form[key] || ''), form.is_active, form.sells]);
 export const branchRecordFingerprint = (row) => JSON.stringify([branchFingerprint(branchForm(row)), row?.name ?? null, row?.updated_at ?? null]);
 export const branchPayload = (form, current) => ({
     ...Object.fromEntries(FIELDS.map((key) => [key, String(form[key] || '').trim()])),
     code: String(form.code || '').trim().toUpperCase(),
     ...(current?.name ? { name: current.name } : {}),
     ...(current && ['true', 'false'].includes(form.is_active) ? { is_active: form.is_active === 'true' } : {}),
+    ...(['true', 'false'].includes(form.sells) ? { sells: form.sells === 'true' } : {}),
 });
 export const branchMapUrl = (value) => {
     try {
@@ -68,7 +72,7 @@ export const branchLinkingNotice = (result) => {
    Infinity-gcTime observer keeps it for the whole session instead of the
    cache's 5-minute collection. Only the form fields and the edited record's
    own whitelisted columns are stored; any other key is dropped. */
-export const BRANCH_DRAFT_ROW_FIELDS = ['id', 'code', 'name', 'location', 'city', 'state', 'address', 'gmap_link', 'is_active', 'created_at', 'updated_at'];
+export const BRANCH_DRAFT_ROW_FIELDS = ['id', 'code', 'name', 'location', 'city', 'state', 'address', 'gmap_link', 'is_active', 'sells', 'created_at', 'updated_at'];
 export const branchDraftRow = (row) => row && typeof row === 'object'
     ? Object.fromEntries(BRANCH_DRAFT_ROW_FIELDS.filter((key) => row[key] !== undefined).map((key) => [key, row[key]])) : null;
 export const branchDraftForm = (value) => Object.fromEntries(Object.entries(branchForm()).map(([key, fallback]) => [key, typeof value?.[key] === 'string' ? value[key] : fallback]));

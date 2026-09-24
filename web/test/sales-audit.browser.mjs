@@ -34,7 +34,7 @@ try {
  await context.route('**/*',async route=>{
   const url=new URL(route.request().url()),request=route.request();
   if(!url.pathname.startsWith('/api'))return url.origin===new URL(base).origin?route.continue():route.abort();
-  let data={rows:[],data:[],total:0,page:1,perPage:15,pages:0};
+  let data={rows:[],data:[],total:0,page:1,perPage:50,pages:0};
   if(url.pathname==='/api/auth/me')data={user};
   if(url.pathname.startsWith('/api/sales/rso-audit')) {
    const entry={path:url.pathname,method:request.method(),query:Object.fromEntries(url.searchParams)};evidence.requests.push(entry);
@@ -64,7 +64,7 @@ try {
      old_rso:'Earlier observed person-101',new_rso:'Later observed person-102',note:item?.review_note,
      reviewer_name:'Legacy reviewer',before_snapshot:{sales_value:'-9007199254740993.125'},after_snapshot:{sales_value:'0.000'},
     }));
-    data={metadata:{schemaVersion:2},group_id:item?.group_id,item,rows:all.slice((current-1)*15,current*15),total:all.length,page:current,perPage:15,pages:Math.ceil(all.length/15)};
+    data={metadata:{schemaVersion:2},group_id:item?.group_id,item,rows:all.slice((current-1)*50,current*50),total:all.length,page:current,perPage:50,pages:Math.ceil(all.length/50)};
    } else {
     if(requestMode==='error')return route.fulfill({status:503,json:{message:'Fixture summary unavailable'}});
     const codes=(url.searchParams.get('branchCodes')||'').split(',').filter(Boolean),valid=!codes.includes('OUTSIDE');
@@ -74,8 +74,8 @@ try {
      active_count:rows.filter(r=>r.net_status==='active').length,unresolved_count:rows.filter(r=>r.net_status==='unresolved').length};
     const status=url.searchParams.get('status')||'all';if(status!=='all')rows=rows.filter(item=>item.net_status===status);
     const current=Number(url.searchParams.get('page')||1),complete=url.pathname.endsWith('/export');
-    data={metadata:{schemaVersion:2},selection:{branchCodes:codes,valid},showrooms,head,total:rows.length,page:current,perPage:15,pages:Math.ceil(rows.length/15),
-     rows:structuredClone(complete?rows:rows.slice((current-1)*15,current*15)),...(complete?{complete:requestExportBehavior!=='incomplete'}:{})};
+    data={metadata:{schemaVersion:2},selection:{branchCodes:codes,valid},showrooms,head,total:rows.length,page:current,perPage:50,pages:Math.ceil(rows.length/50),
+     rows:structuredClone(complete?rows:rows.slice((current-1)*50,current*50)),...(complete?{complete:requestExportBehavior!=='incomplete'}:{})};
    }
   }
   return route.fulfill({status:200,json:data});
@@ -125,7 +125,7 @@ try {
   assert.match(await history.innerText(),/205/);assert.match(await history.innerText(),/IST/);
   await history.getByRole('button',{name:'Last page',exact:true}).click();await history.getByText('change:1',{exact:true}).waitFor();
   assert.equal(evidence.requests.findLast(r=>r.path==='/api/sales/rso-audit').query.page,'14');
-  assert.equal(evidence.requests.findLast(r=>r.path==='/api/sales/rso-audit').query.perPage,'15');
+  assert.equal(evidence.requests.findLast(r=>r.path==='/api/sales/rso-audit').query.perPage,'50');
   assert.equal(evidence.requests.findLast(r=>r.path==='/api/sales/rso-audit').query.group_id,items[0].group_id);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Expanded overflow ${width}`);
   await main().getByRole('button',{name:'Hide History for SAME · TAG-0 · qty 1',exact:true}).click();

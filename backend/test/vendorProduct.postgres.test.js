@@ -1,4 +1,4 @@
-import test, {after} from 'node:test';
+﻿import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {pool as appPool} from '../src/config/db.js';
@@ -18,7 +18,7 @@ const FIXTURE_SCHEMAS='vendors,inventory,audit,sales,hr,core';
 const createFixtureSchema=async db=>{
     await db.query(`CREATE SCHEMA core;CREATE SCHEMA hr;CREATE SCHEMA inventory;CREATE SCHEMA sales;CREATE SCHEMA vendors;CREATE SCHEMA audit;
         CREATE TABLE core.branches(id INTEGER PRIMARY KEY,code TEXT,is_active BOOLEAN,active_since DATE);
-        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
         CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,branch_id INTEGER);
         CREATE TABLE sales.transactions(cat TEXT,_main_category TEXT);
         CREATE TABLE inventory.stock_snapshots(id BIGSERIAL PRIMARY KEY,snapshot_date DATE,_tag_id TEXT,_branch_id INTEGER,_main_category TEXT,"Categary" TEXT);
@@ -108,7 +108,7 @@ test('PostgreSQL W5-05: vendor draft deletion skips with reasons, staff delete l
         const statuses=async ids=>Object.fromEntries((await db.query(
             'SELECT id,status FROM vendors.products WHERE id=ANY($1::int[])',[ids])).rows.map(r=>[r.id,r.status]));
 
-        /* ── Vendor A removes wrong draft uploads ── */
+        /* â”€â”€ Vendor A removes wrong draft uploads â”€â”€ */
         const ownDraft=await insert(A,'A-DRAFT','draft');
         const ownSubmitted=await insert(A,'A-SUBMITTED','submitted',new Date());
         const otherDraft=await insert(B,'B-DRAFT','draft');
@@ -140,7 +140,7 @@ test('PostgreSQL W5-05: vendor draft deletion skips with reasons, staff delete l
         assert.equal((await statuses([otherDraft]))[otherDraft],'draft');
         await db.query(`UPDATE vendors.accounts SET is_active=TRUE WHERE id=${B}`);
 
-        /* ── Staff delete: preview, all-or-nothing, skip ineligible ── */
+        /* â”€â”€ Staff delete: preview, all-or-nothing, skip ineligible â”€â”€ */
         const eligible=await insert(A,'S-ELIGIBLE','approved');
         const onOrder=await insert(A,'S-ON-ORDER','approved');
         const cancelled=await insert(B,'S-CANCELLED','cancelled');
@@ -176,7 +176,7 @@ test('PostgreSQL W5-05: vendor draft deletion skips with reasons, staff delete l
         const audit=(await db.query(`SELECT event_type,from_status,to_status,reason,actor_role,metadata_json FROM vendors.product_status_history WHERE product_id=$1`,[eligible])).rows;
         assert.deepEqual(audit,[{event_type:'deleted_by_staff',from_status:'approved',to_status:'cancelled',reason:'Fixture retire',actor_role:'admin',metadata_json:{bulk:true,mode:'skip_ineligible'}}]);
 
-        /* ── Approval queue: sort=oldest page 1 is the true oldest 15 ── */
+        /* â”€â”€ Approval queue: sort=oldest page 1 is the true oldest page â”€â”€ */
         const fifo=[];
         for(let i=0;i<17;i+=1){
             const rank=(i*5)%17;                       // insertion order is a permutation of submission order
@@ -184,13 +184,13 @@ test('PostgreSQL W5-05: vendor draft deletion skips with reasons, staff delete l
             fifo.push({id:await insert(B,`FIFO-${i}`,'submitted',submittedAt),rank});
         }
         const oldest=[...fifo].sort((x,y)=>y.rank-x.rank).map(r=>r.id);
-        const page1=await listAllVendorProducts({actorRole:'admin',vendor_id:String(B),sort:'oldest',limit:15,offset:0});
-        assert.deepEqual(page1.rows.map(r=>r.id),oldest.slice(0,15));
+        const page1=await listAllVendorProducts({actorRole:'admin',vendor_id:String(B),sort:'oldest',limit:50,offset:0});
+        assert.deepEqual(page1.rows.map(r=>r.id),oldest.slice(0,50));
         assert.equal(page1.total,17);
-        const legacy=await listAllVendorProducts({actorRole:'admin',vendor_id:String(B),limit:15,offset:0});
+        const legacy=await listAllVendorProducts({actorRole:'admin',vendor_id:String(B),limit:50,offset:0});
         assert.notDeepEqual(legacy.rows.map(r=>r.id),page1.rows.map(r=>r.id),'the fixture distinguishes FIFO from created_at order');
-        const page2=await listAllVendorProducts({actorRole:'admin',vendor_id:String(B),sort:'oldest',limit:15,offset:15});
-        assert.deepEqual(page2.rows.map(r=>r.id),oldest.slice(15));
+        const page2=await listAllVendorProducts({actorRole:'admin',vendor_id:String(B),sort:'oldest',limit:50,offset:50});
+        assert.deepEqual(page2.rows.map(r=>r.id),oldest.slice(50));
     }finally{
         appPool.query=originals.query;appPool.connect=originals.connect;invalidateCache();
         if(owned)await db.query(`DROP SCHEMA IF EXISTS ${FIXTURE_SCHEMAS} CASCADE`);

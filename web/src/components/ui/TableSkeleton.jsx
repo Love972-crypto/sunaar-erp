@@ -4,6 +4,8 @@
  * skeleton with no caller class (the AppShell route fallback) matches
  * AppDataTable instead of the legacy cream .data-table.
  */
+import '../shared/AppDataTable.css';
+
 export const TableSkeleton = ({
     columns = 5,
     rows = 8,

@@ -21,13 +21,13 @@ const deferred = () => { let resolve; const promise = new Promise(r => { resolve
 const snapshot = args => {
  const filters = Object.fromEntries(['q','from','to','resourceId','type','branchId','role'].map(key => [key, args[key] || null]));
  for (const key of ['resourceId','branchId']) if (filters[key]) filters[key] = Number(filters[key]);
- const total = mode === 'empty' ? 0 : 17;
+ const total = mode === 'empty' ? 0 : 51;
  const rows = Array.from({ length: total }, (_, i) => ({ sessionId: i + 101, accountType: 'employee', accountId: i + 501, userName: `${args.q || 'All'} synthetic reader ${i + 1}`, employeeCode: `FX${i+1}`, role: args.role || 'user', branchIds: [7,999], branches: [{id:7,code:'QA',name:'Synthetic showroom'}], resourceId: i + 1, resourceTitle: `Synthetic resource ${i + 1} with a long operational report title`, topic:'Product knowledge', resourceType: args.type || 'video', startedAt:'2026-09-14T10:00:00+05:30', endedAt: i === 0 ? null : '2026-09-14T10:05:00+05:30', elapsedSeconds: i === 0 ? 0 : i === 1 ? null : 300, activeSeconds: i * 10, lastPositionSeconds: 0, status: i === 0 ? 'open' : 'ended', endReason: null }));
- const page = Math.min(Number(args.page || 1), Math.max(1,Math.ceil(total/15)));
+ const page = Math.min(Number(args.page || 1), Math.max(1,Math.ceil(total/50)));
  return {data:{summary:{filters,kpis:{uniqueViewers:total,sessions:total,resourcesViewed:total,totalActiveSeconds:rows.reduce((sum,row)=>sum+row.activeSeconds,0)},
   byResource:rows.map(row=>({resourceId:row.resourceId,title:row.resourceTitle,topic:row.topic,resourceType:row.resourceType,sessions:1,uniqueViewers:1,totalActiveSeconds:row.activeSeconds,averageActiveSeconds:row.activeSeconds})),
   byUser:rows.map(row=>({accountType:row.accountType,accountId:row.accountId,userName:row.userName,employeeCode:row.employeeCode,role:row.role,branchIds:row.branchIds,branches:row.branches,sessions:1,resourcesViewed:1,totalActiveSeconds:row.activeSeconds}))},
-  sessions:{data:rows.slice((page-1)*15,page*15),pagination:{page,perPage:15,total,pages:Math.max(1,Math.ceil(total/15))}}}};
+  sessions:{data:rows.slice((page-1)*50,page*50),pagination:{page,perPage:50,total,pages:Math.max(1,Math.ceil(total/50))}}}};
 };
 await assertFixtureServer(base);
 const browser=await chromium.launch({channel:'chrome',headless:true});let page;
@@ -47,8 +47,8 @@ try {
   if(endpoint==='/api/training/resources'){
    if(resourceMode==='hold'){readReached?.resolve();await readGate.promise;}
    if(resourceMode==='error')return route.fulfill({status:503,json:{message:'Synthetic catalogue unavailable'}});
-   const current=Number(url.searchParams.get('page')||1);const rows=Array.from({length:resourceMode==='empty'?0:17},(_,i)=>({id:i+1,title:`Synthetic resource ${i+1}`,resourceType:'video',status:'published',topic:'General',description:'Synthetic training description',fileName:'synthetic.mp4',mimeType:'video/mp4',revision:`${i+1}:20260914093000.000000`}));
-   return route.fulfill({json:{data:rows.slice((current-1)*15,current*15),pagination:{page:current,perPage:15,total:rows.length,pages:Math.max(1,Math.ceil(rows.length/15))}}});
+   const current=Number(url.searchParams.get('page')||1);const rows=Array.from({length:resourceMode==='empty'?0:51},(_,i)=>({id:i+1,title:`Synthetic resource ${i+1}`,resourceType:'video',status:'published',topic:'General',description:'Synthetic training description',fileName:'synthetic.mp4',mimeType:'video/mp4',revision:`${i+1}:20260914093000.000000`}));
+   return route.fulfill({json:{data:rows.slice((current-1)*50,current*50),pagination:{page:current,perPage:50,total:rows.length,pages:Math.max(1,Math.ceil(rows.length/50))}}});
   }
   if(endpoint==='/api/training/reports/snapshot'){
    const args=Object.fromEntries(url.searchParams);evidence.requests.push(args);const held=mode==='hold';const body=snapshot(args);
@@ -62,7 +62,7 @@ try {
    const args=Object.fromEntries(url.searchParams);evidence.exports.push(args);
    if(exportMode==='hold'){exportReached?.resolve();await exportGate.promise;}
    if(exportMode==='error')return route.fulfill({status:503,json:{message:'Synthetic export unavailable'}});
-   const workbook=XLSX.utils.book_new();XLSX.utils.book_append_sheet(workbook,XLSX.utils.json_to_sheet([args]),'Applied Filters');XLSX.utils.book_append_sheet(workbook,XLSX.utils.json_to_sheet(Array.from({length:17},(_,i)=>({session:i+1}))), 'Sessions');
+   const workbook=XLSX.utils.book_new();XLSX.utils.book_append_sheet(workbook,XLSX.utils.json_to_sheet([args]),'Applied Filters');XLSX.utils.book_append_sheet(workbook,XLSX.utils.json_to_sheet(Array.from({length:51},(_,i)=>({session:i+1}))), 'Sessions');
    return route.fulfill({body:XLSX.write(workbook,{type:'buffer',bookType:'xlsx'}),contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',headers:{'content-disposition':'attachment; filename="synthetic-training-report.xlsx"'}});
   }
   return route.fulfill({status:503,json:{message:'Synthetic unrelated source unavailable'}});
@@ -73,15 +73,15 @@ try {
  const choose=async(label,value)=>{await page.getByRole('combobox',{name:label,exact:true}).filter({visible:true}).click();await page.getByRole('option',{name:value,exact:true}).click();};
  const openFilters=async()=>{await page.evaluate(()=>scrollTo(0,0));const trigger=page.getByRole('button',{name:/^Report filters/}).filter({visible:true});if(await trigger.count())await trigger.click();};
  const closeFilters=async()=>{const dialog=page.getByRole('dialog',{name:'Report filters',exact:true});if(await dialog.isVisible())await dialog.getByRole('button',{name:'Close',exact:true}).click();};
- const ready=async()=>{await page.locator('#training-session-details').getByText('Records: 17',{exact:false}).waitFor();await page.locator('.training-report-table[aria-busy="true"]').first().waitFor({state:'hidden'});};
+ const ready=async()=>{await page.locator('#training-session-details').getByText('Records: 51',{exact:false}).waitFor();await page.locator('.training-report-table[aria-busy="true"]').first().waitFor({state:'hidden'});};
  const start=`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=Applied&type=video&view=retained`;
  const frame=()=>page.locator('.training-report-table').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().height));
  for(const width of(finalOnly?[]:[360,390,430,768,1024,1280,1440,1920])){
   console.log(`Reports ${width}`);mode='success';await page.setViewportSize({width,height:900});await page.goto(start);await ready();
-  for(const id of['training-resource-summary','training-user-summary','training-session-details'])assert.equal(await page.locator(`#${id}`).getByText('Records: 17',{exact:false}).count(),1);
+  for(const id of['training-resource-summary','training-user-summary','training-session-details'])assert.equal(await page.locator(`#${id}`).getByText('Records: 51',{exact:false}).count(),1);
   const beforeLocal=evidence.requests.length;await page.locator('#training-resource-summary').getByRole('button',{name:'Next page',exact:true}).click();await page.locator('#training-resource-summary').getByText('Page 2 of 2',{exact:true}).waitFor();assert.equal(evidence.requests.length,beforeLocal);
   await page.locator('#training-user-summary').getByRole('button',{name:'Next page',exact:true}).click();await page.locator('#training-user-summary').getByText('Page 2 of 2',{exact:true}).waitFor();assert.equal(evidence.requests.length,beforeLocal);
-  await page.locator('#training-session-details').getByRole('button',{name:'Next page',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('page')==='2');await ready();assert.equal(evidence.requests.at(-1).page,'2');assert.equal(evidence.requests.at(-1).perPage,'15');
+  await page.locator('#training-session-details').getByRole('button',{name:'Next page',exact:true}).click();await page.waitForURL(url=>url.searchParams.get('page')==='2');await ready();assert.equal(evidence.requests.at(-1).page,'2');assert.equal(evidence.requests.at(-1).perPage,'50');
   await openFilters();const before=evidence.requests.length;await search().fill('Draft');await choose('Type','PDF');assert.equal(evidence.requests.length,before);assert.equal(new URL(page.url()).searchParams.get('q'),'Applied');
   await button('Clear search').click();await page.waitForURL(url=>!url.searchParams.has('q'));await page.getByRole('combobox',{name:'Type',exact:true}).filter({visible:true}).getByText('PDF',{exact:true}).waitFor();assert.equal(new URL(page.url()).searchParams.get('type'),'video');
   await page.goBack();await page.waitForURL(url=>url.searchParams.get('q')==='Applied');await page.getByRole('combobox',{name:'Type',exact:true}).filter({visible:true}).getByText('Video',{exact:true}).waitFor();assert.equal(await search().inputValue(),'Applied');
@@ -91,7 +91,7 @@ try {
   if([360,1440].includes(width))await page.screenshot({path:path.join(output,`training-reports-${width}.png`),timeout:45000});
   // Hold, failure and successful empty render inside identical frames at every width.
   mode='hold';readGate=deferred();readReached=deferred();await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=states-${width}`);await readReached.promise;await page.locator('.training-report-table.is-loading').first().waitFor();const loadingFrames=await frame();const kpiHeight=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
-  mode='success';readGate.resolve();await ready();mode='error';await button('Refresh').click();await page.getByText('The report could not refresh. The last successful snapshot for these applied filters remains visible.',{exact:true}).waitFor();assert.equal(await page.locator('#training-session-details').getByText('Records: 17',{exact:false}).count(),1);
+  mode='success';readGate.resolve();await ready();mode='error';await button('Refresh').click();await page.getByText('The report could not refresh. The last successful snapshot for these applied filters remains visible.',{exact:true}).waitFor();assert.equal(await page.locator('#training-session-details').getByText('Records: 51',{exact:false}).count(),1);
   await page.goto(`${base}/training/reports?from=2026-09-01&to=2026-09-14&q=error-${width}`);await page.locator('.training-report-table').first().getByRole('heading',{name:'Could not load records',exact:true}).waitFor();const errorFrames=await frame();const errorKpi=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
   mode='empty';await button('Refresh').click();await page.getByText('No resource activity found',{exact:true}).waitFor();const emptyFrames=await frame();const emptyKpi=await page.locator('.training-report-kpis').evaluate(node=>node.getBoundingClientRect().height);
   assert.deepEqual(errorFrames,loadingFrames,`error frames ${width}`);assert.deepEqual(emptyFrames,loadingFrames,`empty frames ${width}`);assert.equal(errorKpi,kpiHeight,`error KPI ${width}`);assert.equal(emptyKpi,kpiHeight,`empty KPI ${width}`);

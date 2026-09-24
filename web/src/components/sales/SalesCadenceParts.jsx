@@ -5,14 +5,14 @@
  * exact same motion + glass + token system. No HTML tables. */
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { salesTrendGeometry } from '../../utils/salesTrendGeometry.js';
 import { paymentMoneyTitle } from '../../utils/paymentPresentation.js';
 
 import { AnimatedRupee, MetricSplit } from '../shared/index.js';
 import { IconChevD } from '../ui/Icons.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
 import {
-    compactRs, fullRs, fullN, formatPct,
+    compactRs, fullRs, fullN, formatPctKnown,
     prettyDate, prettyMonth,
 } from '../../utils/numberFormat.js';
 
@@ -24,24 +24,26 @@ import {
  * styles/theme.css (light and dark values; Others is #6d5bb0 per OQ-18). */
 export const CAT_ORDER = ['gold-plain', 'diamond-jewellery', 'pjws', 'others'];
 const CAT_META = {
-    'gold-plain':        { label: 'Gold Plain',     shortLabel: 'Gold',  color: 'var(--color-category-gold)'    },
-    'diamond-jewellery': { label: 'Diamond',        shortLabel: 'Dia',   color: 'var(--color-category-diamond)' },
-    'pjws':              { label: 'Antique / PJWS', shortLabel: 'PJWS',  color: 'var(--color-category-pjws)'    },
-    'others':            { label: 'Others',         shortLabel: 'Other', color: 'var(--color-category-others)'  },
+    'gold-plain':        { label: 'Gold Plain',     shortLabel: 'Gold',  color: 'var(--chart-4)'    },
+    'diamond-jewellery': { label: 'Diamond',        shortLabel: 'Dia',   color: 'var(--chart-3)' },
+    'pjws':              { label: 'Antique / PJWS', shortLabel: 'PJWS',  color: 'var(--chart-2)'    },
+    'others':            { label: 'Others',         shortLabel: 'Other', color: 'var(--chart-5)'  },
     /* Sales with no main category (W8-06, U154): its own fifth reporting
        bucket, never folded into Others. Muted ink, not a category hue. */
-    'unclassified':      { label: 'Unclassified',   shortLabel: 'Uncl.', color: 'var(--color-text-muted)'       },
+    'unclassified':      { label: 'Unclassified',   shortLabel: 'Uncl.', color: 'var(--ink-muted)'       },
 };
 /* The five disjoint reporting buckets, in grid order. CAT_ORDER stays the four
    mapped categories (mix strips and older payloads). */
 export const BUCKET_ORDER = [...CAT_ORDER, 'unclassified'];
 export const CAT_LABEL = (slug) => CAT_META[slug]?.label || slug;
-export const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--color-text-muted)';
+export const CAT_COLOR = (slug) => CAT_META[slug]?.color || 'var(--ink-muted)';
 
 const fmtRs     = (n) => compactRs(n);
 const fmtRsFull = (n) => fullRs(n);
 const fmtN      = (n) => fullN(n, 0);
-const fmtMixPct = (n) => Number(n) === 0 ? '0%' : formatPct(n);
+/* Mix share %: missing → bare "Not available"; measured 0 stays "0.0%"
+ * (never formatPct's "—"). */
+const fmtMixPct = (n) => formatPctKnown(n);
 /* Signed compact rupees: a net-negative (return) amount reads "-₹1.2k",
  * never "₹-1.2k". Positive values are unchanged. */
 const fmtSignedRs = (n) => (Number(n) < 0 ? `-${compactRs(Math.abs(Number(n)))}` : compactRs(n));
@@ -102,17 +104,19 @@ export const SalesCategoryMixValues = ({ byCategory = [], className = '', preser
         const hasSuppliedPct = row?.pct !== null
             && row?.pct !== undefined
             && Number.isFinite(suppliedPct);
+        /* No positive denominator → share is unknown, not 0%. */
         const pct = hasSuppliedPct
             ? suppliedPct
-            : total > 0 ? ((row?.value || 0) / total) * 100 : 0;
+            : total > 0 ? ((row?.value || 0) / total) * 100 : null;
         const meta = CAT_META[slug];
+        const share = preserveMissing && !hasSuppliedPct ? 'Not available' : fmtMixPct(pct);
 
         return {
             key: slug,
             label: meta.shortLabel,
-            value: preserveMissing && !hasSuppliedPct ? 'Not available' : fmtMixPct(pct),
+            value: share,
             color: meta.color,
-            title: `${meta.label}: ${preserveMissing && row?.value == null ? 'No data' : fmtRsFull(row?.value || 0)} · ${preserveMissing && !hasSuppliedPct ? 'Not available' : fmtMixPct(pct)}`,
+            title: `${meta.label}: ${preserveMissing && row?.value == null ? 'No data' : fmtRsFull(row?.value || 0)} · ${share}`,
         };
     });
 
@@ -125,15 +129,6 @@ export const SalesCategoryMixValues = ({ byCategory = [], className = '', preser
     );
 };
 
-export const STAGGER_EASE = [0.32, 0.72, 0, 1];
-export const PULSE_PARENT_VARIANTS = {
-    hidden: { opacity: 1 },
-    show:   { opacity: 1, transition: { staggerChildren: 0.06 } },
-};
-export const STAGGER_ITEM_VARIANTS = {
-    hidden: { opacity: 0, y: 8 },
-    show:   { opacity: 1, y: 0, transition: { duration: 0.25, ease: STAGGER_EASE } },
-};
 export const DAILY_LIST_VARIANTS = {
     hidden: { opacity: 1 },
     show:   { opacity: 1, transition: { staggerChildren: 0.04 } },
@@ -256,7 +251,7 @@ export const SalesTrendLineChart = ({
 
     /* Adaptive x-axis labels — the long "DD-MMM-YYYY" labels need
      * ≈100px each not to collide. Width breakpoints are tuned for
-     * Oswald at 10px font: 2 labels < 420px, 3 labels < 720px, then
+     * Roboto Condensed at 10px: 2 labels < 420px, 3 labels < 720px, then
      * 5 labels above that. */
     const xLabelIndices = (() => {
         const n = sorted.length;
@@ -323,20 +318,20 @@ export const SalesTrendLineChart = ({
                         never the action gold (D-tokens-8). */}
                     <defs>
                         <linearGradient id={`sales-cadence-area-${chartId}`} x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0" stopColor="var(--color-text-soft)" stopOpacity="0.32" />
-                            <stop offset="1" stopColor="var(--color-text-soft)" stopOpacity="0" />
+                            <stop offset="0" stopColor="var(--ink-muted)" stopOpacity="0.32" />
+                            <stop offset="1" stopColor="var(--ink-muted)" stopOpacity="0" />
                         </linearGradient>
                     </defs>
                     {yTicks.map((t, i) => (
                         <g key={`y-${i}`}>
                             <line
                                 x1={padL} y1={t.y} x2={W - padR} y2={t.y}
-                                stroke="var(--glass-border)" strokeDasharray="3 4" strokeWidth="1"
+                                stroke="var(--border)" strokeDasharray="3 4" strokeWidth="1"
                             />
                             <text
                                 x={padL - 8} y={t.y + 3}
                                 textAnchor="end" fontSize="10"
-                                fill="var(--text-muted)" fontFamily="var(--font)"
+                                fill="var(--ink-muted)" fontFamily="var(--font-sans)"
                             >
                                 {fmtRs(t.v)}
                             </text>
@@ -347,39 +342,33 @@ export const SalesTrendLineChart = ({
                             key={`x-${i}`}
                             x={points[i].x} y={H - 12}
                             textAnchor={xAnchor(i)} fontSize="10"
-                            fill="var(--text-muted)" fontFamily="var(--font)"
+                            fill="var(--ink-muted)" fontFamily="var(--font-sans)"
                         >
                             {xLabel(points[i].xv)}
                         </text>
                     ))}
                     {preserveMissing && <line data-zero-baseline="true" x1={padL} x2={W - padR}
-                        y1={baseY} y2={baseY} stroke="var(--text-muted)" strokeWidth="1" />}
-                    <motion.path
+                        y1={baseY} y2={baseY} stroke="var(--ink-muted)" strokeWidth="1" />}
+                    <path
                         key={`area-${dataKey}`}
                         d={areaPath}
                         fill={`url(#sales-cadence-area-${chartId})`}
-                        initial={preserveMissing ? false : { opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        transition={{ duration: 0.4, ease: STAGGER_EASE, delay: 0.4 }}
                     />
-                    <motion.path
+                    <path
                         key={`line-${dataKey}`}
                         d={linePath}
                         fill="none"
-                        stroke="var(--color-text-soft)"
+                        stroke="var(--ink-muted)"
                         strokeWidth="2"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         data-trend-line="true"
-                        initial={preserveMissing ? false : { pathLength: 0 }}
-                        animate={{ pathLength: 1 }}
-                        transition={{ duration: 0.9, ease: STAGGER_EASE }}
                     />
                     {hoverPoint && (
                         <line
                             x1={hoverPoint.x} y1={padT}
                             x2={hoverPoint.x} y2={baseY}
-                            stroke="var(--color-text-soft)" strokeOpacity="0.32"
+                            stroke="var(--ink-muted)" strokeOpacity="0.32"
                             strokeWidth="1" strokeDasharray="3 4"
                         />
                     )}
@@ -392,9 +381,9 @@ export const SalesTrendLineChart = ({
                                 <g key={`gap-${dataKey}-${i}`} data-missing-point={p.xv} aria-hidden="true">
                                     <title>{`${xLabel(p.xv)}: ${p.missingLabel || missingLabel}`}</title>
                                     <line x1={p.x} x2={p.x} y1={baseY - 6} y2={baseY + 6}
-                                        stroke="var(--text-muted)" strokeWidth="1" strokeDasharray="2 2" />
+                                        stroke="var(--ink-muted)" strokeWidth="1" strokeDasharray="2 2" />
                                     <circle cx={p.x} cy={baseY} r={3}
-                                        fill="var(--surface)" stroke="var(--text-muted)" strokeWidth="1" />
+                                        fill="var(--surface)" stroke="var(--ink-muted)" strokeWidth="1" />
                                 </g>
                             );
                         }
@@ -403,18 +392,12 @@ export const SalesTrendLineChart = ({
                             <g key={`pt-${dataKey}-${i}`}>
                                 {active && (
                                     <circle cx={p.x} cy={p.y} r={9}
-                                        fill="var(--color-text-soft)" fillOpacity="0.18" />
+                                        fill="var(--ink-muted)" fillOpacity="0.18" />
                                 )}
-                                <motion.circle
+                                <circle
                                     cx={p.x} cy={p.y} r={active ? 5 : 3}
-                                    fill="var(--color-text-soft)"
+                                    fill="var(--ink-muted)"
                                     stroke="var(--surface)" strokeWidth="1.5"
-                                    initial={preserveMissing ? false : { scale: 0, opacity: 0 }}
-                                    animate={{ scale: 1, opacity: 1 }}
-                                    transition={{
-                                        duration: 0.18, ease: STAGGER_EASE,
-                                        delay: 0.4 + (i / Math.max(points.length - 1, 1)) * 0.5,
-                                    }}
                                 />
                                 <circle
                                     cx={p.x} cy={p.y} r={preserveMissing ? 22 : 16}
@@ -430,9 +413,8 @@ export const SalesTrendLineChart = ({
                         );
                     })}
                 </svg>
-                <AnimatePresence>
-                    {hoverPoint && (
-                        <motion.div
+                {hoverPoint && (
+                        <div
                             key={hoverPoint.xv}
                             className={`sales-trend-line-chart__tooltip is-${tipPlacement}`}
                             style={{
@@ -440,10 +422,6 @@ export const SalesTrendLineChart = ({
                                 top:  `${tipTop}px`,
                                 width: `${tooltipW}px`,
                             }}
-                            initial={{ opacity: 0, scale: 0.94 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            exit={{ opacity: 0, scale: 0.97 }}
-                            transition={{ duration: 0.18, ease: STAGGER_EASE }}
                             role="tooltip"
                         >
                             <div className="sales-trend-line-chart__tooltip-head">
@@ -486,9 +464,8 @@ export const SalesTrendLineChart = ({
                                     </div>
                                 </>
                             )}
-                        </motion.div>
+                        </div>
                     )}
-                </AnimatePresence>
             </div>
         </div>
     );
@@ -526,20 +503,20 @@ export const SalesPeriodRow = ({
     const hasBody = showCategoryGrid || extras;
 
     return (
-        <motion.article
+        <article
             className={`sales-daily-row${isOpen && hasBody ? ' is-open' : ''}${hasBody ? '' : ' is-static'}`}
-            variants={STAGGER_ITEM_VARIANTS}
             role="listitem"
         >
-            <button
+            <Button
                 type="button"
+                variant="ghost"
                 className="sales-daily-row__head"
                 onClick={hasBody ? onToggle : undefined}
                 aria-expanded={hasBody ? isOpen : undefined}
                 aria-controls={hasBody ? detailId : undefined}
                 disabled={!hasBody}
             >
-                <span className="sales-daily-row__code">{finalBadge}</span>
+                <span className="ax-list-meta">{finalBadge}</span>
                 <span className="sales-daily-row__main">
                     <strong>{finalTitle}</strong>
                     <span>
@@ -557,18 +534,12 @@ export const SalesPeriodRow = ({
                         <IconChevD size={16} />
                     </span>
                 )}
-            </button>
-            <AnimatePresence initial={false}>
-                {isOpen && hasBody && (
-                    <motion.div
-                        key="body"
+            </Button>
+            <div
                         id={detailId}
-                        className="sales-daily-row__body"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
+                        className={`ax-expand sales-daily-row__body${isOpen && hasBody ? ' is-open' : ''}`}
                     >
+                        <div className="ax-expand-clip">
                         <div className="sales-daily-row__body-inner">
                             {showCategoryGrid && (
                                 <SalesCategoryGrid
@@ -579,10 +550,9 @@ export const SalesPeriodRow = ({
                             )}
                             {extras}
                         </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </motion.article>
+                        </div>
+                    </div>
+        </article>
     );
 };
 
@@ -624,21 +594,21 @@ export const SalesEntityRow = ({
     const rowClass = `sales-daily-row${expandable && isOpen ? ' is-open' : ''}${interactive ? '' : ' is-static'}${className ? ` ${className}` : ''}`;
 
     return (
-        <motion.article
+        <article
             className={rowClass}
             style={style}
-            variants={STAGGER_ITEM_VARIANTS}
             role="listitem"
         >
-            <button
+            <Button
                 type="button"
+                variant="ghost"
                 className="sales-daily-row__head"
                 onClick={headOnClick}
                 aria-expanded={expandable ? isOpen : undefined}
                 aria-controls={expandable ? detailId : undefined}
                 disabled={!interactive}
             >
-                <span className="sales-daily-row__code">{badge || '—'}</span>
+                <span className="ax-list-meta">{badge || '—'}</span>
                 <span className="sales-daily-row__main">
                     <strong title={typeof title === 'string' ? title : undefined}>{title || '—'}</strong>
                     <span>
@@ -661,18 +631,12 @@ export const SalesEntityRow = ({
                         <IconChevD size={16} />
                     </span>
                 )}
-            </button>
-            <AnimatePresence initial={false}>
-                {expandable && isOpen && (
-                    <motion.div
-                        key="body"
+            </Button>
+            <div
                         id={detailId}
-                        className="sales-daily-row__body"
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.25, ease: STAGGER_EASE }}
+                        className={`ax-expand sales-daily-row__body${expandable && isOpen ? ' is-open' : ''}`}
                     >
+                        <div className="ax-expand-clip">
                         <div className="sales-daily-row__body-inner">
                             {showCategoryGrid && (
                                 <SalesCategoryGrid
@@ -683,10 +647,9 @@ export const SalesEntityRow = ({
                             )}
                             {extras}
                         </div>
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </motion.article>
+                        </div>
+                    </div>
+        </article>
     );
 };
 
@@ -726,8 +689,9 @@ export const SalesSummaryCard = ({
 
 /* ─── Toggle bar (chevron rotates on expand) ──────────────────────── */
 export const SalesCadenceToggle = ({ open, onToggle, label, count, unit, id }) => (
-    <button
+    <Button
         type="button"
+        variant="ghost"
         className="sales-trend-toggle"
         onClick={onToggle}
         aria-expanded={open}
@@ -742,5 +706,5 @@ export const SalesCadenceToggle = ({ open, onToggle, label, count, unit, id }) =
         <span className="sales-trend-toggle__chev" aria-hidden>
             <IconChevD size={14} />
         </span>
-    </button>
+    </Button>
 );

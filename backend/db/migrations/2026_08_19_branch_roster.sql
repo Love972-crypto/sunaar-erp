@@ -46,6 +46,13 @@
 -- where everything currently goes wrong.
 ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS opened_on DATE;
 
+-- sells is created here, before the view below selects it. The warehouse
+-- update itself lives in 2026_09_28_branch_sells.sql, which must run first.
+-- Appended on the view for the same reason as state: a later deploy that
+-- omits it dies with "cannot drop columns from view".
+ALTER TABLE core.branches
+    ADD COLUMN IF NOT EXISTS sells BOOLEAN NOT NULL DEFAULT TRUE;
+
 COMMENT ON COLUMN core.branches.opened_on IS
     'Admin-set opening date. NULL = derive from first activity across the '
     'pipelines (see core.v_active_branches.active_since). Never use '
@@ -87,7 +94,9 @@ SELECT
     -- "cannot drop columns from view" (2026-09-06). Move it up into its
     -- logical spot next to city and every future deploy breaks the same way;
     -- that would need an explicit DROP VIEW first.
-    b.state
+    b.state,
+    -- Appended LAST, after state. Same rule: never move this up.
+    b.sells
   FROM core.branches b;
 
 COMMENT ON VIEW core.v_active_branches IS
@@ -95,7 +104,9 @@ COMMENT ON VIEW core.v_active_branches IS
     'real activity across sales / stock / payments / collections. '
     'active_since IS NULL means registered-but-not-yet-trading — a valid '
     'third state, not an error. Never queue, compare, chart or flag a '
-    'branch for a date before its active_since.';
+    'branch for a date before its active_since. sells = FALSE marks a '
+    'warehouse: omit it from selling screens, keep it on stock and '
+    'organisation tagged Warehouse.';
 
 -- ─── 3. Supporting indexes ─────────────────────────────────────────────
 -- The four correlated MIN subqueries are the cost of this view. Each needs

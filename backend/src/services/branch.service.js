@@ -5,7 +5,7 @@ import {
 } from './entityChange.service.js';
 
 const SELECT_COLS = `id, code, name, location, city, address, state, gmap_link, is_active,
-                     created_at, updated_at`;
+                     sells, created_at, updated_at`;
 
 const toArr = (v) => Array.isArray(v) ? v : (v ? String(v).split(',') : []);
 
@@ -65,8 +65,18 @@ export const listAllBranches = async ({ ids = null } = {}) => {
         params.push(branchIds);
         scope = `AND id = ANY($1::int[])`;
     }
+    const { rows: sellsColumn } = await pool.query(
+        `SELECT 1
+           FROM information_schema.columns
+          WHERE table_schema = 'core'
+            AND table_name = 'branches'
+            AND column_name = 'sells'`);
+    const sells = sellsColumn.length
+        ? `, (SELECT br.sells FROM core.branches br WHERE br.id = core.v_active_branches.id) AS sells`
+        : '';
     const { rows } = await pool.query(
-        `SELECT id, code, name, city FROM core.v_active_branches
+        `SELECT id, code, name, city, active_since::text AS active_since${sells}
+           FROM core.v_active_branches
           WHERE is_active = TRUE ${scope}
           ORDER BY name ASC`,
         params,
@@ -89,11 +99,12 @@ export const createBranch = async (data, actor, audit = {}) => {
     // The Excel sheet has no separate Name column — fall back to Location.
     const name = String(data.name || data.location || '').trim();
     return withEntityChangeTx(async (client) => {
+        const sells = data.sells === false ? false : true;
         const { rows } = await client.query(
-            `INSERT INTO branches (code, name, location, city, address, state, gmap_link)
-             VALUES (UPPER($1), $2, $3, $4, $5, $6, $7)
+            `INSERT INTO branches (code, name, location, city, address, state, gmap_link, sells)
+             VALUES (UPPER($1), $2, $3, $4, $5, $6, $7, $8)
              RETURNING ${SELECT_COLS}`,
-            [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link],
+            [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link, sells],
         );
         await writeEntityChangeTx(client, { entityType: 'branch', entityId: rows[0].id, action: 'create', actor,
             after: rows[0], reason: audit.reason, sourceRef: auditRef(audit) });
@@ -114,11 +125,12 @@ export const updateBranch = async (id, data, actor, audit = {}) => {
                 code = UPPER($1), name = $2, location = $3, city = $4,
                 address = $5, state = $6, gmap_link = $7,
                 is_active = COALESCE($8, is_active),
+                sells = COALESCE($9, sells),
                 updated_at = NOW()
-              WHERE id = $9
+              WHERE id = $10
            RETURNING ${SELECT_COLS}`,
             [data.code, name, data.location, data.city, data.address, data.state, data.gmap_link,
-             data.is_active, branchId],
+             data.is_active, data.sells, branchId],
         );
         if (!rows.length) return null;
         const before = current.rows[0] ?? null;

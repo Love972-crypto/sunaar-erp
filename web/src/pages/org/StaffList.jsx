@@ -5,12 +5,12 @@ import { orgApi } from '../../api/org.js';
 import { useApiQuery } from '../../hooks/useApiQuery.js';
 import { queryClient } from '../../api/queryClient.js';
 import { useAuth } from '../../context/AuthContext.jsx';
-import { FormDrawer } from '../../components/ui/FormDrawer.jsx';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx';
 import { BulkUploadDialog } from '../../components/ui/BulkUploadDialog.jsx';
-import { AppButton, AppDropdown, AppInput, AppSearchBar, AppFilterBar, AppDataTable, MobileDataCard, PageContainer, SectionCard } from '../../components/shared/index.js';
-import { IconPlus, IconUpload, IconDownload, IconCheck, IconEdit, IconTrash, IconRefresh } from '../../components/ui/Icons.jsx';
-import { usePageHeaderSet } from '../../context/PageHeaderContext.jsx';
+import { Drawer, PageHeader, Surface, Tools } from '../../anvatrix/Chrome.jsx';
+import { Button } from '../../anvatrix/Button.jsx';
+import { Banner, Pager, RecordList, SkeletonRows } from '../../anvatrix/Data.jsx';
+import { FieldGrid, SelectField, TextField } from '../../anvatrix/Fields.jsx';
 import { PAGINATION_PAGE_SIZE } from '../../constants/pagination.js';
 import { getApiErrorMessage } from '../../utils/errorText.js';
 import { downloadCsv, fetchAllPages, toReportCsv } from '../../utils/csv.js';
@@ -19,7 +19,6 @@ import { orgCount, orgFullCount } from './orgReportModel.js';
 import { STAFF_ROLE_OPTIONS, STAFF_STATUS_OPTIONS, staffRole, staffStatus, staffBranch, staffForm, staffFingerprint, staffRecordFingerprint, staffPayload, validateStaffForm, staffFilters, staffFilterParams, emptyStaffDraft, sanitizeStaffDraft } from './staffModel.js';
 import { useOrgDirectoryDraft } from './useOrgDirectoryDraft.js';
 import { EntityHistoryPanel } from './EntityHistoryPanel.jsx';
-import '../../styles/org-pages.css';
 
 
 const positivePage = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 1;
@@ -30,7 +29,6 @@ export const StaffList = () => {
     return <StaffDirectory key={actorKey} actorKey={actorKey} />;
 };
 function StaffDirectory({ actorKey }) {
-    usePageHeaderSet({ label: 'Organisation', title: 'Staff', tag: 'Non-login staff roster. Login accounts and Floor Managers are managed under Users.' });
     const [params, setParams] = useSearchParams();
     const filters = useMemo(() => staffFilters(params), [params]);
     const [filterDraft, setFilterDraft] = useState(filters);
@@ -166,81 +164,173 @@ function StaffDirectory({ actorKey }) {
         ...(filters.q ? [{ key: 'q', label: 'Staff search applied', onRemove: () => applyFilters({ ...filters, q: '' }) }] : []),
         ...['role', 'is_active', 'branch_id'].flatMap((key) => filters[key].map((value) => ({ key: `${key}:${value}`, label: key === 'role' ? staffRole(value) : key === 'is_active' ? staffStatus(value === 'true') : branchLabel(value), onRemove: () => applyFilters({ ...filters, [key]: filters[key].filter((item) => item !== value) }) }))),
     ];
-    const actions = (row) => {
+    const items = rows.map((row) => {
         const statusKnown = row.is_active === true || row.is_active === false;
         const hasRequiredContext = !Object.keys(validateStaffForm(staffForm(row), { branches, rosterReady, currentBranchId: row.branch_id })).length;
-        return <><AppButton variant="secondary" size="sm" icon={<IconEdit size={13} />} disabled={busy || showingPrevious} onClick={() => openForm(row)} aria-label={`Edit ${row.full_name || 'staff'}`}>Edit</AppButton>
-            <AppButton variant="secondary" size="sm" disabled={busy || showingPrevious || !statusKnown || !hasRequiredContext} onClick={() => openAction('status', row)} aria-label={`${row.is_active ? 'Deactivate' : 'Activate'} ${row.full_name || 'staff'}`} title={!statusKnown || !hasRequiredContext ? 'Edit this record to review its missing status or required fields first.' : undefined}>{row.is_active ? 'Deactivate' : 'Activate'}</AppButton>
-            <AppButton variant="danger" size="sm" icon={<IconTrash size={13} />} disabled={busy || showingPrevious} onClick={() => openAction('delete', row)} aria-label={`Delete ${row.full_name || 'staff'}`}>Delete</AppButton></>;
-    };
-    const rosterNotice = <div className="org-report-notice" role="status" ref={rosterFailureRef} tabIndex={-1}>
-        {rosterQ.loading ? 'Loading the active showroom roster.' : rosterQ.refreshError ? 'Showroom roster could not be refreshed. Existing assignments remain visible; refresh before choosing another showroom.' : 'No active showrooms are available. Existing assignments remain visible.'}
-        {!rosterQ.loading && <AppButton variant="secondary" loading={rosterQ.isFetching} disabled={busy} onClick={rosterQ.refetch}>Refresh showrooms</AppButton>}
-    </div>;
-    return <PageContainer className="org-report-page org-staff-page">
-        <AppFilterBar className="org-staff-filters" onApply={apply} onReset={() => applyFilters({ q: '', role: [], is_active: [], branch_id: [] })} applyLabel="Apply staff filters" activeFilters={activeFilters}
-            actions={<><AppButton className="org-staff-apply" variant="secondary" onClick={apply} disabled={busy}>Apply staff filters</AppButton>
-                <AppButton variant="secondary" icon={<IconRefresh size={13} />} loading={listQ.isFetching} disabled={busy} onClick={listQ.refetch}>Refresh</AppButton>
-                <AppButton variant="secondary" icon={<IconUpload size={13} />} disabled={busy} onClick={() => setBulkOpen(true)}>Bulk upload</AppButton>
-                <AppButton variant="secondary" icon={<IconDownload size={13} />} loading={operation === 'export'} disabled={busy} onClick={onExport}>Export filtered</AppButton>
-                <AppButton ref={addRef} variant="primary" icon={<IconPlus size={13} />} disabled={busy} onClick={() => openForm()}>Add staff</AppButton></>}>
-            <AppSearchBar label="Search staff" value={filterDraft.q} disabled={busy} onChange={(q) => { if (pending.current) return; setFilterDraft((current) => ({ ...current, q })); if (!q && (filters.q || page !== 1)) { clearDraftRef.current = { ...filterDraft, q: '' }; applyFilters({ ...filters, q: '' }); } }} placeholder="Name or employee code" onSubmit={apply} />
-            <AppDropdown label="Role filter" multiple value={filterDraft.role} options={STAFF_ROLE_OPTIONS} disabled={busy} onChange={(role) => setFilterDraft((current) => ({ ...current, role }))} placeholder="All staff roles" />
-            <AppDropdown label="Status filter" multiple value={filterDraft.is_active} options={STAFF_STATUS_OPTIONS} disabled={busy} onChange={(is_active) => setFilterDraft((current) => ({ ...current, is_active }))} placeholder="All statuses" />
-            <AppDropdown label="Showroom filter" multiple value={filterDraft.branch_id} options={branchOptions} disabled={busy || !rosterReady} onChange={(branch_id) => setFilterDraft((current) => ({ ...current, branch_id }))} placeholder="All showrooms" />
-        </AppFilterBar>
-        {signature(filterDraft) !== signature(filters) && <p className="org-report-note" role="status">Filters changed. Apply staff filters to update the list.</p>}
-        {showingPrevious && <p className="org-report-notice" role="status">Loading the requested filters. Previously loaded staff remain visible.</p>}
-        {listQ.backgroundError && <p className="org-report-notice" role="status">Refresh failed. Previously loaded staff remain visible; use Refresh to retry.</p>}
-        {!rosterQ.loading && (!rosterReady || !branches.length) && !drawer.open && rosterNotice}
-        {listFailure && <p className="org-report-error" ref={exportFailureRef} tabIndex={-1} role="alert">{listFailure}</p>}
-        <SectionCard id="org-staff-list" title="Staff" sub={data ? `${orgCount(pagination?.total)} matching staff records` : 'Non-login staff register'}>
-            <AppDataTable caption="Staff directory" rows={rows} loading={listQ.loading && !listQ.error} refreshing={listQ.isFetching && Boolean(data)} error={listQ.error} onRetry={listQ.refetch}
-                columns={[{ key: 'full_name', label: 'Staff', render: (row) => <span className="org-staff-identity"><strong title={row.full_name}>{row.full_name || 'Not recorded'}</strong><span>{row.emp_code || 'Code not recorded'}</span></span> },
-                    { key: 'staff_role', label: 'Role', render: (row) => staffRole(row.staff_role) }, { key: 'branch_code', label: 'Showroom', render: (row) => staffBranch(row) },
-                    { key: 'is_active', label: 'Status', render: (row) => staffStatus(row.is_active) }]}
-                actions={actions} getRowId={(row) => row.id} mobileCard={(row) => <MobileDataCard title={row.full_name || 'Not recorded'} meta={row.emp_code || 'Code not recorded'} fields={[
-                    { label: 'Role', value: staffRole(row.staff_role) }, { label: 'Showroom', value: staffBranch(row) }, { label: 'Status', value: staffStatus(row.is_active) },
-                ]} />}
-                emptyTitle={activeFilters.length ? 'No staff match these filters' : 'No staff yet'} emptyMessage="Change the filters or add non-login staff. Login accounts are managed under Users."
-                pagination={{ page: pagination?.page || page, pageCount: pagination?.pages ?? 0, totalRecords: pagination?.total ?? 0, onChange: setPage, loading: listQ.isFetching || busy }} />
-        </SectionCard>
-        <FormDrawer open={drawer.open} title={drawer.editing ? 'Edit staff' : 'Add staff'} sub="Legacy roles remain available for existing records. Status controls staff roster inclusion."
-            onClose={discard} isDirty={dirty} busy={busy} initialFocusRef={nameRef} fallbackFocusRef={addRef}
-            discardTitle="Discard staff changes?" discardMessage="Your unsaved staff changes will be discarded." discardConfirmLabel="Discard changes" discardCancelLabel="Keep editing"
-            footer={({ requestClose }) => <div className="org-staff-form-actions"><AppButton variant="secondary" disabled={busy} onClick={requestClose}>Cancel</AppButton>
-                <AppButton variant="primary" onClick={onSubmit} loading={operation === 'save'} disabled={busy || serverChanged || serverUnavailable || (drawer.editing && listQ.loading)} icon={<IconCheck size={13} />}>{drawer.editing ? 'Save changes' : 'Add staff'}</AppButton></div>}>
-            <form onSubmit={onSubmit} className="org-staff-form" noValidate>
-                {dirty && <p className="org-report-note">Unsaved draft retained while you navigate in this session.</p>}
-                {serverUnavailable && <p className="org-report-notice" role="status">This staff record is no longer in the current results. Close this form and locate its latest record before saving.</p>}
-                {serverChanged && <div className="org-report-notice" role="status"><p>This staff record changed after editing began. Review the latest record before saving.</p><AppButton variant="secondary" disabled={busy} onClick={() => requestLoadLatest(observed)}>Load latest staff record</AppButton></div>}
-                <AppInput ref={nameRef} id="org-staff-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} onBlur={() => touch('full_name')} error={fieldError('full_name')} autoComplete="name" />
-                <AppInput id="org-staff-emp_code" label="Employee code" required value={form.emp_code} disabled={busy} onChange={(value) => updateField('emp_code', value)} onBlur={() => touch('emp_code')} error={fieldError('emp_code')} autoComplete="off" />
-                <AppDropdown id="org-staff-staff_role" label="Role" required value={form.staff_role} disabled={busy} options={STAFF_ROLE_OPTIONS} allowClear={false} onChange={(value) => { updateField('staff_role', value); touch('staff_role'); }} error={fieldError('staff_role')} />
-                {(!rosterReady || !branches.length) && rosterNotice}
-                {currentOutsideRoster && rosterReady && <p className="org-report-note">The current showroom is outside the active roster. You can keep it unchanged or choose an active showroom.</p>}
-                <AppDropdown id="org-staff-branch_id" label="Showroom" required value={form.branch_id} disabled={busy || !rosterReady} options={assignmentOptions} onChange={(value) => { updateField('branch_id', value); touch('branch_id'); }} error={fieldError('branch_id')} />
-                <AppDropdown id="org-staff-is_active" label="Status" value={form.is_active} disabled={busy} options={statusOptions} allowClear={false} placeholder={form.is_active === '' ? 'Not recorded · unchanged' : 'Choose status'} onChange={(value) => updateField('is_active', value)} />
-                <p className="org-report-note">Inactive staff are excluded from the staff incentive roster. Existing Floor Manager role values are retained.</p>
-                {formFailure && <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p>}
-            </form>
-            {/* OB-28 (owner decision, thirteenth batch, ref CLEANUP-R3-G3-FU3): who
-                changed this record and when, from audit.entity_change_events. The panel
-                repeats this screen's admin scope itself, so it can only ever narrow it. */}
-            {drawer.editing && <EntityHistoryPanel entityType="staff" entityId={drawer.editing.id} recordLabel="this staff record" />}
-        </FormDrawer>
-        <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard staff changes?" message="Your unsaved staff changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
-            onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
-        <ConfirmDialog open={Boolean(rowAction)} busy={busy} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'}
-            title={rowAction?.type === 'delete' ? 'Delete staff?' : rowAction?.row.is_active ? 'Deactivate staff?' : 'Activate staff?'}
-            confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'} fallbackFocusRef={addRef}
-            message={<>{rowAction && `“${rowAction.row.full_name}” (${rowAction.row.emp_code}) ${rowAction.type === 'delete' ? 'will be permanently deleted.' : rowAction.row.is_active ? 'will become inactive and be excluded from the staff incentive roster.' : 'will become active in the staff roster.'}`}
-                {actionUnavailable && <span className="org-staff-action-error" role="status">This staff record is no longer in the current results. Return to the list and locate its latest record before continuing.</span>}
-                {actionChanged && <span className="org-staff-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
-                {actionFailure && <span className="org-staff-action-error" role="alert">{actionFailure}</span>}</>}
-            onCancel={() => { if (!pending.current) setRowAction(null); }} onConfirm={onRowAction} />
-        <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Staff" templateNote="Branch Code must match the active showroom roster. Role accepts Other Staff or legacy Floor Manager; blank uses Other Staff. Imported staff are Active. Login account employee codes cannot be added here."
-            acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Role']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.staffTemplate} onUpload={onBulkUpload} />
-    </PageContainer>;
+        const disabled = busy || showingPrevious;
+        return {
+            id: String(row.id),
+            title: row.full_name || 'Not recorded',
+            meta: row.emp_code || 'Code not recorded',
+            figure: staffStatus(row.is_active),
+            facts: [
+                { k: 'Role', v: staffRole(row.staff_role) },
+                { k: 'Showroom', v: staffBranch(row) },
+                { k: 'Status', v: staffStatus(row.is_active) },
+            ],
+            actions: (
+                <>
+                    <Button label="Edit" variant="ghost" size="sm" disabled={disabled} onClick={() => openForm(row)} />
+                    <Button label={row.is_active ? 'Deactivate' : 'Activate'} variant="ghost" size="sm" disabled={disabled || !statusKnown || !hasRequiredContext} onClick={() => openAction('status', row)} />
+                    <Button label="Delete" variant="danger" size="sm" disabled={disabled} onClick={() => openAction('delete', row)} />
+                </>
+            ),
+        };
+    });
+    const rosterNotice = (
+        <Banner
+            tone="warning"
+            title={rosterQ.loading ? 'Loading showrooms' : rosterQ.refreshError ? 'Showroom roster could not refresh' : 'No active showrooms'}
+            body={rosterQ.loading ? 'Loading the active showroom roster.' : rosterQ.refreshError ? 'Existing assignments remain visible; refresh before choosing another showroom.' : 'Existing assignments remain visible.'}
+            action={!rosterQ.loading ? <Button label="Refresh showrooms" variant="ghost" disabled={busy} onClick={rosterQ.refetch} /> : null}
+        />
+    );
+    return (
+        <Surface className="org-report-page org-staff-page">
+            <PageHeader
+                title="Staff"
+                subtitle="Non-login staff register. Login accounts are managed under Users."
+                primary={<Button label="Add staff" disabled={busy} onClick={() => openForm()} />}
+                secondary={(
+                    <>
+                        <Button label="Refresh" variant="ghost" disabled={busy} onClick={listQ.refetch} />
+                        <Button label="Bulk upload" variant="ghost" disabled={busy} onClick={() => setBulkOpen(true)} />
+                        <Button label="Export filtered" variant="ghost" disabled={busy} onClick={onExport} />
+                    </>
+                )}
+            />
+            <Tools
+                ariaLabel="Staff filters"
+                search={filterDraft.q}
+                searchLabel="Search staff"
+                searchPlaceholder="Name or employee code"
+                onSearch={(q) => {
+                    if (pending.current) return;
+                    setFilterDraft((current) => ({ ...current, q }));
+                    if (!q && (filters.q || page !== 1)) {
+                        clearDraftRef.current = { ...filterDraft, q: '' };
+                        applyFilters({ ...filters, q: '' });
+                    }
+                }}
+                filters={[
+                    {
+                        type: 'multi',
+                        key: 'role',
+                        label: 'Role filter',
+                        values: filterDraft.role,
+                        options: STAFF_ROLE_OPTIONS,
+                        onChange: (role) => { if (!busy) setFilterDraft((current) => ({ ...current, role })); },
+                        placeholder: 'All staff roles',
+                        disabled: busy,
+                    },
+                    {
+                        type: 'multi',
+                        key: 'status',
+                        label: 'Status filter',
+                        values: filterDraft.is_active,
+                        options: STAFF_STATUS_OPTIONS,
+                        onChange: (is_active) => { if (!busy) setFilterDraft((current) => ({ ...current, is_active })); },
+                        placeholder: 'All statuses',
+                        disabled: busy,
+                    },
+                    {
+                        type: 'multi',
+                        key: 'showroom',
+                        label: 'Showroom filter',
+                        values: filterDraft.branch_id,
+                        options: branchOptions,
+                        onChange: (branch_id) => { if (!busy && rosterReady) setFilterDraft((current) => ({ ...current, branch_id })); },
+                        placeholder: 'All showrooms',
+                        disabled: busy,
+                    },
+                ]}
+                actions={(
+                    <>
+                        <Button label="Apply staff filters" onClick={apply} disabled={busy} />
+                        <Button label="Reset" variant="ghost" disabled={busy} onClick={() => applyFilters({ q: '', role: [], is_active: [], branch_id: [] })} />
+                    </>
+                )}
+            />
+            {signature(filterDraft) !== signature(filters) ? <Banner tone="info" title="Filters changed" body="Apply staff filters to update the list." /> : null}
+            {showingPrevious ? <Banner tone="info" title="Loading filters" body="Previously loaded staff remain visible." /> : null}
+            {listQ.backgroundError ? <Banner tone="warning" title="Refresh failed" body="Previously loaded staff remain visible; use Refresh to retry." action={<Button label="Refresh" variant="ghost" onClick={listQ.refetch} />} /> : null}
+            {!rosterQ.loading && (!rosterReady || !branches.length) && !drawer.open ? rosterNotice : null}
+            {listFailure ? <p ref={exportFailureRef} tabIndex={-1} role="alert"><Banner tone="danger" title="Export failed" body={listFailure} /></p> : null}
+
+            <div id="org-staff-list">
+                <h2 className="ax-section-title">Staff</h2>
+                <p className="ax-muted">{data ? `${orgCount(pagination?.total)} matching staff records` : 'Non-login staff register'}</p>
+                {listQ.loading && !listQ.error && !data ? <SkeletonRows count={4} /> : null}
+                {listQ.error && !data ? <Banner tone="danger" title="Could not load staff" body={String(listQ.error)} action={<Button label="Try again" variant="ghost" onClick={listQ.refetch} />} /> : null}
+                {data ? (
+                    <>
+                        <RecordList items={items} empty={activeFilters.length ? 'No staff match these filters' : 'No staff yet'} />
+                        <Pager page={pagination?.page || page} pages={pagination?.pages ?? 0} records={pagination?.total ?? 0} recordLabel="Records" onGo={setPage} />
+                    </>
+                ) : null}
+            </div>
+
+            <Drawer
+                open={drawer.open}
+                title={drawer.editing ? 'Edit staff' : 'Add staff'}
+                sub="Legacy roles remain available for existing records. Status controls staff roster inclusion."
+                onClose={discard}
+                isDirty={dirty}
+                busy={busy}
+                discardTitle="Discard staff changes?"
+                discardMessage="Your unsaved staff changes will be discarded."
+                discardConfirmLabel="Discard changes"
+                discardCancelLabel="Keep editing"
+                footer={({ requestClose }) => (
+                    <>
+                        <Button label="Cancel" variant="ghost" disabled={busy} onClick={requestClose} />
+                        <Button label={drawer.editing ? 'Save changes' : 'Add staff'} disabled={busy || serverChanged || serverUnavailable || (drawer.editing && listQ.loading)} onClick={onSubmit} />
+                    </>
+                )}
+            >
+                <form onSubmit={onSubmit} className="org-staff-form" noValidate>
+                    {dirty ? <Banner tone="info" title="Unsaved draft" body="Unsaved draft retained while you navigate in this session." /> : null}
+                    {serverUnavailable ? <Banner tone="warning" title="Staff unavailable" body="This staff record is no longer in the current results. Close this form and locate its latest record before saving." /> : null}
+                    {serverChanged ? (
+                        <Banner tone="warning" title="Staff changed" body="This staff record changed after editing began. Review the latest record before saving." action={<Button label="Load latest staff record" variant="ghost" disabled={busy} onClick={() => requestLoadLatest(observed)} />} />
+                    ) : null}
+                    <FieldGrid>
+                        <TextField id="org-staff-full_name" label="Name" required value={form.full_name} disabled={busy} onChange={(value) => updateField('full_name', value)} onBlur={() => touch('full_name')} error={fieldError('full_name')} />
+                        <TextField id="org-staff-emp_code" label="Employee code" required value={form.emp_code} disabled={busy} onChange={(value) => updateField('emp_code', value)} onBlur={() => touch('emp_code')} error={fieldError('emp_code')} />
+                        <SelectField label="Role" value={form.staff_role} disabled={busy} options={STAFF_ROLE_OPTIONS} onChange={(value) => { updateField('staff_role', value); touch('staff_role'); }} error={fieldError('staff_role')} />
+                        {(!rosterReady || !branches.length) ? rosterNotice : null}
+                        {currentOutsideRoster && rosterReady ? <p className="ax-muted">The current showroom is outside the active roster. You can keep it unchanged or choose an active showroom.</p> : null}
+                        <SelectField label="Showroom" value={form.branch_id} disabled={busy || !rosterReady} options={assignmentOptions} onChange={(value) => { updateField('branch_id', value); touch('branch_id'); }} error={fieldError('branch_id')} />
+                        <SelectField label="Status" value={form.is_active} disabled={busy} options={statusOptions} placeholder={form.is_active === '' ? 'Not recorded · unchanged' : 'Choose status'} onChange={(value) => updateField('is_active', value)} />
+                    </FieldGrid>
+                    <p className="ax-muted">Inactive staff are excluded from the staff incentive roster. Existing Floor Manager role values are retained.</p>
+                    {formFailure ? <p ref={failureRef} tabIndex={-1} role="alert" className="org-report-error">{formFailure}</p> : null}
+                </form>
+                {drawer.editing ? <EntityHistoryPanel entityType="staff" entityId={drawer.editing.id} recordLabel="this staff record" /> : null}
+            </Drawer>
+            <ConfirmDialog open={Boolean(loadLatestConfirm)} title="Discard staff changes?" message="Your unsaved staff changes will be discarded." confirmLabel="Discard changes" cancelLabel="Keep editing"
+                onCancel={() => setLoadLatestConfirm(null)} onConfirm={() => { const action = loadLatestConfirm?.action; setLoadLatestConfirm(null); action?.(); }} />
+            <ConfirmDialog open={Boolean(rowAction)} busy={busy} tone={!actionChanged && !actionUnavailable && (rowAction?.type === 'delete' || rowAction?.row.is_active) ? 'danger' : 'primary'}
+                title={rowAction?.type === 'delete' ? 'Delete staff?' : rowAction?.row.is_active ? 'Deactivate staff?' : 'Activate staff?'}
+                confirmLabel={actionUnavailable ? 'Return to list' : actionChanged ? 'Review latest' : rowAction?.type === 'delete' ? 'Delete' : rowAction?.row.is_active ? 'Deactivate' : 'Activate'}
+                message={<>{rowAction && `“${rowAction.row.full_name}” (${rowAction.row.emp_code}) ${rowAction.type === 'delete' ? 'will be permanently deleted.' : rowAction.row.is_active ? 'will become inactive and be excluded from the staff incentive roster.' : 'will become active in the staff roster.'}`}
+                    {actionUnavailable && <span className="org-staff-action-error" role="status">This staff record is no longer in the current results. Return to the list and locate its latest record before continuing.</span>}
+                    {actionChanged && <span className="org-staff-action-error" role="status">This record changed. Review the latest row before continuing.</span>}
+                    {actionFailure && <span className="org-staff-action-error" role="alert">{actionFailure}</span>}</>}
+                onCancel={() => { if (!pending.current) setRowAction(null); }} onConfirm={onRowAction} />
+            <BulkUploadDialog open={bulkOpen} title="Bulk Upload - Staff" templateNote="Branch Code must match the active showroom roster. Role accepts Other Staff or legacy Floor Manager; blank uses Other Staff. Imported staff are Active. Login account employee codes cannot be added here."
+                acceptedColumns={['Employee Code', 'Branch Code', 'Name', 'Role']} maxFileBytes={8 * 1024 * 1024} onClose={() => setBulkOpen(false)} onDownloadTemplate={orgApi.staffTemplate} onUpload={onBulkUpload} />
+        </Surface>
+    );
 }
 export default StaffList;

@@ -1,4 +1,4 @@
-import test, { after } from 'node:test';
+﻿import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -291,7 +291,7 @@ test('active and overdue queues exclude completed/cancelled tasks and staff scop
         assert.match(calls[0].sql, /t\.assigned_employee_id IS NULL AND c\.rso_emp_code=\$2::int/);
         assert.doesNotMatch(calls[0].sql, /::text/);
         assert.deepEqual(calls[0].params, [8, 123, [7], '7/0012']);
-        assert.deepEqual(calls[1].params.slice(-2), [15, 0]);
+        assert.deepEqual(calls[1].params.slice(-2), [50, 0]);
         const before = calls.length;
         await assert.rejects(listTasks({ user: { role: 'vendor', account_type: 'vendor', sub: 1 } }), { status: 403 });
         assert.equal(calls.length, before);
@@ -1059,7 +1059,7 @@ test('system audit refuses a missing job name, event type, source key or task be
     assert.equal(db.state.statements.length, 0);
 });
 
-/* ═══ W11-02: dispositions, occasion tasks, queues, MIS, celebration history ═══ */
+/* â•â•â• W11-02: dispositions, occasion tasks, queues, MIS, celebration history â•â•â• */
 
 const businessMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()).slice(0, 7);
 const extensionsNote = (version, extensions) => JSON.stringify({ version, extensions });
@@ -1534,7 +1534,7 @@ test('celebration updates refuse a future or too-old call time and an unknown an
     });
 });
 
-/* ─── Disposable PostgreSQL: celebration call history (acceptance) ──────────
+/* â”€â”€â”€ Disposable PostgreSQL: celebration call history (acceptance) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
    Runs only against a newly created empty loopback database named
    sunaar_occasion_test_* (OCCASION_HISTORY_TEST_URL; DB_NAME must name it
    too). It builds the real crm-schema.sql and the approved workflow
@@ -1559,7 +1559,7 @@ test('disposable PostgreSQL: two celebration updates keep both remarks, scoring 
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA hr;
             CREATE TABLE core.branches (id INTEGER PRIMARY KEY, code TEXT NOT NULL, name TEXT, city TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE);
             /* Production shape: the view exposes is_active but does not filter on it. */
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since FROM core.branches b;
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
             CREATE TABLE hr.employees (id INTEGER PRIMARY KEY, full_name TEXT, emp_code TEXT, is_active BOOLEAN, role TEXT, branch_id INTEGER, branch_ids INTEGER[]);
             INSERT INTO core.branches (id, code, name, is_active, opened_on) VALUES (7, 'TST', 'Synthetic showroom', TRUE, '2020-01-01');
             INSERT INTO hr.employees VALUES (8, 'Synthetic agent', '123', TRUE, 'user', 7, ARRAY[7]);`);

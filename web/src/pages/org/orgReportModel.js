@@ -5,7 +5,7 @@ const compact = new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFra
 const date = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' });
 const dateTime = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 export const knownOrgCount = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
-export const orgCount = (value) => knownOrgCount(value) ? compact.format(Number(value)) : '—';
+export const orgCount = (value) => knownOrgCount(value) ? compact.format(Number(value)) : 'Unavailable';
 export const orgFullCount = (value) => knownOrgCount(value) ? full.format(Number(value)) : 'Unavailable';
 export const orgDate = (value, includeTime = false) => {
     if (!value) return '—';

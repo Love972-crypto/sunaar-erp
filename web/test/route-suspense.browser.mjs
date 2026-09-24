@@ -46,7 +46,8 @@ const appSource = await read('../src/App.jsx');
 assert.match(appShellSource, /<main id="main-content"[^>]*>\s*<RouteErrorBoundary>\s*<Suspense fallback=\{<RouteContentSkeleton \/>\}>\s*<Outlet \/>\s*<\/Suspense>\s*<\/RouteErrorBoundary>\s*<\/main>/,
     'AppShell wraps its Outlet in its own Suspense inside <main>, behind the route error boundary');
 assert.doesNotMatch(appShellSource, /import\s*\{[^}]*\bBrandLoader\b|<BrandLoader\b/, 'the in-shell fallback is not a BrandLoader');
-assert.match(appSource, /<Suspense fallback=\{<BrandLoader fullscreen/, 'App keeps the fullscreen BrandLoader for boot and shell-less pages');
+assert.match(appSource, /<Suspense fallback=\{<BootSplash show/, 'App keeps BootSplash for boot and shell-less pages');
+assert.doesNotMatch(appSource, /BrandLoader/, 'BrandLoader ring is gone from App boot');
 
 const HELD_CHUNK = '/src/pages/org/RecentActivity.jsx';
 const report = { fixtureOnly: true, base, heldChunk: HELD_CHUNK, checks: [], writes: [], errors: [] };

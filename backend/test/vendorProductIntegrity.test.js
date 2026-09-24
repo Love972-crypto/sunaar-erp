@@ -1,4 +1,4 @@
-import test, { after } from 'node:test';
+﻿import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -23,7 +23,7 @@ if (String(process.env.JWT_SECRET || '').length < 32) process.env.JWT_SECRET = '
 /** Assert a signed private photo URL and return its { exp, sig }. */
 const signedPhotoLink = (url, route, photoId) => {
     const match = new RegExp(`^/api/${route}/products/photos/${photoId}\\?exp=(\\d+)&sig=([A-Za-z0-9_-]{43})$`).exec(url);
-    assert.ok(match, `a signed /api/${route}/products/photos/${photoId} link, got ${String(url).replace(/sig=.*/, 'sig=…')}`);
+    assert.ok(match, `a signed /api/${route}/products/photos/${photoId} link, got ${String(url).replace(/sig=.*/, 'sig=â€¦')}`);
     return { exp: match[1], sig: match[2] };
 };
 
@@ -206,7 +206,7 @@ test('vendor can still withdraw a pending submission through the protected exist
     });
 });
 
-/* ─── W2-05: staff detail/history whitelist, photo URLs, queue sort + summary ─── */
+/* â”€â”€â”€ W2-05: staff detail/history whitelist, photo URLs, queue sort + summary â”€â”€â”€ */
 
 const responseHarness = () => {
     const state = { status: 200, body: undefined };
@@ -401,13 +401,13 @@ test('the approval queue sorts server-side over the whole filtered set with an i
             assert.equal(reply.body.applied_sort, sort);
             const data = calls.find((c) => /LIMIT \$\d+ OFFSET \$\d+/.test(c.sql));
             assert.ok(data.sql.includes(orderBy), `${sort} uses ${orderBy}`);
-            assert.deepEqual(data.params.slice(-2), [15, 0], 'page 1 is the first 15 of the ordered set');
+            assert.deepEqual(data.params.slice(-2), [50, 0], 'page 1 is the first 50 of the ordered set');
         });
     }
     await queueFixture({ head: { total: 40 } }, async (calls) => {
         const reply = await queueRequest({ sort: 'OLDEST', page: '3' });
         assert.equal(reply.body.applied_sort, 'oldest');
-        assert.deepEqual(calls.find((c) => /OFFSET/.test(c.sql)).params.slice(-2), [15, 30]);
+        assert.deepEqual(calls.find((c) => /OFFSET/.test(c.sql)).params.slice(-2), [50, 100]);
     });
     await queueFixture({ head: { total: 40 } }, async (calls) => {
         const reply = await queueRequest({});
@@ -471,7 +471,7 @@ test('the queue summary comes from the unpaged filtered statement and keeps unkn
             as_of: '2026-09-14T06:30:00.000Z', time_zone: 'Asia/Kolkata',
         });
         assert.equal(reply.body.pagination.total, 900);
-        assert.equal(reply.body.pagination.pages, 60);
+        assert.equal(reply.body.pagination.pages, 18);
         const summary = calls.find((c) => /^\s*SELECT COUNT\(\*\)::int AS total/.test(c.sql));
         const data = calls.find((c) => /OFFSET/.test(c.sql));
         assert.doesNotMatch(summary.sql, /OFFSET/);
@@ -496,13 +496,13 @@ test('the queue summary comes from the unpaged filtered statement and keeps unkn
     });
 });
 
-/* ─── PostgreSQL: the real SQL behind sort, summary, detail, history and photos ─── */
+/* â”€â”€â”€ PostgreSQL: the real SQL behind sort, summary, detail, history and photos â”€â”€â”€ */
 
 const istDay = (value) => new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date(value));
 
-test('PostgreSQL: oldest page 1 is the 15 oldest submissions, the summary spans all pages, and access predicates hold', {
+test('PostgreSQL: oldest page 1 is the first page of oldest submissions, the summary spans all pages, and access predicates hold', {
     skip: integrityDb.skip, timeout: 60000,
 }, async () => {
     const db = integrityDb.pool;
@@ -512,7 +512,7 @@ test('PostgreSQL: oldest page 1 is the 15 oldest submissions, the summary spans 
         owned = true; // requireDisposableUrl verified the database was empty
         await db.query(`CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA vendors;
             CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, is_active BOOLEAN, active_since DATE);
-            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.is_active, b.active_since FROM core.branches b; -- production shape: no is_active filter
+            CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no is_active filter
             CREATE TABLE hr.employees(id INTEGER PRIMARY KEY, branch_id INTEGER);`);
         const schema = await readFile(new URL('../db/vendors-schema.sql', import.meta.url), 'utf8');
         await db.query(schema);
@@ -562,22 +562,22 @@ test('PostgreSQL: oldest page 1 is the 15 oldest submissions, the summary spans 
         pool.connect = db.connect.bind(db);
 
         const byRank = [...submitted].sort((a, b) => a.rank - b.rank);
-        const oldestPage1 = await listAllVendorProducts({ actorRole: 'admin', sort: 'oldest', limit: 15, offset: 0, includeSummary: true });
-        assert.deepEqual(oldestPage1.rows.map((r) => r.id), byRank.slice(0, 15).map((r) => r.id));
-        const oldestPage2 = await listAllVendorProducts({ actorRole: 'admin', sort: 'oldest', limit: 15, offset: 15, includeSummary: true });
-        assert.deepEqual(oldestPage2.rows.map((r) => r.id), byRank.slice(15).map((r) => r.id));
-        const defaultPage1 = await listAllVendorProducts({ actorRole: 'admin', limit: 15, offset: 0 });
+        const oldestPage1 = await listAllVendorProducts({ actorRole: 'admin', sort: 'oldest', limit: 50, offset: 0, includeSummary: true });
+        assert.deepEqual(oldestPage1.rows.map((r) => r.id), byRank.slice(0, 50).map((r) => r.id));
+        const oldestPage2 = await listAllVendorProducts({ actorRole: 'admin', sort: 'oldest', limit: 50, offset: 50, includeSummary: true });
+        assert.deepEqual(oldestPage2.rows.map((r) => r.id), byRank.slice(50).map((r) => r.id));
+        const defaultPage1 = await listAllVendorProducts({ actorRole: 'admin', limit: 50, offset: 0 });
         assert.notDeepEqual(defaultPage1.rows.map((r) => r.id), oldestPage1.rows.map((r) => r.id),
             'the fixture really distinguishes FIFO from created_at order');
         assert.equal(defaultPage1.total, 20, 'the plain count still spans every page');
         assert.equal(defaultPage1.summary, null, 'no summary unless asked');
-        const newestPage1 = await listAllVendorProducts({ actorRole: 'admin', sort: 'newest', limit: 15, offset: 0 });
-        assert.deepEqual(newestPage1.rows.map((r) => r.id), [...byRank].reverse().slice(0, 15).map((r) => r.id));
-        const vendorPage1 = await listAllVendorProducts({ actorRole: 'admin', sort: 'vendor', limit: 15, offset: 0 });
+        const newestPage1 = await listAllVendorProducts({ actorRole: 'admin', sort: 'newest', limit: 50, offset: 0 });
+        assert.deepEqual(newestPage1.rows.map((r) => r.id), [...byRank].reverse().slice(0, 50).map((r) => r.id));
+        const vendorPage1 = await listAllVendorProducts({ actorRole: 'admin', sort: 'vendor', limit: 50, offset: 0 });
         const alpha = submitted.filter((r) => r.vendor_id === 7).map((r) => r.id).sort((a, b) => a - b);
         const beta = submitted.filter((r) => r.vendor_id === 8).map((r) => r.id).sort((a, b) => a - b);
-        assert.deepEqual(vendorPage1.rows.map((r) => r.id), [...alpha, ...beta].slice(0, 15));
-        const piecesPage2 = await listAllVendorProducts({ actorRole: 'admin', sort: 'pieces', limit: 15, offset: 15 });
+        assert.deepEqual(vendorPage1.rows.map((r) => r.id), [...alpha, ...beta].slice(0, 50));
+        const piecesPage2 = await listAllVendorProducts({ actorRole: 'admin', sort: 'pieces', limit: 50, offset: 50 });
         assert.equal(piecesPage2.rows.at(-1).stock_pcs, null, 'unknown availability sorts last');
 
         const { summary } = oldestPage1;

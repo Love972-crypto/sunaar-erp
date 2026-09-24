@@ -1,21 +1,21 @@
-/* W10-04 — owner decision OQ-16 (warn-only target and incentive input rules).
+﻿/* W10-04 â€” owner decision OQ-16 (warn-only target and incentive input rules).
 
    What the pages now promise before a save, proven against the real schema:
-     • Set RSO Targets: a saved target the admin blanks is sent as
+     â€¢ Set RSO Targets: a saved target the admin blanks is sent as
        {head_slug, clear: true}; that (month, RSO, head) row is deleted in the
        same locked, audited transaction, only for RSOs in the caller's scope.
        It does not come back on reload, and the payout reads it as a blank
        target counted as 0 (target_blank). A head a row simply does not name
        (the Excel import) is left as saved.
-     • Set Showroom Targets: blanking a Sale or Kitty target while the
+     â€¢ Set Showroom Targets: blanking a Sale or Kitty target while the
        showroom keeps other targets deletes just that target, and the staff
        payout reads it as a blank target counted as 0.
-     • Negative RSO incentive values and scoring weightages that do not total
+     â€¢ Negative RSO incentive values and scoring weightages that do not total
        100 are saved exactly as typed (warn, never block).
-     • Live payouts carry computed_at; both target templates open with the
+     â€¢ Live payouts carry computed_at; both target templates open with the
        shared 'Report info' sheet and the import still reads the data sheet
        (and an older single-sheet file); the special-tag "Download current"
-       file, with its report block and ="…" tag IDs, re-imports.
+       file, with its report block and ="â€¦" tag IDs, re-imports.
 
    Runs only against a newly created empty loopback database named by
    TARGETS_INPUT_RULES_TEST_URL (DB_* must point at the same database). */
@@ -59,7 +59,7 @@ const schemeEvents = (month) => snapshot(`SELECT e.before_state, e.after_state F
      WHERE e.entity_type = 'target_scheme' AND s.period_month = $1::date ORDER BY e.id`, [`${month}-01`]);
 
 /** Run fn with the application pool answering every query over a schema this
- *  fixture does not create (sales, payments, crm …) with no rows: the payout
+ *  fixture does not create (sales, payments, crm â€¦) with no rows: the payout
  *  engine then reads the REAL target rows and computes on zero sales. A query
  *  that reads only schemas the fixture has (targets, hr, core, kitty) must
  *  reach the database. */
@@ -91,7 +91,7 @@ before(async () => {
         await pool.query(statement[0]);
     }
     await pool.query(`ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS active_since date;
-        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
+        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
     await pool.query(await fs.readFile(new URL('../db/targets-schema.sql', import.meta.url), 'utf8'));
     await pool.query(await fs.readFile(new URL('../db/kitty-schema.sql', import.meta.url), 'utf8'));
     await pool.query('CREATE SCHEMA IF NOT EXISTS audit');
@@ -228,7 +228,7 @@ test('PG: blanking a showroom Sale or Kitty target while others stay deletes jus
     assert.deepEqual((await storeTargets(month)).map((r) => [r.branch_id, r.head_slug, r.param]),
         [[1, 'diamond', 9], [1, 'kitty', 5000], [2, 'sale', 300000]]);
     const store = await getStoreTargets({ month, user: admin });
-    assert.equal(store.rows.find((r) => r.branch_id === 1 && r.head_slug === 'diamond').resolved_value * 1, 0, 'a % tier resolves to ₹0 once the sale target is blank');
+    assert.equal(store.rows.find((r) => r.branch_id === 1 && r.head_slug === 'diamond').resolved_value * 1, 0, 'a % tier resolves to â‚¹0 once the sale target is blank');
 
     await pool.query(`INSERT INTO hr.employees (emp_code, full_name, email, password_hash, role, branch_id) VALUES
         ('901', 'Synthetic SM one', 'sm1@example.invalid', 'x', 'manager', 1), ('902', 'Synthetic SM two', 'sm2@example.invalid', 'x', 'manager', 2)`);
@@ -286,20 +286,20 @@ test('PG: both target templates open with Report info, and the import reads the 
     const info = Object.fromEntries(XLSX.utils.sheet_to_json(store.Sheets['Report info'], { header: 1 }).slice(1));
     assert.equal(info.Report, 'Showroom targets import template');
     assert.equal(info['Data sheet'], 'Showroom Targets');
-    assert.equal(info.Coverage, '2 active showrooms × 4 heads (8 rows)');
+    assert.equal(info.Coverage, '2 active showrooms Ã— 4 heads (8 rows)');
     const rso = XLSX.read(await buildRsoTemplate({ month, user: admin }), { type: 'buffer' });
     assert.deepEqual(rso.SheetNames, ['Report info', 'RSO Targets']);
 
     const sheet = store.Sheets['Showroom Targets'];
-    XLSX.utils.sheet_add_aoa(sheet, [[250000]], { origin: 'E2' });   // A · Sale
-    XLSX.utils.sheet_add_aoa(sheet, [[9]], { origin: 'E3' });        // A · Diamond %
+    XLSX.utils.sheet_add_aoa(sheet, [[250000]], { origin: 'E2' });   // A Â· Sale
+    XLSX.utils.sheet_add_aoa(sheet, [[9]], { origin: 'E3' });        // A Â· Diamond %
     const imported = await importStoreTemplate({ month, buffer: XLSX.write(store, { type: 'buffer', bookType: 'xlsx' }), user: admin });
     assert.equal(imported.imported, 2);
     assert.deepEqual((await storeTargets(month)).map((r) => [r.branch_id, r.head_slug, r.param]), [[1, 'diamond', 9], [1, 'sale', 250000]]);
 
     const legacy = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(legacy, XLSX.utils.aoa_to_sheet([
-        ['Showroom Code', 'Showroom', 'Head', 'Unit (₹ or %)', 'Value'], ['B', 'Showroom two', 'Kitty', '₹', 5000],
+        ['Showroom Code', 'Showroom', 'Head', 'Unit (â‚¹ or %)', 'Value'], ['B', 'Showroom two', 'Kitty', 'â‚¹', 5000],
     ]), 'Sheet1');
     const older = await importStoreTemplate({ month, buffer: XLSX.write(legacy, { type: 'buffer', bookType: 'xlsx' }), user: admin });
     assert.equal(older.imported, 1);
@@ -307,7 +307,7 @@ test('PG: both target templates open with Report info, and the import reads the 
 });
 
 test('parseSpecialTags re-imports the "Download current" file (report block, text-literal tag IDs, BOM) and skips a Report info sheet', () => {
-    const csv = '\uFEFF# Report,Special tag incentives\n# Month,Sep 2026\n# Rows,2\n\nMain Category,Tag ID,Rate,Type\npjws,"=""00099""",7,%\n,"=""ABC-1""",5000,₹\n';
+    const csv = '\uFEFF# Report,Special tag incentives\n# Month,Sep 2026\n# Rows,2\n\nMain Category,Tag ID,Rate,Type\npjws,"=""00099""",7,%\n,"=""ABC-1""",5000,â‚¹\n';
     assert.deepEqual(parseSpecialTags(Buffer.from(csv, 'utf8')), [
         { main_category: 'pjws', tag_id: '00099', rate: 7, rate_type: 'pct' },
         { main_category: null, tag_id: 'ABC-1', rate: 5000, rate_type: 'flat' },

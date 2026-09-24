@@ -20,7 +20,7 @@ const cats=value=>['gold-plain','diamond-jewellery','pjws','others'].map((slug,i
 const months=Array.from({length:13},(_,i)=>{const month=new Date(Date.UTC(2025,8+i,1)).toISOString().slice(0,7),value=month==='2026-04'?323.706:month==='2026-09'?-200.25:null;
  return {month,value,bills:value==null?null:2,sourceLines:value==null?null:3,pieces:value==null?null:3,avgTicket:value==null?null:value/2,netWeight:value==null?null:5.125,dmdCarat:value==null?null:0,coverage:value!=null,byCategory:cats(value)};}).reverse();
 const trendRange={from:'2025-09-01',to:'2026-09-13'};
-const empty={rows:[],data:[],total:0,pages:0,page:1,perPage:15};
+const empty={rows:[],data:[],total:0,pages:0,page:1,perPage:50};
 const coverage={basis:'observed_records',completeness:'unverified',showrooms:5,observedShowrooms:3,eligibleShowrooms:4,missingShowrooms:1,registeredShowrooms:1,notOpenShowrooms:0};
 let mode='success',delay=0;
 const selected=url=>{const codes=(url.searchParams.get('branchCodes')||'').split(',').filter(Boolean);return codes.length?showrooms.filter(row=>codes.includes(row.code)):showrooms;};
@@ -32,7 +32,7 @@ const branchRows=url=>selected(url).map((row,i)=>{
 });
 const paginate=(rows,url)=>{const q=(url.searchParams.get('q')||'').toLowerCase(),page=Number(url.searchParams.get('page')||1);
  const filtered=q?rows.filter(row=>JSON.stringify(row).toLowerCase().includes(q)):rows;
- return {rows:filtered.slice((page-1)*15,page*15),total:filtered.length,pages:Math.max(1,Math.ceil(filtered.length/15)),page,perPage:15};};
+ return {rows:filtered.slice((page-1)*50,page*50),total:filtered.length,pages:Math.max(1,Math.ceil(filtered.length/50)),page,perPage:50};};
 await assertFixtureServer(base);
 const browser=await chromium.launch({headless:true,channel:'chrome'});
 try{
@@ -66,11 +66,11 @@ try{
    else if(url.pathname==='/api/sales/day')data={selection,date:url.searchParams.get('date'),totals:reportTotals,coverage};
    else if(url.pathname==='/api/sales/branches')data={...paginate(rows,url),selection,metadata};
    else if(['/api/sales/vendors','/api/sales/products'].includes(url.pathname)){
-    const vendor=url.pathname.endsWith('vendors'),list=valid&&mode!=='empty'?Array.from({length:16},(_,i)=>({...totals,key:`${vendor?'vendor':'product'}-${i}`,name:`Synthetic ${vendor?'vendor':'product'} ${i+1}`,value:i===15?null:123.456,pct:i===15?null:6.25})):[];
+    const vendor=url.pathname.endsWith('vendors'),list=valid&&mode!=='empty'?Array.from({length:55},(_,i)=>({...totals,key:`${vendor?'vendor':'product'}-${i}`,name:`Synthetic ${vendor?'vendor':'product'} ${i+1}`,value:i===50?null:123.456,pct:i===50?null:6.25})):[];
     data={...paginate(list,url),selection,metadata};
    }else if(url.pathname==='/api/sales/transactions'){
-    const raw=Array.from({length:16},(_,i)=>({source_row_id:`["2026-09-10","OLD","SAME","T-${i}",${i%2?-1:1}]`,source_code:'OLD',unique_bill_id:'2026/1/SAME',branch_code:'AA',
-      sale_date:'2026-09-10',invno:'SAME',tagid:`T-${i}`,qty:i%2?-1:1,finalsalepricewithtax:i===15?'-9007199254740993.125':i%2?'-123.456':'123.456',nw:'1.125',dmdwt:'0.000',cat:'Rings',rsoname:'Fixture person-42',vendorname:'Synthetic vendor 1',sourcename:'NEW'}));
+    const raw=Array.from({length:55},(_,i)=>({source_row_id:`["2026-09-10","OLD","SAME","T-${i}",${i%2?-1:1}]`,source_code:'OLD',unique_bill_id:'2026/1/SAME',branch_code:'AA',
+      sale_date:'2026-09-10',invno:'SAME',tagid:`T-${i}`,qty:i%2?-1:1,finalsalepricewithtax:i===50?'-9007199254740993.125':i%2?'-123.456':'123.456',nw:'1.125',dmdwt:'0.000',cat:'Rings',rsoname:'Fixture person-42',vendorname:'Synthetic vendor 1',sourcename:'NEW'}));
     data={...paginate(valid?raw:[],url),selection,metadata};
    }else if(url.pathname.startsWith('/api/sales/branch/')){
     const code=url.pathname.split('/').at(-1),showroom=showrooms.find(row=>row.code===code);
@@ -108,12 +108,12 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Expanded body overflow ${width}`);
   for(const name of ['Vendor contribution','Product contribution']){
    await region(name).getByRole('button',{name:'Next page',exact:true}).click();
-   await region(name).getByText(`Synthetic ${name.startsWith('Vendor')?'vendor':'product'} 16`,{exact:true}).filter({visible:true}).waitFor();
+   await region(name).getByText(`Synthetic ${name.startsWith('Vendor')?'vendor':'product'} 51`,{exact:true}).filter({visible:true}).waitFor();
    assert.match(await region(name).innerText(),/No data/);
   }
   await region('Raw sales lines').getByRole('button',{name:'Show raw sales lines',exact:true}).click();
   await region('Raw sales lines').getByText('T-0',{exact:false}).filter({visible:true}).first().waitFor();
-  await region('Raw sales lines').getByRole('button',{name:'Next page',exact:true}).click();await region('Raw sales lines').getByText('T-15',{exact:false}).filter({visible:true}).first().waitFor();
+  await region('Raw sales lines').getByRole('button',{name:'Next page',exact:true}).click();await region('Raw sales lines').getByText('T-50',{exact:false}).filter({visible:true}).first().waitFor();
   assert.equal(await region('Raw sales lines').locator('[title="INR -9007199254740993.125"]').count(),1);
   evidence.rawCount=evidence.requests.filter(row=>row.path==='/api/sales/transactions').length;
   assert.equal(evidence.requests.findLast(row=>row.path==='/api/sales/transactions').query.branchCodes,defaultCodes.join(','));
@@ -148,7 +148,7 @@ try{
  mode='missing';await goto(url(['DD']));await region('Selected category').getByText('No data',{exact:true}).first().waitFor();
  mode='success';delay=1500;await goto(url(['HH']));await region('Selected category').locator('[aria-busy="true"]').first().waitFor();
  await region('Selected category').getByText('10.125',{exact:true}).waitFor();delay=0;
- evidence.checks=['eight-width geometry','source exact/null values','fixed15 entity/raw pagination','null-gap/signed charts','registered/missing/zero roster','keyboard expansion','lazy raw drill','complete scoped CSV','category/showroom/RSO origin navigation','invalid selection','initial error/retry','cached refresh failure','empty contributions','unavailable amounts','loading shell','exact large raw decimal tooltip'];
+ evidence.checks=['eight-width geometry','source exact/null values','fixed50 entity/raw pagination','null-gap/signed charts','registered/missing/zero roster','keyboard expansion','lazy raw drill','complete scoped CSV','category/showroom/RSO origin navigation','invalid selection','initial error/retry','cached refresh failure','empty contributions','unavailable amounts','loading shell','exact large raw decimal tooltip'];
  }
  assert.deepEqual(evidence.errors,[]);evidence.passed=true;await context.close();
 }finally{await browser.close();await fs.writeFile(path.join(output,captureOnly?'sales-category-visual.json':'sales-category-browser.json'),JSON.stringify(evidence,null,2));}

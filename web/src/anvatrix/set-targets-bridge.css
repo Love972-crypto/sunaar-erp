@@ -1,0 +1,103 @@
+/* Set showroom targets — bare Surface has no page gap; do not edit
+   targets-bridge.css (payout / achievement). Page-scoped rhythm only. */
+.set-showroom-targets {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.set-showroom-targets > .ax-section {
+    margin-top: 0;
+}
+
+/* Editor section body — banners / list / notes miss the page gap. */
+#tgx-store-targets.ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Set RSO targets — .tgx already supplies the page gap; .ax-section’s
+   default margin-top stacked on it. Nested list / notes miss that gap. */
+.ax-section#tgx-rso-targets {
+    margin-top: 0;
+}
+
+#tgx-rso-targets.ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Kitty Schemes — same .tgx + section margin stack; cut-off grid / sync
+   list and muted hints sit flush inside the section bodies. */
+.ax-section#tgx-kitty-cutoffs,
+.ax-section#tgx-kitty-sync {
+    margin-top: 0;
+}
+
+#tgx-kitty-cutoffs.ax-section-body,
+#tgx-kitty-sync.ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Set RSO Incentive — form already has a page gap; section default
+   margin stacked inside AsyncContentRegion (siblings are a fragment). */
+.rso-incentive-editor .ax-section {
+    margin-top: 0;
+}
+
+.rso-incentive-editor .async-content-region:not(.rso-incentive-state) {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Set Staff Incentive — .tgx + .tva-tabpanel already gap; tabs margin and
+   section default margin stacked on those gaps. Grid / hint miss body gap. */
+.tgx:has(#staff-panel) > .tva-tabs {
+    margin-block: 0;
+}
+
+#staff-panel > .ax-section {
+    margin-top: 0;
+}
+
+#tgx-staff-slabs.ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Set Scoring — same tab / tabpanel / multi-section stack as Staff Incentive. */
+.tgx:has(#scoring-panel) > .tva-tabs {
+    margin-block: 0;
+}
+
+#scoring-panel > .ax-section {
+    margin-top: 0;
+}
+
+#tgx-score-showrooms.ax-section-body,
+#tgx-score-s1.ax-section-body,
+#tgx-score-s2.ax-section-body,
+#tgx-score-manual.ax-section-body,
+#tgx-score-slabs.ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* Sales Incentive (RSO payout) — .tgx / .tva-tabpanel already gap;
+   tabs margin and section default margin stack on those gaps.
+   Locked: do not edit RsoIncentivePayout.jsx or targets-bridge.css. */
+.tgx--payout > .tva-tabs {
+    margin-block: 0;
+}
+
+.tgx--payout .tva-tabpanel > .ax-section {
+    margin-top: 0;
+}

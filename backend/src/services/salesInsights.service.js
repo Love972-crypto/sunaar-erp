@@ -1,4 +1,8 @@
-import { normalizeReportingBranches, reportingSelection } from './reportingScope.service.js';
+import { normalizeReportingBranches, reportingSelection as reportingSelectionAll } from './reportingScope.service.js';
+
+/* Sales expected-sets are selling showrooms only. Warehouses stay on stock. */
+const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
+    reportingSelectionAll(user, branchCode, branchCodes, { ...opts, sellingOnly: true });
 import { dateOnly } from '../utils/dateOnly.js';
 import { reportingDateRange, reportingMonthContext, reportingComparisonWindow, reportingDefaultFtdDate, reportingFtdWindow, REPORTING_COMPARISON_RULE } from '../utils/reportingDates.js';
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
@@ -162,6 +166,7 @@ const buildWhere = (user, from, to, cat = null, branchId = undefined) => {
  * date on every fact scan. Unknown/mixed-disallowed selections fail closed. */
 const REPORT_ROSTER_PREDICATE = `EXISTS (SELECT 1 FROM core.v_active_branches reporting_branch
     WHERE reporting_branch.id = _branch_id AND reporting_branch.is_active = TRUE
+      AND reporting_branch.sells = TRUE
       AND reporting_branch.active_since IS NOT NULL AND sale_date >= reporting_branch.active_since)`;
 const reportingWhere = (user, from, to, cat, selection) => {
     const where = buildWhere(user, from, to, cat);
@@ -2947,6 +2952,7 @@ export const showroomsByRange = async ({
                 SELECT b.id, b.code, b.name, b.active_since
                   FROM core.v_active_branches b
                  WHERE b.is_active = TRUE
+                   AND b.sells = TRUE
                    AND ($3::int[] IS NULL OR b.id = ANY($3::int[]))
             ), scoped_sales AS (
                 SELECT ss.*

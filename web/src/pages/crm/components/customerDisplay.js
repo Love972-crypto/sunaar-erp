@@ -14,20 +14,21 @@ const istParts = new Intl.DateTimeFormat('en-IN', {
 });
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})/;
 const present = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
-export const customerMoney = (value) => present(value) ? compactMoney.format(Number(value)) : '—';
+export const customerMoney = (value) => present(value) ? compactMoney.format(Number(value)) : 'Unavailable';
 export const customerMoneyFull = (value) => present(value) ? exactMoney.format(Number(value)) : 'Unavailable';
 /* D-Customer-360-profile-web-7: the canvas prints money as full
    Indian-grouped rupees ("₹3,24,300"), a negative amount with a leading
-   minus sign ("−₹18,500") and zero as "₹0" (never "−₹0"). Missing stays "—":
-   fullRs(null) alone would print ₹0. Paise are rounded for display; the
-   exact figure stays in customerMoneyFull (the tooltip). */
+   minus sign ("−₹18,500") and zero as "₹0" (never "−₹0"). Missing is
+   "Unavailable" (same word as customerMoneyFull); fullRs(null) alone would
+   print ₹0. Paise are rounded for display; the exact figure stays in
+   customerMoneyFull (the tooltip). Dates and names still use "—". */
 export const customerMoneyExact = (value) => {
-    if (!present(value)) return '—';
+    if (!present(value)) return 'Unavailable';
     const amount = Math.round(Number(value));
     if (amount === 0) return fullRs(0);
     return amount < 0 ? `−${fullRs(Math.abs(amount))}` : fullRs(amount);
 };
-export const customerCount = (value) => present(value) ? countFormat.format(Number(value)) : '—';
+export const customerCount = (value) => present(value) ? countFormat.format(Number(value)) : 'Unavailable';
 /* The IST calendar day and HH:mm of an instant, or null when unreadable. */
 const istDayTime = (value) => {
     if (value === null || value === undefined || value === '') return null;

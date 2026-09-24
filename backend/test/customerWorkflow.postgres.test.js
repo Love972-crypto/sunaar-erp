@@ -1,4 +1,4 @@
-import test, { after } from 'node:test';
+﻿import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/db.js';
@@ -90,7 +90,7 @@ const w5Shape = async (db) => (await db.query(`SELECT table_name, column_name, i
    (2026_08_19_branch_roster.sql), so every roster read must add it. */
 const FIXTURE = `CREATE SCHEMA core; CREATE SCHEMA hr; CREATE SCHEMA crm; CREATE SCHEMA kitty; CREATE SCHEMA payments;
     CREATE TABLE core.branches(id INTEGER PRIMARY KEY, code TEXT, name TEXT, city TEXT, is_active BOOLEAN NOT NULL DEFAULT TRUE, opened_on DATE);
-    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since FROM core.branches b;
+    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.opened_on AS active_since, TRUE AS sells FROM core.branches b;
     CREATE TABLE hr.employees(id INTEGER PRIMARY KEY,full_name TEXT,emp_code TEXT,is_active BOOLEAN,role TEXT,branch_id INTEGER,branch_ids INTEGER[]);
     CREATE TABLE crm.customers(id BIGINT PRIMARY KEY,branch_id INTEGER,cust_id TEXT,unique_customer_id TEXT,name TEXT,mobile TEXT,rso_emp_code INTEGER,
         rso_name TEXT, birthday DATE, anniversary DATE, corrected_birthday DATE, corrected_anniversary DATE, last_synced_at TIMESTAMPTZ DEFAULT NOW(),
@@ -390,7 +390,7 @@ test('disposable PostgreSQL proves migration replay, request deduplication, vers
         assert.deepEqual((await db.query(`SELECT event_type FROM crm.customer_activity_events
             WHERE request_key LIKE 'postgres-reassign-0004%' ORDER BY id`)).rows.map((row) => row.event_type), ['task_claim_takeover', 'task_assign']);
 
-        /* ─── W5-01 ─────────────────────────────────────────────────────── */
+        /* â”€â”€â”€ W5-01 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
         await db.query(`INSERT INTO payments.bill_facts VALUES
                 ('2026/7/000001','7/0012',7,'000001','2026-08-09',150,25,FALSE,'7/0012'),
                 ('2026/9/000003','9/0012',9,'000003','2026-03-03',999,0,FALSE,'9/0012');

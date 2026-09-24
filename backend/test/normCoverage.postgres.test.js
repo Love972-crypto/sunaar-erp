@@ -1,4 +1,4 @@
-/* W5-04: norm coverage (RCPT-05), grid capacity rows and above-norm exposure
+﻿/* W5-04: norm coverage (RCPT-05), grid capacity rows and above-norm exposure
  * (STOCK-13).
  *
  * The first tests need no database: route guards and input refusals that
@@ -78,7 +78,7 @@ test('norm coverage refuses roles, foreign showrooms and bad filters before read
 const FIXTURE_DDL = `CREATE SCHEMA core; CREATE SCHEMA inventory; CREATE SCHEMA vendors; CREATE SCHEMA audit; CREATE SCHEMA sales;
     CREATE TABLE core.branches(id integer PRIMARY KEY, code text NOT NULL, name text, city text, is_active boolean NOT NULL DEFAULT TRUE,
         opened_on date, active_since date);
-    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since FROM core.branches b; -- production shape: no WHERE
+    CREATE VIEW core.v_active_branches AS SELECT b.id, b.code, b.name, b.city, b.is_active, b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE
     CREATE TABLE inventory.stock_snapshots(id bigserial PRIMARY KEY, snapshot_date date NOT NULL, source text, created_at timestamptz NOT NULL DEFAULT NOW(),
         _tag_id text, _branch_code text, _branch_id integer, _category text, _main_category text, "Product" text, "MFG_Type" text, "NW" text, "Carat" text);
     CREATE TABLE inventory.stock_norm_products(id integer PRIMARY KEY, main_category varchar(40) NOT NULL, name varchar(120) NOT NULL,
@@ -287,8 +287,8 @@ test('owned PostgreSQL: norm coverage, grid capacity rows and above-norm exposur
         await t.test('rows cover trading active showrooms only, totals match across pages and filters narrow them', async () => {
             const first = await getNormCoverage({ main_category: 'gold-plain' }, ADMIN);
             const second = await getNormCoverage({ main_category: 'gold-plain', page: '2' }, ADMIN);
-            assert.equal(first.total, 20, 'A and B × 10 active product slabs; N18, OLD, RETIRED, MFG types and diamond are not rows');
-            assert.deepEqual([first.perPage, first.pages, first.rows.length, second.rows.length], [15, 2, 15, 5]);
+            assert.equal(first.total, 20, 'A and B Ã— 10 active product slabs; N18, OLD, RETIRED, MFG types and diamond are not rows');
+            assert.deepEqual([first.perPage, first.pages, first.rows.length, second.rows.length], [50, 1, 20, 0]);
             assert.deepEqual(second.rows.map((row) => row._key), ['2:21', '2:22', '2:23', '2:24', '2:61']);
             assert.deepEqual(first.totals, second.totals, 'totals cover every filtered row on every page');
             assert.deepEqual(first.totals.by_health, { ready: 3, blocked: 1, stale: 1, unreviewed: 1, norm_missing: 13, norm_zero: 1 });
@@ -350,16 +350,16 @@ test('owned PostgreSQL: norm coverage, grid capacity rows and above-norm exposur
             assert.equal(unreviewed[col('Incoming PCS')], undefined, 'unknown incoming is a blank cell');
             assert.equal(unreviewed[col('Verified Stock PCS')], undefined);
             const ready = details.find((row) => row[col('Branch ID')] === 1 && row[col('Slab ID')] === 12);
-            assert.equal(ready[col('Physical Gap PCS (norm − stock)')], 30);
-            assert.equal(ready[col('Orderable Allowance PCS (norm − stock − incoming)')], 10);
+            assert.equal(ready[col('Physical Gap PCS (norm âˆ’ stock)')], 30);
+            assert.equal(ready[col('Orderable Allowance PCS (norm âˆ’ stock âˆ’ incoming)')], 10);
             const summary = new Map(XLSX.utils.sheet_to_json(workbook.Sheets.Summary, { header: 1, raw: true }).map((row) => [row[0], row.slice(1)]));
             assert.equal(summary.get('Rows')[0], api.totals.rows);
             assert.equal(summary.get('Open For Ordering')[0], api.totals.open_for_ordering);
-            assert.deepEqual(summary.get('Physical Gap PCS (norm − stock)'), [52, 16]);
+            assert.deepEqual(summary.get('Physical Gap PCS (norm âˆ’ stock)'), [52, 16]);
             /* CLEANUP-R2-G5-FU3: the Summary sheet is measures only. Everything
-               Report info already carries — the generated instant, the business
+               Report info already carries â€” the generated instant, the business
                date, the category, the unit, every filter and the two meaning
-               lines — was removed from it, exactly as W5-04 / W7-04 did on the
+               lines â€” was removed from it, exactly as W5-04 / W7-04 did on the
                shortage and overage exports. Report info keeps every one of them,
                which the block above already asserts. */
             for (const label of ['Generated At', 'Business Date', 'Main Category', 'Unit', 'Showroom Filter',
@@ -373,7 +373,7 @@ test('owned PostgreSQL: norm coverage, grid capacity rows and above-norm exposur
             assert.deepEqual(scopedBook.SheetNames, ['Report info', 'Summary', 'Norm Coverage']);
             const scopedInfo = new Map(XLSX.utils.sheet_to_json(scopedBook.Sheets['Report info'], { header: 1, raw: true }));
             assert.equal(scopedInfo.get('Access scope'), 'Your showrooms only (1 assigned)');
-            assert.equal(scopedInfo.get('Filter: Showrooms'), 'B · Beta');
+            assert.equal(scopedInfo.get('Filter: Showrooms'), 'B Â· Beta');
             assert.equal(scopedInfo.get('Filter: Norm product'), 'CHAIN (2)');
             assert.equal(scopedInfo.get('Filter: Data health'), 'unreviewed');
             assert.equal(scopedInfo.get('Rows exported'), String(scoped.data.total));
@@ -444,9 +444,9 @@ test('owned PostgreSQL: norm coverage, grid capacity rows and above-norm exposur
             /* W5-04 / W7-04: the physical-gap meaning moved from the Summary sheet to Report info. */
             assert.equal(belowSummary.has('Shortage PCS Meaning'), false);
             const belowInfo = new Map(XLSX.utils.sheet_to_json(belowBook.Sheets['Report info'], { header: 1, raw: true }));
-            assert.match(belowInfo.get('Physical gap meaning'), /^Norm − stock\. Not an orderable quantity/);
+            assert.match(belowInfo.get('Physical gap meaning'), /^Norm âˆ’ stock\. Not an orderable quantity/);
             assert.equal(above.commitmentsIncluded, true, 'today\'s report adds current orders');
-            assert.equal(summary.get('Incoming Pieces Included'), "Yes — current open orders, added to today's stock");
+            assert.equal(summary.get('Incoming Pieces Included'), "Yes â€” current open orders, added to today's stock");
         });
 
         await t.test('above-norm exposure adds current orders only to today\'s stock, never to an earlier date', async () => {
@@ -472,8 +472,8 @@ test('owned PostgreSQL: norm coverage, grid capacity rows and above-norm exposur
             const { buffer } = await buildProductNormOveragesXlsx({ user: ADMIN, cat: 'gold-plain', date: YESTERDAY });
             const workbook = XLSX.read(buffer, { type: 'buffer' });
             const summary = new Map(XLSX.utils.sheet_to_json(workbook.Sheets.Summary, { header: 1, raw: true }));
-            assert.match(summary.get('Incoming Pieces Included'), /^No — incoming pieces are current open orders/);
-            assert.match(summary.get('Exposure Meaning'), /Difference PCS \(stock − norm\) is negative/);
+            assert.match(summary.get('Incoming Pieces Included'), /^No â€” incoming pieces are current open orders/);
+            assert.match(summary.get('Exposure Meaning'), /Difference PCS \(stock âˆ’ norm\) is negative/);
             const details = XLSX.utils.sheet_to_json(workbook.Sheets['Above Norm'], { header: 1, raw: true });
             assert.deepEqual(details.slice(1).map((row) => [row[details[0].indexOf('Slab ID')], row[details[0].indexOf('Commitments Unknown')]]), [[15, 'Yes']]);
         });
@@ -496,7 +496,7 @@ test('owned PostgreSQL: norm coverage, grid capacity rows and above-norm exposur
                 const interim = report.coverage_warnings.find((warning) => warning.code === 'STOCK_SOURCE_INTERIM');
                 assert.ok(interim, `STOCK_SOURCE_INTERIM is listed: ${codes.join(', ')}`);
                 assert.deepEqual(interim.branch_ids, [2]);
-                assert.equal(interim.message, "B · Beta orders on interim completeness: today's stock fetch returned its rows, but no source manifest verifies them.");
+                assert.equal(interim.message, "B Â· Beta orders on interim completeness: today's stock fetch returned its rows, but no source manifest verifies them.");
                 assert.deepEqual(codes, ['BRANCH_NOT_TRADING', 'STOCK_SOURCE_INTERIM']);
                 assert.equal(byKey(report).get('2:12').source_coverage_state, 'interim');
                 assert.equal(byKey(report).get('1:12').source_coverage_state, 'complete', 'a verified showroom keeps its own state');

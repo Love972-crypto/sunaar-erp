@@ -60,7 +60,7 @@ const deferred = () => {
 
 /* ── Synthetic data ──────────────────────────────────────────────────── */
 
-const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 15, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
+const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 50, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 50 } };
 const SHOWROOMS = [
     { branch_id: 901, showroom_code: 'QA1', showroom_name: 'Synthetic One' },
     { branch_id: 902, showroom_code: 'QA2', showroom_name: 'Synthetic Two' },
@@ -77,7 +77,7 @@ const day = (i) => `2026-09-${String(1 + (i % 14)).padStart(2, '0')}`;
 const ROSTER_ONLY = { branch_id: 903, showroom_code: 'QA3', showroom_name: 'Synthetic Three' };
 const ROSTER = [...SHOWROOMS, ROSTER_ONLY];
 
-const refRows = Array.from({ length: 20 }, (_, i) => {
+const refRows = Array.from({ length: 55 }, (_, i) => {
     const shop = SHOWROOMS[i % 2];
     const rso = RSOS[i % 3];
     return {
@@ -119,7 +119,7 @@ const formOptions = {
 };
 
 const LONG_COMMENT = `${'Synthetic review comment written long on purpose so the register clamps it while the details panel shows every word. '.repeat(3).trim()} END-OF-COMMENT`;
-const revRows = Array.from({ length: 18 }, (_, i) => {
+const revRows = Array.from({ length: 55 }, (_, i) => {
     const shop = SHOWROOMS[i % 2];
     const mapped = i % 3 === 1;
     return {
@@ -157,7 +157,7 @@ const unassignedSummary = {
 
 const pageOf = (rows, url) => {
     const pageNo = Math.max(1, Number(url.searchParams.get('page')) || 1);
-    const perPage = Math.max(1, Number(url.searchParams.get('perPage')) || 15);
+    const perPage = Math.max(1, Number(url.searchParams.get('perPage')) || 50);
     const start = (pageNo - 1) * perPage;
     return { range: {}, page: pageNo, perPage, total: rows.length, pages: Math.max(1, Math.ceil(rows.length / perPage)), rows: rows.slice(start, start + perPage) };
 };
@@ -510,7 +510,7 @@ try {
     await page.goto(`${base}/customer-references`);
     const refCards = page.locator('section.cref-register .app-data-table__mobile .mobile-data-card:not(.app-data-table__mobile-skeleton)');
     await refCards.first().waitFor();
-    assert.equal(await refCards.count(), 15);
+    assert.equal(await refCards.count(), 50);
     const refCardTexts = await refCards.allInnerTexts();
     refCardTexts.forEach((text, index) => assert.match(text, /\d{2}-Sep-2026/, `reference card ${index} has no date`));
     await noOverflow('references 360');
@@ -567,7 +567,7 @@ try {
     await maskedCell.waitFor();
     assert.equal(await maskedCell.getAttribute('title'), 'Mobile masked for your role');
     assert.match(await maskedCell.innerText(), /\*{6}3000[\s\S]*Masked/i);
-    assert.equal(await rsoRegister.locator('tbody .cref-masked-mobile').count(), 15, 'every masked row carries the label');
+    assert.equal(await rsoRegister.locator('tbody .cref-masked-mobile').count(), 50, 'every masked row carries the label');
     await page.getByText('Mobile numbers are masked for your role. To find a customer by mobile, search the full 10-digit number.').waitFor();
     assert.equal(await page.locator('.crx-register-filters .app-filter-bar__desktop input[placeholder*="full 10-digit mobile"]').count(), 1, 'search placeholder names the full-number rule');
     assert.ok(!(await page.locator('body').innerText()).includes('9876543000'), 'a masked viewer must never see the full number');
@@ -718,7 +718,7 @@ try {
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await revCards.first().waitFor();
-    assert.equal(await revCards.count(), 15);
+    assert.equal(await revCards.count(), 50);
     (await revCards.allInnerTexts()).forEach((text, index) => assert.match(text, /\d{2}-Sep-2026/, `review card ${index} has no date`));
     await page.getByRole('button', { name: 'Show Synthetic Reviewer 1 review' }).click();
     const detail = page.getByRole('region', { name: 'Synthetic Reviewer 1 review details' });

@@ -1,0 +1,421 @@
+/* PageContainer owns the page padding; this page adds none of its own. */
+.wab-page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+    font-family: var(--font-sans);
+}
+
+/* .ax-section's default margin-top would stack on the page gap. */
+.wab-page > .ax-section {
+    margin-top: 0;
+}
+
+/* Groups cache — toolbar / notices / list sit in a block section body. */
+#whatsapp-groups-cache.ax-section-body {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.wab-page-state {
+    min-height: calc(var(--touch-target-min) * 5);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-4);
+    padding: var(--space-8);
+    text-align: center;
+    color: var(--ink-muted);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+}
+
+.wab-page-state strong {
+    color: var(--ink);
+    font-size: var(--fs-section-title);
+    font-weight: var(--fw-section-title);
+}
+
+.wab-page-state p {
+    margin: 0;
+    font-size: var(--fs-body-sm);
+}
+
+/* Flat data panels: border and a restrained shadow only, no frosted
+   backdrop-filter (that belongs to overlays, not to content panels). */
+.wab-scope,
+.wab-summary {
+    background: linear-gradient(180deg, var(--surface), var(--surface));
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow-card);
+}
+
+.wab-scope {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-4);
+}
+
+.wab-scope__icon {
+    width: var(--touch-target-min);
+    height: var(--touch-target-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    color: var(--brand-ink);
+    background: var(--brand-soft);
+    border-radius: var(--radius-md);
+}
+
+.wab-scope strong {
+    display: block;
+    color: var(--ink);
+    font-size: var(--fs-body);
+    font-weight: var(--fw-section-title);
+}
+
+.wab-scope p {
+    margin: var(--space-1) 0 0;
+    color: var(--ink-muted);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+.wab-summary {
+    position: relative;
+    display: grid;
+    gap: var(--space-5);
+    padding: var(--space-5);
+}
+
+.wab-eyebrow {
+    display: block;
+    margin-bottom: var(--space-2);
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+}
+
+
+.wab-summary__facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-card-min)), 1fr));
+    gap: var(--space-3);
+    margin: 0;
+}
+
+.wab-summary__facts div {
+    min-width: 0;
+    padding: var(--space-3);
+    background: var(--surface-2);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+}
+
+.wab-summary__facts dt,
+.wab-summary__facts dd {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wab-summary__facts dt {
+    color: var(--ink-muted);
+    font-size: var(--fs-label);
+    font-weight: var(--fw-label);
+    letter-spacing: var(--ls-label);
+    text-transform: uppercase;
+}
+
+.wab-summary__facts dd {
+    margin: var(--space-1) 0 0;
+    color: var(--ink);
+    font-size: var(--fs-body-sm);
+    font-weight: var(--fw-label);
+}
+
+.wab-refreshing {
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+}
+
+/* Failed background status refresh — the loaded facts stay, with the time
+   they were last confirmed. */
+.wab-stale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    color: var(--warning);
+    background: var(--warning-soft);
+    border: var(--app-border-width) solid var(--warning);
+    border-radius: var(--radius-md);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+/* Persistent save / validate / subscribe / refresh failure, focused when it
+   appears so the reason is never missed. */
+.wab-failure {
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    color: var(--danger);
+    background: var(--danger-soft);
+    border: var(--app-border-width) solid var(--danger);
+    border-radius: var(--radius-md);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+.wab-failure:focus-visible {
+    outline: calc(var(--app-border-width) * 2) solid var(--brand);
+    outline-offset: var(--space-1);
+}
+
+/* First-load placeholder in the shape of the loaded page: scope notice,
+   four summary facts, eight credential fields. */
+.wab-skeleton {
+    display: grid;
+    gap: var(--section-gap);
+}
+
+.wab-skeleton__summary,
+.wab-skeleton__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-card-min)), 1fr));
+    gap: var(--space-4);
+}
+
+.wab-skeleton__scope,
+.wab-skeleton__fact,
+.wab-skeleton__field {
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+    background: linear-gradient(90deg, var(--surface-sunken), var(--surface), var(--surface-sunken));
+    background-size: 200% 100%;
+    animation: entity-skeleton-shimmer 1500ms infinite linear;
+}
+
+.wab-skeleton__scope {
+    min-height: calc(var(--touch-target-min) * 2);
+}
+
+.wab-skeleton__fact {
+    min-height: calc(var(--touch-target-min) * 1.5);
+}
+
+.wab-skeleton__field {
+    min-height: var(--touch-target-min);
+    border-radius: var(--radius-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wab-skeleton__scope,
+    .wab-skeleton__fact,
+    .wab-skeleton__field {
+        animation: none;
+    }
+}
+
+.wab-form,
+.wab-webhook,
+.wab-lookup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+}
+
+.wab-form__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--cols-card-min)), 1fr));
+    gap: var(--space-4);
+    align-items: start;
+}
+
+.wab-security-note,
+.wab-inline-state {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+.wab-security-note {
+    color: var(--brand-ink);
+    background: var(--brand-soft);
+}
+
+.wab-security-note svg {
+    flex: 0 0 auto;
+    margin-top: var(--space-1);
+}
+
+.wab-inline-state.is-warning {
+    color: var(--warning);
+    background: var(--warning-soft);
+    border-color: var(--warning);
+}
+
+.wab-inline-state.is-muted {
+    color: var(--ink-muted);
+    background: var(--surface-2);
+}
+
+.wab-actions,
+.wab-copy-row,
+.wab-lookup__form,
+.wab-groups-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+}
+
+.wab-actions .app-button,
+.wab-copy-row .app-button,
+.wab-lookup__form .app-button,
+.wab-groups-toolbar .app-button {
+    min-height: var(--touch-target-min);
+}
+
+.wab-action-hint {
+    align-self: center;
+    color: var(--ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.wab-steps {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding-left: var(--space-6);
+    color: var(--ink-muted);
+    font-size: var(--fs-body-sm);
+    line-height: var(--lh-body);
+}
+
+.wab-steps li::marker {
+    color: var(--accent);
+    font-weight: var(--fw-section-title);
+}
+
+.wab-copy-row__input,
+.wab-lookup__input {
+    flex: 1 1 var(--container-form);
+    min-width: 0;
+}
+
+.wab-lookup-result {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--r-card);
+}
+
+.wab-lookup-result.is-complete {
+    color: var(--success);
+    background: var(--success-soft);
+    border-color: var(--chart-6);
+}
+
+.wab-lookup-result.is-inconclusive {
+    color: var(--warning);
+    background: var(--warning-soft);
+    border-color: var(--warning);
+}
+
+.wab-lookup-result__head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.wab-lookup-result__head strong {
+    font-weight: var(--fw-section-title);
+}
+
+.wab-lookup-result__head span,
+.wab-lookup-result p {
+    font-size: var(--fs-caption);
+}
+
+.wab-lookup-result p {
+    margin: 0;
+}
+
+.wab-match-list {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-0);
+    list-style: none;
+}
+
+.wab-match-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    color: var(--ink);
+    background: var(--surface);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+}
+
+.wab-match-list li > span:first-child,
+.wab-group-name {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.wab-match-list small,
+.wab-group-name small {
+    max-width: var(--container-readable);
+    overflow: hidden;
+    color: var(--ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-label);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wab-groups-toolbar {
+    justify-content: space-between;
+    margin-bottom: 0;
+}
+
+.wab-groups-toolbar .app-searchbar {
+    flex: 1 1 var(--container-form);
+    max-width: var(--container-readable);
+}
+
+
+.wab-page .app-data-table {
+    min-width: 0;
+}
+
+.wab-page .app-data-table__table td {
+    vertical-align: middle;
+}

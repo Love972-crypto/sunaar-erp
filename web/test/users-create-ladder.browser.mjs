@@ -65,9 +65,9 @@ const BRANCHES = { 7: branch(7, 'TEST', 'Trading showroom'), 8: branch(8, 'TEST8
 /* Each account's own showrooms, as GET /org/branches/lookup already scopes
    them server-side for every role below admin (org.controller.lookupBranches). */
 const ACTORS = {
-    branch_manager: { user: { id: 901, role: 'branch_manager', account_type: 'employee', full_name: 'QA Branch Manager', emp_code: 'QABM01', branch_ids: [7, 8] }, roster: [BRANCHES[7], BRANCHES[8]], offered: ['Manager', 'Floor Manager', 'User'] },
-    manager:        { user: { id: 902, role: 'manager', account_type: 'employee', full_name: 'QA Manager', emp_code: 'QAMG01', branch_ids: [7] }, roster: [BRANCHES[7]], offered: ['Floor Manager', 'User'] },
-    floor_manager:  { user: { id: 903, role: 'floor_manager', account_type: 'employee', full_name: 'QA Floor Manager', emp_code: 'QAFM01', branch_ids: [7] }, roster: [BRANCHES[7]], offered: ['User'] },
+    branch_manager: { user: { id: 901, role: 'branch_manager', account_type: 'employee', full_name: 'QA Branch Manager', emp_code: 'QABM01', branch_ids: [7, 8] }, roster: [BRANCHES[7], BRANCHES[8]], offered: ['Manager', 'Floor Manager', 'User', 'Greeter'] },
+    manager:        { user: { id: 902, role: 'manager', account_type: 'employee', full_name: 'QA Manager', emp_code: 'QAMG01', branch_ids: [7] }, roster: [BRANCHES[7]], offered: ['Floor Manager', 'User', 'Greeter'] },
+    floor_manager:  { user: { id: 903, role: 'floor_manager', account_type: 'employee', full_name: 'QA Floor Manager', emp_code: 'QAFM01', branch_ids: [7] }, roster: [BRANCHES[7]], offered: ['User', 'Greeter'] },
 };
 const RSO = { id: 904, role: 'user', account_type: 'employee', full_name: 'QA RSO', emp_code: 'QARS01', branch_ids: [7] };
 const OWNER = { id: 905, role: 'super_admin', account_type: 'admin', full_name: 'QA Owner', branch_ids: [] };

@@ -1,0 +1,245 @@
+/* --- bridged from pages/floor/floor.css --- */
+.floor-board,
+.floor-mine {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+/* Floor Board / My customer — Banners inside section bodies sit outside the
+   page flex gap, so they sit flush on the next row / field. Do not touch
+   .ax-actionbar. */
+.floor-board .ax-section-body > .ax-banner,
+.floor-mine .ax-section-body > .ax-banner {
+    margin-bottom: var(--space-3);
+}
+
+/* My customer — muted notes in the form section also miss the page gap. */
+.floor-mine .ax-section-body > .floor-note {
+    margin: 0 0 var(--space-3);
+}
+
+/* Floor Report — page has no flex/grid gap; Tools / Banner sit flush on the
+   Stat strip, and Stat sits flush on the records section once inline
+   marginTop crutches are removed. */
+.floor-report {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+/* .ax-section's default margin-top would stack on the page gap. */
+.floor-report > .ax-section {
+    margin-top: 0;
+}
+
+.floor-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+    min-height: var(--touch-target-min);
+}
+
+.floor-row > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.floor-meta,
+.floor-note {
+    color: var(--ink);
+    font-size: var(--fs-body-text);
+    overflow-wrap: anywhere;
+}
+.floor-strip {
+    min-width: 0;
+    max-width: 100%;
+}
+.floor-strip p {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+/* Browser default paragraph margin is not a token. The action stacks notes
+   with the column gap, and a long receiver name wraps inside the phone bar. */
+.floor-action .floor-note,
+.ax-actionbar .floor-note {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Desktop: sticky under the page head. Phone Give uses Shell ax-actionbar. */
+.floor-action {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: var(--app-border-width) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+}
+
+/* Column stack inside Shell's phone ax-actionbar (row by default). */
+.ax-actionbar .floor-give {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+    max-height: 40dvh;
+    overflow: hidden;
+}
+
+.ax-actionbar .floor-give-notes {
+    overflow: auto;
+    min-height: 0;
+}
+
+.floor-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* Phone: the shell action bar holds Give. It is a full-width column so the
+   button fills the thumb zone, and every floor control stays a 44px target. */
+@media (max-width: 904px) {
+    /* Give sits in the shell bar, under the scrolling list, so the list
+       does not also reserve a bar-sized gap. The shell still marks every
+       phone body as if that bar and the navigation were painted on top of
+       the list. On the floor they are already under it. */
+    .floor-board {
+        padding-bottom: var(--space-4);
+    }
+
+    .ax-screen-body:has(.floor-board),
+    .ax-screen-body:has(.floor-mine) {
+        padding-bottom: var(--space-4);
+    }
+
+    .ax-app > .ax-screen > .ax-actionbar {
+        flex-direction: column;
+        align-items: stretch;
+        align-self: stretch;
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .ax-actionbar .floor-give,
+    .ax-actionbar .floor-give .ax-btn {
+        width: 100%;
+        max-width: none;
+        box-sizing: border-box;
+    }
+
+    .ax-actionbar .floor-give .ax-btn {
+        flex: none;
+        height: var(--control-lg);
+        min-height: var(--touch-target);
+    }
+
+    .ax-actionbar .floor-close {
+        display: flex;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .ax-actionbar .floor-close .ax-btn {
+        width: 100%;
+        max-width: none;
+        flex: none;
+        height: var(--control-lg);
+        min-height: var(--touch-target);
+    }
+
+    .floor-board .ax-btn,
+    .floor-mine .ax-btn,
+    .floor-strip .ax-btn {
+        height: auto;
+        min-width: var(--touch-target);
+        max-width: 100%;
+        min-height: var(--touch-target);
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+
+    .floor-board .ax-field-input:not(textarea),
+    .floor-mine .ax-field-input:not(textarea) {
+        height: var(--control-lg);
+        min-height: var(--touch-target);
+    }
+
+    /* The asked-for list opens in a sheet outside the board. A 32px row is
+       the pointer size; a phone-width window still needs a 44px tap.
+       A long list has to scroll inside the sheet, or the last names sit
+       above the screen and cannot be chosen. */
+    .ax-opt {
+        min-height: var(--touch-target);
+    }
+
+    /* A long name in the phone sheet is a flex item. It has to be allowed
+       to shrink, or the word stays on one line and the row hides the end. */
+    .ax-modal-sheet .ax-opt {
+        min-width: 0;
+        max-width: 100%;
+        height: auto;
+    }
+
+    .ax-modal-sheet .ax-opt > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .ax-modal-sheet {
+        max-height: 85dvh;
+    }
+
+    .ax-modal-sheet .ax-modal-body {
+        overflow: auto;
+        min-height: 0;
+    }
+
+    /* Search and Done stay put. Only the names scroll. */
+    .ax-modal-sheet .ax-modal-body:has(.ax-sheet-pick) {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        flex: 1 1 auto;
+    }
+
+    .ax-sheet-pick {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    .ax-sheet-pick > div:not(.ax-pop-list),
+    .ax-sheet-pick > .ax-pop-foot {
+        flex: none;
+    }
+
+    .ax-modal-sheet .ax-field-input:not(textarea),
+    .ax-modal-sheet .ax-btn {
+        height: var(--control-lg);
+        min-height: var(--touch-target);
+    }
+
+    .ax-modal-sheet .ax-btn {
+        min-width: var(--touch-target);
+    }
+}

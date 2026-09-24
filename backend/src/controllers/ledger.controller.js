@@ -370,8 +370,11 @@ const ledgerCoverage = ({ roster, built, date, branchFilter, today = todayIstYmd
         ...built
             .filter((b) => historical || !isClosedBranch(b))
             .map((b) => ({ _branch_id: b._branch_id, branch_code: b.branch_code, branch_name: b.branch_name,
-                no_data: false, closed: isClosedBranch(b) })),
-        ...everyMissing.map((m) => ({ _branch_id: m.id, branch_code: m.code, branch_name: m.name || '', no_data: true, closed: false })),
+                no_data: false, closed: isClosedBranch(b), sells: b.sells !== false })),
+        ...everyMissing.map((m) => ({
+            _branch_id: m.id, branch_code: m.code, branch_name: m.name || '', no_data: true, closed: false,
+            sells: roster.find((r) => Number(r.id) === Number(m.id))?.sells !== false,
+        })),
     ].sort(byCode);
     return { coverage, branchOptions };
 };
@@ -621,6 +624,7 @@ export const getLedger = async (req, res) => {
                 _branch_id:   entry._branch_id,
                 branch_code:  entry.branch_code,
                 branch_name:  entry.branch_name,
+                sells: roster.find((r) => Number(r.id) === Number(entry._branch_id))?.sells !== false,
                 ...entry.totals,
                 ...sumVerification(cats, verification.available),
                 recon_status: entry.recon_status,
@@ -664,6 +668,7 @@ export const getLedger = async (req, res) => {
                 branch_code: m.code,
                 branch_name: m.name || '',
                 no_data:     true,
+                sells: roster.find((r) => Number(r.id) === Number(m.id))?.sells !== false,
                 categories:  [],
             })),
         ].sort(byCode);

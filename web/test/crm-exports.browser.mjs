@@ -28,7 +28,7 @@ clearStaleFailure(evidence, 'crm-exports-failure.png');
 const report = { fixtureOnly: true, checks: [], pageErrors: [], blockedExternal: [], writes: [], requests: [] };
 
 const user = { id: 999996, role: 'super_admin', account_type: 'admin', full_name: 'W7-05 QA Fixture', branch_ids: [] };
-const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 15, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 15 } };
+const empty = { rows: [], total: 0, pages: 0, page: 1, perPage: 50, data: [], pagination: { total: 0, pages: 0, page: 1, perPage: 50 } };
 
 /* RFC 4180 reader: quoted cells may hold commas, doubled quotes and newlines. */
 const parseCsv = (text) => {
@@ -54,8 +54,8 @@ const splitReport = (csv) => {
     return { meta, header, body };
 };
 
-/* ── Follow-ups: 35 tasks over 3 fixed-15 pages ── */
-const TASKS = 35;
+/* ── Follow-ups: 120 tasks over 3 fixed-50 pages ── */
+const TASKS = 120;
 const task = (n) => ({
     id: String(100 + n), unique_customer_id: `999/${String(n).padStart(5, '0')}`, customer_id: String(n),
     customer_code: n === 1 ? '0012' : String(n).padStart(5, '0'), customer_name: `Synthetic Customer ${n}`,
@@ -68,12 +68,12 @@ const task = (n) => ({
 });
 const followUps = (params) => {
     const page = Number(params.get('page')) || 1;
-    const rows = Array.from({ length: Math.max(0, Math.min(15, TASKS - (page - 1) * 15)) }, (_, i) => task((page - 1) * 15 + i + 1));
-    return { rows, total: TASKS, page, perPage: 15, pages: Math.ceil(TASKS / 15), timezone: 'Asia/Kolkata' };
+    const rows = Array.from({ length: Math.max(0, Math.min(50, TASKS - (page - 1) * 50)) }, (_, i) => task((page - 1) * 50 + i + 1));
+    return { rows, total: TASKS, page, perPage: 50, pages: Math.ceil(TASKS / 50), timezone: 'Asia/Kolkata' };
 };
 
-/* ── Scheme calling: 33 accounts over 3 pages ── */
-const ACCOUNTS = 33;
+/* ── Scheme calling: 120 accounts over 3 pages ── */
+const ACCOUNTS = 120;
 const account = (n) => ({
     task_id: 500 + n, cycle_month: '2026-09', branch_id: 999, showroom_code: 'QA', customer_id: n === 1 ? '0012' : String(n).padStart(5, '0'),
     customer_name: `Synthetic Scheme Customer ${n}`, mobile: '0987654321', scheme_group_id: 'G01', account_number: String(n).padStart(6, '0'),
@@ -85,9 +85,9 @@ const account = (n) => ({
 });
 const schemeList = (params) => {
     const page = Number(params.get('page')) || 1;
-    const rows = Array.from({ length: Math.max(0, Math.min(15, ACCOUNTS - (page - 1) * 15)) }, (_, i) => account((page - 1) * 15 + i + 1));
+    const rows = Array.from({ length: Math.max(0, Math.min(50, ACCOUNTS - (page - 1) * 50)) }, (_, i) => account((page - 1) * 50 + i + 1));
     return {
-        rows, total: ACCOUNTS, page, perPage: 15, pages: Math.ceil(ACCOUNTS / 15), cycleMonth: params.get('cycleMonth') || '2026-09', editable: true,
+        rows, total: ACCOUNTS, page, perPage: 50, pages: Math.ceil(ACCOUNTS / 50), cycleMonth: params.get('cycleMonth') || '2026-09', editable: true,
         kpis: { total: ACCOUNTS, accounts_with_pending: ACCOUNTS, pending_installments: ACCOUNTS, overdue: 0, due_soon: ACCOUNTS, contacted: 1, untouched: ACCOUNTS - 1 },
         callbacks: { callbacks_due_today: 1, callbacks_overdue: 0 },
         coverage: { eligibleShowrooms: 2, coveredShowrooms: 1, missingShowrooms: [{ id: 998, code: 'QB' }], complete: false },
@@ -150,10 +150,10 @@ try {
         } else if (endpoint === '/crm/scheme-calling/filter-options') {
             data = { showrooms: [{ branch_id: 999, showroom_code: 'QA', name: 'Synthetic showroom', coverage_state: 'covered' }], rsos: [], cycles: ['2026-09'] };
         } else if (endpoint === '/crm/scheme-calling' || endpoint === '/crm/scheme-calling/callbacks') data = schemeList(url.searchParams);
-        else if (endpoint === '/crm/celebrations') data = { rows: celebrationRows, total: 2, page: 1, perPage: 15, year: 2026, kpis: { total: 2, wished: 0, celebrated: 0, pending: 2 } };
+        else if (endpoint === '/crm/celebrations') data = { rows: celebrationRows, total: 2, page: 1, perPage: 50, year: 2026, kpis: { total: 2, wished: 0, celebrated: 0, pending: 2 } };
         else if (endpoint === '/crm/celebrations/filter-options') data = { showrooms: [{ branch_id: 999, showroom_code: 'QA' }], rsos: [], hasUnassigned: false };
         else if (endpoint === '/crm/celebrations/report') data = { total: 0, byShowroom: [], byRso: [], from: url.searchParams.get('from'), to: url.searchParams.get('to') };
-        else if (endpoint === '/crm/celebrations/issues') data = { rows: [], total: 0, page: 1, perPage: 15, pages: 0, byShowroom: [], byRso: [], totals: { affected: 0 } };
+        else if (endpoint === '/crm/celebrations/issues') data = { rows: [], total: 0, page: 1, perPage: 50, pages: 0, byShowroom: [], byRso: [], totals: { affected: 0 } };
         return route.fulfill({ status: 200, json: data });
     });
     page = await context.newPage();
@@ -173,7 +173,7 @@ try {
         await page.getByRole('option', { name: option, exact: true }).click();
     };
 
-    /* 1. Customer follow-ups: applied filters, 3 pages, 35 rows. */
+    /* 1. Customer follow-ups: applied filters, 3 pages, 120 rows. */
     await page.goto(`${base}/crm/follow-ups`);
     await page.getByText('Synthetic Customer 1', { exact: true }).first().waitFor();
     /* Since the calling-workspace redesign the queue filters live behind the
@@ -183,12 +183,12 @@ try {
     await choose('Task state', 'All states');
     await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
     await page.waitForFunction(() => true);
-    await page.getByText('Records: 35', { exact: false }).first().waitFor().catch(() => {});
+    await page.getByText('Records: 120', { exact: false }).first().waitFor().catch(() => {});
     const beforeExport = listRequests('/crm/follow-ups').length;
     let take = await nextDownload();
     await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
     let csv = await take();
-    await page.getByText('35 follow-ups downloaded.', { exact: true }).waitFor();
+    await page.getByText('120 follow-ups downloaded.', { exact: true }).waitFor();
     let parsed = splitReport(csv);
     assert.equal(parsed.meta.Report, 'Customer follow-up tasks');
     assert.equal(parsed.meta['Filter: Task state'], 'All states', 'metadata names the APPLIED task state');
@@ -213,7 +213,7 @@ try {
     const exportCalls = listRequests('/crm/follow-ups').slice(beforeExport);
     assert.deepEqual(exportCalls.map((r) => r.page), ['1', '2', '3'], `export walks 3 pages, got ${JSON.stringify(exportCalls.map((r) => r.page))}`);
     assert.ok(exportCalls.every((r) => r.state === 'all' && r.perPage === undefined), 'every export page uses the applied filters and the server page size');
-    report.checks.push({ step: 'follow-ups export: 3 pages, 35 rows, metadata, text code, neutralised remark', status: 'pass' });
+    report.checks.push({ step: 'follow-ups export: 3 pages, 120 rows, metadata, text code, neutralised remark', status: 'pass' });
 
     /* 1b. Follow-up MIS agents export uses the shared preamble. */
     await page.getByRole('tab', { name: 'Follow-up MIS', exact: true }).click();
@@ -249,7 +249,7 @@ try {
     take = await nextDownload();
     await exportButton().click();
     csv = await take();
-    await page.getByText('33 accounts downloaded.', { exact: true }).waitFor();
+    await page.getByText('120 accounts downloaded.', { exact: true }).waitFor();
     parsed = splitReport(csv);
     assert.equal(parsed.meta.Report, 'Scheme calling queue');
     assert.equal(parsed.meta['Filter: Installment status'], 'Pending installments');

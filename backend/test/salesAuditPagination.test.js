@@ -29,16 +29,16 @@ const install = (calls, total=250) => {
     return ()=>{pool.query=oldQuery;pool.connect=oldConnect;};
 };
 
-test('summary uses fixed 15 and stable offsets; raw detail preserves explicit 200 compatibility',async()=>{
+test('summary uses fixed 50 and stable offsets; raw detail preserves explicit 200 compatibility',async()=>{
     const calls=[];const restore=install(calls);
     try {
         for(const [page,perPage] of [[1,undefined],[2,10],[3,50],[4,200]]) {
             calls.length=0;
             const {res,state}=responseHarness();
             await getRsoAuditSummary({user:admin,query:{page:String(page),perPage:perPage==null?undefined:String(perPage)}},res);
-            assert.equal(state.status,200);assert.equal(state.body.perPage,15);assert.equal(state.body.pages,17);
+            assert.equal(state.status,200);assert.equal(state.body.perPage,50);assert.equal(state.body.pages,5);
             const data=calls.find(c=>/SELECT item FROM items WHERE/.test(c.sql));
-            assert.deepEqual(data.params.slice(-2),[15,(page-1)*15]);
+            assert.deepEqual(data.params.slice(-2),[50,(page-1)*50]);
             assert.ok(calls.some(c=>c.sql==='BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'));
             assert.deepEqual(calls.slice(-2).map(c=>c.sql),['COMMIT','RELEASE']);
         }

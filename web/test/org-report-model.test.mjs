@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { orgCount, orgDate, activityDefaults, readActivityFilters, writeActivityFilters, activityFilterError } from '../src/pages/org/orgReportModel.js';
 
 test('organization report preserves unknown counts and India-midnight calendar display', () => {
-    for (const value of [null, undefined, '', NaN]) assert.equal(orgCount(value), '—');
+    for (const value of [null, undefined, '', NaN]) assert.equal(orgCount(value), 'Unavailable');
     assert.equal(orgCount(0), '0');
     assert.equal(orgDate('2024-05-31T18:30:00Z'), orgDate('2024-06-01'));
     assert.equal(orgDate('not-a-date'), '—');

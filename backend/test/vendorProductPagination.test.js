@@ -36,7 +36,7 @@ const installPoolStub = (calls, total = 125) => {
 const dataCallFrom = (calls) => calls.find(({ sql }) =>
     /ORDER BY p\.created_at DESC, p\.id DESC/i.test(sql));
 
-test('vendor product operational controllers force requests to 15 records', async () => {
+test('vendor product operational controllers force requests to 50 records', async () => {
     const originalQuery = pool.query;
 
     try {
@@ -66,11 +66,11 @@ test('vendor product operational controllers force requests to 15 records', asyn
                 assert.equal(state.status, 200);
                 assert.deepEqual(state.body.pagination, {
                     page: 2,
-                    perPage: 15,
+                    perPage: 50,
                     total: 125,
-                    pages: 9,
+                    pages: 3,
                 });
-                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [15, 15]);
+                assert.deepEqual(dataCallFrom(calls)?.params.slice(-2), [50, 50]);
             }
         }
     } finally {
@@ -78,19 +78,19 @@ test('vendor product operational controllers force requests to 15 records', asyn
     }
 });
 
-test('vendor product services default direct list calls to 15 records', async () => {
+test('vendor product services default direct list calls to 50 records', async () => {
     const originalQuery = pool.query;
 
     try {
         const vendorCalls = [];
         installPoolStub(vendorCalls, 0);
         await vendorProductSvc.listVendorProducts({ vendorId: 7 });
-        assert.deepEqual(dataCallFrom(vendorCalls)?.params.slice(-2), [15, 0]);
+        assert.deepEqual(dataCallFrom(vendorCalls)?.params.slice(-2), [50, 0]);
 
         const staffCalls = [];
         installPoolStub(staffCalls, 0);
         await vendorProductSvc.listAllVendorProducts({ actorRole: 'admin' });
-        assert.deepEqual(dataCallFrom(staffCalls)?.params.slice(-2), [15, 0]);
+        assert.deepEqual(dataCallFrom(staffCalls)?.params.slice(-2), [50, 0]);
     } finally {
         pool.query = originalQuery;
     }

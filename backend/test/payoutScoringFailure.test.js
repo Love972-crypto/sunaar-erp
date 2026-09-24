@@ -1,4 +1,4 @@
-/* GAP-02 — a scorecard that cannot be READ must never be paid as "scored 100%".
+﻿/* GAP-02 â€” a scorecard that cannot be READ must never be paid as "scored 100%".
 
    Both payout engines used to swallow a thrown scoring read
    (`catch { console.warn(...) }`), after which the payout% was simply never
@@ -10,7 +10,7 @@
    Proven here, on real target / incentive / scorecard rows:
      - the happy path still applies payout_pct exactly (3,000 x 90% = 2,700);
      - a THROWN scorecard read flags the result AND every row, leaves no
-       payable figure at all (total null — never the un-scored amount, never
+       payable figure at all (total null â€” never the un-scored amount, never
        zero), and both finalizes refuse with 409 SCORING_UNAVAILABLE while
        targets.incentive_payouts / targets.staff_payouts stay untouched;
      - an EMPTY scoring config is a DIFFERENT fact: it legitimately yields
@@ -52,7 +52,7 @@ const schemeId = async () => (await rows('SELECT id FROM targets.schemes WHERE p
 /* Schemas this fixture does not create (sales, collections, crm ...) answer
    with no rows, so the engines read the REAL target and incentive rows and
    compute on zero sales. A query over a schema the fixture HAS must reach the
-   database. `failScoreCards` additionally makes the scorecard read throw — the
+   database. `failScoreCards` additionally makes the scorecard read throw â€” the
    fault GAP-02 is about, injected at the database boundary rather than by
    changing the service under test. */
 const ABSENT_SCHEMA = /\b(sales|payments|collections|crm|customer_reference|google_reviews|analytics|inventory|orders|training|vendors|integrations)\./;
@@ -91,7 +91,7 @@ before(async () => {
         await pool.query(statement[0]);
     }
     await pool.query(`ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS active_since date;
-        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
+        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
     await pool.query(await fs.readFile(new URL('../db/targets-schema.sql', import.meta.url), 'utf8'));
     await pool.query(await fs.readFile(new URL('../db/kitty-schema.sql', import.meta.url), 'utf8'));
     await pool.query('CREATE SCHEMA IF NOT EXISTS audit');
@@ -218,7 +218,7 @@ test('PG: once the scorecard reads again both finalizes save the SCORED figures'
     assert.deepEqual(await rows('SELECT emp_code, total::float AS total FROM targets.staff_payouts'), [{ emp_code: '901', total: 2250 }]);
 });
 
-test('PG: an EMPTY scoring config is not a failure — it pays 100% and still finalizes', { skip }, async () => {
+test('PG: an EMPTY scoring config is not a failure â€” it pays 100% and still finalizes', { skip }, async () => {
     /* Every parameter switched off and no payout ladder: the scorecard READS
        fine, scores 0 of 0 and yields 100%. That is the shape of a month with no
        scorecard, and it must behave exactly as it did before GAP-02. */

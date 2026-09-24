@@ -103,12 +103,12 @@ test('invalidateOrderCapacityViews marks the norm allowance and stock norm views
     try {
         const capacity = [
             ['vendors', 'norm-options', 999999, 'super_admin', [4], 4, 7, 1],
-            ['stock', 'norm-shortages', { cat: 'gold-plain', date: '2026-09-14', page: 1, perPage: 15, q: '' }],
+            ['stock', 'norm-shortages', { cat: 'gold-plain', date: '2026-09-14', page: 1, perPage: 50, q: '' }],
             ['stock', 'norm-coverage', { cat: 'gold-plain' }],
             /* The above-norm (norm-overages) report, exactly as
                BelowProductNormSection builds it: under the norm-coverage
                prefix, so order actions refresh its Incoming and Exposure. */
-            ['stock', 'norm-coverage', 'norm-overages', { cat: 'gold-plain', date: '2026-09-14', page: 1, perPage: 15, q: '' }],
+            ['stock', 'norm-coverage', 'norm-overages', { cat: 'gold-plain', date: '2026-09-14', page: 1, perPage: 50, q: '' }],
         ];
         const unrelated = [
             ['vendors', 'orders', { page: 1 }],

@@ -18,24 +18,24 @@ const rule = (css, selector) => {
     return match[2];
 };
 
-const theme = read('src/styles/theme.css');
+const theme = read('src/anvatrix/design/tokens.css');
 const cadence = read('src/components/sales/SalesCadenceParts.jsx');
-const filtersCss = read('src/components/sales/sales-reporting-filters.css');
+const filtersCss = read('src/anvatrix/sales-reporting-bridge.css');
 const targetTable = read('src/components/sales/ShowroomTargetTable.jsx');
 const exceptions = read('src/pages/vendors/VendorOrderExceptions.jsx');
 
-test('D-Main-Dashboard-mobile-39-3 / desktop-1-1: category colours are the validated category tokens (Others #6d5bb0)', () => {
+test('D-Main-Dashboard-mobile-39-3 / desktop-1-1: category colours use Anvatrix chart tokens', () => {
     const meta = cadence.match(/const CAT_META = \{([\s\S]*?)\n\};/)[1];
-    for (const [slug, token] of [['gold-plain', 'gold'], ['diamond-jewellery', 'diamond'], ['pjws', 'pjws'], ['others', 'others']]) {
-        assert.match(meta, new RegExp(`'${slug}':\\s*\\{[^}]*color: 'var\\(--color-category-${token}\\)'`), `${slug} uses --color-category-${token}`);
+    for (const [slug, token] of [['gold-plain', 'chart-4'], ['diamond-jewellery', 'chart-3'], ['pjws', 'chart-2'], ['others', 'chart-5']]) {
+        assert.match(meta, new RegExp(`'${slug}':\\s*\\{[^}]*color: 'var\\(--${token}\\)'`), `${slug} uses --${token}`);
     }
-    assert.match(meta, /'unclassified':\s*\{[^}]*color: 'var\(--color-text-muted\)'/);
+    assert.match(meta, /'unclassified':\s*\{[^}]*color: 'var\(--ink-muted\)'/);
     assert.doesNotMatch(meta, /--gold-deep|--sapphire|--ruby|color-mix/, 'no legacy palette variables or the retired Others mix');
-    /* Light and dark values exist for every category token. */
-    for (const token of ['gold', 'diamond', 'pjws', 'others']) {
-        assert.equal((code(theme).match(new RegExp(`--color-category-${token}:`, 'g')) || []).length, 2, `${token} has light and dark values`);
+    for (const token of ['chart-2', 'chart-3', 'chart-4', 'chart-5']) {
+        assert.ok((code(theme).match(new RegExp(`--${token}:`, 'g')) || []).length >= 2, `${token} has light and dark values`);
     }
-    assert.match(code(theme), /--color-category-others:\s*#6d5bb0;/i, 'OQ-18: Others is #6d5bb0');
+    assert.doesNotMatch(code(theme), /Oswald|Italiana|Cormorant|Manrope/i, 'tokens keep Roboto Condensed only');
+    assert.match(theme, /font-family: "Roboto Condensed"/);
 });
 
 test('D-Main-Dashboard-desktop-1-13: coverage chips stay on one line with a leading line icon', () => {
@@ -70,35 +70,36 @@ test('D-Order-exceptions: tab strip, provenance note, age chip, open pieces card
     assert.match(exceptions, /role="tablist" aria-label="Exception types"/);
     assert.match(exceptions, /role="tab"\s+aria-selected=\{active\}\s+aria-controls="order-exceptions-panel"\s+tabIndex=\{active \? 0 : -1\}/);
     /* The active underline is theme-aware: --ink is never redefined for dark mode. */
-    assert.match(exceptions, /boxShadow: 'inset 0 -2px 0 var\(--color-text-strong\)'/);
-    assert.doesNotMatch(exceptions, /var\(--ink\)/);
-    assert.match(exceptions, /background: 'var\(--color-surface-inset\)'[\s\S]*fontSize: 'var\(--fs-caption\)'/);
+    assert.match(exceptions, /boxShadow: 'inset 0 -2px 0 var\(--ink\)'/);
+    assert.match(exceptions, /background: 'var\(--surface-sunken\)'/);
+    assert.match(exceptions, /fontSize: 'var\(--fs-caption\)'/);
     assert.match(exceptions, /if \(event\.key === 'ArrowRight'\)/);
-    /* VO-4: the pager only once the queue has loaded. */
-    assert.match(exceptions, /pagination=\{queue && !listQ\.error \? \{/);
+    /* VO-4: Anvatrix Pager only once the queue has loaded. */
+    assert.match(exceptions, /\{queue \?\s*<Pager/);
+    assert.match(exceptions, /records=\{queue\.pagination\?\.total \?\? 0\}/);
     /* VO-5: no hard-coded 30-day overdue rule; the chip reads row.sla first. */
     assert.doesNotMatch(exceptions, /age_days > 30/);
     assert.match(exceptions, /if \(row\.sla\?\.overdue\) return 'danger';/);
     assert.match(exceptions, /`\$\{fullN\(row\.age_days\)\} d`/);
     /* VO-6: the note and as-of line use the ice provenance tokens; the footnotes are gone. */
     assert.match(exceptions, /role="note" style=\{typeNote\}/);
-    assert.match(exceptions, /background: 'var\(--color-provenance-soft\)'/);
-    assert.match(exceptions, /border: 'var\(--app-border-width\) solid var\(--color-provenance-border\)'/);
+    assert.match(exceptions, /background: 'var\(--brand-soft\)'/);
+    assert.match(exceptions, /border: 'var\(--app-border-width\) solid var\(--border\)'/);
     assert.match(exceptions, /`As of \$\{istDateTime\(generatedAt\)\}`/);
     assert.doesNotMatch(exceptions, /These counts cover every type|read from one snapshot/);
     /* VO-1: showroom code chip, one-line vendor, bounded wrapping reason. */
-    assert.match(exceptions, /key: 'branch', header: 'Showroom', render: \(row\) => <ShowroomChip branch=\{row\.branch\} \/>/);
+    assert.match(exceptions, /\{ k: 'Showroom', v: branchText\(row\.branch\) \}/);
+    assert.match(exceptions, /No showroom recorded/);
     assert.match(exceptions, /whiteSpace: 'normal'/);
-    assert.match(exceptions, /stickyActions/);
+    assert.match(exceptions, /actions: rowActions\(row\)/);
     /* VO-3: open pieces from the server's open_pieces view, warning-token shading, never gold. */
     assert.match(exceptions, /vendorOrderApi\.ageing\(\{ group_by: 'vendor', view: 'open_pieces', \.\.\.filters \}\)/);
-    assert.match(exceptions, /color-mix\(in srgb, var\(--color-warning\) \$\{mix\}%, var\(--color-warning-soft\)\)/);
+    assert.match(exceptions, /color-mix\(in srgb, var\(--warning\) \$\{mix\}%, var\(--warning-soft\)\)/);
     /* Dark mode: the darkest step must keep --color-text at 4.5:1 (46% measured 3.8:1). */
     const heatMix = JSON.parse(exceptions.match(/const HEAT_MIX = (\[[^\]]*\]);/)[1]);
     assert.equal(heatMix.length, 5);
     assert.ok(Math.max(...heatMix) <= 34, `the top heat step is capped at 34% (${heatMix.join(', ')})`);
     assert.doesNotMatch(exceptions, /--gold|--color-accent/);
-    assert.match(exceptions, /Darker cells hold more pieces\./);
     assert.match(exceptions, /including orders\s+still awaiting approval, are under No date recorded/);
     assert.match(exceptions, /PAGINATION_PAGE_SIZE/);
     /* The page owns the card's read: Refresh and live order events refetch it with the queue. */

@@ -1,6 +1,9 @@
 import { pool } from '../config/db.js';
 import { ensureSchema, lockSalesAuditMonth } from './salesStorage.service.js';
-import { reportingSelection } from './reportingScope.service.js';
+import { reportingSelection as reportingSelectionAll } from './reportingScope.service.js';
+
+const reportingSelection = (user, branchCode, branchCodes, opts = {}) =>
+    reportingSelectionAll(user, branchCode, branchCodes, { ...opts, sellingOnly: true });
 import { withReportingSnapshot } from './reportingSnapshot.service.js';
 import { reportingDateRange } from '../utils/reportingDates.js';
 import { dateOnly } from '../utils/dateOnly.js';

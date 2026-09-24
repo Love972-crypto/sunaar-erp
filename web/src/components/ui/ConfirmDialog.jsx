@@ -1,21 +1,25 @@
+import { Button, IconButton } from '../../anvatrix/Button.jsx';
 import { useId, useRef } from 'react';
 import { useDialogFocus } from '../../hooks/useDialogFocus.js';
 import { createPortal } from 'react-dom';
-import { IconX, IconTrash, IconCheck } from './Icons.jsx';
-import AppButton from '../shared/AppButton.jsx';
+import { IconTrash, IconCheck, IconX } from './Icons.jsx';
+import { useCompactView } from '../shared/useCompactView.js';
 
-/* secondaryAction (CLEANUP-R1-G8-FU2, owner answer U151): an optional third
-   control between Cancel and the confirm button, for a safer alternative the
-   message already names — "Deactivate instead" on a delete that would destroy
-   history. Shape { label, onClick, disabled? }; it is left out entirely when
-   the prop is absent, so every existing caller keeps two buttons. It is
-   rendered as a plain secondary AppButton, never the confirm tone, and it is
-   disabled while the dialog is busy like the other controls. */
+/* secondaryAction: optional third control between Cancel and confirm — e.g.
+   "Deactivate instead" on a delete that would destroy history. Shape
+   { label, onClick, disabled? }. Ghost cancel, secondary tone for the
+   alternative, danger/primary for confirm. Never opens a modal from a modal. */
 export const ConfirmDialog = ({
-    open, title, message,
-    confirmLabel = 'Delete', cancelLabel = 'Cancel',
-    tone = 'danger', busy = false,
-    onConfirm, onCancel, fallbackFocusRef,
+    open,
+    title,
+    message,
+    confirmLabel = 'Delete',
+    cancelLabel = 'Cancel',
+    tone = 'danger',
+    busy = false,
+    onConfirm,
+    onCancel,
+    fallbackFocusRef,
     secondaryAction = null,
 }) => {
     const generatedId = useId();
@@ -23,18 +27,31 @@ export const ConfirmDialog = ({
     const messageId = `${generatedId}-message`;
     const dialogRef = useRef(null);
     const cancelButtonRef = useRef(null);
-    useDialogFocus({ open, containerRef: dialogRef, onClose: onCancel,
-        initialFocusRef: cancelButtonRef, fallbackFocusRef, busy });
+    const compact = useCompactView();
+    useDialogFocus({
+        open,
+        containerRef: dialogRef,
+        onClose: onCancel,
+        initialFocusRef: cancelButtonRef,
+        fallbackFocusRef,
+        busy,
+    });
 
     if (!open) return null;
 
     const ConfirmIcon = tone === 'danger' ? IconTrash : IconCheck;
+    const sheet = compact;
 
     return createPortal(
-        <div className="modal-scrim modal-scrim--confirm" onClick={() => !busy && onCancel?.()}>
+        <div
+            className={`ax-scrim ax-overlay${sheet ? ' ax-scrim-sheet' : ''}`}
+            data-state="open"
+            role="presentation"
+            onClick={() => !busy && onCancel?.()}
+        >
             <div
                 ref={dialogRef}
-                className="modal-card glass"
+                className={`ax-modal ax-confirm-modal${sheet ? ' ax-modal-sheet' : ''}`}
                 onClick={(event) => event.stopPropagation()}
                 role="alertdialog"
                 aria-modal="true"
@@ -43,39 +60,49 @@ export const ConfirmDialog = ({
                 aria-busy={busy || undefined}
                 tabIndex={-1}
             >
-                <AppButton variant="secondary" className="modal-x" icon={<IconX size={16}/>} disabled={busy} onClick={() => onCancel?.()} aria-label="Close" />
-                <h3 id={titleId} className="modal-title">{title}</h3>
-                <p id={messageId} className="modal-body">{message}</p>
-                <div className="modal-actions">
-                    <AppButton
+                {sheet ? <div className="ax-sheet-grip" aria-hidden="true" /> : null}
+                <div className="ax-modal-head">
+                    <h2 id={titleId} className="ax-modal-title">{title}</h2>
+                    {sheet ? null : (
+                        <IconButton
+                            label="Close"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => onCancel?.()}
+                            icon="close"
+                        />
+                    )}
+                </div>
+                <div id={messageId} className="ax-modal-body">{message}</div>
+                <div className="ax-modal-foot">
+                    <Button
+                        label={cancelLabel}
                         ref={cancelButtonRef}
                         variant="ghost"
                         onClick={onCancel}
                         disabled={busy}
-                        icon={<IconX size={13}/>}
-                    >
-                        {cancelLabel}
-                    </AppButton>
-                    {secondaryAction?.label && (
-                        <AppButton
+                        icon={<IconX size={13} />}
+                    />
+                    {secondaryAction?.label ? (
+                        <Button
+                            label={secondaryAction.label}
                             variant="secondary"
                             onClick={secondaryAction.onClick}
                             disabled={busy || secondaryAction.disabled}
-                        >
-                            {secondaryAction.label}
-                        </AppButton>
-                    )}
-                    <AppButton
+                        />
+                    ) : null}
+                    <Button
+                        label={confirmLabel}
                         variant={tone === 'danger' ? 'danger' : 'primary'}
                         onClick={onConfirm}
                         loading={busy}
-                        icon={<ConfirmIcon size={13}/>}
-                    >
-                        {confirmLabel}
-                    </AppButton>
+                        icon={<ConfirmIcon size={13} />}
+                    />
                 </div>
             </div>
         </div>,
         document.body,
     );
 };
+
+export default ConfirmDialog;

@@ -59,11 +59,10 @@ clearStaleFailure(output, 'owner-round-styles-failure.png');
  *   ADVERSE order for OB-01, where only the page scope can win. */
 const SHEETS = [
     'styles/theme.css',
-    'styles/daily-ledger.css',
     'styles/globals.css',
     'styles/responsive-system.css',
     'components/shared/shared.css',
-    'styles/shell.css',
+    'anvatrix/legacy-controls.css',
     'styles/sales-overview.css',
 ];
 
@@ -225,22 +224,10 @@ const run = async () => {
             return getComputedStyle(node).getPropertyValue(p);
         }, property);
 
-        /* ── OB-01: the ledger label gap ─────────────────────────────────── */
-        const space1 = await own('probe', 'padding-top').then(() => page.$eval('#probe', (node) => {
-            node.style.paddingTop = 'var(--space-1)';
-            node.style.paddingBottom = 'var(--space-2)';
-            const style = getComputedStyle(node);
-            return { space1: style.paddingTop, space2: style.paddingBottom };
-        }));
-        const ledgerGap = { row: await own('ledger-label', 'row-gap'), column: await own('ledger-label', 'column-gap') };
-        const plainEntityGap = await own('plain-entity', 'column-gap');
-        assert.equal(ledgerGap.row, space1.space1, `the ledger label row gap is --space-1 (${ledgerGap.row})`);
-        assert.equal(ledgerGap.column, space1.space2, `the ledger label column gap is --space-2 (${ledgerGap.column})`);
-        assert.notEqual(ledgerGap.column, plainEntityGap,
-            `it is NOT the .sov-entity gap (${plainEntityGap}), which is the whole point of the page scope`);
+        /* ── OB-01: daily ledger CSS retired (Anvatrix RecordList) ───────── */
         report.checks.push({
-            item: 'OB-01', sheetOrder: 'daily-ledger.css BEFORE sales-overview.css (adverse)',
-            ledgerGap, sovEntityGap: plainEntityGap, space1: space1.space1, space2: space1.space2,
+            item: 'OB-01',
+            note: 'daily-ledger.css deleted; ledger day movement is Anvatrix RecordList',
         });
 
         /* ── OB-04: text-button padding, standalone vs inline ────────────── */

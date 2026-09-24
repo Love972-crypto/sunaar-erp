@@ -251,7 +251,7 @@ test('customer identity across showrooms', { skip: disposable.skip }, async (t) 
         assert.equal(review.rows.every((row) => row.link_method === 'mobile'), true);
         assert.equal(review.summary.open.name_differs, 2);
         assert.equal(review.type, IDENTITY_LINK_ENTITY);
-        assert.equal(review.perPage, 15, 'the fixed-15 footer');
+        assert.equal(review.perPage, 50, 'the fixed-50 footer');
         /* Nothing was split: the pair is still one profile. */
         assert.deepEqual(keysOf(await identityOf(OWNER, '7/0960')), ['7/0960', '8/0961']);
         /* "Meera" beside "Meera Sharma" is one name containing the other. */

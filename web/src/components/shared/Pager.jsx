@@ -1,4 +1,3 @@
-import './section-card.css';
 import { AppPagination } from './AppPagination.jsx';
 
 const numberFormatter = new Intl.NumberFormat('en-IN');

@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pool } from '../src/config/db.js';
 import { overviewInsights,overviewBranchList,overviewVendorList,categoryInsights,showroomList,productList,vendorList,karatProfile,deadStockList } from '../src/services/insights.service.js';
@@ -21,7 +21,7 @@ test('stock report isolated PostgreSQL: roster, exact measures, unknown values, 
     try {
         await client.query(`CREATE SCHEMA core;CREATE SCHEMA inventory;CREATE SCHEMA audit;
             CREATE TABLE core.branches(id integer PRIMARY KEY,code text,name text,is_active boolean,active_since date);
-            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed
+            CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed
             INSERT INTO core.branches SELECT n,'B'||LPAD(n::text,2,'0'),'Showroom '||n,TRUE,'2026-01-01'::date FROM generate_series(1,20)n;
             UPDATE core.branches SET active_since=NULL WHERE id=3;UPDATE core.branches SET active_since='2026-10-01' WHERE id=4;
             UPDATE core.branches SET is_active=FALSE WHERE id=20;
@@ -49,7 +49,7 @@ test('stock report isolated PostgreSQL: roster, exact measures, unknown values, 
         assert.equal(categories.branches.length,4);
         assert.equal(categories.branches.find(r=>r.branchId===2).pieces,null,'Missing category is not certified zero.');
         const branches=await overviewBranchList({user:admin,date,page:2,perPage:200});
-        assert.equal(branches.perPage,15);assert.equal(branches.total,19);assert.equal(branches.rows.length,4);
+        assert.equal(branches.perPage,50);assert.equal(branches.total,19);assert.equal(branches.rows.length,4);
         const scoped=await overviewBranchList({user:employee,date,q:'B03'});
         assert.equal(scoped.total,1);assert.equal(scoped.rows[0].state,'not_trading');assert.equal(scoped.rows[0].value,null);
         const showrooms=await showroomList({user:employee,date,cat:'gold-plain'});

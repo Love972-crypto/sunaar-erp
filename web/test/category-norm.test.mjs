@@ -19,7 +19,7 @@ test('exact signed decimal differences and full values survive compact display',
 });
 test('missing and malformed values never become zero', () => {
     for (const value of [null, undefined, '', 'NaN', true, {}, '2e3']) assert.equal(normDecimal(value), null);
-    assert.equal(normValueLabel(null), '—'); assert.equal(normDifference(null, '5'), null);
+    assert.equal(normValueLabel(null), 'Not available'); assert.equal(normDifference(null, '5'), null);
     assert.equal(normValueLabel('0'), '0.000'); assert.equal(normTurnValue(null, 2), null);
 });
 test('turn display preserves signed returns and keeps configured no-division choice', () => {
@@ -31,14 +31,31 @@ test('totals exclude unopened branches while preserving exact source and signed 
     const g = grid(), totals = categoryNormTotals(g, g.products);
     assert.equal(totals.eligibleBranches, 1); assert.equal(totals.grand.actual, '9007199254740993.001');
     assert.equal(totals.grand.sales.qty, '-2'); assert.equal(totals.grand.sales.netWeight, '-0.1234567890123');
-    assert.equal(totals.byBranch[5].actual, null); assert.equal(totals.byBranch[5].norm, null); assert.equal(totals.grand.complete, true);
+    assert.equal(totals.byBranch[5].actual, null); assert.equal(totals.byBranch[5].norm, '5');
+    assert.equal(totals.grand.complete, true);
+    assert.equal(normDifference(totals.grand.actual, totals.grand.norm), '0.001');
 });
-test('included missing cell makes total unknown; observed unverified cell prevents complete comparison', () => {
-    const g = grid(); g.coverage.branches[1].state = 'missing';
-    assert.equal(categoryNormTotals(g, g.products).grand.actual, null);
-    g.coverage.branches[1].state = 'not_trading'; g.actualStates[1][4] = { state: 'unverified', complete: false };
-    assert.equal(categoryNormTotals(g, g.products).grand.complete, false);
+test('one missing member does not wipe the column total; unavailable only when none exist', () => {
+    const g = grid();
+    g.products.push({ id: 2, name: 'Bangle', configured: true, is_hidden: false });
+    g.actuals[2] = { 4: '10.000', 5: null };
+    g.autoNorms[2] = { 4: null, 5: null };
+    g.actualStates[2] = { 4: { state: 'interim', complete: false }, 5: { state: 'not_trading', complete: false } };
+    g.sales[2] = { 4: { qty: '0', netWeight: '0', carat: null }, 5: null };
+    const totals = categoryNormTotals(g, g.products);
+    assert.equal(totals.byBranch[4].norm, '9007199254740993.000');
+    assert.equal(totals.byBranch[4].actual, '9007199254741003.001');
+    assert.equal(normDifference(totals.byBranch[4].actual, totals.byBranch[4].norm), '10.001');
+    assert.equal(totals.byBranch[4].sales.qty, '-2');
+    assert.equal(totals.byBranch[4].sales.netWeight, '-0.1234567890123');
+    assert.equal(totals.byBranch[4].complete, false);
+    assert.equal(totals.byBranch[5].norm, '5');
+    assert.equal(totals.byBranch[5].actual, null);
+    assert.equal(totals.byBranch[5].sales.qty, null);
+    g.coverage.branches[1].state = 'missing';
+    assert.equal(categoryNormTotals(g, g.products).grand.actual, '9007199254741003.001');
     assert.equal(categoryNormTotals(g, []).grand.actual, null);
+    assert.equal(categoryNormTotals(g, []).byBranch[4].norm, null);
 });
 test('strict grid acknowledgement rejects wrong scope and malformed cells', () => {
     assert.deepEqual(decodeCategoryNormGrid(grid(), scope), grid());

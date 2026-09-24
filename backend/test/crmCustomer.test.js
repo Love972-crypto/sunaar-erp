@@ -366,21 +366,21 @@ const directoryResponder = ({
     throw new Error(`Unexpected query: ${sql}`);
 };
 
-test('directory: ranked exact search, whitelisted showrooms and a clamped fixed-15 page; keys first, then grouped display figures', async () => {
+test('directory: ranked exact search, whitelisted showrooms and a clamped fixed-50 page; keys first, then grouped display figures', async () => {
     const calls = [];
     const result = await withQueries(directoryResponder({ calls }),
         () => directory({ user: owner, q: '00%_12', branchIds: '7', page: 99, perPage: 100, sort: 'last_bill' }));
-    assert.equal(result.page, 3);
-    assert.equal(result.perPage, 15);
+    assert.equal(result.page, 1);
+    assert.equal(result.perPage, 50);
     assert.equal(result.total, 31);
-    assert.equal(result.pages, 3);
+    assert.equal(result.pages, 1);
     assert.equal(result.access_scope, 'full_business');
     assert.equal(result.exact_match_count, 1);
     assert.match(calls[0].sql, /FROM core\.v_active_branches\s+WHERE is_active = TRUE AND id = ANY\(\$1::int\[\]\)/);
     assert.deepEqual(calls[0].params, [[7]]);
 
     const pages = calls.filter(({ sql }) => isPageStatement(sql));
-    assert.deepEqual(pages.map(({ params }) => params.slice(-2)), [[15, 1470], [15, 0], [15, 30]], 'page 99, the page-1 probe, then the last page');
+    assert.deepEqual(pages.map(({ params }) => params.slice(-2)), [[50, 4900], [50, 0]], 'page 99, then the page-1 probe that becomes the only page');
     const [{ sql, params }] = pages.slice(-1);
     assert.ok(params.includes('00%_12'), 'exact search value');
     assert.ok(params.includes('%00\\%\\_12%'), 'LIKE metacharacters escaped');
@@ -401,7 +401,7 @@ test('directory: ranked exact search, whitelisted showrooms and a clamped fixed-
     assert.match(display.sql, /b\.linked_unique_customer_id = ANY\(\$\d+::text\[\]\)/);
     assert.match(display.sql, /k\._branch_id = ANY\(\$\d+::int\[\]\) AND k\.customer_id = ANY\(\$\d+::text\[\]\)/);
     assert.match(display.sql, /t\.customer_id = ANY\(\$\d+::bigint\[\]\)/);
-    assert.match(display.sql, /EXISTS \(SELECT 1 FROM sales\.branch_heal_queue hq/, 'the shared coverage-gap fragment, for 15 rows at most');
+    assert.match(display.sql, /EXISTS \(SELECT 1 FROM sales\.branch_heal_queue hq/, 'the shared coverage-gap fragment, for 50 rows at most');
     for (const field of ['created_date', 'first_bill', 'last_bill']) assert.match(display.sql, new RegExp(`\\.${field}::text AS ${field}`));
     assert.doesNotMatch(display.sql, /last_synced_at::text/);
     assert.ok(display.params.some((value) => Array.isArray(value) && value.length === 1 && value[0] === '7/0012'));
@@ -675,7 +675,7 @@ test('directory: a name sort without segment filters reads customer keys only; e
     const plain = buildDirectoryPageStatement({ filters: parseDirectoryFilters({}), scope, clock });
     assert.doesNotMatch(plain.sql, /v_bill_net|scheme_customer_accounts|customer_tasks|scheme_call_events|customer_calls|next_occurrence|qualified_bills/);
     assert.match(plain.sql, /ORDER BY s\.customer_name ASC NULLS LAST, s\.unique_customer_id\s+LIMIT \$1 OFFSET \$2/);
-    assert.deepEqual(plain.params, [15, 0]);
+    assert.deepEqual(plain.params, [50, 0]);
 
     const segmented = buildDirectoryPageStatement({
         filters: parseDirectoryFilters({ kittyStatus: 'none', callback: 'overdue', outcome: 'no_answer', occasion: 'next_7', inactivity: 'months_3_6', cohort: 'existing', sort: 'next_callback' }),
@@ -891,7 +891,7 @@ test('shared mobile section lists other in-scope records with the same last 10 d
     assert.match(calls[1].sql, /o\.id <> me\.id/);
     assert.match(calls[1].sql, /WHERE me\.id = \$1 AND TRUE/);
     assert.deepEqual(calls[1].params, [501]);
-    assert.deepEqual(calls[2].params, [501, 15, 0]);
+    assert.deepEqual(calls[2].params, [501, 50, 0]);
     assert.doesNotMatch(calls[2].sql, /o\.mobile AS|o\.email/, 'related records never repeat contact details');
     assert.equal(result.label, 'Possible related records — not merged');
     assert.equal(result.rows[0].unique_customer_id, '7/12');
@@ -938,7 +938,7 @@ test('Kitty history matches branch plus exact customer code, preserves leading z
            rows that carry no key, so the rollup falls back to this record
            alone and the set here is one pair. */
         const page = calls.find(({ sql }) => /LIMIT \$\d+ OFFSET \$\d+/.test(sql));
-        assert.deepEqual(page.params, [[7], ['0012'], 15, 0]);
+        assert.deepEqual(page.params, [[7], ['0012'], 50, 0]);
         assert.match(page.sql, /\(k\._branch_id, k\.customer_id\) IN \(SELECT p\.b, p\.c FROM unnest\(\$1::int\[\], \$2::text\[\]\) AS p\(b, c\)\)/);
         const calls2 = { 2: page };
         for (const field of ['enrollment_date', 'maturity_date', 'account_close_date', 'last_payment_date', 'draw_date']) assert.match(calls2[2].sql, new RegExp(`k\\.${field}::text AS ${field}`));
@@ -962,7 +962,7 @@ test('bill records expose all payment modes and calculate net at bill grain', as
         return { rows: [] };
     }, async () => {
         const result = await relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'bills', page: 2 });
-        assert.equal(result.pages, 2);
+        assert.equal(result.pages, 1);
         /* PREMISE UPDATED 21-Sep-2026, owner-approved (OWNER_DECISIONS batch
            12, OB-23): the Bills list covers the LINKED IDENTITY, because the
            profile's Bills tab count does - a count that did not match its own
@@ -970,7 +970,7 @@ test('bill records expose all payment modes and calculate net at bill grain', as
            identity rows carry no key, so the set here is this record alone. */
         const page = calls.find(({ sql }) => /LIMIT \$\d+ OFFSET \$\d+/.test(sql));
         const total = calls.find(({ sql }) => /COUNT\(\*\)::int AS total/.test(sql));
-        assert.deepEqual(page.params, [['7/0012'], 15, 15]);
+        assert.deepEqual(page.params, [['7/0012'], 50, 0]);
         for (const mode of ['coa', 'grn', 'ibt', 'sep']) assert.match(page.sql, new RegExp(`b\\.net_${mode} AS ${mode}`));
         assert.match(page.sql, /b\.gross_invoice_amt-b\.sales_return_value/);
         assert.match(page.sql, /b\.bill_first_date::text AS bill_first_date/);
@@ -1010,7 +1010,7 @@ test('payments section lists every recorded document by raw showroom and custome
     }, () => relatedRecords({ user: owner, uniqueCustomerId: '7/0012', section: 'payments' }));
     assert.equal(calls[1].sql, 'SELECT COUNT(*)::int AS total FROM payments.collections p WHERE p._branch_id=$1 AND p.customer_id=$2');
     assert.deepEqual(calls[1].params, [7, '0012'], "leading-zero code stays text: '0012' never matches '12'");
-    assert.deepEqual(calls[2].params, [7, '0012', 15, 0]);
+    assert.deepEqual(calls[2].params, [7, '0012', 50, 0]);
     const rowsSql = calls[2].sql;
     assert.match(rowsSql, /LEFT JOIN payments\.v_bill_origin o\s+ON o\._branch_id=p\._branch_id AND o\.invoice_no=p\.invoice_no AND o\.bill_fy_year=\(CASE WHEN EXTRACT\(MONTH FROM p\.invoice_date\)>=4/);
     assert.match(rowsSql, /LEFT JOIN payments\.v_bill_net nb/);
@@ -1042,7 +1042,7 @@ test('payments section lists every recorded document by raw showroom and custome
     const plainRows = plain.filter(({ sql }) => /AS bill_linked/.test(sql)).at(-1);
     assert.match(plainRows.sql, /COALESCE\(nb\.linked_unique_customer_id=\(p\._branch_id::text\|\|'\/'\|\|p\.customer_id\), FALSE\) AS bill_linked/);
     assert.doesNotMatch(plainRows.sql, /customer_link_overrides|v_customer_link_current/);
-    assert.deepEqual(plainRows.params, [7, '0012', 15, 0]);
+    assert.deepEqual(plainRows.params, [7, '0012', 50, 0]);
     assert.equal(sourceOnly.link_overrides, 'storage_not_configured');
     assert.equal(sourceOnly.total, 3);
 });
@@ -1106,7 +1106,7 @@ test('calls section merges scheme calls, manual follow-up calls and celebration 
     assert.match(count.sql, /l\.customer_id=\$3::bigint/);
     assert.match(count.sql, /ce\.branch_id=\$1::int AND ce\.cust_id=\$2::text AND ce\.call_status<>'pending'/);
     assert.deepEqual(count.params, [7, '0012', 501]);
-    assert.deepEqual(page.params, [7, '0012', 501, 15, 0]);
+    assert.deepEqual(page.params, [7, '0012', 501, 50, 0]);
     assert.match(page.sql, /ORDER BY e\.event_at DESC, e\.source, e\.event_id DESC LIMIT \$4 OFFSET \$5/);
     for (const column of ['e.event_at', 'e.source', 'e.actor', 'e.outcome', 'e.remark', 'e.callback', 'e.reference', 'e.direction']) {
         assert.ok(page.sql.includes(column), column);
@@ -1164,7 +1164,7 @@ test('timeline unions every event source filtered by the customer keys, sorts by
     assert.match(count.sql, /^WITH customer_keys AS/);
     assert.match(count.sql, /unnest\(\$1::text\[\]\)/);
     assert.deepEqual(count.params, [['7/0012'], today, '7/0012', 7, '0012', 501]);
-    assert.deepEqual(page.params, [['7/0012'], today, '7/0012', 7, '0012', 501, 15, 0]);
+    assert.deepEqual(page.params, [['7/0012'], today, '7/0012', 7, '0012', 501, 50, 0]);
     assert.match(page.sql, /ORDER BY e\.sort_key DESC, e\.source, e\.reference, e\.event_id LIMIT \$7 OFFSET \$8/);
     // Each source is filtered by the customer's keys inside its own arm.
     /* U202: with link storage the purchase and return arms read the override-aware

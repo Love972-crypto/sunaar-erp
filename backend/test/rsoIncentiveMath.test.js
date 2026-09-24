@@ -1,4 +1,4 @@
-/* GAP-03 — the rupees actually paid: worked examples for the incentive and
+﻿/* GAP-03 â€” the rupees actually paid: worked examples for the incentive and
    manager-payout maths.
 
    Before this file, computeIncentive (slab pick, direction-aware gates, the
@@ -37,7 +37,7 @@ const source = (await fs.readFile(serviceUrl, 'utf8')).replace(/^(import[^\n]+fr
 const service = await import(`data:text/javascript;base64,${Buffer.from(`${source}\nexport { kittyPeriodWindows };`).toString('base64')}`);
 const { kittyPeriodWindows } = service;
 
-/* ═════════════════ 1. The Kitty period splitter, both copies ═════════════════
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• 1. The Kitty period splitter, both copies â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    targets.service.js and kitty.service.js each hold one, and their own comments
    say the two MUST stay identical: the incentive engine divides the month with
    its copy while the sync pipeline fills kitty.period_performance with the
@@ -84,7 +84,7 @@ test('every split is contiguous, covers the whole month once, and BOTH copies of
     }
 });
 
-/* ═══════════════════ 2. The payout maths, on real rows ═══════════════════ */
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• 2. The payout maths, on real rows â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
 const disposable = await requireDisposableUrl('RSO_INCENTIVE_MATH_TEST_URL',
     /^sunaar_rso_incentive_math_test_[a-z0-9_]+$/, { appPool: pool });
@@ -177,7 +177,7 @@ before(async () => {
         await pool.query(statement[0]);
     }
     await pool.query(`ALTER TABLE core.branches ADD COLUMN IF NOT EXISTS active_since date;
-        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
+        CREATE VIEW core.v_active_branches AS SELECT b.id,b.code,b.name,b.is_active,b.active_since, TRUE AS sells FROM core.branches b; -- production shape: no WHERE, is_active exposed`);
     for (const file of ['targets-schema.sql', 'kitty-schema.sql', 'collections-schema.sql', 'sales-schema.sql'])
         await pool.query(await fs.readFile(new URL(`../db/${file}`, import.meta.url), 'utf8'));
     await pool.query('CREATE SCHEMA IF NOT EXISTS audit');
@@ -230,7 +230,7 @@ test('PG: the highest slab met is paid, below the lowest threshold pays nothing,
 
     /* Diamond: 100,000 of a 100,000 target = 100%, which is the 3% rung; the
        showroom sold 110,000 of a 1,000,000 target (11%), so the below-80% gate
-       drops exactly one rung to 2% — not two, because the category gate has no
+       drops exactly one rung to 2% â€” not two, because the category gate has no
        target to measure. 100,000 x 2% = 2,000. */
     assert.equal(row.heads.diamond.achievement_pct, 100);
     assert.equal(row.heads.diamond.slab_down, 1);
@@ -239,7 +239,7 @@ test('PG: the highest slab met is paid, below the lowest threshold pays nothing,
     assert.equal(row.heads.diamond.slab_pay, 2000);
     assert.equal(row.heads.diamond.total, 2000);
     /* Antique: 10,000 of a 100,000 target = 10%, below the lowest rung (50%),
-       so nothing is earned — and no gate note, because no slab was reached. */
+       so nothing is earned â€” and no gate note, because no slab was reached. */
     assert.equal(row.heads.antique.achievement_pct, 10);
     assert.equal(row.heads.antique.slab_rate, 0);
     assert.equal(row.heads.antique.slab_down, 0);
@@ -284,7 +284,7 @@ test('PG: two down-gates take the STRONGEST single penalty rather than adding, n
     const by = new Map(payout.rows.map((r) => [r.rso_key, r]));
 
     /* Showroom one misses both gates: sale 110,000 of 1,000,000 (11%) and Kitty
-       0 of 100,000 (0%). The penalty is the strongest single rule, 2 rungs —
+       0 of 100,000 (0%). The penalty is the strongest single rule, 2 rungs â€”
        NOT 1 + 2. Top rung (5%) minus two = 3%: 100,000 x 3% = 3,000. */
     const a = by.get('E:101');
     assert.equal(a.heads.diamond.achievement_pct, 100);
@@ -304,14 +304,14 @@ test('PG: two down-gates take the STRONGEST single penalty rather than adding, n
     assert.equal(b.heads.diamond.total, 100);
 
     /* Showroom two beat its sale target, so the up-gate applies to someone
-       already on the TOP rung — it must stay there, at 5%: 50,000 x 5% = 2,500. */
+       already on the TOP rung â€” it must stay there, at 5%: 50,000 x 5% = 2,500. */
     const c = by.get('E:103');
     assert.equal(c.heads.diamond.achievement_pct, 100);
     assert.equal(c.heads.diamond.slab_up, 1);
     assert.equal(c.heads.diamond.slab_down, 0);
     assert.equal(c.heads.diamond.slab_rate, 5);
     assert.equal(c.heads.diamond.total, 2500);
-    assert.deepEqual(c.heads.diamond.gates, ['store_total_sale ≥ 100% ↑1']);
+    assert.deepEqual(c.heads.diamond.gates, ['store_total_sale â‰¥ 100% â†‘1']);
 
     assert.equal(payout.grandTotal, 3000 + 100 + 2500);
 });
@@ -458,7 +458,7 @@ test('PG: with K=3 the window targets sum to the month exactly, and a negative w
 
     /* A 10,000 monthly target over three windows: 3,333.33 + 3,333.33 + 3,333.34.
        The paise remainder lands on the LAST window and the three add up to the
-       month exactly — a window short by a paisa moves the slab. */
+       month exactly â€” a window short by a paisa moves the slab. */
     const a = by.get('E:101');
     assert.equal(a.heads.kitty.periods_count, 3);
     assert.equal('periods_stale' in a.heads.kitty, false, 'the stored windows match the computed split');

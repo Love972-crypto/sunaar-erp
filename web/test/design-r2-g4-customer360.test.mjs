@@ -3,7 +3,7 @@
  *
  *   D-Customer-360-profile-web-7  money in KPI values and table cells is full
  *     Indian-grouped rupees ("₹3,24,300", "−₹18,500"), zero is "₹0" (never
- *     "−₹0") and missing stays "—" (fullRs(null) alone would print ₹0);
+ *     "−₹0") and missing is "Unavailable" (fullRs(null) alone would print ₹0);
  *     calendar dates are DD-Mon-YYYY through the shared prettyDate, never the
  *     en-IN "Sept"; a KPI time reads "16-Sep 11:30" (the year only when it
  *     is not the as-of year).
@@ -39,7 +39,7 @@ const web = path.resolve(here, '..');
 const read = (file) => fs.readFileSync(path.join(web, file), 'utf8');
 const displayUrl = pathToFileURL(path.join(web, 'src/pages/crm/components/customerDisplay.js')).href;
 
-test('web-7: full Indian-grouped rupees; a return keeps its minus; zero is ₹0; missing is "—"', () => {
+test('web-7: full Indian-grouped rupees; a return keeps its minus; zero is ₹0; missing is "Unavailable"', () => {
     assert.equal(customerMoneyExact('324300.00'), '₹3,24,300');
     assert.equal(customerMoneyExact(81075), '₹81,075');
     assert.equal(customerMoneyExact('112000'), '₹1,12,000');
@@ -47,7 +47,7 @@ test('web-7: full Indian-grouped rupees; a return keeps its minus; zero is ₹0;
     assert.equal(customerMoneyExact(-18500), '−₹18,500');
     assert.equal(customerMoneyExact('-18500.00'), '−₹18,500');
     for (const zero of [0, '0', '0.00', -0, '-0', '-0.2']) assert.equal(customerMoneyExact(zero), '₹0', `zero ${String(zero)}`);
-    for (const missing of [null, undefined, '', 'not a number', Number.NaN]) assert.equal(customerMoneyExact(missing), '—', `missing ${String(missing)}`);
+    for (const missing of [null, undefined, '', 'not a number', Number.NaN]) assert.equal(customerMoneyExact(missing), 'Unavailable', `missing ${String(missing)}`);
     /* Paise are rounded for display only (the exact figure is the tooltip). */
     assert.equal(customerMoneyExact('81075.49'), '₹81,075');
     assert.equal(customerMoneyExact('81075.50'), '₹81,076');
@@ -122,8 +122,8 @@ process.stdout.write(JSON.stringify([
 });
 
 /* ─── Stylesheet rules ────────────────────────────────────────────────── */
-const kpiCss = read('src/components/shared/kpi.css');
-const c360Css = read('src/pages/crm/Customer360.css');
+const kpiCss = read('src/anvatrix/kpi-bridge.css');
+const c360Css = read('src/anvatrix/crm-bridge.css');
 const rule = (css, selector) => {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const match = new RegExp(`(?:^|[}\\s,])${escaped}\\s*\\{([^}]*)\\}`, 'm').exec(css);
@@ -142,8 +142,8 @@ const phoneBlock = (css) => {
 
 test('web-4: KPI value modifiers — compact at --fs-2xl, danger and muted values', () => {
     assert.match(rule(kpiCss, '.kpi--compact .kpi__value') || '', /font-size:\s*var\(--fs-2xl\)/);
-    assert.match(rule(kpiCss, '.kpi--value-danger .kpi__value') || '', /color:\s*var\(--color-danger\)/);
-    assert.match(rule(kpiCss, '.kpi--value-muted .kpi__value') || '', /color:\s*var\(--color-text-muted\)/);
+    assert.match(rule(kpiCss, '.kpi--value-danger .kpi__value') || '', /color:\s*var\(--danger\)/);
+    assert.match(rule(kpiCss, '.kpi--value-muted .kpi__value') || '', /color:\s*var\(--ink-muted\)/);
 });
 
 test('web-9 / web-10 / web-13: 24px chips and pills that wrap, toned with theme tokens', () => {
@@ -152,13 +152,13 @@ test('web-9 / web-10 / web-13: 24px chips and pills that wrap, toned with theme 
     const chip = rule(c360Css, '.customer360-chip');
     assert.match(chip, /min-height:\s*var\(--space-6\)/);
     assert.match(chip, /font-size:\s*var\(--fs-label\)/);
-    assert.match(chip, /background:\s*var\(--color-surface-inset\)/, 'neutral by default');
-    assert.match(chip, /color:\s*var\(--color-text-soft\)/);
+    assert.match(chip, /background:\s*var\(--surface-sunken\)/, 'neutral by default');
+    assert.match(chip, /color:\s*var\(--ink-muted\)/);
     assert.doesNotMatch(chip, /text-transform:\s*uppercase/);
     const provenance = rule(c360Css, '.customer360-chip--provenance');
-    for (const token of ['--color-provenance-border', '--color-provenance-soft', '--color-provenance)']) assert.ok(provenance.includes(token), token);
-    assert.match(rule(c360Css, '.customer360-chip--warn'), /var\(--color-warning-soft\)/);
-    assert.match(rule(c360Css, '.customer360-chip--bad'), /var\(--color-danger-soft\)/);
+    for (const token of ['--border', '--brand-soft', '--brand-ink']) assert.ok(provenance.includes(token), token);
+    assert.match(rule(c360Css, '.customer360-chip--warn'), /var\(--warning-soft\)/);
+    assert.match(rule(c360Css, '.customer360-chip--bad'), /var\(--danger-soft\)/);
     const pill = rule(c360Css, '.customer360-status');
     assert.match(pill, /min-height:\s*var\(--space-6\)/);
     assert.match(pill, /justify-self:\s*start/, 'a pill never stretches to its grid cell');
@@ -171,9 +171,10 @@ test('web-9 / web-10 / web-13: 24px chips and pills that wrap, toned with theme 
     assert.doesNotMatch(phone, /\.customer360-chip[^{]*\{[^}]*min-height:\s*var\(--touch-target/, 'chips are not stretched to 44px on phones');
 });
 
-test('web-8: category swatches use the category tokens', () => {
-    for (const tone of ['gold', 'diamond', 'pjws', 'others']) {
-        assert.match(rule(c360Css, `.customer360-category--${tone}`) || '', new RegExp(`var\\(--color-category-${tone}\\)`), tone);
+test('web-8: category swatches use the chart tokens', () => {
+    const map = { gold: 'chart-4', diamond: 'chart-3', pjws: 'chart-2', others: 'chart-5' };
+    for (const [tone, token] of Object.entries(map)) {
+        assert.match(rule(c360Css, `.customer360-category--${tone}`) || '', new RegExp(`var\\(--${token}\\)`), tone);
     }
     assert.match(rule(c360Css, '.customer360-category__swatch') || '', /background:\s*var\(--customer360-category\)/);
 });
@@ -198,13 +199,13 @@ test('the Customer 360 page compiles, and uses the shared formatters and chips',
     const result = buildSync({
         entryPoints: [path.join(web, 'src/pages/crm/Customer360.jsx')],
         bundle: true, write: false, format: 'esm', platform: 'browser', jsx: 'automatic', logLevel: 'silent',
-        loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.woff2': 'empty' },
+        loader: { '.css': 'empty', '.jsx': 'jsx', '.js': 'jsx', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty', '.woff2': 'empty' },
     });
     assert.equal(result.errors.length, 0);
     const source = read('src/pages/crm/Customer360.jsx');
     assert.doesNotMatch(source, /new Intl\.DateTimeFormat\('en-IN', \{ day: '2-digit', month: 'short'/, 'no en-IN "Sept" calendar formatter');
     assert.doesNotMatch(source, /ScopeChip|entity-active-filters|stock-risk-pill/, 'no borrowed filter or stock chip');
     assert.doesNotMatch(source, /window\.confirm/);
-    assert.match(source, /const money = \(value\) => <span title=\{customerMoneyFull\(value\)\}>\{customerMoneyExact\(value\)\}<\/span>;/);
+    assert.match(source, /const money = \(value\) => present\(value\)\s*\n\s*\? <span title=\{customerMoneyFull\(value\)\}>\{customerMoneyExact\(value\)\}<\/span>\s*\n\s*: MISSING\.noData;/);
     assert.match(source, /title="Current"/, 'the Current card title is plain');
 });

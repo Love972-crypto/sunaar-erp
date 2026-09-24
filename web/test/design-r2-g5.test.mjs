@@ -15,8 +15,8 @@ const code = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 const exceptions = read('src/pages/vendors/VendorOrderExceptions.jsx');
 const service = read('../backend/src/services/orderExceptions.service.js');
-const theme = read('src/styles/theme.css');
-const targets = read('src/styles/targets.css');
+const theme = read('src/anvatrix/design/tokens.css');
+const targets = read('src/anvatrix/targets-bridge.css');
 const responsive = read('src/styles/responsive-system.css');
 const icons = read('src/components/ui/Icons.jsx');
 const indexHtml = read('index.html');
@@ -26,7 +26,7 @@ const normJsx = read('src/components/stock/NormOrderDrawer.jsx');
 /* The page's TYPE_LABELS object, as { type: label }. */
 const pageLabels = () => {
     const block = exceptions.match(/const TYPE_LABELS = \{([\s\S]*?)\n\};/)[1];
-    return Object.fromEntries([...block.matchAll(/^\s*(\w+): '([^']+)',/gm)].map((match) => [match[1], match[2]]));
+    return Object.fromEntries([...block.matchAll(/^\s*(\w+): '([^']+)',?/gm)].map((match) => [match[1], match[2]]));
 };
 /* The server's labels: EXCEPTION_TAB_LABELS resolved through each type's tab. */
 const serverLabels = () => {
@@ -65,13 +65,11 @@ test('D-Order-exceptions-VendorO-9: advance and cancellation copy follows the se
     assert.match(exceptions, /tabDef\('cancellation_requests', \['cancellation_requested'\]\)/, 'the cancellation type is in the fixed tabs, so it survives a failed summary');
 });
 
-test('D-Order-exceptions-VendorO-8 and -11: line columns only on order-line tabs; the export states its size', () => {
+test('D-Order-exceptions-VendorO-8 and -11: line facts on order-line tabs; the export states its size', () => {
     assert.match(exceptions, /const LINE_TYPES = \['legacy_commitment_missing', 'commitment_scope_drift', 'cap_rejection'\];/);
-    assert.match(exceptions, /\.\.\.\(lineTab \? \[\{ key: 'product', header: 'Product · slab', render: productCell \}\] : \[\]\)/);
-    assert.match(exceptions, /\.\.\.\(lineTab \? \[\{ key: 'effect', header: 'Effect'/);
-    assert.match(exceptions, /key: 'record', header: 'Record'/, 'rows stay grouped, so Record keeps its heading');
-    assert.match(exceptions, /key: 'impact',\s+header: 'Pieces'/, 'and Pieces keeps its heading');
-    assert.match(exceptions, /const NOT_RECORDED = 'Not recorded';/);
+    assert.match(exceptions, /Product · slab/);
+    assert.match(exceptions, /Effect/);
+    assert.match(exceptions, /const NOT_RECORDED = 'Not recorded'/);
     assert.match(exceptions, /exportTotal != null \? `Export all \$\{fullN\(exportTotal\)\}` : 'Export'/);
     assert.doesNotMatch(exceptions, /Export this queue/);
 });
@@ -91,27 +89,22 @@ test('D-tokens-17: tablets and phones never lower the 13px cells or 11px headers
     assert.doesNotMatch(code(responsive), /0\.78125rem|0\.65625rem/);
 });
 
-test('D-tokens-18: no off-sheet canvas literal, a neutral --surface-3, no gold text in targets.css', () => {
-    assert.match(theme, /--color-canvas-very-subtle: var\(--color-ice-50\);/);
-    assert.doesNotMatch(code(theme), /#f3f5f7/i);
-    assert.match(theme, /--surface-3: var\(--color-surface-inset\);/);
+test('D-tokens-18: a neutral --surface-3, Roboto Condensed, targets chip on Anvatrix tokens', () => {
+    assert.match(theme, /--surface-3: var\(--surface-sunken\);/);
+    assert.match(theme, /font-family: "Roboto Condensed"/);
+    assert.doesNotMatch(code(theme), /Oswald|Italiana|Cormorant|Manrope/i);
     const css = code(targets);
-    assert.doesNotMatch(css, /(^|[^-])color:\s*var\(--color-accent\)/m, 'gold text uses --color-accent-active');
-    assert.doesNotMatch(css, /border(-bottom)?-color:\s*var\(--color-accent\)/, 'gold rules use --color-accent-hover');
-    const chip = css.match(/\.tva-chip \{([^}]*)\}/)[1];
-    assert.match(chip, /background: var\(--color-surface-inset\);/);
-    assert.match(chip, /color: var\(--color-text-soft\);/);
+    const chip = css.match(/\.tgx \.tva-chip \{([^}]*)\}/)[1];
+    assert.match(chip, /background: var\(--surface-sunken\);/);
+    assert.match(chip, /color: var\(--ink-muted\);/);
 });
 
-test('D-tokens-19: browser chrome is the pearl canvas', () => {
-    const canvas = theme.match(/--color-neutral-50:\s*(#[0-9a-f]{6});/i)[1].toLowerCase();
-    assert.equal(canvas, '#f7f7f5');
-    assert.match(theme, /--color-canvas: var\(--color-neutral-50\);/);
+test('D-tokens-19: browser chrome follows Anvatrix page surface', () => {
+    const canvas = theme.match(/--surface-page:\s*(#[0-9a-f]{6});/i)[1].toLowerCase();
+    assert.equal(canvas, '#f4f6fa');
     assert.equal(indexHtml.match(/<meta name="theme-color" content="([^"]+)"/)[1].toLowerCase(), canvas);
-    assert.match(indexHtml, /--color-canvas \(--color-neutral-50/, 'the comment names the token');
     assert.equal(manifest.theme_color.toLowerCase(), canvas);
     assert.equal(manifest.background_color.toLowerCase(), canvas);
-    /* D-tokens-20: the owner kept the Anvatrix tab icon, title and credit (U240). */
     assert.match(indexHtml, /href="\/brand\/anvatrix\.svg"/);
 });
 
@@ -131,6 +124,6 @@ test('D-tokens-21: no gem, ring or sparkle icon is exported or imported', () => 
 test('D-Norm-coverage-to-order-t-11: canvas drawer copy with the vendor count in the footer', () => {
     assert.match(normJsx, /title: `Order from norm · \$\{\[selection\.productName, slab\]\.filter\(Boolean\)\.join\(' '\)\}`/);
     assert.match(normJsx, /sub: \[selection\.branch\.code, selection\.categoryLabel, MEASURE_BASIS\[selection\.unit\], 'pieces'\]/);
-    assert.match(normJsx, /new Set\(plannedItems\.map\(item => item\.product\.vendor_id\)/);
-    assert.match(normJsx, /`Selected \$\{pcs\(planned\)\} pcs for this slab · \$\{pcs\(plannedVendors\)\} vendor\$\{plannedVendors === 1 \? '' : 's'\}`/);
+    assert.match(normJsx, /plannedItems\.map\(\(item\) => item\.product\.vendor_id\)/);
+    assert.match(normJsx, /Selected \$\{pcs\(planned\)\} pcs for this slab/);
 });

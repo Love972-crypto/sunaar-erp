@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom';
-import './kpi.css';
 
 /* ───────────────────────────────────────────────────────────────────────
    SelectableKpi — the clickable-KPI pattern (U112). KpiCard stays THE
