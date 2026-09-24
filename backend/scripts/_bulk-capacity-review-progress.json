@@ -1,6 +1,6 @@
 {
-  "phase": "mappings_done",
-  "at": "2026-09-24T09:16:50.346Z",
+  "phase": "scopes_done",
+  "at": "2026-09-24T09:16:59.038Z",
   "summary": {
     "mappings_created": 0,
     "mappings_already_active": 48260,
@@ -9,9 +9,14 @@
       "PRODUCT_CATEGORY_MISMATCH": 4
     },
     "scopes_created": 0,
-    "scopes_already_active": 0,
+    "scopes_already_active": 2480,
     "scopes_skipped_no_stock_name": 0,
-    "scopes_skipped_no_positive_slabs_branches": [],
+    "scopes_skipped_no_positive_slabs_branches": [
+      "BR1",
+      "BR2",
+      "HO",
+      "KHO"
+    ],
     "scopes_skipped_other": {},
     "scopes_republish_failed": 0,
     "scopes_republish_ok": 0,
