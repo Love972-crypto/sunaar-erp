@@ -1356,7 +1356,7 @@ export const VendorApprovalQueue = () => {
                                 <span>
                                     {fullN(selected.size)} selected across visible pages
                                 </span>
-                                <Button label="Select all fullN(total) matching approvals" variant="ghost"
+                                <Button label={`Select all ${fullN(total)} matching approvals`} variant="ghost"
 
             size="sm"
 
@@ -1480,7 +1480,7 @@ export const VendorApprovalQueue = () => {
 
 
               }
-                                    {deleteReview.status === 'ready' && <Button label="`Delete ${fullN(reviewEligible)} eligible`" variant="danger"
+                                    {deleteReview.status === 'ready' && <Button label={`Delete ${fullN(reviewEligible)} eligible`} variant="danger"
 
 
               onClick={() => setDeleteReasonOpen(true)} disabled={!reviewEligible || !!bulkBusy} />

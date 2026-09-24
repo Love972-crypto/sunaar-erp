@@ -225,7 +225,9 @@ const branchForOrderTx = async (client, branchId, actor, central = false) => {
         throw capacityFailure('BRANCH_PERMISSION_REQUIRED', 'You do not have access to this branch.', {}, 403);
     }
     // ROSTER read: production core.v_active_branches has no is_active filter; only an active showroom can order.
-    const result = await client.query(`SELECT id,code,active_since::text FROM core.v_active_branches WHERE id=$1 AND is_active=TRUE`, [id]);
+    const result = await client.query(`SELECT v.id, v.code, v.active_since::text, b.sells
+        FROM core.v_active_branches v JOIN core.branches b ON b.id=v.id
+        WHERE v.id=$1 AND v.is_active=TRUE`, [id]);
     if (!result.rowCount) throw capacityFailure('BRANCH_UNMAPPED', 'The order branch is not in the active branch roster.', { branch_id: id });
     const branch = result.rows[0];
     const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
@@ -486,6 +488,12 @@ export const enforceOrderCapacityTx = async (client, { order, actor, commit = fa
             FROM vendors.order_items oi
             LEFT JOIN inventory.order_commitments c ON c.order_line_id=oi.id WHERE oi.order_id=$1 ORDER BY oi.id`, [order.id]);
         if (!orderLines.length) throw capacityFailure('ORDER_EMPTY', 'An empty order cannot be submitted.', { order_id: Number(order.id) });
+        // A warehouse has no norm and no stock scope. It may order any quantity.
+        if (branch.sells === false) {
+            if (commit) await writeStockOrderEventTx(client, { event: 'order_capacity_committed', actor, orderId: order.id,
+                after: { warehouse: true, uncapped: true, branch_id: Number(branch.id) } });
+            return [];
+        }
         // A reviewer-disposed legacy line is outside capacity or already represented in stock (OQ-07).
         const lines = orderLines.filter((line) => line.capacity_disposed !== true);
         const uncommitted = lines.filter((line) => !line.commitment_id);
@@ -1924,6 +1932,10 @@ const readinessSnapshot = (actor, { now, reviewer }) => {
               WHERE o.branch_id IS NULL AND attr.branch_id IS NULL AND o.status<>ALL($1::text[]) AND c.id IS NULL
                 AND NOT ${legacyLineDisposedSql('o.id', 'oi.id')}) AS unattributed_legacy_orders` : ''}`,
         reviewer ? [TERMINAL] : [])).rows[0];
+        const sellRows = roster.length
+            ? (await client.query(`SELECT id, sells FROM core.branches WHERE id = ANY($1::int[])`, [roster.map((branch) => branch.id)])).rows
+            : [];
+        const sellsById = new Map(sellRows.map((row) => [Number(row.id), row.sells !== false]));
         const activeMappings = Number(globals.active_mappings);
         const unattributed = reviewer ? Number(globals.unattributed_legacy_orders) : 0;
         const branches = trading.map((branch) => {
@@ -1932,11 +1944,12 @@ const readinessSnapshot = (actor, { now, reviewer }) => {
             if (!proof || !row) throw new Error(`Readiness facts are missing for roster branch ${branch.id}.`);
             const figures = Object.fromEntries(['reviewed_scopes', 'active_scopes', 'review_required_scopes', 'fresh_complete_scopes', 'missing_norm_scopes',
                 'unreviewed_norm_slabs', 'legacy_unreconciled_orders', 'outstanding_commitment_pcs'].map((key) => [key, Number(row[key])]));
+            const warehouse = sellsById.get(branch.id) === false;
             const blocking = [];
-            if (proof.state === 'stale') blocking.push(readinessEntry(READINESS_BLOCKING, 'STOCK_STALE', { proof_state: proof.state }));
-            else if (!proof.complete) blocking.push(readinessEntry(READINESS_BLOCKING, 'STOCK_COVERAGE_UNVERIFIED', { proof_state: proof.state }));
-            if (!figures.active_scopes) blocking.push(readinessEntry(READINESS_BLOCKING, 'CAPACITY_SCOPE_NOT_REVIEWED'));
-            else if (!figures.fresh_complete_scopes) blocking.push(readinessEntry(READINESS_BLOCKING, 'CAPACITY_SCOPE_STOCK_UNPUBLISHED', { active_scopes: figures.active_scopes }));
+            if (!warehouse && proof.state === 'stale') blocking.push(readinessEntry(READINESS_BLOCKING, 'STOCK_STALE', { proof_state: proof.state }));
+            else if (!warehouse && !proof.complete) blocking.push(readinessEntry(READINESS_BLOCKING, 'STOCK_COVERAGE_UNVERIFIED', { proof_state: proof.state }));
+            if (!warehouse && !figures.active_scopes) blocking.push(readinessEntry(READINESS_BLOCKING, 'CAPACITY_SCOPE_NOT_REVIEWED'));
+            else if (!warehouse && !figures.fresh_complete_scopes) blocking.push(readinessEntry(READINESS_BLOCKING, 'CAPACITY_SCOPE_STOCK_UNPUBLISHED', { active_scopes: figures.active_scopes }));
             if (!activeMappings) blocking.push(readinessEntry(READINESS_BLOCKING, 'PRODUCT_MAPPING_MISSING'));
             const warnings = [];
             if (figures.review_required_scopes) warnings.push(readinessEntry(READINESS_WARNINGS, 'SCOPE_REVIEW_REQUIRED', { scopes: figures.review_required_scopes }));

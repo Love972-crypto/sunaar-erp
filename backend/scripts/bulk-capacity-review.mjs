@@ -84,49 +84,87 @@ const log = (...args) => console.log(new Date().toISOString(), ...args);
 /* ─── Mappings ─────────────────────────────────────────────────────────── */
 const applyMappings = async (actor) => {
   log('Mappings: loading candidates…');
-  const { rows: approved } = await pool.query(`
-    SELECT COUNT(*)::int AS n FROM vendors.products vp
-    JOIN vendors.accounts a ON a.id=vp.vendor_id AND a.is_active=TRUE
-    WHERE vp.status='approved'`);
+
+  const { rows: totals } = await pool.query(`
+    WITH approved AS (
+      SELECT vp.id, UPPER(BTRIM(vp.name)) AS name_key
+      FROM vendors.products vp
+      JOIN vendors.accounts a ON a.id=vp.vendor_id AND a.is_active=TRUE
+      WHERE vp.status='approved'
+    ), named AS (
+      SELECT DISTINCT a.id
+      FROM approved a
+      JOIN inventory.stock_norm_products np ON UPPER(BTRIM(np.name))=a.name_key
+        AND np.is_active=TRUE AND COALESCE(np.norm_type,'product')='product'
+    ), already AS (
+      SELECT COUNT(*)::int AS n FROM inventory.vendor_product_norm_mappings m
+      WHERE m.is_active=TRUE AND m.vendor_product_id IS NOT NULL
+    )
+    SELECT
+      (SELECT COUNT(*)::int FROM approved) AS approved_n,
+      (SELECT COUNT(*)::int FROM named) AS named_n,
+      (SELECT n FROM already) AS already_active_n`);
+  summary.mappings_skipped_no_name_match = Number(totals[0].approved_n) - Number(totals[0].named_n);
+  summary.mappings_already_active = Number(totals[0].already_active_n);
+
+  // Only products that still need an active same-name mapping (resume-friendly).
   const { rows: candidates } = await pool.query(`
     WITH norm AS (
-      SELECT id, name, main_category, UPPER(BTRIM(name)) AS k, ${catSql('main_category')} AS cat
+      SELECT id, UPPER(BTRIM(name)) AS k, ${catSql('main_category')} AS cat
       FROM inventory.stock_norm_products
       WHERE is_active=TRUE AND COALESCE(norm_type,'product')='product'
-    ), ranked AS (
-      SELECT vp.id AS vendor_product_id, vp.vendor_id, vp.name,
-        np.id AS norm_product_id, np.cat AS norm_cat, ${catSql('vp.master_category')} AS vendor_cat,
-        m.id AS mapping_id, m.is_active AS mapping_active, m.norm_product_id AS mapped_norm_id,
-        ROW_NUMBER() OVER (
-          PARTITION BY vp.id
-          ORDER BY CASE WHEN ${catSql('vp.master_category')}=np.cat THEN 0 ELSE 1 END, np.id
-        ) AS rn
+    ), picks AS (
+      SELECT DISTINCT ON (vp.id)
+        vp.id AS vendor_product_id, vp.vendor_id, np.id AS norm_product_id,
+        np.cat AS norm_cat, ${catSql('vp.master_category')} AS vendor_cat
       FROM vendors.products vp
       JOIN vendors.accounts a ON a.id=vp.vendor_id AND a.is_active=TRUE
       JOIN norm np ON np.k=UPPER(BTRIM(vp.name))
-      LEFT JOIN inventory.vendor_product_norm_mappings m
-        ON m.vendor_id=vp.vendor_id AND m.vendor_product_id=vp.id
       WHERE vp.status='approved'
+        AND NOT EXISTS (
+          SELECT 1 FROM inventory.vendor_product_norm_mappings m
+          WHERE m.vendor_id=vp.vendor_id AND m.vendor_product_id=vp.id
+            AND m.is_active=TRUE AND m.norm_product_id=np.id
+        )
+      ORDER BY vp.id,
+        CASE WHEN ${catSql('vp.master_category')}=np.cat THEN 0 ELSE 1 END,
+        np.id
     )
-    SELECT vendor_product_id, vendor_id, name, norm_product_id, norm_cat, vendor_cat,
-      mapping_id, mapping_active, mapped_norm_id
-    FROM ranked WHERE rn=1
+    SELECT * FROM picks
+    WHERE vendor_cat IS NOT NULL AND vendor_cat=norm_cat
     ORDER BY vendor_product_id`);
 
-  const matchedIds = new Set(candidates.map((row) => Number(row.vendor_product_id)));
-  summary.mappings_skipped_no_name_match = Number(approved[0].n) - matchedIds.size;
+  // Category mismatches among remaining name matches (not in candidates).
+  const { rows: mismatches } = await pool.query(`
+    WITH norm AS (
+      SELECT id, UPPER(BTRIM(name)) AS k, ${catSql('main_category')} AS cat
+      FROM inventory.stock_norm_products
+      WHERE is_active=TRUE AND COALESCE(norm_type,'product')='product'
+    ), picks AS (
+      SELECT DISTINCT ON (vp.id) ${catSql('vp.master_category')} AS vendor_cat, np.cat AS norm_cat
+      FROM vendors.products vp
+      JOIN vendors.accounts a ON a.id=vp.vendor_id AND a.is_active=TRUE
+      JOIN norm np ON np.k=UPPER(BTRIM(vp.name))
+      WHERE vp.status='approved'
+        AND NOT EXISTS (
+          SELECT 1 FROM inventory.vendor_product_norm_mappings m
+          WHERE m.vendor_id=vp.vendor_id AND m.vendor_product_id=vp.id AND m.is_active=TRUE
+        )
+      ORDER BY vp.id,
+        CASE WHEN ${catSql('vp.master_category')}=np.cat THEN 0 ELSE 1 END,
+        np.id
+    )
+    SELECT COUNT(*)::int AS n FROM picks
+    WHERE vendor_cat IS NULL OR vendor_cat IS DISTINCT FROM norm_cat`);
+  if (Number(mismatches[0].n)) {
+    summary.mappings_skipped_other.PRODUCT_CATEGORY_MISMATCH = Number(mismatches[0].n);
+  }
+
+  log(`Mappings: ${candidates.length} remaining to create (${summary.mappings_already_active} already active)`);
 
   let i = 0;
   for (const row of candidates) {
     i += 1;
-    if (row.mapping_active === true && Number(row.mapped_norm_id) === Number(row.norm_product_id)) {
-      summary.mappings_already_active += 1;
-      continue;
-    }
-    if (row.vendor_cat == null || row.vendor_cat !== row.norm_cat) {
-      bump(summary.mappings_skipped_other, 'PRODUCT_CATEGORY_MISMATCH');
-      continue;
-    }
     try {
       await reviewVendorNormMapping({
         vendor_id: Number(row.vendor_id),

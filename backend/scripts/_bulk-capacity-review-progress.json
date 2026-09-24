@@ -1,11 +1,13 @@
 {
   "phase": "mappings",
-  "at": "2026-09-24T08:19:01.728Z",
+  "at": "2026-09-24T08:59:49.863Z",
   "summary": {
-    "mappings_created": 13999,
-    "mappings_already_active": 1,
+    "mappings_created": 1000,
+    "mappings_already_active": 15214,
     "mappings_skipped_no_name_match": 30,
-    "mappings_skipped_other": {},
+    "mappings_skipped_other": {
+      "PRODUCT_CATEGORY_MISMATCH": 4
+    },
     "scopes_created": 0,
     "scopes_already_active": 0,
     "scopes_skipped_no_stock_name": 0,

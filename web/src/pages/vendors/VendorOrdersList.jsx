@@ -1248,7 +1248,7 @@ export const VendorOrdersList = () => {
                             {canOfferAllMatching &&
           <>
                                     <span>{fullN(selected.size)} selected on this page</span>
-                                    <Button label="Select all fullN(data.pagination?.total ?? 0) matching orders" variant="ghost"
+                                    <Button label={`Select all ${fullN(data.pagination?.total ?? 0)} matching orders`} variant="ghost"
 
             size="sm"
 
@@ -1302,7 +1302,7 @@ export const VendorOrdersList = () => {
 
 
               }
-                                    {cancelReview.status === 'ready' && <Button label="`Cancel ${fullN(reviewEligible)} eligible`" variant="danger"
+                                    {cancelReview.status === 'ready' && <Button label={`Cancel ${fullN(reviewEligible)} eligible`} variant="danger"
 
 
               onClick={() => setReasonOpen(true)} disabled={!reviewEligible || !!bulkBusy} />
