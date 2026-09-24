@@ -404,12 +404,14 @@ const postChecks = async () => {
   }
 };
 
+const PHASE = (process.argv.find((arg) => arg.startsWith('--phase=')) || '--phase=all').slice('--phase='.length);
+
 const main = async () => {
   const actor = await resolveActor();
-  log('Actor', { sub: actor.sub, role: actor.role });
-  await applyMappings(actor);
-  await applyScopes(actor);
-  await applyLegacy(actor);
+  log('Actor', { sub: actor.sub, role: actor.role, phase: PHASE });
+  if (PHASE === 'all' || PHASE === 'mappings') await applyMappings(actor);
+  if (PHASE === 'all' || PHASE === 'scopes') await applyScopes(actor);
+  if (PHASE === 'all' || PHASE === 'legacy') await applyLegacy(actor);
   await postChecks();
   saveCheckpoint('done');
   console.log('\n=== BULK CAPACITY REVIEW SUMMARY ===');
